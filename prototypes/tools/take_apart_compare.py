@@ -15,9 +15,20 @@ from collections import Counter
 from pathlib import Path
 
 
+def scrub(v):
+    """Strings made safe to sit in a Markdown table."""
+    if isinstance(v, str):
+        return v.replace("|", "\u00a6").replace("![", "[").replace("\r", " ").replace("\n", " ")
+    if isinstance(v, list):
+        return [scrub(x) for x in v]
+    if isinstance(v, dict):
+        return {k: scrub(x) for k, x in v.items()}
+    return v
+
+
 def load(folder, name):
     try:
-        return json.loads((folder / name).read_text(encoding="utf-8"))
+        return scrub(json.loads((folder / name).read_text(encoding="utf-8")))
     except Exception:
         return None
 
@@ -76,6 +87,8 @@ def main():
     w = L.append
     w(f"# Side by side: {', '.join(names)} ({len(pages)} pages)\n")
     widths = sorted({int(d.name) for _, f in pages for d in f.iterdir() if d.is_dir() and d.name.isdigit()}, reverse=True)
+    if not pages or not widths:
+        sys.exit("no pages found under " + str(root) + " for " + ", ".join(names))
     blocked = []
     for label, f in pages:
         run = load(f, "run.json") or []
@@ -99,7 +112,7 @@ def main():
         w(f"| {label} | {', '.join(s['marks'])} | {', '.join(s['librariesNamedInScripts'])} | {', '.join(fam)[:90]} |")
 
     w("\n## The frame: content width, edges and section rhythm\n")
-    w("Content width is the commonest width of the inner container across the page's sections, with the distance from the window's left edge. Section padding is the median of the sections that have any.\n")
+    w("Content width is the commonest width of the inner container across the page's sections, with the distance from the window's left edge. Section padding is the median over sections taller than 200 px that carry 16 px or more of their own; `on inner blocks` means the sections carry none and an inner block does.\n")
     w("| site | " + " | ".join(f"content at {x}" for x in widths) + " | " + " | ".join(f"section padding at {x}" for x in widths) + " | " + " | ".join(f"page height at {x}" for x in widths) + " |\n|---|" + "---|" * (3 * len(widths)))
     for label, f in pages:
         cells, pads, heights = [], [], []

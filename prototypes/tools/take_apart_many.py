@@ -5,6 +5,7 @@ The list has one page a line: `<site> <page name> <url>`; a line starting with #
 written to <root dir>/<site>/<page name>/, and a page that already has a reading.md is left alone, so the
 run can be stopped and started again. Lines are taken in order, so put first what is wanted first.
 """
+import re
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -14,6 +15,10 @@ root = Path(sys.argv[1]).resolve()
 jobs = int(sys.argv[3]) if len(sys.argv) > 3 else 3
 tool = Path(__file__).resolve().parent / "take_apart.py"
 pages = [l.split(None, 2) for l in Path(sys.argv[2]).read_text(encoding="utf-8").splitlines() if l.strip() and not l.startswith("#")]
+NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
+for row in pages:
+    if len(row) != 3 or not NAME.match(row[0]) or not NAME.match(row[1]):
+        sys.exit(f"not a `<site> <page> <url>` line with plain names: {row}")
 
 
 def run(row):

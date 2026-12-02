@@ -138,8 +138,9 @@
     const s = getComputedStyle(el);
     const props = s.transitionProperty.split(',').map((x) => x.trim());
     const pick = (list, i) => { const a = list.split(/,(?![^(]*\))/).map((x) => x.trim()); return a[i % a.length]; };
-    let i = props.indexOf(prop);
-    if (i < 0) i = props.findIndex((x) => x === 'all' || prop.startsWith(x + '-'));
+    // the last entry that names the property (or all, or its shorthand) is the one CSS uses
+    let i = -1;
+    props.forEach((x, n) => { if (x === prop || x === 'all' || prop.startsWith(x + '-')) i = n; });
     if (i < 0) i = 0;
     return { dur: pick(s.transitionDuration, i), delay: pick(s.transitionDelay, i), ease: pick(s.transitionTimingFunction, i) };
   };
@@ -151,6 +152,13 @@
       let r = TA.trans.get(k);
       if (!r) { if (TA.trans.size >= 2500) return; r = { el: P(el), prop: e.propertyName, ...tOf(el, e.propertyName), phase: TA.phase, y: Math.round(scrollY), top: inView(el), t: Math.round(performance.now()), n: 0 }; TA.trans.set(k, r); }
       r.n++;
+    } catch (err) {}
+  }, true);
+  document.addEventListener('transitionstart', (e) => {
+    try {
+      const el = e.target; if (!el || el.nodeType !== 1) return;
+      const r = TA.trans.get(P(el) + '|' + e.propertyName + '|' + TA.phase.split(':')[0]);
+      if (r && r.n === 1 && !r.moved) { r.moved = true; r.y = Math.round(scrollY); r.top = inView(el); r.t = Math.round(performance.now()); }
     } catch (err) {}
   }, true);
   document.addEventListener('animationstart', (e) => {
@@ -279,12 +287,13 @@
     const clear = (c) => !c || c === 'transparent' || /rgba\([^)]*,\s*0\)$/.test(c);
     const bgOf = (e) => { for (let x = e; x && x.nodeType === 1; x = x.parentElement) { const s = cs(x); if (!clear(s.backgroundColor)) return s.backgroundColor; if (s.backgroundImage && s.backgroundImage !== 'none') return s.backgroundImage.slice(0, 140); } return 'rgb(255, 255, 255)'; };
     const SKIP = /^(SCRIPT|STYLE|LINK|META|NOSCRIPT|TEMPLATE|BR|WBR)$/;
-    const kids = (e) => [...e.children].filter((c) => !SKIP.test(c.tagName) && vis(c));
+    const kids = (e) => { const out = []; for (const c of e.children) { if (SKIP.test(c.tagName)) continue; const q = cs(c); if (q.display === 'contents') out.push(...kids(c)); else if (vis(c, q)) out.push(c); } return out; };
     const own = (s) => { const o = {}; if (!clear(s.backgroundColor)) o.bg = s.backgroundColor; else if (s.backgroundImage !== 'none') o.bg = s.backgroundImage.slice(0, 100); if (parseFloat(s.borderTopWidth) > 0 && !clear(s.borderTopColor)) o.border = s.borderTopWidth + ' ' + s.borderTopStyle + ' ' + s.borderTopColor; if (s.boxShadow !== 'none') o.shadow = s.boxShadow.slice(0, 160); if (s.borderRadius !== '0px') o.radius = s.borderRadius; if (s.padding !== '0px') o.pad = s.padding; if (s.backdropFilter && s.backdropFilter !== 'none') o.backdrop = s.backdropFilter; if (s.overflow !== 'visible') o.overflow = s.overflow; return o; };
 
     // -- outline: the page's sections in order
     const flow = (e) => kids(e).filter((c) => { const s = cs(c), r = c.getBoundingClientRect(); if (s.position === 'absolute') return false; return r.height >= 24 && (r.width >= VW * 0.5 || s.position === 'fixed' || s.position === 'sticky'); });
     let secs = flow(document.body);
+    if (!secs.length) secs = kids(document.body).filter((c) => { const r = c.getBoundingClientRect(); return r.height >= 24 && r.width >= VW * 0.5; });
     for (let pass = 0; pass < 7; pass++) {
       const out = []; let changed = false;
       for (const s of secs) {
@@ -316,7 +325,7 @@
     let nRules = 0, reduced = 0;
     const LAYOUT = ['grid-template-columns', 'grid-template-rows', 'grid-template-areas', 'grid-auto-flow', 'grid-auto-columns', 'grid-auto-rows', 'grid-column', 'grid-row', 'grid-area', 'flex', 'flex-basis', 'flex-grow', 'flex-direction', 'flex-wrap', 'gap', 'column-gap', 'row-gap', 'max-width', 'min-width', 'width', 'min-height', 'height', 'aspect-ratio', 'columns', 'column-count', 'padding', 'padding-inline', 'padding-block', 'padding-left', 'padding-top', 'margin-inline', 'position', 'top', 'justify-content', 'align-items', 'place-items', 'container-type'];
     const SCROLLY = ['scroll-snap-type', 'scroll-snap-align', 'scroll-behavior', 'animation-timeline', 'animation-range', 'view-timeline', 'view-timeline-name', 'scroll-timeline', 'scroll-timeline-name', 'overscroll-behavior', 'will-change', 'view-transition-name', 'transition-behavior', 'offset-path'];
-    const base = (sel) => sel.replace(/::?(before|after|placeholder|selection|marker|backdrop|first-line|first-letter|file-selector-button|-webkit-[\w-]+|-moz-[\w-]+)/g, '').replace(/:(hover|focus-visible|focus-within|focus|active|visited|checked|disabled|target)/g, '');
+    const base = (sel) => sel.replace(/:not\(\s*:(hover|focus-visible|focus-within|focus|active)\s*\)/g, '').replace(/::?(before|after|placeholder|selection|marker|backdrop|first-line|first-letter|file-selector-button|-webkit-[\w-]+|-moz-[\w-]+)/g, '').replace(/:(hover|focus-visible|focus-within|focus|active|visited|checked|disabled|target)/g, '');
     const count = (sel) => { try { return document.querySelectorAll(base(sel) || '*').length; } catch (e) { return -1; } };
     const sample = (sel) => { try { const e = document.querySelector(base(sel) || '*'); return e ? P(e) : ''; } catch (e) { return ''; } };
     const walkRules = (rules, ctx, depth) => {
@@ -340,7 +349,7 @@
           if (st.getPropertyValue('position') === 'sticky') sc.position = 'sticky';
           if (Object.keys(sc).length) { const n = count(sel); if (n > 0 && scrollRules.length < 300) scrollRules.push({ sel: sel.slice(0, 200), ...sc, media: ctx || undefined, matches: n }); }
           const lay = {}; let any = false; for (const p of LAYOUT) { const v = st.getPropertyValue(p); if (v) { lay[p] = v.slice(0, 160); any = true; } }
-          if (any) layoutRules.push({ sel, lay, media: ctx || undefined });
+          if (any && !sel.includes('&')) layoutRules.push({ sel, lay, media: ctx || undefined });
           if (/^(:root|html|body|:host|\*|:where\(:root\))/.test(sel) || /:root/.test(sel)) { for (let i = 0; i < st.length; i++) { const p = st[i]; if (p.startsWith('--') && Object.keys(tokens).length < 500) { const v = st.getPropertyValue(p).trim(); if (/ease|duration|delay|motion|transition|anim|radius|round|space|spacing|gap|gutter|container|max-w|width|font|size|leading|tracking|shadow/i.test(p) || /cubic-bezier|linear\(|^[\d.]+m?s$/.test(v)) tokens[p] = v.slice(0, 160); } } }
           if (rule.cssRules && rule.cssRules.length) walkRules(rule.cssRules, ctx, depth + 1);
           continue;
@@ -378,20 +387,27 @@
         o.text = txt(c, 60);
         return o;
       });
-      // items share a row when they overlap by more than half their height and sit side by side
-      const rows = []; for (const it of items) { const row = rows.find((x) => Math.min(x.y1, it.y + it.h) - Math.max(x.y, it.y) > 0.5 * Math.min(x.y1 - x.y, it.h) && x.items.every((o) => it.x >= o.x + o.w - 1 || o.x >= it.x + it.w - 1)); if (row) { row.items.push(it); row.y = Math.min(row.y, it.y); row.y1 = Math.max(row.y1, it.y + it.h); } else rows.push({ y: it.y, y1: it.y + it.h, items: [it] }); }
+      // Rows are worked out from every item's box (not only the sixteen listed), read top to bottom and
+      // left to right. Items share a row when they overlap by more than half their height and sit side
+      // by side. A row's bottom is the median of its items' bottoms, so one item that spans two rows
+      // does not stretch it.
+      const boxes = k.slice(0, 240).map((c) => { const cr = c.getBoundingClientRect(); return { x: R(cr.left - r.left), y: R(cr.top - r.top), w: R(cr.width), h: R(cr.height) }; }).sort((a, b) => a.y - b.y || a.x - b.x);
+      const rows = []; for (const it of boxes) { const row = rows.find((x) => Math.min(x.y1, it.y + it.h) - Math.max(x.y, it.y) > 0.5 * Math.min(x.y1 - x.y, it.h) && x.items.every((o) => it.x >= o.x + o.w - 1 || o.x >= it.x + it.w - 1)); if (row) row.items.push(it); else rows.push({ y: it.y, y1: it.y + it.h, items: [it] }); }
+      const mid = (a) => { const b = a.slice().sort((p, q) => p - q); return b[Math.floor((b.length - 1) / 2)]; };
+      for (const row of rows) { row.y = Math.min(...row.items.map((x) => x.y)); row.y1 = mid(row.items.map((x) => x.y + x.h)); }
+      rows.sort((a, b) => a.y - b.y);
       const first = rows[0].items.slice().sort((a, b) => a.x - b.x);
       const gapsX = first.slice(1).map((it, i) => R(it.x - (first[i].x + first[i].w)));
       const gapsY = rows.slice(1).map((row, i) => R(row.y - rows[i].y1));
       containers.push({
-        _e: e, el: P(e), section: sectionOf(e), ...box(e), display: s.display, ...(isGrid ? { columns: s.gridTemplateColumns.slice(0, 300), rows: s.gridTemplateRows.slice(0, 200), autoFlow: s.gridAutoFlow, areas: s.gridTemplateAreas !== 'none' ? s.gridTemplateAreas.slice(0, 200) : undefined } : { direction: s.flexDirection, wrap: s.flexWrap }),
+        _e: e, _f: k[0], el: P(e), section: sectionOf(e), ...box(e), display: s.display, ...(isGrid ? { columns: s.gridTemplateColumns.slice(0, 300), rows: s.gridTemplateRows.slice(0, 200), autoFlow: s.gridAutoFlow, areas: s.gridTemplateAreas !== 'none' ? s.gridTemplateAreas.slice(0, 200) : undefined } : { direction: s.flexDirection, wrap: s.flexWrap }),
         gap: s.rowGap + ' ' + s.columnGap, justify: s.justifyContent, align: s.alignItems, ...own(s), maxWidth: s.maxWidth !== 'none' ? s.maxWidth : undefined, position: s.position !== 'static' ? s.position : undefined,
         children: k.length, placed: { rows: rows.length, perRow: first.length, widths: first.map((x) => x.w), gapsX, gapsY, heights: rows.map((row) => R(row.y1 - row.y)) },
         major: r.width >= VW * 0.45 && items.some((x) => x.h >= 60) && items.some((x) => x.w >= 80),
         items,
       });
     }
-    for (const c of containers.filter((x) => x.major).slice(0, 90)) { try { c.authored = authored(c._e); const f = kids(c._e)[0]; if (f) c.itemAuthored = authored(f).slice(0, 8); } catch (err) {} }
+    for (const c of containers.filter((x) => x.major).slice(0, 90)) { try { c.authored = authored(c._e); if (c._f) c.itemAuthored = authored(c._f).slice(0, 8); } catch (err) {} }
 
     // -- type: each kind of text on the page
     const kinds = new Map();
@@ -441,7 +457,7 @@
     const buttons = [...document.querySelectorAll('button, a[role=button], input[type=submit], [role=button], main a, form a')].filter((e) => vis(e)).slice(0, 80).map((e) => { const s = cs(e); return { text: txt(e, 70) || e.value || e.getAttribute('aria-label') || '', tag: e.tagName.toLowerCase(), type: e.type || undefined, href: e.getAttribute('href') || undefined, ...box(e), size: s.fontSize, weight: s.fontWeight, color: s.color, ...own(s), disabled: e.disabled || undefined, icon: !!e.querySelector('svg, img') || undefined, el: P(e) }; }).filter((b) => b.text || b.icon);
     const forms = [...document.querySelectorAll('form')].filter((f) => vis(f)).slice(0, 10).map((f) => ({ el: P(f), ...box(f), method: f.method, fields: f.querySelectorAll('input:not([type=hidden]), select, textarea').length, text: txt(f, 300) }));
 
-    for (const c of containers) delete c._e;
+    for (const c of containers) { delete c._e; delete c._f; }
     return {
       url: location.href, title: document.title, generator: (document.querySelector('meta[name=generator]') || {}).content, lang: document.documentElement.lang, viewport: { w: VW, h: VH }, page: { w: document.documentElement.scrollWidth, h: pageH }, elements: everything.length,
       outline, containers, type, fonts: { loaded, faces: fontFaces },

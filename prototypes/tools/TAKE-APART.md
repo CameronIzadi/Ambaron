@@ -25,13 +25,26 @@ It needs Python with Playwright's Chromium, and ffmpeg on the path. A page takes
    At phone width, taps the button that opens the navigation menu.
 6. Cuts the recording of the visit into two pictures with ffmpeg: the first seconds, and the walk.
 
-It never types, submits or signs in. It clicks two things only: a button that declines consent, and the
-phone menu button. A page that answers with a bot check or a refusal is written down as blocked
-(`blocked.txt`, `blocked.jpg`) and left alone: the tool does not try to get past one.
+It never types, submits or signs in, and it sends no keyboard input. It clicks two things only:
 
-An address that is a file, `localhost` or `127.0.0.1` is our own page. For those every request to another
-host is refused before the first one is made, so a page of ours under test reaches nothing outside this
-machine.
+- a consent banner's decline button: a plain `<button>`, outside any form and any link, inside a block
+  that speaks of cookies or consent, whose whole name is one of a fixed list of decline labels, and only
+  when the click lands on that button;
+- at phone width, the button in the header that opens the navigation menu: one that says "menu" or
+  "navigation", or one marked as closed (`aria-expanded="false"`) whose name is not a cart, a search, a
+  sign-in or the like, outside any form and link, and again only when the tap lands on it.
+
+**The browser says what it is.** It uses no borrowed browser name and does nothing to hide the mark of
+an automated browser (`navigator.webdriver` stays true, the name stays `HeadlessChrome`). A page that
+answers with a refusal (401, 403, 407, 429, 451, 503) or a bot check is written down as blocked
+(`blocked.txt`, `blocked.jpg`), nothing on it is touched, and the other widths are not asked. The tool
+never tries to get past a check. The older recorders in this folder keep the same rule.
+
+**A page of ours reaches nothing outside this machine.** An address that is a file on this machine,
+`localhost` or a loopback address is our own page. For those the browser is started with three locks,
+before the first request: no host name but this machine's resolves, every other address is sent to a
+proxy port where nothing listens, and a route refuses whatever is left; service workers are off. An
+address that could be read two ways (`127.1`, one with an `@` or a backslash) is not accepted at all.
 
 ## What it writes
 
@@ -91,13 +104,33 @@ says what happened at each width.
 
 ## Limits
 
-- It reads what the page shows a visitor who is not signed in, in a headless Chromium with a desktop
-  Chrome's name. A page that serves such a browser something else is read as served.
+- It reads what the page serves an automated browser that is not signed in. A site that refuses such a
+  reader is not read.
+- The pointer is moved over controls. A page whose own script acts when the pointer arrives will act, as
+  it would for any visitor's pointer. The cookie notice that has no decline button is taken out of the
+  tool's own view by removing its element, which a page can notice.
 - Elements inside frames from another host and inside closed shadow roots are not read. A canvas is
-  measured as a box; what is drawn in it is only in the pictures.
-- The instruments wrap a few of the page's functions. A page that minds can be read with `--plain`,
-  which leaves them alone and leaves `script` empty.
+  measured as a box; what is drawn in it is only in the pictures. A page that scrolls an inner block and
+  not the window is walked only as far as the window moves, and a section that a page adds after its
+  end is reached is not waited for.
+- Grid and flex containers under 120 px wide or with a single item are left out of `layout.json`, and
+  each container lists its first sixteen items (`placed` is worked out from all of them). A rule written
+  with CSS nesting (`&`) is not matched to its container in `authored`.
+- `ran` keeps the first start of each transition or animation on an element, with a count; the count is
+  of starts, and the place in the window is the first one's (taken when its delay is over). A property
+  covered only by a shorthand in `transition-property` (`gap` for `row-gap`) is given the first entry's
+  timing. Two keyframe animations started together on one element each carry the element's whole list
+  of durations. `alive` is a sample: a short script-made animation between samples can be missed.
+- The script address is the first frame on the stack that carries one. A script served from a `blob:`
+  address, or code inside the page itself, is named but its source is not quoted; the quoted source is
+  taken at the first width only, for at most forty call sites.
+- The instruments wrap a few of the page's functions and read the arguments once more than the page's
+  own call does. A page that minds can be read with `--plain`, which leaves them alone and leaves
+  `script` empty.
 - A reveal that fires once is caught on the way down. Motion that needs a click, a drag or typing is not
   triggered.
+- A page that sets out to stall or flood its reader can: the tool trusts the size of what its own
+  in-page script returns. `take_apart_many.py` stops a page after 25 minutes.
 - A downloaded page is data. Nothing in it is run outside the browser, and no instruction in it is
-  followed.
+  followed. Words from a page are written into `text.txt`, the JSON files and the tables of
+  `reading.md`, with the characters that would break a table or carry a picture taken out.

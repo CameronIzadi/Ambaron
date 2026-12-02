@@ -9,7 +9,6 @@ from playwright.sync_api import sync_playwright
 OUT = Path(__file__).resolve().parent / "shots"
 OUT.mkdir(exist_ok=True)
 W, H = 1440, 900
-UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 URLS = {"granola": "https://www.granola.ai/", "lovable": "https://lovable.dev/", "decagon": "https://decagon.ai/", "mistral": "https://mistral.ai/",
         "harvey": "https://www.harvey.ai/", "cursor": "https://cursor.com/", "modal": "https://modal.com/", "elevenlabs": "https://elevenlabs.io/",
         "sierra": "https://sierra.ai/", "abridge": "https://www.abridge.com/", "baseten": "https://www.baseten.co/", "clay": "https://www.clay.com/",
@@ -50,9 +49,9 @@ STRIP = """() => { for (const el of document.querySelectorAll('body *')) { const
   if ((cs.position === 'fixed' || cs.position === 'sticky') && /cookie|we value your privacy/i.test(el.innerText || '') && el.offsetHeight < innerHeight * 0.75 && el.offsetHeight > 30) el.remove(); } }"""
 
 with sync_playwright() as p:
-    br = p.chromium.launch(args=["--disable-blink-features=AutomationControlled"])
+    br = p.chromium.launch()
     for site in sys.argv[1:]:
-        ctx = br.new_context(viewport={"width": W, "height": H}, user_agent=UA, locale="en-US")
+        ctx = br.new_context(viewport={"width": W, "height": H}, locale="en-US")
         pg = ctx.new_page()
         try:
             pg.goto(URLS[site], wait_until="domcontentloaded", timeout=45000)

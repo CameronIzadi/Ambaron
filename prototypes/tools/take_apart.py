@@ -32,6 +32,7 @@ A file: address, localhost or 127.0.0.1 is treated as our own page: every other 
 the first request.
 """
 import argparse
+import ipaddress
 import json
 import re
 import statistics
@@ -46,18 +47,48 @@ from playwright.sync_api import sync_playwright
 
 HERE = Path(__file__).resolve().parent
 PAGE_JS = (HERE / "take_apart.js").read_text(encoding="utf-8")
-UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-UA_PHONE = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 HEIGHTS = {1440: 900, 1366: 650, 1280: 800, 1024: 768, 768: 1024, 430: 932, 390: 844, 360: 780, 320: 640}
 DECLINE = ["Deny Non-Essential", "Decline optional", "Reject all", "Reject All", "Reject non-essential", "Reject optional", "Decline", "Decline all",
            "Reject", "Only necessary", "Necessary only", "Deny", "Deny all", "Refuse all", "Essential only", "Use necessary cookies only", "Do not accept"]
-BLOCKED = re.compile(r"just a moment|verify you are human|checking your browser|attention required|are you a robot|access denied|unusual traffic|press and hold|enable javascript and cookies to continue", re.I)
+BLOCKED = re.compile(r"just a moment|verify you are human|verifying you are human|security verification|checking your browser|attention required|are you a robot|access denied|unusual traffic|press and hold|enable javascript and cookies to continue|captcha", re.I)
+REFUSED = (401, 403, 407, 429, 451, 503)
+CONSENT_JS = r"""(labels) => {
+  for (const b of document.querySelectorAll('button')) {
+    const name = (b.innerText || b.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+    if (!labels.includes(name) || b.type === 'submit' || b.form || b.closest('form, a[href], [download]')) continue;
+    let box = b;
+    for (let i = 0; i < 7 && box.parentElement; i++) {
+      box = box.parentElement;
+      const t = box.innerText || '';
+      if (/cookie|consent|privacy|tracking/i.test(t) && t.length < 2500) {
+        const r = b.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2, hit = document.elementFromPoint(x, y);
+        if (r.width > 8 && hit && (hit === b || b.contains(hit))) return {x, y, name};
+        break;
+      }
+    }
+  }
+  return null;
+}"""
+MENU_JS = r"""() => {
+  const b = [...document.querySelectorAll('header button, nav button, [role=banner] button')].filter(e => {
+    const r = e.getBoundingClientRect();
+    return r.width > 16 && r.top < 110 && r.top >= 0 && e.type !== 'submit' && !e.form && !e.closest('form, a[href]') && getComputedStyle(e).visibility !== 'hidden';
+  }).find(e => {
+    const says = (e.getAttribute('aria-label') || '') + ' ' + (e.innerText || '');
+    if (/\b(menu|navigation)\b/i.test(says)) return true;
+    return e.getAttribute('aria-expanded') === 'false' && !/(cart|bag|checkout|buy|sign|log|search|account|language|download|subscribe)/i.test(says);
+  });
+  if (!b) return null;
+  const r = b.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2, hit = document.elementFromPoint(x, y);
+  if (!hit || !(hit === b || b.contains(hit))) return null;
+  return {x, y, label: b.getAttribute('aria-label') || b.innerText.slice(0, 30), w: r.width, h: r.height};
+}"""
 STRIP = """() => { let n = 0; for (const el of document.querySelectorAll('body *')) { const cs = getComputedStyle(el);
   if ((cs.position === 'fixed' || cs.position === 'sticky') && /cookie|we value your privacy|consent/i.test(el.innerText || '') && el.offsetHeight < innerHeight * 0.75 && el.offsetHeight > 30 && !el.querySelector('nav, header') && !el.matches('nav, header')) { el.remove(); n++; } } return n; }"""
 # Words that name a motion library or a way of driving motion, looked for in each script's text.
 MARKERS = {
     "gsap": r"gsap\.|GreenSock|_gsScope", "ScrollTrigger": r"ScrollTrigger", "ScrollSmoother": r"ScrollSmoother", "SplitText": r"SplitText",
-    "framer-motion / motion": r"framer-motion|motion-dom|MotionValue|whileInView", "lenis": r"Lenis|lenis-smooth", "locomotive": r"locomotive-scroll|LocomotiveScroll",
+    "framer-motion / motion": r"framer-motion|motion-dom|MotionValue|whileInView", "lenis": r"new Lenis\(|lenis-smooth|lenis-stopped", "locomotive": r"locomotive-scroll|LocomotiveScroll",
     "lottie": r"lottie-web|bodymovin|dotlottie", "rive": r"@rive-app|rive\.wasm|RiveFile", "three.js": r"THREE\.|three\.module|WebGLRenderer", "webgl": r"getContext\(\"webgl|getContext\('webgl",
     "swiper": r"swiper-wrapper|new Swiper", "embla": r"embla-carousel|EmblaCarousel", "splide": r"new Splide|splide__", "keen-slider": r"keen-slider", "aos": r"data-aos", "anime.js": r"animejs|anime\.timeline",
     "Webflow interactions": r"Webflow\.require\([\"']ix[23]", "barba / swup": r"barba\.init|new Swup|data-swup", "view transitions": r"startViewTransition",
@@ -84,7 +115,7 @@ def n(v):
     """A number without a needless .0"""
     try:
         f = float(str(v).replace("px", ""))
-        return str(int(f)) if abs(f - round(f)) < 0.05 else f"{f:.1f}"
+        return str(int(round(f))) if abs(f - round(f)) < 0.05 else f"{f:.1f}"
     except ValueError:
         return str(v)
 
@@ -98,8 +129,22 @@ def short(addr):
 
 
 def is_own(url):
+    """True only for a file on this machine or a loopback address, read strictly: an address with a
+    backslash or an @ in it, a file: address that names a host, and a name that merely starts with
+    localhost are all somebody else's."""
+    if "\\" in url or "@" in url:
+        return False
     u = urlparse(url)
-    return u.scheme == "file" or u.hostname in ("localhost", "127.0.0.1", "::1")
+    if u.scheme == "file":
+        return u.netloc in ("", "localhost")
+    if u.scheme not in ("http", "https") or not u.hostname:
+        return False
+    if u.hostname == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(u.hostname).is_loopback
+    except ValueError:
+        return False
 
 
 def sheet(video, out, start, seconds, frames, cols, tile_w):
@@ -120,15 +165,28 @@ def take(pw, url, out, width, opts, shared):
     height = HEIGHTS.get(width, 900)
     phone = width < 700
     out.mkdir(parents=True, exist_ok=True)
-    browser = pw.chromium.launch(args=["--disable-blink-features=AutomationControlled"])
-    ctx_args = dict(viewport={"width": width, "height": height}, user_agent=UA_PHONE if phone else UA, locale="en-US")
+    for stale in ("outline.json", "layout.json", "type.json", "motion.json", "scripts.json", "media.json", "controls.json", "text.txt", "blocked.txt", "blocked.jpg", "top.jpg", "page.jpg", "menu.jpg", "load-sheet.jpg", "walk-sheet.jpg"):
+        (out / stale).unlink(missing_ok=True)
+    own = is_own(url)
+    # The browser says what it is: no borrowed name and nothing that hides the mark of an automated
+    # browser. A site that refuses such a reader is written down as blocked and left alone.
+    launch = {}
+    if own:
+        # Our own page: nothing leaves this machine. Three locks, since a route sees only the first
+        # address of a redirect and not a socket: no name but this machine's resolves, every other
+        # address is sent to a proxy port where nothing listens, and the route refuses what is left.
+        launch = dict(args=["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp", "--dns-prefetch-disable"],
+                      proxy={"server": "http://127.0.0.1:9", "bypass": "localhost;127.0.0.1;[::1]"})
+    browser = pw.chromium.launch(**launch)
+    ctx_args = dict(viewport={"width": width, "height": height}, locale="en-US", accept_downloads=False)
+    if own:
+        ctx_args.update(service_workers="block")
     if phone:
         ctx_args.update(is_mobile=True, has_touch=True, device_scale_factor=1)
     if not opts.no_video:
         ctx_args.update(record_video_dir=str(out), record_video_size={"width": width, "height": height})
     ctx = browser.new_context(**ctx_args)
-    own = is_own(url)
-    if own:  # our own page: nothing leaves this machine
+    if own:
         ctx.route("**/*", lambda route: route.continue_() if is_own(route.request.url) or route.request.url.startswith(("data:", "blob:", "about:")) else route.abort())
     ctx.add_init_script(("window.__taPlain = true;\n" if opts.plain else "") + PAGE_JS)
     page = ctx.new_page()
@@ -164,19 +222,24 @@ def take(pw, url, out, width, opts, shared):
         page.wait_for_timeout(1200); add_running()
         page.wait_for_timeout(2200); add_running()
         t_loaded = time.time() - t_open
-        words = page.evaluate("(document.title + ' ' + (document.body ? document.body.innerText : '')).slice(0, 1500)")
-        if (result["status"] or 200) in (401, 403, 429, 503) or (BLOCKED.search(words) and len(words) < 900):
-            result["blocked"] = f"status {result['status']}; the page says: {words[:200]!r}"
-            page.screenshot(path=str(out / "blocked.jpg"), type="jpeg", quality=60)
+        title, words = page.evaluate("[document.title, (document.body ? document.body.innerText : '').slice(0, 2500)]")
+        if (result["status"] or 200) in REFUSED or BLOCKED.search(title) or (BLOCKED.search(words) and len(words) < 2400):
+            result["blocked"] = f"status {result['status']}; the page says: {(title + ' ' + words)[:200]!r}"
             (out / "blocked.txt").write_text(result["blocked"] + "\n", encoding="utf-8")
-            return result
-        for label in DECLINE:
             try:
-                b = page.get_by_role("button", name=label, exact=True)
-                if b.count() and b.first.is_visible():
-                    b.first.click(timeout=1500); page.wait_for_timeout(600); result["consent"] = f"declined with the button {label!r}"; break
+                page.screenshot(path=str(out / "blocked.jpg"), type="jpeg", quality=60)
             except Exception:
                 pass
+            return result
+        # The one click on a page at any width: a plain button, outside any form and any link, inside
+        # a block that speaks of cookies or consent, whose whole name is one of the decline labels,
+        # and only when the click lands on that button.
+        try:
+            pt = page.evaluate(CONSENT_JS, DECLINE)
+            if pt:
+                page.mouse.click(pt["x"], pt["y"]); page.wait_for_timeout(600); result["consent"] = f"declined with the button {pt['name']!r}"
+        except Exception:
+            pass
         removed = page.evaluate(STRIP)
         if removed and "consent" not in result:
             result["consent"] = "a cookie notice was taken out of the view without answering it"
@@ -189,6 +252,8 @@ def take(pw, url, out, width, opts, shared):
         t_walk = time.time() - t_open
         page.mouse.move(width / 2, height / 2)
         step, asked, still, last = (140 if not phone else 160), 0, 0, -1
+        y_start = page.evaluate("Math.round(scrollY)")
+        steps.append([0, y_start])
         for i in range(520):
             if phone:
                 page.evaluate("(d) => scrollBy({top: d, behavior: 'instant'})", step)
@@ -200,7 +265,7 @@ def take(pw, url, out, width, opts, shared):
             steps.append([asked, y])
             if i % 6 == 0:
                 add_running()
-            if i == 5:
+            if "after 840 px" not in header and asked >= 840:
                 header["after 840 px"] = page.evaluate("window.__ta.header()")
             still = still + 1 if y == last else 0
             last = y
@@ -208,7 +273,7 @@ def take(pw, url, out, width, opts, shared):
                 break
         page.wait_for_timeout(500); add_running()
         header["at the end"] = page.evaluate("window.__ta.header()")
-        result["walk"] = {"asked": asked, "moved": last, "pageHeight": page.evaluate("document.documentElement.scrollHeight"), "steps": len(steps)}
+        result["walk"] = {"asked": asked, "moved": last - y_start, "endedAt": last, "pageHeight": page.evaluate("document.documentElement.scrollHeight"), "steps": len(steps)}
         # a short way back up: headers that hide on the way down often return on the way up
         phase("walk-up")
         for _ in range(4):
@@ -225,13 +290,19 @@ def take(pw, url, out, width, opts, shared):
         # style sheets the page cannot read itself (another host) are read from their text
         css_text, js_text = {}, {}
         if width == shared.get("first"):
+            held = 0
             for r in responses:
                 try:
                     kind = r.request.resource_type
-                    if kind in ("stylesheet", "script") and r.status == 200:
-                        body = r.body()
-                        if len(body) < 12_000_000:
-                            (css_text if kind == "stylesheet" else js_text)[r.url] = body.decode("utf-8", "ignore")
+                    if kind not in ("stylesheet", "script") or r.status != 200:
+                        continue
+                    if int(r.headers.get("content-length") or 0) > 12_000_000 or held > 150_000_000:
+                        continue
+                    body = r.body()
+                    if len(body) < 12_000_000:
+                        held += len(body)
+                        (css_text if kind == "stylesheet" else js_text)[r.url] = body.decode("utf-8", "ignore")
+                        shared.setdefault("bytes", {})[r.url] = len(body)
                 except Exception:
                     pass
             shared["css"], shared["js"] = css_text, js_text
@@ -269,7 +340,7 @@ def take(pw, url, out, width, opts, shared):
         if phone:
             try:
                 phase("menu")
-                pt = page.evaluate("""() => { const b = [...document.querySelectorAll('header button, nav button, [role=banner] button, button[aria-label*=menu i], button[aria-label*=navigation i]')].filter(e => { const r = e.getBoundingClientRect(); return r.width > 16 && r.top < 110 && r.top >= 0 && e.type !== 'submit' && getComputedStyle(e).visibility !== 'hidden'; }).find(e => /menu|nav|open/i.test(e.getAttribute('aria-label') || '') || e.hasAttribute('aria-expanded') || e.hasAttribute('aria-controls')); if (!b) return null; const r = b.getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2, label: b.getAttribute('aria-label') || b.innerText.slice(0, 30), w: r.width, h: r.height}; }""")
+                pt = page.evaluate(MENU_JS)
                 if pt:
                     page.touchscreen.tap(pt["x"], pt["y"])
                     page.wait_for_timeout(900)
@@ -316,15 +387,15 @@ def take(pw, url, out, width, opts, shared):
         snippet = None
         if m and m.group(1) in js_text:
             lines = js_text[m.group(1)].split("\n")
-            ln, col = int(m.group(2)) - 1, int(m.group(3))
+            ln, col = int(m.group(2)) - 1, int(m.group(3)) - 1
             if 0 <= ln < len(lines):
                 line = lines[ln]
                 snippet = line[max(0, col - 260): col + 460] if len(line) > 800 else "\n".join(lines[max(0, ln - 6): ln + 8])[:1400]
         call_sites.append({"from": addr, "used for": sorted(uses), "source": snippet})
     script_list = []
     for u, text in js_text.items():
-        found = {name: len(re.findall(rx, text)) for name, rx in MARKERS.items()}
-        script_list.append({"url": u, "bytes": len(text), "holds": {k: v for k, v in found.items() if v}, "drives": drives.get(u)})
+        found = {name: sum(1 for _ in re.finditer(rx, text)) for name, rx in MARKERS.items()}
+        script_list.append({"url": u, "bytes": shared.get("bytes", {}).get(u, len(text)), "holds": {k: v for k, v in found.items() if v}, "drives": drives.get(u)})
     libraries = sorted({k for s in script_list for k in s["holds"] if k not in ("IntersectionObserver", "requestAnimationFrame", "Element.animate", "matchMedia reduced motion")})
     if width == shared.get("first"):
         shared["scripts"], shared["libraries"] = script_list, libraries
@@ -372,7 +443,19 @@ def take(pw, url, out, width, opts, shared):
 
 # ---- the reading: one page of text that puts the widths side by side ----------------------------------
 
+def scrub(v):
+    """A copy with every string made safe to sit in a Markdown table: no cell breaks, no picture marks."""
+    if isinstance(v, str):
+        return v.replace("|", "\u00a6").replace("![", "[").replace("\r", " ").replace("\n", " ")
+    if isinstance(v, list):
+        return [scrub(x) for x in v]
+    if isinstance(v, dict):
+        return {k: scrub(x) for k, x in v.items()}
+    return v
+
+
 def reading(url, results, widths):
+    results = [{k: (scrub(v) if k.startswith("_") or k in ("blocked", "error", "title", "consent") else v) for k, v in r.items()} for r in results]
     ok = [r for r in results if not r.get("blocked") and r.get("_data")]
     L = []
     w = L.append
@@ -689,6 +772,9 @@ def main():
     out = Path(opts.out).resolve()
     url = opts.url if re.match(r"^(https?|file):", opts.url) else Path(opts.url).resolve().as_uri()
     widths = [int(x) for x in opts.widths.split(",")]
+    host = urlparse(url).hostname or ""
+    if "\\" in url or "@" in url or (re.fullmatch(r"[0-9.]+|0x[0-9a-fA-F.x]+", host) and not is_own(url) and host.split(".")[0] in ("127", "0", "0x7f")):
+        sys.exit("address not accepted: write a page of ours as http://127.0.0.1:<port>/ or http://localhost:<port>/")
     shared = {"first": widths[0]}
     results = []
     with sync_playwright() as pw:
@@ -699,6 +785,11 @@ def main():
             except Exception as e:
                 r = {"url": url, "width": width, "error": f"{type(e).__name__}: {str(e)[:300]}"}
             results.append(r)
+            if r.get("blocked") and width == widths[0]:
+                print(f"{width}: {r['blocked'][:160]}")
+                for other in widths[1:]:
+                    results.append({"url": url, "width": other, "blocked": "not asked again: the page refused this reader at the first width"})
+                break
             print(f"{width}: " + (r.get("blocked") or r.get("error") or f"{r.get('sections')} sections, {r.get('containers')} containers, page {r.get('pageHeight')} tall") + f" ({time.time() - t0:.0f} s)")
     (out / "reading.md").write_text(reading(url, results, widths), encoding="utf-8")
     summary = [{k: v for k, v in r.items() if not k.startswith("_")} for r in results]
