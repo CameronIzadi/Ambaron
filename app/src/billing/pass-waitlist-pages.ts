@@ -138,11 +138,31 @@ export function passWaitlistJoinedPage(
   state: string,
   payments: boolean,
 ): string {
+  // One way onward, so the page is not a dead end: a visitor can start on Free now, and a buyer
+  // goes back to their account.
+  const onward =
+    viewer.kind === "visitor"
+      ? '<a class="btn btn--lg btn--block" href="/signup">Get started</a>'
+      : '<a class="btn btn--lg btn--block" href="/account">Back to your account</a>';
   return document(
     viewer,
     "You're on the waitlist | Ambaron",
     "You're on the waitlist",
-    `<p class="kt-signin__lead">Ambaron will email you when the Buying Pass opens in ${escapeHtml(stateName(state) ?? state)}. ${openToYou(payments)}</p>`,
+    `<p class="kt-signin__lead">Ambaron will email you when the Buying Pass opens in ${escapeHtml(stateName(state) ?? state)}. ${openToYou(payments)}</p>
+${onward}`,
+  );
+}
+
+/**
+ * The answer past the form's limits. The sign-up form's own page says "sign-ups", and joining the
+ * waitlist is not one.
+ */
+export function passWaitlistLimitPage(viewer: WaitlistViewer): string {
+  return document(
+    viewer,
+    "Try again later | Ambaron",
+    "Try again later",
+    '<p class="kt-signin__lead">Too many requests have been made for now. Please try again later.</p>',
   );
 }
 

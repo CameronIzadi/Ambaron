@@ -11,7 +11,7 @@ So the waitlist holds people waiting for the pass in one state. Free and Plus ar
 ## The two ways onto it
 
 1. **The texted ask** (`pass_asks`, `src/billing/pass-asks.ts`, `docs/pass.md`, "Who asked, and the waitlist by state"): a buyer outside Florida who asks Ambaron in a text to contact dealers is recorded with the state of their search's ZIP code, outcome `not_in_state`. One row a buyer, of their latest ask.
-2. **The website** (`pass_waitlist`, `src/billing/pass-waitlist.ts`, this contract): a signed-in buyer, or a visitor who is not a buyer, chooses a state at `/waitlist`. The pricing page links to it twice: from the Buying Pass's card ("Join the waitlist for your state") and from the answer to "Where can I use Ambaron?". Nothing on the home page or the account page links to it.
+2. **The website** (`pass_waitlist`, `src/billing/pass-waitlist.ts`, this contract): a signed-in buyer, or a visitor who is not a buyer, chooses a state at `/waitlist`. The pricing page links to it once, from the answer to "Where can I use Ambaron?" ("Hear when yours opens"). Nothing on the home page or the account page links to it.
 
 ## What is stored
 
@@ -92,12 +92,12 @@ For the owner to approve, all in `src/billing/pass-waitlist-pages.ts` unless sai
 - Labels: "Your state", "Email address". Button: "Join the waitlist".
 - The quiet line, for a visitor: "Free and Plus are open in every state now. Your email address is used only to email you about the Buying Pass in your state. Leave the waitlist"; for a signed-in buyer: "Free and Plus are open in every state now. Ambaron will send that email to the address on your account. Leave the waitlist". While Plus cannot be paid for (`paymentsOn` in `src/site/settings.ts`, which the pricing page reads for the same reason: `PAYMENTS` unset in production), the first sentence is "Free is open in every state now." Changed on 2026-12-01 after the review: the buyer's second sentence was "The email address on your account is used only to email you about the Buying Pass in your state.", which was not so (the account's address is used for other things), and the first sentence named Plus whether or not it could be paid for.
 - A refused form: "Please choose your state.", "Please type your email address, such as name@example.com.", or "Please choose your state and type your email address, such as name@example.com."
-- Joined: title "You're on the waitlist | Ambaron", heading "You're on the waitlist", "Ambaron will email you when the Buying Pass opens in California. Free and Plus are open to you now.", or with payments off "... Free is open to you now."
+- Joined: title "You're on the waitlist | Ambaron", heading "You're on the waitlist", "Ambaron will email you when the Buying Pass opens in California. Free and Plus are open to you now.", or with payments off "... Free is open to you now." Under it one button: for a visitor "Get started" (to `/signup`), for a signed-in buyer "Back to your account".
 - Open: title "The Buying Pass is open | Ambaron", heading "The Buying Pass is open in Florida"; for a visitor "To buy it, get started, then ask Ambaron in a text to contact dealers about a car you are watching." (with "get started" a link to `/signup`), for a signed-in buyer "To buy it, ask Ambaron in a text to contact dealers about a car you are watching."
 - Leaving, title "Leave the waitlist | Ambaron", heading "Leave the waitlist"; for a visitor "Type the email address you joined with. It comes off the Buying Pass waitlist for every state.", for a signed-in buyer "This takes you off the Buying Pass waitlist for every state."; button "Leave the waitlist".
 - Left: title "Done | Ambaron", heading "Done"; for a visitor "If that address was on the Buying Pass waitlist, it is off it now.", for a signed-in buyer "If you were on the Buying Pass waitlist, you are off it now."
-- Past the limits: the sign-up limit's page as it is ("Try again later", `src/account/pages.ts`).
-- On the pricing page (`site/parts/pricing/10-pricing.html`): the link "Join the waitlist for your state" after "Not on sale yet. It opens first in Florida.", and in the answer to "Where can I use Ambaron?" the sentence "Anyone can join the waitlist to get an email when the pass opens in their state." with "join the waitlist" as the link.
+- Past the limits, 429: **Try again later** / "Too many requests have been made for now. Please try again later." (The sign-up form's own page says "sign-ups", and joining the waitlist is not one.)
+- On the pricing page (`site/parts/pricing/10-pricing.html`): in the answer to "Where can I use Ambaron?", "The Buying Pass is open to buyers in Florida, with Florida dealers, and more states follow. Hear when yours opens.", with "Hear when yours opens" as the link. The pass's card carries no link to it.
 
 ## Known limits
 
@@ -114,7 +114,7 @@ Written down after the review of 2026-12-01, each with why it is accepted:
 - **The email when a state opens.** No state but Florida is planned, so nothing sends anything to anyone on the list, and the pages' promise of an email is kept only once that piece is built.
 - **Proving an address.** An address is stored in one step and marked unproved (`confirmed_at` null), and nothing sends to it now. The column is there for the day counsel or the mail provider asks for a click first.
 - **A link to leave inside an email**: there is no email yet. `/waitlist/leave` is the way off.
-- The privacy page says nothing of this list yet; its words are the owner's and counsel's (`docs/policies.md`).
+- The privacy and terms drafts say what the list keeps, for how long and how to leave it (`docs/policies.md`); their words are the owner's and counsel's.
 
 ### The decision behind the unproved address
 

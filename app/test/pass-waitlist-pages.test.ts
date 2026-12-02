@@ -136,6 +136,10 @@ describe("joining as a visitor", () => {
     expect(first.html).toContain(
       "Ambaron will email you when the Buying Pass opens in California. Free and Plus are open to you now.",
     );
+    // One way onward for a visitor: starting on Free.
+    expect(first.html).toContain(
+      '<a class="btn btn--lg btn--block" href="/signup">Get started</a>',
+    );
     const again = await page("/waitlist", form({ state: "CA", email: email.toUpperCase() }));
     expect(again.status).toBe(200);
     expect(again.html).toBe(first.html);
@@ -251,7 +255,7 @@ describe("the limits", () => {
     return app;
   }
 
-  it("holds one network address to the sign-up form's number a day, with the sign-up limit's page", async () => {
+  it("holds one network address to the sign-up form's number a day, with a limit page of its own", async () => {
     const app = siteWith("true-client-ip");
     const from = { "true-client-ip": "192.0.2.61" };
     for (let i = 0; i < SIGNUPS_PER_ADDRESS; i += 1) {
@@ -267,6 +271,9 @@ describe("the limits", () => {
     expect(refused.status).toBe(429);
     expectPrivate(refused.response, "the limit");
     expect(refused.html).toContain("Try again later");
+    expect(refused.html).toContain("Too many requests have been made for now.");
+    // Joining the waitlist is not a sign-up, and the page does not call it one.
+    expect(refused.html).not.toContain("sign-ups");
     expect(await rowsOfEmail(over)).toEqual([]);
     // Another visitor is not held by it.
     const other = await page(
