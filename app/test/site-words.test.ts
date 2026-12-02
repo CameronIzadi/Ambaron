@@ -96,6 +96,11 @@ describe("the figures a setting decides", () => {
       expect(pricing, stale).not.toContain(stale);
     }
 
+    // The home page's one price is the pass's, from the same setting.
+    const home = await read("/");
+    expect(home).toContain("$149 once.");
+    expect(home).not.toContain("$199");
+
     const terms = await read("/terms");
     for (const figure of [
       "Free: two saved searches, two checks a day, answers to about 12 of your texts a month",
