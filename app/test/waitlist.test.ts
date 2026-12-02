@@ -281,6 +281,8 @@ describe("with no cap set, the owner's decision of 2026-12-01", () => {
     await customerWith(before, "phone");
     const kept = await fullAnswer(before, "kept@example.com");
     const stateToken = stateTokenOf(kept.page);
+    // A minute apart, so the earlier is placed first whatever order the rows are read in.
+    before.clock.advanceMinutes(1);
     await fullAnswer(before, "invited@example.com");
     const [invite] = await inviteNext(database.db, settingsWith(2), {
       count: 1,
