@@ -123,6 +123,18 @@ describe("an approved plan of first emails, sent by the outbox", () => {
     expect(s.h.messaging.bodies().length).toBe(s.textsBefore);
   });
 
+  it("is released however long it waited after the tap: the six hours do not apply to it", async () => {
+    const releasePlan = vi.fn(async (): Promise<PlanRelease> => ({ status: "released" }));
+    const s = await setUp(releasePlan);
+    const action = await approvedPlan(s.h, s.scope);
+    // The server was down for seven hours after the buyer's tap.
+    s.h.clock.advanceMinutes(7 * 60);
+    expect(await s.outbox.dispatch(s.scope, action.id)).toMatchObject({ status: "sent" });
+    expect(releasePlan).toHaveBeenCalledWith(action.id);
+    expect(await statusOf(s.h, action.id)).toMatchObject({ status: "sent" });
+    expect(s.h.messaging.bodies().length).toBe(s.textsBefore);
+  });
+
   it("fails in the release's own fixed words when the release was refused", async () => {
     const reason = "the Buying Pass is no longer live, so the plan was not released";
     const s = await setUp(async () => ({ status: "refused", reason }));

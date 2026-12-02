@@ -686,8 +686,14 @@ export class Outbox {
             eq(actions.id, actionId),
             eq(actions.status, "approved"),
             // A money notice is never dropped for its wait (docs/pass.md, rule 14): it is held
-            // through quiet hours however long they, or an outage, last.
-            or(gt(actions.updatedAt, tooOld), sql`${actions.payload} ? 'passNotice'`),
+            // through quiet hours however long they, or an outage, last. Nor is the buyer's tap on
+            // a plan of first emails: releasing it sends nothing to anyone, and the release itself
+            // asks that the pass is still live, so a tap the server was down for is never lost.
+            or(
+              gt(actions.updatedAt, tooOld),
+              sql`${actions.payload} ? 'passNotice'`,
+              eq(actions.kind, "outreach.start"),
+            ),
           ),
         )
         .returning();
