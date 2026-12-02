@@ -143,6 +143,180 @@
   }
 })();
 
+/* Scenes that play: a scene marked data-seq is a short scripted sequence at the pace measured on the
+   scenes it is built against (Granola's second step: about 8s, typed at 26 characters a second, a
+   0.6s hold between beats, played each time the step becomes the current one and never looped;
+   Poke's rows: entrances of 0.5 to 0.6s, holds of 2.2 to 4.5s, a cycle of 9.5 to 20s that loops
+   while the scene is in view and stops when it is not).
+
+   In the markup, times are milliseconds from the start of a pass:
+     data-at="1200"        the part arrives then (it gets .is-on; scene.css hides it until then)
+     data-until="5200"     and leaves again then
+     data-cls="is-lit"     with data-at: the part is always there and gets this class instead
+     data-type="26"        with data-at: its words are typed from then, at this many characters a second
+   and on the scene itself:
+     data-seq="mid"        plays when the scene crosses the middle of the window, once for each time
+                           it does (a step); it rests on its finished state
+     data-seq="loop"       plays while at least 55% of it is in view, rests on the finished state
+                           for data-hold ms (default 4000), clears for data-rest ms (default 900)
+                           and plays again; out of view it stops and shows the finished state
+
+   A scene on screen when the page loads is left finished, so nothing visible is ever taken away;
+   a loop then starts from its rest. With no script, or for a visitor who asked for less motion,
+   every scene is simply there, finished. */
+(() => {
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  if (!("IntersectionObserver" in window)) return;
+
+  const num = (el, name, fallback) => {
+    const n = Number(el.getAttribute(name));
+    return el.hasAttribute(name) && Number.isFinite(n) ? n : fallback;
+  };
+
+  const make = (scene) => {
+    const loop = scene.dataset.seq === "loop";
+    const hold = num(scene, "data-hold", 4000);
+    const rest = num(scene, "data-rest", 900);
+    const parts = Array.from(scene.querySelectorAll("[data-at]")).map((el) => {
+      const typed = el.hasAttribute("data-type");
+      return {
+        el,
+        at: num(el, "data-at", 0),
+        until: num(el, "data-until", null),
+        cls: el.dataset.cls || "is-on",
+        rate: typed ? num(el, "data-type", 26) : 0,
+        text: typed ? el.textContent : "",
+      };
+    });
+    let end = 0;
+    for (const p of parts) {
+      const last = p.rate > 0 ? p.at + (p.text.length / p.rate) * 1000 : p.at + 600;
+      end = Math.max(end, last, p.until === null ? 0 : p.until);
+    }
+    let timers = [];
+    let running = false;
+    const later = (fn, ms) => timers.push(setTimeout(fn, ms));
+    const stop = () => {
+      for (const t of timers) clearTimeout(t);
+      timers = [];
+      running = false;
+    };
+    // The finished picture: everything that stays is there, everything that leaves is gone.
+    const finish = () => {
+      stop();
+      scene.classList.remove("is-out");
+      for (const p of parts) {
+        p.el.classList.toggle(p.cls, p.until === null);
+        p.el.classList.remove("is-typing");
+        if (p.rate > 0) p.el.textContent = p.text;
+      }
+    };
+    const clear = () => {
+      for (const p of parts) {
+        p.el.classList.remove(p.cls, "is-typing");
+        if (p.rate > 0) p.el.textContent = "";
+      }
+    };
+    const type = (p) => {
+      const step = 1000 / p.rate;
+      p.el.classList.add("is-typing");
+      for (let i = 1; i <= p.text.length; i++) {
+        later(() => {
+          p.el.textContent = p.text.slice(0, i);
+          if (i === p.text.length) p.el.classList.remove("is-typing");
+        }, i * step);
+      }
+    };
+    const pass = () => {
+      stop();
+      running = true;
+      scene.classList.remove("is-out");
+      clear();
+      for (const p of parts) {
+        later(() => {
+          p.el.classList.add(p.cls);
+          if (p.rate > 0) type(p);
+        }, p.at + 60);
+        if (p.until !== null) later(() => p.el.classList.remove(p.cls), p.until + 60);
+      }
+      later(() => {
+        running = false;
+        if (loop) again();
+      }, end + 60);
+    };
+    // A loop's rest: hold the finished picture, let it go, wait, play again.
+    const again = () => {
+      later(() => {
+        scene.classList.add("is-out");
+        later(pass, 600 + rest);
+      }, hold);
+    };
+    scene.classList.add("is-seq");
+    finish();
+    return { scene, loop, pass, finish, again, isRunning: () => running };
+  };
+
+  const scenes = Array.from(document.querySelectorAll("[data-seq]")).map(make);
+  const of = (el) => scenes.find((s) => s.scene === el);
+  const onScreen = (el) => {
+    const box = el.getBoundingClientRect();
+    return box.top < window.innerHeight && box.bottom > 0;
+  };
+
+  // A step plays when it crosses the middle of the window, as the step it is built against does.
+  const mid = new IntersectionObserver(
+    (entries) => {
+      for (const e of entries) {
+        const s = of(e.target);
+        if (e.isIntersecting) {
+          if (s.seen) s.pass();
+          s.seen = true;
+        } else {
+          s.seen = true;
+          s.finish();
+        }
+      }
+    },
+    { rootMargin: "-50% 0px -50% 0px", threshold: 0 },
+  );
+  // A loop plays while most of it is in view and stops when none of it is.
+  const inView = new IntersectionObserver(
+    (entries) => {
+      for (const e of entries) {
+        const s = of(e.target);
+        if (e.intersectionRatio >= 0.55) {
+          if (s.on) continue;
+          s.on = true;
+          if (s.seen) s.pass();
+          else s.again();
+          s.seen = true;
+        } else if (e.intersectionRatio === 0) {
+          s.on = false;
+          s.seen = true;
+          s.finish();
+        }
+      }
+    },
+    { threshold: [0, 0.55] },
+  );
+  for (const s of scenes) {
+    // On screen at load: the first report leaves it finished (a loop starts from its rest).
+    s.seen = !onScreen(s.scene);
+    (s.loop ? inView : mid).observe(s.scene);
+  }
+  // A hidden tab stops every scene on its finished picture; back in view, each is asked again
+  // where it stands, so a loop that is on screen picks up from a new pass.
+  document.addEventListener("visibilitychange", () => {
+    for (const s of scenes) {
+      const io = s.loop ? inView : mid;
+      io.unobserve(s.scene);
+      s.on = false;
+      s.finish();
+      if (!document.hidden) io.observe(s.scene);
+    }
+  });
+})();
+
 /* How it works: the steps become tabs beside one panel, advancing once through them while
    the stage is in view, from 960px up */
 (() => {
