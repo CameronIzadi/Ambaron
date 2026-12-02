@@ -486,6 +486,14 @@ const Env = z.object({
    * on. A whole number, 10 to 1440.
    */
   DELETION_STUCK_MINUTES: wholeNumber(10, 1440, 60),
+  /**
+   * How many days the trace of a run (run_steps: what the model was given, what it answered and
+   * what code handed back) is kept before housekeeping deletes it (src/agent/trace-sweep.ts). The
+   * default follows OpenAI's API logs ("up to 30 days") and Anthropic's default for chats; the
+   * privacy policy must state the same number. The run's record (runs) is kept. A whole number,
+   * 1 to 3650.
+   */
+  TRACE_KEPT_DAYS: wholeNumber(1, 3650, 30),
 
   // --- The Buying Pass and the dealer channel. ---
   /**
