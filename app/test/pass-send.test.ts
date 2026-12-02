@@ -9,6 +9,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEALER_EMAIL_HELD } from "../src/actions/outbox.js";
 import { endLivePass } from "../src/billing/pass-store.js";
+import { DefiniteFailure } from "../src/channels/types.js";
 import type { Database } from "../src/db/client.js";
 import { lockCustomer } from "../src/db/queries.js";
 import {
@@ -339,6 +340,66 @@ describe("the second wave", () => {
     expect(h.messaging.bodies().slice(texts)).toContain(
       "Fewer than 2 of the first 5 dealers have sent a full written price, so I'm now emailing the other 2, as you approved.",
     );
+  });
+
+  it("texts the buyer the second wave's news only once one of its emails went out, and once", async () => {
+    const secondWaveNews = (h: Harness, buyer: PlanBuyer) =>
+      systemRun(h.ambaron.db, (tx) =>
+        tx
+          .select()
+          .from(dealerNews)
+          .where(
+            and(
+              eq(dealerNews.customerId, buyer.scope.customerId),
+              eq(dealerNews.kind, "second_wave"),
+            ),
+          ),
+      );
+    const NEWS =
+      "Fewer than 2 of the first 5 dealers have sent a full written price, so I'm now emailing the other 2, as you approved.";
+    // Every email of the second wave refused by the mail provider: no news.
+    {
+      const { h, fake } = app();
+      const buyer = await passBuyer(h);
+      const plan = await storePlan(h, buyer, await members(h, buyer, 7));
+      await send(h);
+      clockTo(h, MIAMI.wednesday10);
+      fake.mode = "refuse";
+      const texts = h.messaging.bodies().length;
+      await send(h);
+      const rows = await planRows(h.ambaron.db, plan.planId);
+      expect(rows.slice(5).map((row) => row.state)).toEqual(["asked", "asked"]);
+      expect(await secondWaveNews(h, buyer)).toEqual([]);
+      expect(h.messaging.bodies().slice(texts)).not.toContain(NEWS);
+    }
+    // The first refused and the second sent: the news once, after the one that went.
+    {
+      const { h, fake } = app();
+      const buyer = await passBuyer(h);
+      await storePlan(h, buyer, await members(h, buyer, 7));
+      await send(h);
+      clockTo(h, MIAMI.wednesday10);
+      const realSend = fake.send.bind(fake);
+      let refused = 0;
+      fake.send = async (email, key) => {
+        if (refused === 0 && email.subject.startsWith("Out-the-door")) {
+          refused += 1;
+          throw new DefiniteFailure("refused", { failureCode: "provider_refused" });
+        }
+        return realSend(email, key);
+      };
+      const texts = h.messaging.bodies().length;
+      await send(h);
+      await send(h);
+      expect(refused).toBe(1);
+      expect(await secondWaveNews(h, buyer)).toHaveLength(1);
+      expect(
+        h.messaging
+          .bodies()
+          .slice(texts)
+          .filter((body) => body === NEWS),
+      ).toHaveLength(1);
+    }
   });
 
   it("stays closed while enough of the first wave sent a full written quote", async () => {

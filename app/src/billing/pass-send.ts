@@ -311,9 +311,23 @@ export class PassSending {
     }
     const scope = customerScope(this.deps.db, customerId);
     // The claim (holdDealerEmail) is the cutoff, as for every email to a dealer.
-    await this.deps.outbox.dispatch(scope, recorded.emailId);
-    if (recorded.newsId) {
-      await this.deps.outbox.dispatch(scope, recorded.newsId);
+    const dispatched = await this.deps.outbox.dispatch(scope, recorded.emailId);
+    if (row.wave === 2 && dispatched.status === "sent") {
+      // The buyer's one piece of news that the second group is being emailed, once for the pass,
+      // and only now that an email of the second wave has gone out: never for mail that did not.
+      const newsId = await systemRun(this.deps.db, async (tx) => {
+        await lockCustomer(tx, customerId);
+        return (
+          await this.deps.news.recordSecondWave(tx, {
+            customerId,
+            passId: plan.passId,
+            threadId: opened.thread.id,
+          })
+        )?.id;
+      });
+      if (newsId) {
+        await this.deps.outbox.dispatch(scope, newsId);
+      }
     }
     return { kind: "sent" };
   }
@@ -322,19 +336,15 @@ export class PassSending {
    * Records a row's first email under the buyer's lock, in the owner's transaction it is given: the
    * row still planned under its plan, the plan released by the tap, the approved action's entry for
    * the row naming its dealer and car, the thread the row's own; then the email with the grant of
-   * allowFirstDealerEmail, and the row asked, both or neither. The first email of the second wave
-   * brings the buyer's one piece of news that the second group is being emailed.
+   * allowFirstDealerEmail, and the row asked, both or neither. The buyer's news that the second
+   * group is being emailed is recorded after a second-wave email went out (askOne), not here.
    */
   private async recordFirst(
     tx: Tx,
     plan: { id: string; customerId: string; passId: string; actionId: string },
     row: PlanRow,
     threadId: string,
-  ): Promise<
-    | { kind: "recorded"; emailId: string; newsId?: string | undefined }
-    | { kind: "not_asked" }
-    | { kind: "waits" }
-  > {
+  ): Promise<{ kind: "recorded"; emailId: string } | { kind: "not_asked" } | { kind: "waits" }> {
     const { customerId } = plan;
     await lockCustomer(tx, customerId);
     const [current] = await tx
@@ -444,11 +454,7 @@ export class PassSending {
           eq(passPlanDealers.state, "planned"),
         ),
       );
-    const news =
-      row.wave === 2
-        ? await this.deps.news.recordSecondWave(tx, { customerId, passId: plan.passId, threadId })
-        : undefined;
-    return { kind: "recorded", emailId: recorded.action.id, newsId: news?.id };
+    return { kind: "recorded", emailId: recorded.action.id };
   }
 
   /** Settles a planned row as not asked, with its reason, once. True when this call settled it. */

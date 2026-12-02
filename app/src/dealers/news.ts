@@ -575,8 +575,8 @@ export class DealerNewsDesk {
   /**
    * Code's news that the second group of dealers the buyer approved is now being emailed
    * (docs/dealers.md, "Sending the first emails"), recorded with the pass's first thread of the
-   * second wave, once for the pass, in the caller's owner-role transaction under the buyer's lock
-   * (the one that records that thread's first email). It is news like any other: tagged unasked and
+   * second wave, once for the pass, in the caller's owner-role transaction under the buyer's lock,
+   * once a first email of the second wave has gone out (PassSending). It is news like any other: tagged unasked and
    * passNews, under the opt-out, quiet hours, pacing and the day's cap, and kept to send when it may.
    * Returns the text recorded to go now, for the caller to send once it has committed.
    */
