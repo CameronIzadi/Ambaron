@@ -14,6 +14,7 @@ import { accountPage, BILLING_OFF } from "../account/account-page.js";
 import type { GoogleAccountView, GoogleDoor } from "../account/google-types.js";
 import {
   deadLinkPage,
+  googleCodeLimitPage,
   googlePhoneStepPage,
   linkPage,
   refusedPage,
@@ -394,7 +395,18 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
     return answerSignUp(c, result);
   });
 
-  app.get("/signin", (c) => c.html(signInForm(forms)));
+  // One fixed sentence above the form after a Google account's own session disconnected it
+  // (GOOGLE_DISCONNECTED in src/http/google.ts): chosen by this exact query and nothing else, and
+  // nothing of the query is written into the page.
+  app.get("/signin", (c) =>
+    c.html(
+      signInForm(
+        c.req.query("google") === "disconnected"
+          ? { ...forms, notice: "google_disconnected" }
+          : forms,
+      ),
+    ),
+  );
 
   app.post("/signin", async (c) => {
     const phone = normaliseUsPhone(await formField(c, "phone"));
@@ -454,6 +466,8 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
         ...view,
         billing,
         google: googleAccount,
+        // The heading names the Google account when Google signed this browser in.
+        signedInByGoogle: !session.byTextedLink,
         formToken: session.formToken,
       }),
     );
@@ -461,8 +475,10 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
 
   /**
    * /account for a signed-in Google account with no phone yet: "One step left", with a code made
-   * for this load of the page. A HEAD or a prefetch makes no code. When the account was tied a
-   * moment ago, the page is loaded again, as the buyer's.
+   * for this load of the page and named with this session, so that the phone's YES keeps this
+   * browser signed in. A HEAD or a prefetch makes no code. Past the day's limit on codes, the
+   * page says so and shows none. When the account was tied a moment ago, the page is loaded
+   * again, as the buyer's.
    */
   const googleStep = async (
     c: Context,
@@ -474,9 +490,12 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
     if (isPrefetch(c)) {
       return c.body(null, 204);
     }
-    const step = await deps.account.googlePhoneStep(visitor.accountId);
+    const step = await deps.account.googlePhoneStep(visitor.accountId, visitor.sessionId);
     if (step === undefined) {
       return c.redirect("/account", 303);
+    }
+    if ("limit" in step) {
+      return c.html(googleCodeLimitPage({ email: step.email, formToken: visitor.formToken }));
     }
     return c.html(
       googlePhoneStepPage({

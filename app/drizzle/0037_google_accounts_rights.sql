@@ -8,8 +8,19 @@
 -- nothing is renamed or carried over here, only made. The old server writes a session with a
 -- customer and no Google account, which the CHECK below accepts, and never reads a session the
 -- new server started for a Google account alone, since it finds a session's buyer through
--- web_sessions.customer_id, which such a session leaves null. signups.google_account_id is
--- nullable with no default, and the old server neither reads nor writes it.
+-- web_sessions.customer_id, which such a session leaves null. signups.google_account_id and
+-- signups.web_session_id are nullable with no default, and the old server neither reads nor
+-- writes them.
+--
+-- The order of the statements in 0036_google_accounts.sql is not drizzle-kit's: they were put in
+-- order by hand so that every statement on signups comes before any statement on web_sessions
+-- (the foreign key from signups.web_session_id, which locks web_sessions too, last among those on
+-- signups). The sweep of the server version still running during a deploy (Account.sweep) deletes
+-- from signups and then from web_sessions in one transaction; a migration that locked web_sessions
+-- first and then waited for signups could wait on that sweep while the sweep waited on it, and
+-- PostgreSQL would end one of the two. Taken in the sweep's own order, the migration waits for the
+-- sweep to finish, or the sweep waits for the migration. This file's own statements touch
+-- google_accounts and web_sessions only.
 --
 -- google_accounts holds a customer id, so it follows the rule of every such table: row security,
 -- and a policy that would hold the run role to its own customer's rows. With no grant the policy

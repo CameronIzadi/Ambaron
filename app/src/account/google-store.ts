@@ -15,6 +15,14 @@ import { lockKey } from "../db/queries.js";
  */
 export const GOOGLE_CODE_LIFE_MS = 15 * 60_000;
 
+/**
+ * How many codes one Google account may be shown in a day. A code is made at each load of "One
+ * step left", and a used or lapsed one is kept for a day (so that it is still known as a code and
+ * never stored in a text), so without a limit one account could fill the table. An honest person
+ * loads the page a handful of times.
+ */
+export const GOOGLE_CODES_PER_DAY = 30;
+
 /** How long the phone has to answer YES to the question that names the Google account. */
 export const GOOGLE_QUESTION_LIFE_MS = 15 * 60_000;
 
@@ -25,7 +33,9 @@ const GOOGLE_ACCOUNTS_LOCK = "ambaron google accounts";
  * the buyer's own lock, and never with another customer's lock, so two buyers' steps take turns
  * and nothing waits in a circle. Connecting Google is rare, so one lock for all costs nothing.
  * The router does not take it: it records a question with one conditional update, and the tie
- * checks everything again under this lock.
+ * checks everything again under this lock. The account's sweep takes the cap's lock and then
+ * this one, so that it cannot remove a Google account between a Connect's read of it and its
+ * write; nothing may take this lock and then the cap's.
  */
 export async function lockGoogleAccounts(tx: Tx): Promise<void> {
   await lockKey(tx, GOOGLE_ACCOUNTS_LOCK);

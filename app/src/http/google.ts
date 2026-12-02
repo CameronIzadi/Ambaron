@@ -39,6 +39,12 @@ export const GOOGLE_OFF: GoogleDoor = {
 /** Where connecting and disconnecting send the buyer back to: the account page's Sign-in row. */
 export const GOOGLE_DONE = "/account#signin";
 
+/**
+ * Where Disconnect sends a browser whose own session went with the Google account: the sign-in
+ * page, which reads this query and shows one fixed sentence above its form.
+ */
+export const GOOGLE_DISCONNECTED = "/signin?google=disconnected";
+
 /** The account page's POST that disconnects the buyer's Google account. */
 export const GOOGLE_DISCONNECT_PATH = "/account/google/disconnect";
 
@@ -256,6 +262,8 @@ export function registerGoogle(app: Hono, deps: GoogleHttpDeps): void {
       return c.redirect(GOOGLE_DONE, 303);
     }
     await door.disconnect({ customerId: session.customerId, accountId });
-    return (await deps.sessionOf(c)) ? c.redirect(GOOGLE_DONE, 303) : c.redirect("/signin", 303);
+    return (await deps.sessionOf(c))
+      ? c.redirect(GOOGLE_DONE, 303)
+      : c.redirect(GOOGLE_DISCONNECTED, 303);
   });
 }

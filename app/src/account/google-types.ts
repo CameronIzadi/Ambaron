@@ -88,12 +88,10 @@ export type GoogleAccountView =
 /**
  * The step a signed-in Google account with no phone yet is shown ("One step left"): the address
  * it is signed in with, and a sign-up code made for this load of the page. The code is kept
- * nowhere but as a hash, works once and lives GOOGLE_CODE_LIFE_MS.
+ * nowhere but as a hash, works once and lives GOOGLE_CODE_LIFE_MS. `limit` when the account has
+ * been shown GOOGLE_CODES_PER_DAY codes in the last day: no code is made, and the page says so.
  */
-export interface GooglePhoneStep {
-  email: string;
-  code: string;
-}
+export type GooglePhoneStep = { email: string; code: string } | { email: string; limit: true };
 
 export interface GoogleDoor {
   /** False unless both settings are given: no button is drawn and the routes answer 404. */

@@ -530,6 +530,15 @@ export const signups = pgTable(
     googleAccountId: uuid("google_account_id").references((): AnyPgColumn => googleAccounts.id, {
       onDelete: "cascade",
     }),
+    /**
+     * For a Google account's code: the session whose page showed it. When the phone's YES ties
+     * the account, that session alone stays signed in, and the Google account's other sessions
+     * are ended: a browser that proved the Google account long ago does not come into a buyer's
+     * account by a tie made elsewhere. Null once that session's row is gone.
+     */
+    webSessionId: uuid("web_session_id").references((): AnyPgColumn => webSessions.id, {
+      onDelete: "set null",
+    }),
     createdAt: createdAt(),
   },
   (t) => [
@@ -641,15 +650,16 @@ export const googleAccounts = pgTable(
      * The question on the phone. A text that carried one of this account's codes came from this
      * customer's number, and Ambaron asks them there to reply YES: `asked_customer_id` is who was
      * asked, `asked_until` when the question stops counting, `asked_event_id` the text that
-     * carried the code (the question's text is keyed from it), and `asked_sent_at` when the
-     * question was confirmed sent, without which a YES ties nothing. All four are cleared when
-     * the account is tied. `connected_event_id` is the YES that tied it, so that a second try of
-     * that event answers as the first did.
+     * carried the code (the question's text is keyed from it, and whether it was sent, and when,
+     * is read from that text's own action), and `asked_session_id` the session whose page showed
+     * the code (signups.web_session_id). All four are cleared when the account is tied.
+     * `connected_event_id` is the YES that tied it, so that a second try of that event answers as
+     * the first did.
      */
     askedCustomerId: uuid("asked_customer_id").references(() => customers.id),
     askedUntil: ts("asked_until"),
     askedEventId: uuid("asked_event_id"),
-    askedSentAt: ts("asked_sent_at"),
+    askedSessionId: uuid("asked_session_id"),
     connectedEventId: uuid("connected_event_id"),
     createdAt: createdAt(),
   },

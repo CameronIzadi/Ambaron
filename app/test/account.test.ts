@@ -333,6 +333,7 @@ describe("the pages' headers (rules 11 and 12)", () => {
       maskedPhone: nasty,
       email: nasty,
       google: { state: "off" },
+      signedInByGoogle: false,
       improvementOn: true,
       formToken: nasty,
       plan: {

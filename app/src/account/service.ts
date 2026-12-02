@@ -53,7 +53,7 @@ import { isClosing } from "../deletion/closing.js";
 import type { Vault } from "../secrets/vault.js";
 import { secretPlaceholder } from "../secrets/vault.js";
 import { type AccountFacts, readAccountView } from "./account-view.js";
-import { GOOGLE_CODE_LIFE_MS, lockGoogleAccounts } from "./google-store.js";
+import { GOOGLE_CODE_LIFE_MS, GOOGLE_CODES_PER_DAY, lockGoogleAccounts } from "./google-store.js";
 import type {
   GoogleAccountView,
   GoogleConnectAnswer,
@@ -62,7 +62,13 @@ import type {
   GoogleProof,
   GoogleSignInAnswer,
 } from "./google-types.js";
-import { cleanSignUpEmail, isGoogleSub, storeSignUp, sweepSignUps } from "./signups.js";
+import {
+  cleanSignUpEmail,
+  expireGoogleCodes,
+  isGoogleSub,
+  storeSignUp,
+  sweepSignUps,
+} from "./signups.js";
 import {
   type CapSettings,
   listFromForm,
@@ -202,10 +208,13 @@ export async function endEverySession(tx: Tx, customerId: string, now: Date): Pr
  * Removes what the website holds of one customer, in the caller's owner transaction: the
  * deletion's last step (docs/deletion.md). In this order:
  * - their sign-in links, and the sessions a texted link started, which name the customer;
- * - their Google account, whose unused codes are removed first and whose sessions go with it by
- *   the foreign key's cascade: a session it started names it and no customer. The codes go first
- *   in the order the router takes the two (a code's row, then the account's), so that no step of
- *   the router's waits on this one while this one waits on it;
+ * - their Google account, whose codes are removed first and whose sessions go with it by the
+ *   foreign key's cascade: a session it started names it and no customer. The codes go first in
+ *   the order the router takes the two (a code's row, then the account's). None of them is a row
+ *   a text's ingest can hold locked while it waits on this buyer: an ingest locks only a live
+ *   code's row, every tie ends the account's live codes (expireGoogleCodes, at the phone's YES and
+ *   at Connect Google), and no code is made for an account that has a buyer (googlePhoneStep reads
+ *   the account FOR SHARE, so a tie waits for a code being made and then ends it);
  * - the question on the phone of any other Google account that was asked of this customer
  *   (`asked_customer_id`), taken off that account, which is someone else's and stays;
  * - every USED sign-up whose email is the one on their card, compared as signups stores it
@@ -231,7 +240,7 @@ export async function removeAccountRows(
   }
   await tx
     .update(googleAccounts)
-    .set({ askedCustomerId: null, askedUntil: null, askedEventId: null, askedSentAt: null })
+    .set({ askedCustomerId: null, askedUntil: null, askedEventId: null, askedSessionId: null })
     .where(eq(googleAccounts.askedCustomerId, input.customerId));
   if (input.email !== undefined) {
     await tx.delete(signups).where(and(eq(signups.email, input.email), isNotNull(signups.usedAt)));
@@ -630,12 +639,15 @@ export class Account {
    * nobody yet, and then its one page is "One step left". No address is read to find anyone.
    *
    * Two first presses together make one row: the insert does nothing when the id is there, and
-   * the row is then read, locked for the step, so a Disconnect or the sweep waits for it and then
-   * deletes the new session with the account (web_sessions.google_account_id, ON DELETE CASCADE).
-   * When Google's address or its authority differs from what the account keeps, the account is
-   * brought up to date in the same step; the email's tag follows it when the account page is read.
-   * A Google account tied to a buyer whose deletion has closed the door signs nobody in
-   * (`closed`), and nothing is made or changed.
+   * the row is then read, locked for the step, so a Disconnect waits for it and then deletes the
+   * new session with the account (web_sessions.google_account_id, ON DELETE CASCADE), and the
+   * sweep passes it by (it takes its candidates SKIP LOCKED). When the sweep had locked the row
+   * first and removed it, the read finds nothing, and the account is made again in this same step,
+   * as a press just after the sweep would make it. When Google's address or its authority differs
+   * from what the account keeps, the account is brought up to date in the same step; the email's
+   * tag follows it when the account page is read. A Google account tied to a buyer whose deletion
+   * has closed the door signs nobody in (`closed`), and nothing is made or changed. Nothing here
+   * takes the cap's lock (lockGoogleAccounts says why that matters).
    */
   async googleSignIn(proof: GoogleProof): Promise<GoogleSignInAnswer> {
     const email = cleanSignUpEmail(proof.email);
@@ -645,21 +657,25 @@ export class Account {
     const authoritative = proof.authoritative === true;
     const now = this.deps.clock.now();
     return systemRun(this.deps.db, async (tx): Promise<GoogleSignInAnswer> => {
-      await tx
-        .insert(googleAccounts)
-        .values({ sub: proof.sub, email, emailAuthoritative: authoritative, createdAt: now })
-        .onConflictDoNothing({ target: googleAccounts.sub });
-      const [account] = await tx
-        .select({
-          id: googleAccounts.id,
-          customerId: googleAccounts.customerId,
-          email: googleAccounts.email,
-          emailAuthoritative: googleAccounts.emailAuthoritative,
-        })
-        .from(googleAccounts)
-        .where(eq(googleAccounts.sub, proof.sub))
-        .limit(1)
-        .for("update");
+      const makeOrFind = async () => {
+        await tx
+          .insert(googleAccounts)
+          .values({ sub: proof.sub, email, emailAuthoritative: authoritative, createdAt: now })
+          .onConflictDoNothing({ target: googleAccounts.sub });
+        const [row] = await tx
+          .select({
+            id: googleAccounts.id,
+            customerId: googleAccounts.customerId,
+            email: googleAccounts.email,
+            emailAuthoritative: googleAccounts.emailAuthoritative,
+          })
+          .from(googleAccounts)
+          .where(eq(googleAccounts.sub, proof.sub))
+          .limit(1)
+          .for("update");
+        return row;
+      };
+      const account = (await makeOrFind()) ?? (await makeOrFind());
       if (!account) {
         throw new Error("the Google account was neither made nor found");
       }
@@ -682,17 +698,25 @@ export class Account {
   }
 
   /**
-   * The step a signed-in Google account with no phone yet is shown: its address and a sign-up
-   * code made now, for this load of the page. The code names the account, works once and lives
-   * GOOGLE_CODE_LIFE_MS; the account's earlier unused codes are removed first, so the page's
-   * latest code is the only one that works. Undefined when the account is gone or has a buyer by
-   * now (the page then loads as the buyer's).
+   * The step a signed-in Google account with no phone yet is shown, for one load of the page in
+   * the session `sessionId`: its address and a sign-up code made now. The code names the account
+   * and that session, works once and lives GOOGLE_CODE_LIFE_MS. An earlier code is left to run its
+   * course: a second load, even one another site's link caused, must not end the code on a page
+   * the person is reading. Undefined when the account is gone or has a buyer by now (the page then
+   * loads as the buyer's). `limit` when the account has been made GOOGLE_CODES_PER_DAY codes in
+   * the last day, used or not, and then none is made: each is kept for a day (sweepSignUps), so
+   * without it one account could fill the table.
    *
    * Under the cap's lock, first, as every path that changes a sign-up row takes it (CAP_LOCK in
-   * src/account/waitlist.ts). The row holds no place, has no network address's hash, and is not
-   * counted against the form's limits (signUpAs).
+   * src/account/waitlist.ts), and then the account's row FOR SHARE: a tie (the phone's YES, or
+   * Connect Google) updates that row, so it waits for a code being made here and then ends it
+   * (expireGoogleCodes), or this read waits for the tie and makes none. The row holds no place, has
+   * no network address's hash, and is not counted against the form's limits (signUpAs).
    */
-  async googlePhoneStep(accountId: string): Promise<GooglePhoneStep | undefined> {
+  async googlePhoneStep(
+    accountId: string,
+    sessionId: string,
+  ): Promise<GooglePhoneStep | undefined> {
     if (!UUID.test(accountId)) {
       return undefined;
     }
@@ -703,18 +727,29 @@ export class Account {
         .select({ email: googleAccounts.email, customerId: googleAccounts.customerId })
         .from(googleAccounts)
         .where(eq(googleAccounts.id, accountId))
-        .limit(1);
+        .limit(1)
+        .for("share");
       if (!account || account.customerId !== null) {
         return undefined;
       }
-      await tx
-        .delete(signups)
-        .where(and(eq(signups.googleAccountId, accountId), isNull(signups.usedAt)));
+      const [made] = await tx
+        .select({ total: count() })
+        .from(signups)
+        .where(
+          and(
+            eq(signups.googleAccountId, accountId),
+            gt(signups.createdAt, new Date(now.getTime() - DAY_MS)),
+          ),
+        );
+      if ((made?.total ?? 0) >= GOOGLE_CODES_PER_DAY) {
+        return { email: account.email, limit: true };
+      }
       const code = await storeSignUp(tx, {
         email: account.email,
         addressHash: undefined,
         now,
         googleAccountId: accountId,
+        webSessionId: UUID.test(sessionId) ? sessionId : undefined,
         lifeMs: GOOGLE_CODE_LIFE_MS,
       });
       return { email: account.email, code };
@@ -727,15 +762,19 @@ export class Account {
    * session and from nowhere else.
    *
    * That session must still be live and the buyer's: one a texted link started for them, or one a
-   * Google account of theirs started ("no_session" otherwise). A buyer who has a Google account
-   * already is refused ("has_google"): they disconnect it first. A Google account that is another
-   * buyer's is refused ("taken"). One that has no buyer yet, made by a sign-in with no phone
-   * after it, becomes this buyer's, and its sessions with it; one never seen before is made as
-   * this buyer's. Only "connected" writes, and it writes nothing but the Google account's row: the
-   * card is never written here.
+   * Google account of theirs started ("no_session" otherwise). Its row is read FOR UPDATE, so a
+   * sign-out of it and this step take turns: one that ended it first leaves nothing to connect.
+   * A buyer who has a Google account already is refused ("has_google"): they disconnect it first.
+   * A Google account that is another buyer's is refused ("taken"). One that has no buyer yet, made
+   * by a sign-in with no phone after it, becomes this buyer's: its sessions are deleted, since they
+   * were started before this tie, perhaps in another browser that proved the account long ago, and
+   * the browser connecting it is the buyer's own; and its codes that are still waiting are ended
+   * (expireGoogleCodes). One never seen before, or one the sweep removed after it was read, is made
+   * as this buyer's. Only "connected" writes: the card is never written here.
    *
    * Locks: the one lock of all Google accounts first, then the buyer's own lock, and never another
-   * customer's lock (lockGoogleAccounts in src/account/google-store.ts says why).
+   * customer's lock (lockGoogleAccounts in src/account/google-store.ts says why); then the
+   * session's row, and the holder's row FOR UPDATE.
    */
   async googleConnect(
     session: GoogleConnectSession,
@@ -768,14 +807,15 @@ export class Account {
         .select({ id: googleAccounts.id, customerId: googleAccounts.customerId })
         .from(googleAccounts)
         .where(eq(googleAccounts.sub, proof.sub))
-        .limit(1);
+        .limit(1)
+        .for("update");
       if (holder && holder.customerId !== null) {
         return "taken";
       }
       if (holder) {
-        // A Google account with no buyer yet, read under the lock every tie takes. Its question on
-        // a phone, if one is being asked, is over: it is this buyer's now.
-        await tx
+        // A Google account with no buyer yet, read and locked under the lock every tie takes. Its
+        // question on a phone, if one is being asked, is over: it is this buyer's now.
+        const [adopted] = await tx
           .update(googleAccounts)
           .set({
             customerId: session.customerId,
@@ -785,10 +825,17 @@ export class Account {
             askedCustomerId: null,
             askedUntil: null,
             askedEventId: null,
-            askedSentAt: null,
+            askedSessionId: null,
           })
-          .where(and(eq(googleAccounts.id, holder.id), isNull(googleAccounts.customerId)));
-        return "connected";
+          .where(and(eq(googleAccounts.id, holder.id), isNull(googleAccounts.customerId)))
+          .returning({ id: googleAccounts.id });
+        if (adopted) {
+          await tx.delete(webSessions).where(eq(webSessions.googleAccountId, adopted.id));
+          await expireGoogleCodes(tx, adopted.id, now);
+          return "connected";
+        }
+        // The row is gone (the sweep took it before this step locked it): made anew below, as for
+        // a Google account never seen.
       }
       await tx.insert(googleAccounts).values({
         sub: proof.sub,
@@ -805,7 +852,7 @@ export class Account {
   /**
    * Removes the buyer's Google account that the account page's form names. Every session it
    * started is deleted with it, in the database itself, the browser's own among them when the
-   * buyer is signed in with it. Its unused codes go first, in the order the router takes the two
+   * buyer is signed in with it. Its codes go first, in the order the router takes the two
    * (removeAccountRows says why). The card is never written here. A form that names another
    * account changes nothing. False when nothing was removed.
    */
@@ -997,6 +1044,14 @@ export class Account {
    * and it was made more than a day ago; pressing "Continue with Google" again makes it again. A
    * Google account tied to a buyer is never swept: it goes by Disconnect or by the buyer's
    * deletion.
+   *
+   * Locks: the cap's lock, then the one lock of all Google accounts, both before any row, so that
+   * no Connect or tie on the phone runs between this step's read of an account and its delete, and
+   * no tie that holds the Google accounts' lock waits on a code's row this step has touched (the
+   * sessions' delete below empties signups.web_session_id). Nothing takes the Google accounts'
+   * lock and then the cap's. The candidates are taken FOR UPDATE SKIP LOCKED: a sign-in holds its
+   * account's row while it makes a session, and such an account is left for the next pass. The
+   * delete tests again that no session names the account.
    */
   async sweep(): Promise<void> {
     const now = this.deps.clock.now();
@@ -1005,6 +1060,7 @@ export class Account {
       // (CAP_LOCK in src/account/waitlist.ts): without it, this and inviteNext could take the same
       // rows in opposite orders. A Google account's codes go with it below, under this lock too.
       await lockCap(tx);
+      await lockGoogleAccounts(tx);
       await sweepSignUps(tx, now);
       // State tokens and invitations from the waitlist that have run out. The rows stay.
       await sweepWaitlist(tx, now);
@@ -1021,21 +1077,37 @@ export class Account {
             lt(webSessions.lastUsedAt, new Date(now.getTime() - SESSION_IDLE_MS)),
           ),
         );
-      await tx
-        .delete(googleAccounts)
-        .where(
-          and(
-            isNull(googleAccounts.customerId),
-            or(isNull(googleAccounts.askedUntil), lt(googleAccounts.askedUntil, now)),
-            lt(googleAccounts.createdAt, new Date(now.getTime() - DAY_MS)),
-            notExists(
-              tx
-                .select({ id: webSessions.id })
-                .from(webSessions)
-                .where(eq(webSessions.googleAccountId, googleAccounts.id)),
+      const noSession = notExists(
+        tx
+          .select({ id: webSessions.id })
+          .from(webSessions)
+          .where(eq(webSessions.googleAccountId, googleAccounts.id)),
+      );
+      const abandoned = (
+        await tx
+          .select({ id: googleAccounts.id })
+          .from(googleAccounts)
+          .where(
+            and(
+              isNull(googleAccounts.customerId),
+              or(isNull(googleAccounts.askedUntil), lt(googleAccounts.askedUntil, now)),
+              lt(googleAccounts.createdAt, new Date(now.getTime() - DAY_MS)),
+              noSession,
             ),
-          ),
-        );
+          )
+          .for("update", { skipLocked: true })
+      ).map((row) => row.id);
+      if (abandoned.length > 0) {
+        await tx
+          .delete(googleAccounts)
+          .where(
+            and(
+              inArray(googleAccounts.id, abandoned),
+              isNull(googleAccounts.customerId),
+              noSession,
+            ),
+          );
+      }
     });
   }
 }
@@ -1069,8 +1141,10 @@ async function startSession(
 
 /**
  * Whether a session is live now and is this buyer's: one a texted link started for them, or one
- * their own Google account started. Read from its row, under the caller's locks, for a connect.
- * A buyer whose deletion has closed the door has no live session.
+ * their own Google account started. Read from its row, under the caller's locks, for a connect,
+ * and the row is locked FOR UPDATE: a sign-out of this session updates the row, so the two take
+ * turns, and one that committed first leaves no live session here. A buyer whose deletion has
+ * closed the door has no live session.
  */
 async function isBuyersLiveSession(
   tx: Tx,
@@ -1093,6 +1167,7 @@ async function isBuyersLiveSession(
         gt(webSessions.lastUsedAt, new Date(now.getTime() - SESSION_IDLE_MS)),
       ),
     )
-    .limit(1);
+    .limit(1)
+    .for("update", { of: webSessions });
   return row !== undefined && !(await isClosing(tx, session.customerId));
 }

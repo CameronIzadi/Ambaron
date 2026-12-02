@@ -113,8 +113,13 @@ describe("the tables a buyer's deletion covers", () => {
       ...toCustomers.filter((key) => key.action === "c").map((key) => key.child),
       THE_DELETIONS_OWN,
     ]);
-    // Named: none yet. A table put here needs its reason beside it.
-    const named: string[] = [];
+    // Named, each with its reason:
+    // - signups: a Google account's code names the session whose page showed it
+    //   (web_session_id, ON DELETE SET NULL), so deleting the buyer's sessions only empties that
+    //   column, and the code itself goes with its Google account (google_account_id, ON DELETE
+    //   CASCADE), which the deletion removes (removeAccountRows). A typed sign-up's row names no
+    //   session, and a used one is found by the card's email.
+    const named: string[] = ["signups"];
     const unseen = keys.filter(
       (key) =>
         covered.has(key.parent) &&
@@ -128,7 +133,11 @@ describe("the tables a buyer's deletion covers", () => {
     const made = keys.concat({ child: "x", parent: "messages", action: "a" });
     expect(
       made.filter(
-        (key) => covered.has(key.parent) && !covered.has(key.child) && key.action !== "c",
+        (key) =>
+          covered.has(key.parent) &&
+          !covered.has(key.child) &&
+          key.action !== "c" &&
+          !named.includes(key.child),
       ),
     ).toEqual([{ child: "x", parent: "messages", action: "a" }]);
   });

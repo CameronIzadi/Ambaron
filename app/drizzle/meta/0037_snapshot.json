@@ -1,6 +1,6 @@
 {
-  "id": "58c6ec46-e895-4756-ac35-b67e63baf6ff",
-  "prevId": "ffd01708-17e3-4d2d-bfa6-69b795c9c40c",
+  "id": "a4b89fc9-d9a6-4698-802e-b69517685cce",
+  "prevId": "cf1a7399-aae2-4b00-8122-fe9881e01552",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -1036,9 +1036,9 @@
           "primaryKey": false,
           "notNull": false
         },
-        "asked_sent_at": {
-          "name": "asked_sent_at",
-          "type": "timestamp with time zone",
+        "asked_session_id": {
+          "name": "asked_session_id",
+          "type": "uuid",
           "primaryKey": false,
           "notNull": false
         },
@@ -2577,6 +2577,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "web_session_id": {
+          "name": "web_session_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -2645,6 +2651,19 @@
           ],
           "onUpdate": "no action",
           "onDelete": "cascade"
+        },
+        "signups_web_session_id_web_sessions_id_fk": {
+          "name": "signups_web_session_id_web_sessions_id_fk",
+          "tableFrom": "signups",
+          "columnsFrom": [
+            "web_session_id"
+          ],
+          "tableTo": "web_sessions",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "set null"
         }
       },
       "compositePrimaryKeys": {},

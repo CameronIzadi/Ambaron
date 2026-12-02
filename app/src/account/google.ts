@@ -4,10 +4,11 @@
 // What Google proves is kept to three things: its id for the account (`sub`, the key), the address
 // it calls verified, and whether it is authoritative for that address. The flow asks Google for an
 // ID token and reads its claims; nothing else of the Google account is asked for, read or kept,
-// and the tokens are dropped as soon as the claims are read. Which Ambaron account a Google account
-// may sign in to is decided by the account service (src/account/service.ts), only from a link the
-// buyer allowed in a session a texted link started; an address is never matched against anyone's
-// to find an account.
+// and the tokens are dropped as soon as the claims are read. What a proved Google account opens is
+// decided by the account service (src/account/service.ts), by Google's id for it alone: its own
+// "One step left" until a phone is tied to it, by that phone's YES (src/account/google-connect.ts)
+// or by Connect Google from a buyer's own session, and that buyer's account page after; an address
+// is never matched against anyone's to find an account.
 //
 // No request to Google is ever repeated by this code: an exchange that fails is `failed`, and the
 // visitor presses the button again. Every request the library makes goes through the fetch the
