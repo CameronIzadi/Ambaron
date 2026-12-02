@@ -2,8 +2,8 @@
    alternating, a hairline halfway between rows. Measured from Poke's own code (study 5): a column
    holding rows narrower than it (Poke's: 1020 in 1200; ours: 1020 in the page's own 1112, so the
    rows' edges and hairlines line up with every other section), sides swapped by the flex direction and by which end the
-   row sits at, 56 between scene and text with 48 more on the text's inside, 92 between rows with a
-   1 px hairline halfway (60 on a phone), and below 880 a column with the text above its scene.
+   row sits at, 56 between scene and text with 48 more on the text's inside, 97 between rows (Poke's is 92; round three's was 185) with a
+   1 px hairline halfway (73 on a phone), and below 880 a column with the text above its scene.
    Poke's scene is half the row (458 wide); ours carry real product markup at a size that reads, so
    the scene takes the larger share (534 x 500 at 1440).
 
@@ -13,14 +13,14 @@
    while it is in view (the scene player in site.js, "Scenes that play", and scene.css). */
 .kt-rows__h {
   max-width: 15em;
-  margin: 0 auto clamp(56px, 7.4vw, 108px);
+  margin: 0 auto clamp(44px, 5vw, 76px);
   text-align: center;
 }
 .kt-rows__list {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 60px;
+  gap: 36px;
 }
 .kt-rows__hair {
   flex: none;
@@ -46,12 +46,6 @@
   gap: 12px;
   width: 100%;
 }
-.kt-row__k {
-  font-size: 16px;
-  font-weight: 500;
-  line-height: 1;
-  color: var(--ink-3);
-}
 /* Poke's headings are 36px in a heavier cut; ours is a light serif, so it takes 40 */
 .kt-row__h {
   font: 400 32px / 1.12 var(--serif);
@@ -72,13 +66,10 @@
 }
 @media (min-width: 712px) {
   .kt-rows__list {
-    gap: 92px;
+    gap: 48px;
   }
   .kt-row__text {
     gap: 16px;
-  }
-  .kt-row__k {
-    font-size: clamp(17px, 1.25vw, 20px);
   }
   .kt-row__p {
     /* 20px at 1440, 23px at 1920; Poke's is 18 at weight 500 */
@@ -112,12 +103,13 @@
     /* 44px at 1440, 52px at 1920; Poke's is 36 in a heavier cut */
     font-size: clamp(36px, 3.06vw, 52px);
   }
-  /* Poke's scene keeps one height at every desktop width and lets its width change; ours is 500 */
+  /* Poke's scene keeps one height at every desktop width and lets its width change; ours is 430
+     (round three's was 500; Poke's five rows take 2,179px, 436 a row) */
   .kt-row__scene {
     flex: 1.4 1 0%;
     min-width: 0;
     max-width: none;
-    height: 500px;
+    height: 430px;
   }
 }
 @media (min-width: 880px) and (max-width: 1099px) {
@@ -357,9 +349,12 @@
   transform: scaleY(0);
 }
 
-/* ---------- 2. The out-the-door cost: the question in a phone, the estimate over it ---------- */
-/* The phone is cut by the frame's top and runs on behind the card; the card stands on the frame's
-   foot, so its total is always inside it, and the buyer's question sits above it. */
+/* ---------- 2. The out-the-door cost: the question and the estimate in one phone ---------- */
+/* Round four. The phone is plainly a device: it hangs from the frame's top, as the phone in Poke's
+   row 3 does, and ends above the frame's foot, so its glass sides, its rounded foot and its compose
+   bar are all in the picture. The estimate is Ambaron's reply in the thread, its lines arriving one
+   at a time; nothing lies over the phone (round three's card hid its foot, and what was left of the
+   phone read as a white panel). */
 .kt-otd {
   --sc-shadow: 102, 58, 38;
   --g-x: 50%;
@@ -369,27 +364,47 @@
 .kt-otd__phone {
   top: 0;
   left: 50%;
-  width: 66cqw;
-  height: 78cqh;
-  padding-bottom: 11px;
-  border-radius: 0 0 56px 56px;
+  width: min(81cqw, 432px);
+  height: 94.5cqh;
+  padding: 0 11px 11px;
+  border-radius: 0 0 60px 60px;
   translate: -50% 0;
+  background: rgba(255, 255, 255, 0.46);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.85),
+    0 0 0 1px rgba(60, 34, 22, 0.14),
+    0 24px 48px -20px rgba(var(--sc-shadow), 0.34),
+    0 60px 110px -30px rgba(var(--sc-shadow), 0.46);
 }
 .kt-otd__phone .sph__screen {
-  border-radius: 0 0 46px 46px;
+  border-radius: 0 0 49px 49px;
+  box-shadow: 0 0 0 1px rgba(60, 34, 22, 0.1);
 }
 .kt-otd__phone .sph__thread {
   justify-content: flex-start;
-  padding-top: 26px;
+  padding: 20px 13px 0;
 }
 .kt-otd__phone .sb--me {
   --sq-from: 100% 100%;
   max-width: 94%;
+  margin-top: 0;
+}
+/* Ambaron's reply is held in one place: its typing dots, then the reply itself */
+.kt-otd__slot {
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  margin-top: 8px;
 }
 .kt-otd__phone .sb.kt-otd__dots {
   --sq-from: 0 100%;
+  position: absolute;
+  top: 0;
+  left: 0;
   display: flex;
   gap: 5px;
+  margin: 0;
   padding: 15px 16px;
 }
 .kt-otd__dots i {
@@ -416,116 +431,210 @@
     opacity: 0.9;
   }
 }
-.kt-otd__card {
-  left: 8cqw;
-  right: 8cqw;
-  bottom: 4.5cqh;
-  padding: 20px 24px 18px;
+.kt-otd__phone .sb.kt-otd__est {
+  --sq-from: 0 0;
+  align-self: stretch;
+  max-width: none;
+  margin: 0;
+  padding: 12px 16px;
+  border-radius: 24px;
 }
 .kt-otd__title {
-  padding-bottom: 10px;
-  font-size: 20px;
-  font-weight: 500;
+  padding-bottom: 7px;
+  font-size: 19px;
+  font-weight: 600;
   line-height: 1.3;
-  letter-spacing: -0.015em;
 }
 .kt-otd__line {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 16px;
-  padding: 7px 0;
-  border-top: 1px solid var(--line);
-  font-size: 18px;
-  line-height: 1.35;
+  gap: 14px;
+  padding: 5px 0;
+  border-top: 1px solid rgba(60, 60, 67, 0.14);
+  font-size: 17px;
+  line-height: 1.3;
 }
 .kt-otd__line dt {
-  color: var(--ink-2);
+  color: #3c3c43;
 }
 .kt-otd__line dd {
   flex: none;
   margin: 0;
   white-space: nowrap;
 }
+.kt-otd .sc-n {
+  letter-spacing: -0.03em;
+}
 .kt-otd__rule {
   display: block;
   height: 1.5px;
-  margin-top: 1px;
   border-radius: 1px;
-  background: var(--ink);
+  background: #000000;
+}
+.kt-otd__end {
+  margin: 0;
 }
 .kt-otd__total {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: 0 16px;
-  padding-top: 10px;
-  font-size: 18px;
+  gap: 0 12px;
+  padding-top: 7px;
+  font-size: 17px;
   line-height: 1.25;
 }
 .kt-otd__total dt {
-  font-size: 20px;
-  font-weight: 500;
+  font-size: 19px;
+  font-weight: 600;
 }
 .kt-otd__total dd {
   margin: 0 0 0 auto;
   text-align: right;
 }
 .kt-otd__total .sc-n {
-  font-size: 25px;
+  font-size: 20px;
   font-weight: 500;
-  letter-spacing: -0.03em;
 }
-.kt-otd__note {
-  margin-top: 4px;
-  font-size: 16px;
-  line-height: 1.35;
-  color: var(--ink-3);
+.kt-otd__bar {
+  height: 54px;
+  padding: 0 14px 4px;
+}
+@media (max-width: 879px) {
+  .kt-otd__phone {
+    width: 92cqw;
+    height: 96cqh;
+    padding: 0 8px 8px;
+    border-radius: 0 0 44px 44px;
+  }
+  .kt-otd__phone .sph__screen {
+    border-radius: 0 0 36px 36px;
+  }
+  .kt-otd__phone .sph__thread {
+    padding: 14px 10px 0;
+    font-size: 15px;
+  }
+  .kt-otd__phone .sb {
+    padding: 8px 13px;
+    border-radius: 19px;
+  }
+  .kt-otd__phone .sb.kt-otd__dots {
+    padding: 12px 13px;
+  }
+  .kt-otd__dots i {
+    width: 7px;
+    height: 7px;
+  }
+  .kt-otd__slot {
+    margin-top: 6px;
+  }
+  .kt-otd__phone .sb.kt-otd__est {
+    padding: 10px 13px;
+    border-radius: 19px;
+  }
+  .kt-otd__title {
+    padding-bottom: 5px;
+    font-size: 16px;
+  }
+  .kt-otd__line {
+    gap: 10px;
+    padding: 4px 0;
+    font-size: 15px;
+  }
+  .kt-otd__total {
+    padding-top: 6px;
+    font-size: 15px;
+  }
+  .kt-otd__total dt {
+    font-size: 16px;
+  }
+  .kt-otd__total .sc-n {
+    font-size: 16px;
+  }
+  .kt-otd__bar {
+    gap: 8px;
+    height: 44px;
+    padding: 0 10px 2px;
+  }
+  .kt-otd__bar .sph__plus {
+    width: 32px;
+    height: 32px;
+  }
+  .kt-otd__bar .sph__field {
+    height: 32px;
+    font-size: 15px;
+  }
+}
+@container kt-rs (width < 300px) {
+  .kt-otd__phone {
+    width: 95cqw;
+    height: 97cqh;
+  }
+  .kt-otd__phone .sph__thread {
+    padding: 10px 8px 0;
+    font-size: 14px;
+  }
+  .kt-otd__phone .sb {
+    padding: 7px 11px;
+  }
+  .kt-otd__phone .sb.kt-otd__est {
+    padding: 8px 11px;
+  }
+  .kt-otd__title {
+    font-size: 15px;
+  }
+  .kt-otd__line {
+    padding: 3px 0;
+    font-size: 14px;
+  }
+  .kt-otd__total,
+  .kt-otd__total dt {
+    font-size: 14px;
+  }
+  .kt-otd__total .sc-n {
+    font-size: 15px;
+  }
+  .kt-otd__bar {
+    height: 40px;
+  }
 }
 
-/* ---------- 3. The shortlist: one wide window, its third car cut by the frame ---------- */
-/* Columns are set in the stage's units, so at every width the first two cars are whole and the
-   third is cut about halfway. The card of differences stands over the window's lower part, below
-   the last row, inside the frame. */
+/* ---------- 3. The shortlist: three cars in one card, whole inside the frame ---------- */
+/* Round four. One white card floating on the sky, as the box in Poke's row 5 is one white box: three
+   cars side by side, each a photograph, a name, a price and its miles, and under them the
+   differences, typed one after the other. Round three's was a table of four columns and three rows
+   that ran off the frame's right edge with a second card over it: about eighteen things to read
+   and a third car cut in half. */
 .kt-cmp {
   --sc-shadow: 38, 58, 96;
   --g-x: 60%;
   --g-y: 45%;
   --g-s: 1.35;
 }
-.kt-cmp__win {
-  top: 7.5cqh;
-  left: 6cqw;
-  right: -40px;
-  bottom: -40px;
+.kt-cmp__card {
+  top: 50%;
+  right: 5.5cqw;
+  left: 5.5cqw;
+  padding: 20px 20px 18px;
+  translate: 0 -50%;
 }
-.kt-cmp__bar {
-  padding: 15px 24px;
+.kt-cmp__cars {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
 }
-.kt-cmp__t {
-  width: calc(21cqw + 3 * 29cqw);
-  border-collapse: separate;
-  border-spacing: 0;
-  table-layout: fixed;
-}
-.kt-cmp__t td:first-child,
-.kt-cmp__t tbody th {
-  width: 21cqw;
-}
-.kt-cmp__t thead th {
-  padding: 14px 12px 10px;
-  border-left: 1px solid var(--line);
-  font-weight: 400;
-  text-align: left;
-  vertical-align: top;
+.kt-cmp__car {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
 }
 .kt-cmp__ph {
   display: block;
   overflow: hidden;
-  aspect-ratio: 5 / 2;
-  margin-bottom: 9px;
-  border-radius: 10px;
+  aspect-ratio: 4 / 3;
+  margin-bottom: 12px;
+  border-radius: 12px;
   background: var(--bg-3);
 }
 .kt-cmp__ph img {
@@ -536,49 +645,24 @@
   object-fit: cover;
   object-position: 50% 55%;
 }
-.kt-cmp__yr {
-  display: block;
-  font-size: 16px;
-  line-height: 1.35;
-  color: var(--ink-3);
-  white-space: nowrap;
-}
 .kt-cmp__nm {
-  display: block;
   font-size: 19px;
   font-weight: 500;
   line-height: 1.25;
   letter-spacing: -0.015em;
-  color: var(--ink);
-  white-space: nowrap;
-}
-.kt-cmp__t tbody th,
-.kt-cmp__t tbody td {
-  padding: 8px 12px;
-  border-top: 1px solid var(--line);
-  text-align: left;
-  vertical-align: top;
-}
-.kt-cmp__t tbody th {
-  padding-left: 24px;
-  font-size: 16px;
-  font-weight: 400;
-  line-height: 22px;
-  color: var(--ink-3);
-}
-.kt-cmp__t tbody td {
-  border-left: 1px solid var(--line);
-  font-size: 17px;
-  line-height: 22px;
   white-space: nowrap;
 }
 .kt-cmp__v {
-  display: block;
+  margin-top: 5px;
+  font-size: 17px;
+  line-height: 1.3;
+  color: var(--ink-2);
+  white-space: nowrap;
 }
 /* a value the difference is about is lit, as a marker would */
 .kt-cmp__lit {
-  margin: -2px -7px;
-  padding: 2px 7px;
+  margin: -2px -6px;
+  padding: 2px 6px;
   border-radius: 7px;
   transition:
     background-color 0.5s cubic-bezier(0.2, 0, 0.2, 1),
@@ -593,15 +677,12 @@
   background-color: transparent;
   color: inherit;
 }
-.kt-cmp__card {
-  left: 10cqw;
-  bottom: 4cqh;
-  width: min(342px, 84cqw);
-  padding: 14px 20px;
-}
 .kt-cmp__diff {
   display: grid;
   gap: 4px;
+  margin-top: 18px;
+  padding-top: 15px;
+  border-top: 1px solid var(--line);
   font-size: 18px;
   line-height: 1.3;
 }
@@ -609,6 +690,57 @@
 .kt-cmp__diff li {
   min-height: 1.3em;
   white-space: nowrap;
+}
+@media (max-width: 879px) {
+  .kt-cmp__card {
+    right: 4cqw;
+    left: 4cqw;
+    padding: 14px 14px 13px;
+  }
+  .kt-cmp__cars {
+    gap: 12px;
+  }
+  .kt-cmp__ph {
+    margin-bottom: 9px;
+    border-radius: 9px;
+  }
+  .kt-cmp__nm {
+    font-size: 15px;
+  }
+  .kt-cmp__v {
+    margin-top: 3px;
+    font-size: 14px;
+  }
+  .kt-cmp__diff {
+    gap: 2px;
+    margin-top: 13px;
+    padding-top: 11px;
+    font-size: 15px;
+  }
+}
+@container kt-rs (width < 300px) {
+  .kt-cmp__card {
+    right: 3cqw;
+    left: 3cqw;
+    padding: 11px 11px 10px;
+  }
+  .kt-cmp__cars {
+    gap: 9px;
+  }
+  .kt-cmp__nm {
+    font-size: 13.5px;
+    letter-spacing: -0.02em;
+  }
+  .kt-cmp__v {
+    font-size: 13px;
+  }
+  .kt-cmp__v .sc-n {
+    letter-spacing: -0.05em;
+  }
+  .kt-cmp__diff {
+    font-size: 13.5px;
+    letter-spacing: -0.015em;
+  }
 }
 
 /* ---------- 4. The red flags: one card, its flags arriving one at a time ---------- */
@@ -721,39 +853,6 @@
     .kt-pr__tag {
       margin-top: 12px;
     }
-    .kt-otd__card {
-      padding: 16px 22px 14px;
-    }
-    .kt-otd__line {
-      padding: 6px 0;
-    }
-    .kt-otd__phone .sph__thread {
-      padding-top: 20px;
-    }
-    .kt-cmp__win {
-      top: 5cqh;
-    }
-    .kt-cmp__bar {
-      padding: 12px 20px;
-    }
-    .kt-cmp__ph {
-      aspect-ratio: 3 / 1;
-      margin-bottom: 7px;
-    }
-    .kt-cmp__t thead th {
-      padding: 10px 12px 8px;
-    }
-    .kt-cmp__t tbody th,
-    .kt-cmp__t tbody td {
-      padding-top: 6px;
-      padding-bottom: 6px;
-    }
-    .kt-cmp__t tbody th {
-      padding-left: 20px;
-    }
-    .kt-cmp__card {
-      padding: 12px 18px;
-    }
   }
 }
 
@@ -792,110 +891,6 @@
     font-size: 15px;
   }
 
-  .kt-otd__phone {
-    width: 80cqw;
-  }
-  .kt-otd__phone .sph__thread {
-    padding: 16px 12px 0;
-    font-size: 15px;
-  }
-  .kt-otd__phone .sb {
-    padding: 8px 13px;
-    border-radius: 19px;
-  }
-  .kt-otd__phone .sb.kt-otd__dots {
-    padding: 12px 13px;
-  }
-  .kt-otd__dots i {
-    width: 7px;
-    height: 7px;
-  }
-  .kt-otd__card {
-    left: 4cqw;
-    right: 4cqw;
-    bottom: 3.5cqh;
-    padding: 14px 16px 12px;
-  }
-  .kt-otd__title {
-    padding-bottom: 6px;
-    font-size: 16px;
-  }
-  .kt-otd__line {
-    gap: 12px;
-    padding: 5px 0;
-    font-size: 15px;
-  }
-  .kt-otd__total {
-    padding-top: 7px;
-    font-size: 15px;
-  }
-  .kt-otd__total dt {
-    font-size: 16px;
-  }
-  .kt-otd__total .sc-n {
-    font-size: 18px;
-  }
-  .kt-otd__note {
-    margin-top: 2px;
-    font-size: 14px;
-  }
-
-  .kt-cmp__win {
-    top: 4cqh;
-    left: 4cqw;
-  }
-  .kt-cmp__bar {
-    padding: 12px 16px;
-    font-size: 16px;
-  }
-  .kt-cmp__t {
-    width: calc(27cqw + 3 * 42cqw);
-  }
-  .kt-cmp__t td:first-child,
-  .kt-cmp__t tbody th {
-    width: 27cqw;
-  }
-  .kt-cmp__t thead th {
-    padding: 10px 10px 8px;
-  }
-  .kt-cmp__ph {
-    margin-bottom: 7px;
-    border-radius: 8px;
-  }
-  .kt-cmp__yr {
-    font-size: 14px;
-  }
-  .kt-cmp__nm {
-    font-size: 16px;
-  }
-  .kt-cmp__t tbody th,
-  .kt-cmp__t tbody td {
-    padding: 6px 10px;
-    line-height: 20px;
-  }
-  .kt-cmp__t tbody th {
-    padding-left: 16px;
-    font-size: 14px;
-  }
-  .kt-cmp__t tbody td {
-    font-size: 15px;
-  }
-  .kt-cmp__card {
-    left: 4cqw;
-    bottom: 3.5cqh;
-    width: auto;
-    right: 4cqw;
-    padding: 11px 14px;
-  }
-  .kt-cmp__diff {
-    gap: 2px;
-    font-size: 15px;
-  }
-  /* two lines of differences on a phone; the third car is past the frame's edge */
-  .kt-cmp__diff li:nth-child(3) {
-    display: none;
-  }
-
   .kt-fl__card {
     top: 5cqh;
     left: 5cqw;
@@ -932,35 +927,6 @@
   }
 }
 @container kt-rs (width < 300px) {
-  .kt-otd__phone .sph__thread {
-    padding-top: 12px;
-    font-size: 14px;
-  }
-  .kt-otd__phone .sb {
-    padding: 7px 12px;
-  }
-  .kt-otd__card {
-    left: 3cqw;
-    right: 3cqw;
-    padding: 12px 13px 10px;
-  }
-  .kt-otd__title {
-    padding-bottom: 5px;
-    font-size: 15px;
-  }
-  .kt-otd__line {
-    padding: 4px 0;
-    font-size: 14px;
-  }
-  .kt-otd__total dt {
-    font-size: 15px;
-  }
-  .kt-otd__total .sc-n {
-    font-size: 16px;
-  }
-  .kt-otd__note {
-    font-size: 13px;
-  }
   .kt-pr__card {
     top: 3cqh;
     left: 3.5cqw;
@@ -990,12 +956,6 @@
   .kt-fl__name {
     font-size: 16px;
   }
-  .kt-cmp__nm {
-    font-size: 15px;
-  }
-  .kt-cmp__diff {
-    font-size: 14px;
-  }
 }
 
 /* ---------- The lead's two changes after looking ---------- */
@@ -1017,6 +977,6 @@
     width: 85%;
   }
   .kt-row__scene {
-    height: 570px;
+    height: 490px;
   }
 }
