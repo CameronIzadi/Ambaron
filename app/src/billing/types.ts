@@ -102,5 +102,10 @@ export interface PlanLinks {
      * records the link, so a worker that lost its event makes no link.
      */
     claim?: Claim | undefined;
+    /**
+     * Which fixed text carries the link: "plan" (the default, MANAGE_PLAN_TEXT) or "delete"
+     * (DELETE_DATA_TEXT, for the whole message "delete my data", src/account/delete-command.ts).
+     */
+    text?: "plan" | "delete" | undefined;
   }): Promise<AccountLinkAnswer>;
 }

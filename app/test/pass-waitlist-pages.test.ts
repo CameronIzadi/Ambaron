@@ -359,7 +359,8 @@ describe("a signed-in buyer whose account is being deleted or is gone", () => {
    */
   function siteWithSession(session: { customerId: string; formToken: string }): Hono {
     const account: typeof h.ambaron.account = Object.create(h.ambaron.account);
-    account.session = async () => session;
+    // The delete page's piece added when the session was made: any time will do here.
+    account.session = async () => ({ ...session, signedInAt: h.clock.now() });
     const app = new Hono();
     registerEveryAnswersHeaders(app);
     registerPassWaitlist(app, {

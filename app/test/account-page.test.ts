@@ -195,8 +195,10 @@ describe("the account page of a buyer on Free", () => {
     // The page shows the search and never changes it: Get Plus, the switch and signing out are its
     // forms.
     expect(html.match(/<form /g)).toHaveLength(3);
-    // No Buying Pass, no plan management and no deletion yet.
-    expect(html).not.toMatch(/Buying Pass|Delete my data/);
+    // No Buying Pass and no plan management. "Delete my data" is a link, never a form, last on the
+    // page (test/account-delete.test.ts).
+    expect(html).not.toMatch(/Buying Pass/);
+    expect(html).toContain('href="/account/delete">Delete my data</a>');
   });
 
   it("counts the texts of the buyer's calendar month, as the allowance gate does", async () => {

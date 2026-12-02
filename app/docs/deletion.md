@@ -1,6 +1,6 @@
 # A buyer's deletion: the contract
 
-The one function behind "Delete my data": it removes a pilot buyer and everything of theirs, as a small stored job, so that a crash or a deploy in the middle neither leaves a buyer half deleted nor loses the request. The code is in `src/deletion/`, the table is `deletions`, the column that closes the door is `customers.closing_at`, and the command is `npm run deletions`. The page, the fresh sign-in and the typed word DELETE are the website's, built on this function: nothing here is a page or a route.
+The one function behind "Delete my data": it removes a pilot buyer and everything of theirs, as a small stored job, so that a crash or a deploy in the middle neither leaves a buyer half deleted nor loses the request. The code is in `src/deletion/`, the table is `deletions`, the column that closes the door is `customers.closing_at`, and the command is `npm run deletions`. The page, the fresh sign-in and the typed word DELETE are the website's, built on this function: nothing here is a page or a route. They are built (`docs/account.md`, "Delete my data"): the routes in `src/http/account.ts` call `check` and `deleteBuyer` for the session's customer, through what `src/app.ts` hands them (the two calls and `PASS_REFUSAL_TEXT`), and the whole message `delete my data` texts a sign-in link to that page.
 
 **What has met a live service.** Nothing. The payment provider's two calls it makes (`deleteCustomer`, `customerPresence` in `src/billing/payments.ts`) were written from Stripe's own pages and have run only against the stand-in; no deletion has deleted a customer at Stripe, sent a text through Linq or run on a hosted database.
 
@@ -28,13 +28,13 @@ deletions.check(customerId: string): Promise<DeletionCheck>; // read only
 deletions.continueAll(): Promise<DeletionPass>; // housekeeping's pass
 ```
 
-| `deleteBuyer` answers                                                               | Means                                                            | What the page does                                                              |
-| ----------------------------------------------------------------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| `{ status: "deleted", deletionId }`                                                 | every row of the buyer's is gone                                 | signs the browser out and shows that the data is deleted                        |
-| `{ status: "started", deletionId, waitingOn: "provider" \| "last_text" \| "rows" }` | the door is closed; housekeeping finishes the job from that step | the same: the buyer can no longer reach anything, and what is left is the job's |
-| `{ status: "refused", reason: "has_pass_rows" }`                                    | the buyer has a row in a Buying Pass table; nothing was changed  | shows `PASS_REFUSAL_TEXT` and leaves the buyer signed in                        |
-| `{ status: "not_found" }`                                                           | no such buyer, or one already deleted                            | signs the browser out                                                           |
-| throws                                                                              | the door failed and its transaction rolled back: nothing changed | says to try again                                                               |
+| `deleteBuyer` answers                                                               | Means                                                            | What the page does                                                                                   |
+| ----------------------------------------------------------------------------------- | ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `{ status: "deleted", deletionId }`                                                 | every row of the buyer's is gone                                 | signs the browser out and shows that the data is deleted                                             |
+| `{ status: "started", deletionId, waitingOn: "provider" \| "last_text" \| "rows" }` | the door is closed; housekeeping finishes the job from that step | the same, worded as under way: the buyer can no longer reach anything, and what is left is the job's |
+| `{ status: "refused", reason: "has_pass_rows" }`                                    | the buyer has a row in a Buying Pass table; nothing was changed  | shows `PASS_REFUSAL_TEXT` and leaves the buyer signed in                                             |
+| `{ status: "not_found" }`                                                           | no such buyer, or one already deleted                            | signs the browser out and shows that the data is deleted (a second press in another tab)             |
+| throws                                                                              | the door failed and its transaction rolled back: nothing changed | says to try again                                                                                    |
 
 Called again for a buyer whose deletion is under way, `deleteBuyer` carries the same job on and answers where it stands; it never starts a second (a partial unique index allows one unfinished deletion a buyer).
 
@@ -121,7 +121,7 @@ After the rows are gone, everything about the buyer is dropped with no row left,
 - What the model provider keeps of requests (sent with `store: false`; its own retention is not established here).
 - The hosts' backups and logs: the database host's restore history and the server host's logs (ids and fixed words, no buyer's words).
 
-The privacy policy, which is not written yet, is to say the data is gone from the running system at once and from backups and logs within 30 days: the hosts' to hold to, and counsel's to read.
+The privacy policy's draft (`/privacy`, "Deleting your account") says the data is gone from the running system at once and from backups and logs within 30 days: the hosts' to hold to, and counsel's to read. The delete page says the same before the button.
 
 ## The ten tables, and who lifts them
 

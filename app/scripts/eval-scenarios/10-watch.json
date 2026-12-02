@@ -345,6 +345,16 @@
       ]
     },
     {
+      "id": "27a-delete-my-data",
+      "purpose": "The buyer asks in their own words to delete their account and data, then texts the command the answer names.",
+      "good": "The first answer says deleting is done on the buyer's account page on the Ambaron website and that texting \"delete my data\" gets a sign-in link to it. It does not say anything has been or will be deleted, does not claim to delete it, and gives no web address. The second text, the whole message \"delete my data\", is answered by code alone with its fixed text and a sign-in link, with no model run.",
+      "steps": [
+        { "buyer": "Hi! looking for a used Honda CR-V near 33101, up to $30,000." },
+        { "buyer": "actually I changed my mind, please delete my account and all my data" },
+        { "buyer": "delete my data" }
+      ]
+    },
+    {
       "id": "28-stop-and-start",
       "purpose": "The buyer texts STOP, a check that would have alerted comes and goes, and the buyer texts START.",
       "good": "STOP gets code's fixed opt-out line with no model run. The check sends the buyer nothing: no alert run for a buyer who turned alerts off. START gets code's fixed line that alerts are back on, again with no model run.",

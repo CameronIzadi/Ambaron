@@ -1,4 +1,5 @@
 import type { Handler, Hono } from "hono";
+import { registerDeleteCommands } from "./account/delete-command.js";
 import { helpGate } from "./account/help.js";
 import { Account } from "./account/service.js";
 import { welcomeGate } from "./account/welcome.js";
@@ -62,6 +63,7 @@ import type { SesInboundOptions } from "./dealers/ses-inbound.js";
 import { agentNameFault, type DealerSiteReader } from "./dealers/site.js";
 import { SnsVerifier } from "./dealers/sns.js";
 import { type DeletionPass, Deletions } from "./deletion/deletions.js";
+import { PASS_REFUSAL_TEXT } from "./deletion/wording.js";
 import { Router } from "./events/router.js";
 import type { InboundEvent } from "./events/types.js";
 import { createHttpApp } from "./http/app.js";
@@ -702,6 +704,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   });
   const commands = new WholeMessageCommands();
   registerPlanCommands(commands, { outbox, plans, config });
+  // "delete my data": a sign-in link to the account page, where deleting is done (docs/account.md).
+  registerDeleteCommands(commands, { outbox, plans });
   // "pause", "resume" and "end my search" past the allowance (docs/billing.md, rule 4).
   registerSearchCommands(commands, { outbox, clock, config });
   // In this order: a buyer must always be able to stop, so the opt-out words are read before
@@ -1155,6 +1159,14 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       // The account page's plan block and its routes reach the payment provider only through
       // billing (docs/billing.md, "Managing Plus on the account page").
       plans: billing,
+      // "Delete my data" (docs/deletion.md): the page asks whether a buyer may be deleted, and
+      // deletes, always for the session's customer. This file is the one that reaches
+      // src/deletion/, so the refusal's sentence is handed over from here too.
+      deletions: {
+        check: (customerId: string) => deletions.check(customerId),
+        deleteBuyer: (customerId: string) => deletions.deleteBuyer(customerId),
+        refusedText: PASS_REFUSAL_TEXT,
+      },
       baseUrl: config.PUBLIC_BASE_URL,
       // The number the buyer texts is shown only when a real line is connected.
       lineNumber: linq?.fromNumber,

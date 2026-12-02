@@ -357,7 +357,9 @@ describe("the allowance, its grace and past it", () => {
 
   it("runs a command registered by another slice past the grace, and only for the whole message", async () => {
     const h = harness(database, { script: replyOnce("ok"), settings: SMALL });
-    // The searches slice registers "pause", "resume" and "end my search" (src/searches/commands.ts).
+    // The searches slice registers "pause", "resume" and "end my search" (src/searches/commands.ts),
+    // and the account's deletion "delete my data" and "delete my account"
+    // (src/account/delete-command.ts).
     expect(h.ambaron.commands.words()).toEqual([
       "billing",
       "cancel my plan",
@@ -365,6 +367,8 @@ describe("the allowance, its grace and past it", () => {
       "cancel my plus subscription",
       "cancel my subscription",
       "cancel plus",
+      "delete my account",
+      "delete my data",
       "end my search",
       "manage plan",
       "pause",

@@ -1,6 +1,7 @@
 // The buyer's account page, as the design draws it (prototypes/build-17/account.html): the plan
 // and the month's use of it, the searches Ambaron is watching with the cars it has shown, the
-// switch for the use of the buyer's conversations, and the account's phone and email.
+// switch for the use of the buyer's conversations, the account's phone and email, and last the
+// link to "Delete my data".
 //
 // A private page (src/site/policy.ts): no script, no inline style, nothing from another site.
 // Every word is fixed here, and every value that is not (the number, the email, the searches and
@@ -17,6 +18,7 @@ import { sitePage } from "../site/layout.js";
 import { PAGE_PATHS } from "../site/parts.js";
 import { DEFAULT_TIMEZONE } from "../timers/settings.js";
 import type { AccountFacts, PlanFacts, SearchFacts, ShownCar } from "./account-view.js";
+import { deleteBlock } from "./delete-pages.js";
 
 export interface AccountView extends AccountFacts {
   /** What every form on the page carries back: the session's form token. */
@@ -426,7 +428,8 @@ ${email}
 
 export function accountPage(view: AccountView): string {
   const token = escapeHtml(view.formToken);
-  // Deleting the buyer's data is a later piece: its group goes last, after the account's.
+  // "Delete my data" goes last, after the account's group, as the design has it. Its button is a
+  // link to the page that asks for the word (src/account/delete-pages.ts): nothing here deletes.
   return sitePage({
     title: "Your account | Ambaron",
     kind: "private",
@@ -444,6 +447,7 @@ ${planGroup(view, token)}
 ${searchesGroup(view.searches, view.searchesKept)}
 ${privacyGroup(view.improvementOn, token)}
 ${accountGroup(view, token)}
+${deleteBlock()}
 </div>
 </div>
 </section>`,
