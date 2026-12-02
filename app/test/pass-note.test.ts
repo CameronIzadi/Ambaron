@@ -812,6 +812,27 @@ describe("the dealers' threads in buyer_pass", () => {
     expect(dealersIn(await noteOf(h, silent, "customer"))).toBeUndefined();
   });
 
+  it("says of a dealer who asked who Ambaron is only what happened, whatever was sent back", async () => {
+    const h = harness(database, { script });
+    const buyer = await dealerBuyer(h, database);
+    // Classed, and no reply recorded: code does not know a reply went, so the note does not say so.
+    await desks(h).recordClass({
+      customerId: buyer.customerId,
+      claim: buyer.claim,
+      kind: "asked_about_ambaron",
+    });
+    await desks(h).settle({
+      customerId: buyer.customerId,
+      claim: buyer.claim,
+      threadId: buyer.threadId,
+      emailId: buyer.emailId,
+    });
+    expect(THREAD_STANDS.asked_about_ambaron).toBe("asked who Ambaron is; no price yet");
+    expect(dealersIn(await noteOf(h, buyer, "customer"))).toMatchObject([
+      { stands: "asked who Ambaron is; no price yet" },
+    ]);
+  });
+
   it("leaves out a shipper's thread", async () => {
     const h = harness(database, { script });
     const buyer = await dealerBuyer(h, database, { counterparty: "shipper" });
