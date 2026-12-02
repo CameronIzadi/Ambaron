@@ -260,6 +260,20 @@
       "when": 1796164563972,
       "tag": "0036_run_steps_created",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1796174283694,
+      "tag": "0037_pass_outreach",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1796174309218,
+      "tag": "0038_pass_outreach_rights",
+      "breakpoints": true
     }
   ]
 }
