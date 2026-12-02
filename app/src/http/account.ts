@@ -283,8 +283,17 @@ export function clientAddress(
 
 /** One named field of a posted form, when it is a plain string. */
 async function formField(c: Context, name: string): Promise<string | undefined> {
-  const body = await c.req.parseBody().catch(() => ({}) as Record<string, unknown>);
-  const value = body[name];
+  return fieldOf(await postedForm(c), name);
+}
+
+/** The whole posted form, read to its end. A body that cannot be read is an empty form. */
+function postedForm(c: Context): Promise<Record<string, unknown>> {
+  return c.req.parseBody().catch(() => ({}) as Record<string, unknown>);
+}
+
+/** One named field of a form already read, when it is a plain string. */
+function fieldOf(form: Record<string, unknown>, name: string): string | undefined {
+  const value = form[name];
   return typeof value === "string" ? value : undefined;
 }
 
@@ -716,11 +725,14 @@ function registerDelete(
   // A new sign-in link for a session too old to delete with: counted with the buyer's own links in
   // the chat, so the public form cannot use them up. It lands on /account, as every sign-in does.
   app.post(DELETE_SIGN_IN_PATH, async (c) => {
+    // The whole form before the session, as for the delete form below: a sender that holds its
+    // body back cannot keep a session read before a sign-out alive past it.
+    const posted = await postedForm(c);
     const session = await web.sessionOf(c);
     if (!session) {
       return c.redirect("/signin", 303);
     }
-    if (!deps.account.formTokenMatches(session, await formField(c, "form"))) {
+    if (!deps.account.formTokenMatches(session, fieldOf(posted, "form"))) {
       return c.html(refusedPage("/account"), 403);
     }
     let sent: Awaited<ReturnType<Account["deleteSignIn"]>>;
@@ -741,18 +753,23 @@ function registerDelete(
   });
 
   app.post(DELETE_PATH, async (c) => {
+    // The whole form is read first, and the session only after it. Reading the body waits on the
+    // sender, who can hold it back for as long as they like: a session read before that wait
+    // could be ended meanwhile (a sign-out in another tab) and still be used to delete. From the
+    // session's read to the call below, nothing waits on the sender.
+    const posted = await postedForm(c);
     const session = await web.sessionOf(c);
     if (!session) {
       return c.redirect("/signin", 303);
     }
-    if (!deps.account.formTokenMatches(session, await formField(c, "form"))) {
+    if (!deps.account.formTokenMatches(session, fieldOf(posted, "form"))) {
       return c.html(refusedPage("/account"), 403);
     }
     if (!fresh(session)) {
       return c.html(freshSignInPage(session.formToken), 403);
     }
     // The one word, trimmed and in any case. Anything else deletes nothing and shows the page again.
-    if ((await formField(c, "confirm"))?.trim().toLowerCase() !== DELETE_WORD) {
+    if (fieldOf(posted, "confirm")?.trim().toLowerCase() !== DELETE_WORD) {
       const standing = await deletions.check(session.customerId);
       if (!standing.allowed) {
         return standing.reason === "has_pass_rows"

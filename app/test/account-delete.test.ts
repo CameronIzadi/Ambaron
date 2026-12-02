@@ -401,6 +401,73 @@ describe("the fresh sign-in", () => {
   });
 });
 
+/**
+ * A form POST whose body is held back until `release` is called, as a slow or hostile sender can
+ * hold it: the request reaches the route at once, and the form's bytes come only later.
+ */
+function heldBack(
+  path: string,
+  b: Buyer,
+  fields: Record<string, string>,
+): { request: Request; release: () => void } {
+  const bytes = new TextEncoder().encode(new URLSearchParams(fields).toString());
+  let release: () => void = () => {
+    throw new Error("the body's stream has not started");
+  };
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      release = () => {
+        controller.enqueue(bytes);
+        controller.close();
+      };
+    },
+  });
+  const init = {
+    method: "POST",
+    // With its length declared, the limit on a form's size lets the request through before the
+    // body has come (src/site/policy.ts), as a server does for any sender.
+    headers: {
+      "content-type": "application/x-www-form-urlencoded",
+      "content-length": String(bytes.length),
+      cookie: b.cookie,
+    },
+    body,
+    // Node's fetch needs this for a body that is a stream.
+    duplex: "half",
+  } as RequestInit;
+  return { request: new Request(`${BASE}${path}`, init), release: () => release() };
+}
+
+describe("a form whose body arrives after the session was ended", () => {
+  it("deletes nothing and texts nothing, and is sent to sign in", async () => {
+    for (const path of ["/account/delete", "/account/delete/sign-in"]) {
+      const b = await buyer();
+      if (path === "/account/delete/sign-in") {
+        h.clock.advanceMinutes(DELETE_FRESH_MS / 60_000 + 1);
+      }
+      const texted = h.messaging.bodies(b.phone).length;
+      const reads = vi.spyOn(h.ambaron.account, "session");
+      const held = heldBack(path, b, { form: b.token, confirm: "DELETE" });
+      const answering = h.ambaron.http.request(held.request);
+      // Long enough for a route that reads the session before the body to have read it.
+      for (let waited = 0; waited < 40 && reads.mock.calls.length === 0; waited += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      expect(reads, `${path}: the session is read only once the form is in`).not.toHaveBeenCalled();
+      reads.mockRestore();
+      // Signed out in another tab while the form is still on its way.
+      const out = await post("/signout", b, { form: b.token });
+      expect(out.headers.get("location"), path).toBe("/");
+      held.release();
+      const answer = await answering;
+      expect(answer.status, path).toBe(303);
+      expect(answer.headers.get("location"), path).toBe("/signin");
+      expect(await exists(b.customerId), path).toBe(true);
+      expect(h.messaging.bodies(b.phone), path).toHaveLength(texted);
+    }
+  });
+});
+
 describe("the typed word", () => {
   it("deletes nothing for a wrong word, an empty one, a wrong token or a form from another site", async () => {
     const b = await buyer();
