@@ -605,7 +605,10 @@
   --k: 4;
 }
 .kt-sheet .kt-sheet__scene--deal {
-  --kt-at: calc(0.95s + var(--k, 0) * 0.62s);
+  /* One line of the sheet a beat, 1.6s apart: the old figure is struck over 0.5s, held, and the new
+     line opens under it over 0.6s; the whole sheet takes about 8s, the length of the sequence
+     Granola's second step plays (measured on a recording, 2 December). Round two's took 3.8s. */
+  --kt-at: calc(0.9s + var(--k, 0) * 1.6s);
 }
 .kt-sheet .is-wait .kt-sheet__ln--rm {
   background-color: transparent;
@@ -627,24 +630,24 @@
   opacity: 0;
 }
 .kt-sheet .is-in .kt-sheet__ln--rm {
-  animation: kt-sheet-rm 0.34s ease-out both;
+  animation: kt-sheet-rm 0.5s ease-out both;
   animation-delay: var(--kt-at);
 }
 .kt-sheet .is-in .kt-sheet__ln--rm .kt-sheet__sg {
-  animation: kt-sheet-show 0.34s ease-out both;
+  animation: kt-sheet-show 0.5s ease-out both;
   animation-delay: var(--kt-at);
 }
 .kt-sheet .is-in .kt-sheet__ln--rm .kt-sheet__amt {
-  animation: kt-sheet-rm-amt 0.34s ease-out both;
+  animation: kt-sheet-rm-amt 0.5s ease-out both;
   animation-delay: var(--kt-at);
 }
 .kt-sheet .is-in .kt-sheet__ln--rm .kt-sheet__amt::after {
-  animation: kt-sheet-strike 0.3s cubic-bezier(0.65, 0, 0.35, 1) both;
+  animation: kt-sheet-strike 0.5s cubic-bezier(0.65, 0, 0.35, 1) both;
   animation-delay: calc(var(--kt-at) + 0.08s);
 }
 .kt-sheet .is-in .kt-sheet__add {
-  animation: kt-sheet-open 0.46s var(--ease) both;
-  animation-delay: calc(var(--kt-at) + 0.24s);
+  animation: kt-sheet-open 0.6s var(--ease) both;
+  animation-delay: calc(var(--kt-at) + 0.85s);
 }
 .kt-sheet .is-in .kt-sheet__less {
   animation: sc-in 0.7s var(--ease) both;
@@ -689,4 +692,48 @@
 }
 .kt-sheet .kt-sheet__price {
   color: var(--kt-lit);
+}
+
+/* On a desktop nothing in the panel's scenes is under 16px (round two's ran 13 to 15): the labels of
+   a sheet of mail, the lines of a quote and the notes beside a figure are all read from a chair. */
+@media (min-width: 960px) {
+  .kt-sheet .kt-sheet__chip {
+    font-size: 16px;
+  }
+  .kt-sheet .kt-sheet__mk {
+    font-size: 16px;
+  }
+  .kt-sheet .kt-sheet__mail {
+    font-size: 17.5px;
+  }
+  .kt-sheet .kt-sheet__hdr dt {
+    width: 48px;
+  }
+  .kt-sheet .kt-sheet__subj {
+    font-size: 21px;
+  }
+  .kt-sheet .kt-sheet__tag {
+    font-size: 16px;
+  }
+  .kt-sheet .kt-sheet__qd strong {
+    font-size: 18px;
+  }
+  .kt-sheet .kt-sheet__qd span,
+  .kt-sheet .kt-sheet__ql dt,
+  .kt-sheet .kt-sheet__ok,
+  .kt-sheet .kt-sheet__nt {
+    font-size: 16px;
+  }
+  .kt-sheet .kt-sheet__ql dd {
+    font-size: 17px;
+  }
+  .kt-sheet .kt-sheet__ln {
+    font-size: 18px;
+  }
+  .kt-sheet .kt-sheet__ln--total {
+    font-size: 22px;
+  }
+  .kt-sheet .kt-sheet__less span {
+    font-size: 17px;
+  }
 }
