@@ -8,16 +8,15 @@ from playwright.sync_api import sync_playwright
 
 OUT = Path(__file__).resolve().parent
 W, H, STEP, MAX_TILES = 1440, 900, 820, 22
-UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 DECLINE = ["Deny Non-Essential", "Decline optional", "Reject all", "Reject All", "Decline", "Decline all", "Reject", "Only necessary", "Necessary only", "Deny", "Refuse"]
 
 with sync_playwright() as p:
-    br = p.chromium.launch(args=["--disable-blink-features=AutomationControlled"])
+    br = p.chromium.launch()
     for arg in sys.argv[1:]:
         name, url = arg.split("=", 1)
         d = OUT / name
         d.mkdir(exist_ok=True)
-        ctx = br.new_context(viewport={"width": W, "height": H}, user_agent=UA, locale="en-US")
+        ctx = br.new_context(viewport={"width": W, "height": H}, locale="en-US")
         pg = ctx.new_page()
         try:
             pg.goto(url, wait_until="domcontentloaded", timeout=45000)
