@@ -359,11 +359,18 @@ describe("the page before the button", () => {
     expect(html).toContain(
       '<form class="kt-account__delform" method="post" action="/account/delete#confirm">',
     );
+    // The form lands its answer on its own group, which carries the anchor's id.
+    expect(html).toContain(
+      '<section class="kt-account__sec kt-account__sec--tight" id="confirm" aria-labelledby="delete-confirm">',
+    );
     expect(html).toContain(`<input type="hidden" name="form" value="${b.token}">`);
     expect(html).toContain('<label for="confirm-word">Type DELETE to confirm</label>');
     expect(html).toContain(
-      'name="confirm" maxlength="40" autocomplete="off" autocapitalize="characters" spellcheck="false" required>',
+      '<input type="text" id="confirm-word" name="confirm" maxlength="40" autocomplete="off" autocapitalize="characters" spellcheck="false" required>',
     );
+    // Every id once, so the anchor names one place.
+    const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]);
+    expect(new Set(ids).size).toBe(ids.length);
     expect(html).toContain(
       '<button class="btn btn--lg btn--block kt-account__del" type="submit">Delete everything</button>',
     );
@@ -713,7 +720,17 @@ describe("the typed word", () => {
       const html = await answer.text();
       expectNoScript(html, typed);
       expect(html, typed).toContain(DELETE_WRONG_WORD);
-      expect(html, typed).toContain('aria-invalid="true" aria-describedby="confirm-problem"');
+      // The field is marked, and the anchor the form was sent to is on this answer, at the group
+      // that holds the line, so a phone lands on it.
+      expect(html, typed).toContain(
+        'id="confirm-word" name="confirm" maxlength="40" autocomplete="off" autocapitalize="characters" spellcheck="false" required aria-invalid="true" aria-describedby="confirm-problem">',
+      );
+      const group =
+        /<section class="kt-account__sec kt-account__sec--tight" id="confirm"[\s\S]*?<\/section>/.exec(
+          html,
+        )?.[0];
+      expect(group, typed).toContain(`id="confirm-problem" role="alert">${DELETE_WRONG_WORD}</p>`);
+      expect(html, typed).toContain('action="/account/delete#confirm"');
       // What was typed is never written back.
       if (typed.trim() !== "") {
         expect(html, typed).not.toContain(`value="${typed}"`);
