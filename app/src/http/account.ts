@@ -33,6 +33,7 @@ import {
   freshSignInPage,
   linkFailedPage,
   linkLimitPage,
+  linkNotSentPage,
   linkOnItsWayPage,
 } from "../account/delete-pages.js";
 import type { GoogleAccountView, GoogleDoor } from "../account/google-types.js";
@@ -962,6 +963,12 @@ function registerDelete(
     if (!deps.account.formTokenMatches(session, fieldOf(posted, "form"))) {
       return c.html(refusedPage(DETAILS_PATH), 403);
     }
+    // Only the panel's own case asks for a link: a session too old to delete with, of a buyer the
+    // deletion allows. Any other is sent to the page, which answers as it would on a GET, so no
+    // link of the buyer's hour is spent where the page would not have offered one.
+    if (fresh(session) || !(await deletions.check(session.customerId)).allowed) {
+      return c.redirect(DELETE_PATH, 303);
+    }
     let sent: Awaited<ReturnType<Account["deleteSignIn"]>>;
     try {
       sent = await deps.account.deleteSignIn(session.customerId);
@@ -972,6 +979,8 @@ function registerDelete(
     switch (sent) {
       case "sent":
         return c.html(linkOnItsWayPage());
+      case "not_sent":
+        return c.html(linkNotSentPage(), 502);
       case "limit":
         return c.html(linkLimitPage(), 429);
       case "not_found":

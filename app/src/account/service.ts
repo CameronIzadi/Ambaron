@@ -133,11 +133,13 @@ export const DELETE_DATA_TEXT = `You can delete your data on your account page. 
 export type AccountLinkText = "plan" | "delete";
 
 /**
- * What asking for a fresh sign-in from the delete page came to (Account.deleteSignIn): a link was
- * recorded and handed to the outbox, the chat's sign-in limits are reached for now, or the buyer is
- * not one a link may go to (their deletion has closed the door).
+ * What asking for a fresh sign-in from the delete page came to (Account.deleteSignIn), read from
+ * what the outbox recorded for the text: it was sent, or is still on its way or of unknown outcome
+ * ("sent"); the texting provider definitely refused it, or it was ended unsent ("not_sent"); the
+ * chat's sign-in limits are reached for now; or the buyer is not one a link may go to (their
+ * deletion has closed the door).
  */
-export type DeleteSignIn = "sent" | "limit" | "not_found";
+export type DeleteSignIn = "sent" | "not_sent" | "limit" | "not_found";
 
 /**
  * Where a texted sign-in link points. A path of its own that no shop's address has, so
@@ -563,9 +565,16 @@ export class Account {
     if (answer.kind !== "sent") {
       return answer.kind;
     }
-    // If this send does not happen now, housekeeping finds the text too old and drops it.
+    // If this send does not happen now, housekeeping finds the text too old and drops it. It is
+    // sent once: a refusal is answered on the page, never by sending again.
     await this.deps.outbox.dispatch(scope, answer.id);
-    return "sent";
+    // The page's answer is what the outbox recorded for this text, not what this dispatch hoped:
+    // another worker may hold the send, and a refusal (the buyer's STOP at the provider, say) is
+    // only known from the record.
+    const [recorded] = await scope.run((tx) =>
+      tx.select({ status: actions.status }).from(actions).where(eq(actions.id, answer.id)),
+    );
+    return recorded?.status === "failed" || recorded?.status === "cancelled" ? "not_sent" : "sent";
   }
 
   /**
