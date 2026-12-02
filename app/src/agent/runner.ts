@@ -1,7 +1,7 @@
 import { and, asc, eq, inArray, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
 import { welcomeKey } from "../account/welcome.js";
 import type { Outbox } from "../actions/outbox.js";
-import type { AlertFacts, AlertRunner } from "../alerts/types.js";
+import type { AlertFacts, AlertRunner, UnaskedTextsSwitch } from "../alerts/types.js";
 import type { Approvals } from "../approvals/service.js";
 import type { PlanSettings } from "../billing/entitlements.js";
 import type { PassEvents, PassLinks } from "../billing/pass-service.js";
@@ -108,6 +108,12 @@ export interface RunnerDeps {
    */
   passes?: PassEvents & PassLinks;
   /**
+   * The switch turn_off_texts turns the buyer's unasked texts off with, as the owner
+   * (unaskedTextsSwitch in src/alerts/store.ts). It can only turn them off. Left out, the tool
+   * turns nothing off.
+   */
+  unaskedTexts?: UnaskedTextsSwitch;
+  /**
    * Asked in order about each of the buyer's texts, after it is stored and before any model
    * is. The first that answers "handled" ends the event (src/agent/gates.ts).
    */
@@ -180,6 +186,11 @@ export interface RunSummary {
   replied: boolean;
   /** Set when the run told the buyer nothing and code wrote down a fixed line for them. */
   fixedLine?: true;
+  /**
+   * Set when turn_off_texts settled what the buyer is told (ToolContext.owedNoLine): the run
+   * then shares no contact card, since the buyer has just asked Ambaron to stop texting them.
+   */
+  textsTurnedOff?: true;
 }
 
 type EventRow = typeof events.$inferSelect;
@@ -861,7 +872,13 @@ export class Runner {
         // And only when a text of this event's own runs went out: the thread may hold code's
         // welcome while the reply to what the buyer asked failed, and the card and its line
         // must not stand in for that answer.
-        if (!summary.fixedLine && (await this.runTextWentOut(scope, event.id))) {
+        // Nor after the buyer asked, in a run of this event, to stop getting texts: the card
+        // would be one more message from Ambaron right after code confirmed the stop.
+        if (
+          !summary.fixedLine &&
+          !summary.textsTurnedOff &&
+          (await this.runTextWentOut(scope, event.id))
+        ) {
           await this.deps.outbox.shareContactCard(scope, {
             trust: event.trust,
             conversationId: thread.id,
@@ -1098,6 +1115,7 @@ export class Runner {
       approvals: this.deps.approvals,
       plans: this.deps.plans,
       passes: this.deps.passes,
+      unaskedTexts: this.deps.unaskedTexts,
       listings: this.deps.listings,
       recalls: this.deps.recalls,
       planSettings: this.deps.planSettings,
@@ -1230,13 +1248,27 @@ export class Runner {
         "model",
         { text: response.text ?? null, toolCalls: response.toolCalls },
         undefined,
-        { model: answering.model },
+        {
+          model: answering.model,
+          // How many reasoning items came back with this answer and are held for the run's next
+          // step: a count, and nothing of what they hold. Held, not sent: the run may end first.
+          ...(response.carry && response.carry.reasoningItems > 0
+            ? { reasoningHeld: String(response.carry.reasoningItems) }
+            : {}),
+        },
       );
       if (response.toolCalls.length === 0) {
         finalText = response.text;
         break;
       }
-      transcript.push({ role: "assistant_tool_calls", calls: response.toolCalls });
+      // What the provider needs handed back with these calls' outputs stays in this array, the
+      // run's memory, and nowhere else: it is the adapter's to read. The answer set aside above
+      // never got here, so nothing it carried goes anywhere.
+      transcript.push({
+        role: "assistant_tool_calls",
+        calls: response.toolCalls,
+        ...(response.carry ? { carry: response.carry } : {}),
+      });
       // Whether this answer was nothing but replies, and every one of them went.
       let onlySentReplies = true;
       // Set once a call to a tool declared to end the run has answered ok (toolEndsRun). The
@@ -1366,6 +1398,7 @@ export class Runner {
       toolsUsed,
       replied: toolContext.replied,
       ...(saidNothing ? { fixedLine: true as const } : {}),
+      ...(toolContext.owedNoLine === true ? { textsTurnedOff: true as const } : {}),
     };
   }
 
@@ -1387,8 +1420,15 @@ export class Runner {
     body: string,
   ): Promise<boolean> {
     // After a text refused because the buyer opted out at the provider, nothing more of this
-    // run goes to them: not this line either.
-    if (ctx.replied || ctx.textUnconfirmed || ctx.textOptedOut === true) {
+    // run goes to them: not this line either. And none after turn_off_texts answered ok: it
+    // settled what the buyer is told, its one confirmation or, when their texts were already
+    // off, nothing (ToolContext.owedNoLine).
+    if (
+      ctx.replied ||
+      ctx.textUnconfirmed ||
+      ctx.textOptedOut === true ||
+      ctx.owedNoLine === true
+    ) {
       return false;
     }
     const notice = await scope.run(async (tx) => {

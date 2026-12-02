@@ -2,8 +2,9 @@ import { and, desc, eq, gt, inArray, or } from "drizzle-orm";
 import { z } from "zod";
 import type { ActionRow, Outbox } from "../actions/outbox.js";
 import { MessagePayload, PaymentPayload } from "../actions/payloads.js";
+import { stopTools } from "../alerts/stop-tool.js";
 import { alertTools } from "../alerts/tools.js";
-import type { AlertFacts } from "../alerts/types.js";
+import type { AlertFacts, UnaskedTextsSwitch } from "../alerts/types.js";
 import type { ApprovalSummary, Approvals } from "../approvals/service.js";
 import type { PlanSettings } from "../billing/entitlements.js";
 import type { PassLinks } from "../billing/pass-service.js";
@@ -98,6 +99,12 @@ export interface ToolContext {
    */
   passes?: PassLinks | undefined;
   /**
+   * Turns the buyer's unasked texts off, as the owner, with the opt-out gate's own write and
+   * confirmation (docs/alerts.md, rule 11). The only way a tool reaches that write, and it cannot
+   * turn texts on. Left out, turn_off_texts turns nothing off.
+   */
+  unaskedTexts?: UnaskedTextsSwitch | undefined;
+  /**
    * The one caller of the listings provider (docs/listings.md). The only way a tool reaches
    * car listings. Left out, none is connected.
    */
@@ -171,6 +178,13 @@ export interface ToolContext {
    * model wrote.
    */
   endRun?: boolean | undefined;
+  /**
+   * Set by turn_off_texts only, from what code did, when the tool has settled everything the
+   * buyer is told for this message: code's one confirmation, or nothing when their texts were
+   * already off. Read by the runner only: the run then owes no never-silent line and shares no
+   * contact card. Never set from anything a model wrote, and never read as the run having replied.
+   */
+  owedNoLine?: boolean | undefined;
 }
 
 /** The most replies one run may try to send the customer. Interrupt rarely. */
@@ -1100,6 +1114,9 @@ const ALL_TOOLS: ToolDef<any>[] = [
   // The Buying Pass's purchase (docs/pass.md).
   ...passTools(KIT),
   ...alertTools(KIT),
+  // The buyer's own run's way to turn unasked texts off for a stop in words the opt-out gate does
+  // not read (docs/alerts.md, rule 11).
+  ...stopTools(KIT),
   // The out-the-door estimate and the plan's features built on it (the side-by-side
   // comparison has a list of its own, docs/listings.md), and the dealer channel with the
   // Buying Pass, which is empty until that part adds its tools.

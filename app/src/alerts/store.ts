@@ -1,9 +1,11 @@
 // The one file in src/alerts/ that uses the owner role (docs/alerts.md, rules 11 and 13). The run
 // role has no right to write customers.unasked_off_at or a conversation's health, so turning
 // unasked texts off and on, and recording the texting provider's word on a chat, happen here and
-// nowhere else, and never from a tool. The customer is the scope's or the stored conversation's,
-// never anything read from the buyer's words. Every query names the customer itself: row security
-// does not apply to the owner.
+// nowhere else. One tool reaches this file, turn_off_texts, and only through the switch made below
+// (unaskedTextsSwitch), which can turn the buyer's unasked texts off and has no way to turn them on
+// or to ask the provider to override its block: no tool is handed the database or systemRun. The
+// customer is the scope's or the stored conversation's, never anything read from the buyer's words.
+// Every query names the customer itself: row security does not apply to the owner.
 
 import { and, eq, inArray, isNull, lte, or } from "drizzle-orm";
 import type { ActionRow, Outbox } from "../actions/outbox.js";
@@ -14,6 +16,7 @@ import { lockCustomer } from "../db/queries.js";
 import { conversations, customers, type ProviderHealth, searches } from "../db/schema.js";
 import { type Claim, renewClaim, systemRun } from "../db/scope.js";
 import { storedPacing } from "../timers/pacing.js";
+import type { UnaskedTextsSwitch } from "./types.js";
 import { ALERTS_OFF_TEXT, ALERTS_ON_TEXT, CANCEL_PLUS_LINE } from "./wording.js";
 
 /** What became of one reading of a chat's health. */
@@ -99,7 +102,12 @@ export function optOutTextKey(eventId: string): string {
  * its key and changes nothing more. An opt-out word from a buyer whose unasked texts are
  * already off writes nothing and records no text: our own switch is already off and the buyer
  * was told so once, and a second confirmation would be a second request to override the
- * provider's block for one opt-out (a stop in ordinary words makes no block there at all). Returns the text to send, if there is one.
+ * provider's block for one opt-out (a stop in ordinary words makes no block there at all).
+ * Returns the text to send, if there is one.
+ *
+ * One event's key is written by one caller only: an event the opt-out gate handled never
+ * reaches a model, so turn_off_texts never finds the gate's text under its key, nor the gate the
+ * tool's.
  */
 export async function setUnaskedTexts(
   db: Db,
@@ -109,6 +117,14 @@ export async function setUnaskedTexts(
     eventId: string;
     conversationId: string;
     on: boolean;
+    /**
+     * Whether the confirmation that turns texts off asks the texting provider to let it through
+     * the provider's block (`confirmsOptOut`). Required, so that no caller gets it by default:
+     * true only from the opt-out gate, whose whole-message words include every keyword after which
+     * the provider blocks the number; false from turn_off_texts, whose message reached the model
+     * and so was none of those keywords, and made no block. Ignored when turning texts on.
+     */
+    overrideProviderBlock: boolean;
     now: Date;
     /**
      * The run's hold on the event, when the gate runs under one (the runner's scope). Renewed
@@ -171,14 +187,35 @@ export async function setUnaskedTexts(
         // The texting provider may block a number that sent an opt-out word, so this text
         // may fail. A failure raises no second text.
         notice: true,
-        // Only the confirmation that turns them off: the provider blocks the number after an
-        // opt-out keyword, and this asks it to let this one text through. After "start" the
-        // provider's block has already lifted, so that confirmation asks nothing.
-        ...(input.on ? {} : { confirmsOptOut: true }),
+        // Only the gate's confirmation that turns them off: the provider blocks the number
+        // after an opt-out keyword, and this asks it to let this one text through. After
+        // "start" the provider's block has already lifted, so that confirmation asks nothing,
+        // and a stop the model read made no block, so turn_off_texts's asks nothing either.
+        ...(!input.on && input.overrideProviderBlock ? { confirmsOptOut: true } : {}),
       },
       status: "approved",
       grant: allowMessageToCustomer("the fixed text that confirms the buyer's opt-out word"),
     });
     return action;
   });
+}
+
+/**
+ * The narrow seam through which turn_off_texts reaches the owner's write (ToolContext.unaskedTexts),
+ * as the Buying Pass's tools reach the pass through ctx.passes. Its one method turns the buyer's
+ * unasked texts off, with the same write and the same confirmation under the same key as the
+ * opt-out gate's `stop`, and never asks the provider to override its block. There is no way to
+ * turn texts on through it: only the buyer's own START does.
+ */
+export function unaskedTextsSwitch(db: Db, outbox: Outbox): UnaskedTextsSwitch {
+  return {
+    async turnOff(input) {
+      const text = await setUnaskedTexts(db, outbox, {
+        ...input,
+        on: false,
+        overrideProviderBlock: false,
+      });
+      return text ? { turned: "off", text } : { turned: "already_off" };
+    },
+  };
 }

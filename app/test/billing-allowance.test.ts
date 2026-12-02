@@ -23,8 +23,10 @@ import {
   MANAGE_PLAN_TEXT,
   NO_PLAN_TO_MANAGE_TEXT,
   PAST_GRACE_FREE,
+  PAST_GRACE_LINES,
   PAST_GRACE_NO_LINK,
   PAST_GRACE_PLUS,
+  PAST_GRACE_STOP,
   upgradeText,
 } from "../src/billing/wording.js";
 import type { Database } from "../src/db/client.js";
@@ -599,6 +601,9 @@ describe("the allowance, its grace and past it", () => {
     const phone = newPhone();
     await texts(h, phone, numbered(1, 6));
     expect(h.messaging.bodies(phone)).toEqual(["ok", "ok", "ok", "ok", "ok", PAST_GRACE_NO_LINK]);
+    // Found again by its words inside the 24 hours, so nothing more.
+    await texts(h, phone, ["text 7"]);
+    expect(h.messaging.bodies(phone)).toHaveLength(6);
     h.clock.advanceMinutes(DAY_MINUTES + 1);
     await texts(h, phone, ["plus"]);
     expect(h.messaging.bodies(phone).at(-1)).toBe(PAST_GRACE_NO_LINK);
@@ -607,6 +612,26 @@ describe("the allowance, its grace and past it", () => {
     await texts(h, phone, ["manage plan"]);
     expect(h.messaging.bodies(phone)).toHaveLength(sent);
     expect(await linksMadeFor(h, phone)).toBe(0);
+  });
+
+  it("ends each past-the-grace line with the word that turns unasked texts off", () => {
+    expect(PAST_GRACE_STOP).toBe("Text STOP to stop the texts I send first.");
+    expect(PAST_GRACE_FREE).toBe(
+      `I can answer again when the month turns, or right away on Plus: ${LINK} Your matches keep coming either way. Text STOP to stop the texts I send first.`,
+    );
+    expect(PAST_GRACE_NO_LINK).toBe(
+      "You've reached this month's messages. Your matches keep coming, and I can answer again when the month turns. Text STOP to stop the texts I send first.",
+    );
+    expect(PAST_GRACE_PLUS).toBe(
+      `You've reached this month's messages. Your matches keep coming, and I can answer again when the month turns. To change or cancel Plus, text "manage plan". Text STOP to stop the texts I send first.`,
+    );
+    // The once-in-24-hours rule finds any of the three by these same words.
+    expect([...PAST_GRACE_LINES].sort()).toEqual(
+      [PAST_GRACE_FREE, PAST_GRACE_NO_LINK, PAST_GRACE_PLUS].sort(),
+    );
+    for (const line of PAST_GRACE_LINES) {
+      expect(line.endsWith(` ${PAST_GRACE_STOP}`)).toBe(true);
+    }
   });
 });
 

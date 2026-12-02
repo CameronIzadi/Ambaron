@@ -26,7 +26,6 @@ settle = int(sys.argv[6]) if len(sys.argv) > 6 else 2500
 shutil.rmtree(out, ignore_errors=True)
 (out / "frames").mkdir(parents=True)
 url = target if target.startswith("http") else Path(target).resolve().as_uri()
-UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 W, H = 1440, 900
 
 FIND = """(sel) => {
@@ -45,8 +44,8 @@ SAMPLE = """() => { const f = window.__field, b = window.__box;
 
 samples = []
 with sync_playwright() as p:
-    br = p.chromium.launch(args=["--disable-blink-features=AutomationControlled"])
-    ctx = br.new_context(viewport={"width": W, "height": H}, record_video_dir=str(out), record_video_size={"width": W, "height": H}, user_agent=UA, locale="en-US")
+    br = p.chromium.launch()
+    ctx = br.new_context(viewport={"width": W, "height": H}, record_video_dir=str(out), record_video_size={"width": W, "height": H}, locale="en-US")
     pg = ctx.new_page()
     pg.goto(url, wait_until="domcontentloaded", timeout=45000)
     pg.wait_for_timeout(settle)

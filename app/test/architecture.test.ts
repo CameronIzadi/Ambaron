@@ -125,6 +125,7 @@ describe("boundaries in the code", () => {
       "src/account/waitlist.ts", // the sign-up cap and the waitlist: the count looks across customers and sign-ups, and waitlist has no grant for the run role
       "src/actions/outbox.ts", // the sweeps, which look across customers for stuck work
       "src/agent/runner.ts", // claiming an event, before its customer's scope is opened
+      "src/agent/trace-sweep.ts", // deleting steps of runs past TRACE_KEPT_DAYS, across customers: the run role may not delete a step
       "src/alerts/store.ts", // turning the buyer's unasked texts off and on: the run role cannot write unasked_off_at
       "src/approvals/service.ts", // finding an approval by its token
       "src/billing/pass-asks.ts", // the record of who asked for the pass: the run role may read its buyer's row and write none
@@ -207,6 +208,19 @@ describe("boundaries in the code", () => {
     expect(
       files.filter((file) => file.text.includes("override_optout")).map((file) => file.name),
     ).toEqual(["src/channels/linq.ts"]);
+    // The write sets the mark only when its caller asks for the override, and only the opt-out
+    // gate asks, for its whole-message words. The switch turn_off_texts is handed (in the store)
+    // says false, and neither the tool nor the app's wiring names the override at all.
+    const asking = files
+      .filter((file) => /overrideProviderBlock:\s*true/.test(file.text))
+      .map((file) => file.name);
+    expect(asking).toEqual(["src/alerts/opt-out.ts"]);
+    const naming = files
+      .filter((file) => file.text.includes("overrideProviderBlock"))
+      .map((file) => file.name);
+    expect(naming.sort()).toEqual(["src/alerts/opt-out.ts", "src/alerts/store.ts"]);
+    const store = files.find((file) => file.name === "src/alerts/store.ts")?.text ?? "";
+    expect(store).toMatch(/on: false,\s*overrideProviderBlock: false,/);
   });
 
   it("has a row-security policy for every table that holds a customer's data", () => {

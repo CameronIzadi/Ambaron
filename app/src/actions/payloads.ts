@@ -57,7 +57,8 @@ export const MessagePayload = z.object({
   passNews: z.boolean().optional(),
   /**
    * True only on the fixed confirmation the opt-out gate records when a buyer's opt-out word
-   * turns unasked texts off (setUnaskedTexts in src/alerts/store.ts), and set nowhere else. The
+   * turns unasked texts off (setUnaskedTexts in src/alerts/store.ts), and set nowhere else: not on
+   * the same confirmation recorded by turn_off_texts, whose message made no block. The
    * texting provider may refuse every send to a number that has just sent such a word, so the
    * outbox hands the adapter `confirmsOptOut` for this text and no other, and the adapter asks
    * the provider to let this one request through (docs/alerts.md, rule 11).
