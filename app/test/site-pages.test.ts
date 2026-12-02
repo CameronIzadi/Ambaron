@@ -585,7 +585,7 @@ describe("the pricing page", () => {
   it("links the Buying Pass's card and the answer on where to use Ambaron to the waitlist, and nothing else of the page changed", async () => {
     const { html } = await page("/pricing");
     expect(html).toContain(
-      '<p class="kt-pricing__soon">Not on sale yet. It opens first in Florida. <a class="kt-link" href="/waitlist">Join the waitlist for your state</a></p>',
+      '<p class="kt-pricing__soon kt-pricing__soon--way"><a class="kt-link" href="/waitlist">Join the waitlist for your state</a></p>',
     );
     expect(html).toContain(
       'The Buying Pass is planned for buyers in Florida, with Florida dealers. Anyone can <a class="kt-link" href="/waitlist">join the waitlist</a> to get an email when the pass opens in their state.</p>',

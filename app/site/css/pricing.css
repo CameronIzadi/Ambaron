@@ -215,6 +215,16 @@
   flex-basis: 100%;
   margin-top: 0;
 }
+/* The way onto the waitlist, on a line of its own under the pass's "not on sale yet": a link that
+   ran on in that sentence broke in two at the card's width. */
+.kt-pricing__soon--way {
+  margin-top: 4px;
+}
+.kt-pricing__soon--way .kt-link {
+  white-space: nowrap;
+  color: var(--ink);
+  font-weight: 500;
+}
 .kt-pricing__pass-h {
   font: 400 clamp(30px, 2.8vw, 40px) / 1.12 var(--serif);
   letter-spacing: -0.015em;

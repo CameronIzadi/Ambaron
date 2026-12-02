@@ -8,7 +8,7 @@
 // to the sign-in page, for a signed-in buyer whose account the store found being deleted or gone.
 
 import type { Context, Hono } from "hono";
-import { refusedPage, signUpLimitPage } from "../account/pages.js";
+import { refusedPage } from "../account/pages.js";
 import { signUpAddressHash } from "../account/service.js";
 import { cleanSignUpEmail } from "../account/signups.js";
 import { isListedState } from "../account/waitlist.js";
@@ -25,6 +25,7 @@ import {
   passWaitlistJoinedPage,
   passWaitlistLeaveForm,
   passWaitlistLeftPage,
+  passWaitlistLimitPage,
   passWaitlistOpenPage,
   type WaitlistProblem,
   type WaitlistViewer,
@@ -142,7 +143,7 @@ export function registerPassWaitlist(
       case "open":
         return c.html(passWaitlistOpenPage(viewer, state));
       case "limit":
-        return c.html(signUpLimitPage(), 429);
+        return c.html(passWaitlistLimitPage(viewer), 429);
       case "invalid":
         return c.html(passWaitlistForm({ viewer, payments, problem: "both", chosen: state }), 400);
       case "no_buyer":
