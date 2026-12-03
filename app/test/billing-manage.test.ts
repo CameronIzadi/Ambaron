@@ -560,8 +560,22 @@ describe("a subscription whose payment failed", () => {
         periodEndsAt: PERIOD_END,
       });
       const texts = h.messaging.bodies(phone).length;
+      // Keep Plus against one set to end, where only the state's own rule can refuse it.
+      fake(h).present.set(cus, {
+        plan: statusMeaning(status).plan,
+        providerSubscriptionId: "sub_due1",
+        status,
+        periodEndsAt: PERIOD_END,
+        endsAtPeriodEnd: true,
+      });
       expect(await h.ambaron.billing.resume(customerId)).toBe("nothing_to_change");
-      // The renewing plan's form, sent for it: nothing is deleted.
+      // The renewing plan's form, sent for one not set to end: nothing is deleted.
+      fake(h).present.set(cus, {
+        plan: statusMeaning(status).plan,
+        providerSubscriptionId: "sub_due1",
+        status,
+        periodEndsAt: PERIOD_END,
+      });
       expect(await h.ambaron.billing.cancelAtPeriodEnd(customerId)).toBe("nothing_to_change");
       expect(fake(h).cancelRequests).toEqual([]);
       expect(fake(h).endRequests).toEqual([]);

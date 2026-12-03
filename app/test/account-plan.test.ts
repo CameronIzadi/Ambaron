@@ -388,18 +388,13 @@ describe("Get Plus", () => {
     }
     const { cookie, token, customerId } = await buyer(app);
     const cus = await h.ambaron.billing.providerCustomerFor(customerId);
-    payments.present.set(cus, {
-      plan: "plus",
-      providerSubscriptionId: "sub_retry9",
-      status: "active",
-    });
-    expect(await h.ambaron.billing.refresh(customerId)).toBe(true);
+    // The buyer is still stored Free: only the provider knows of the subscription, so the stored
+    // plan cannot answer for the route, which has to ask, apply the answer and make no checkout.
     payments.present.set(cus, {
       plan: "plus",
       providerSubscriptionId: "sub_retry9",
       status: "past_due",
     });
-    expect(await h.ambaron.billing.refresh(customerId)).toBe(true);
     const made = payments.checkoutsAsked.length;
     const response = await app.request("/account/plus", form({ form: token }, { cookie }));
     expect(response.status).toBe(303);
