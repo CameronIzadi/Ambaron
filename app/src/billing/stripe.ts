@@ -32,6 +32,15 @@
  * payment, a repeat of the same delivery, and anything in live mode. Keep this notice true as
  * more is run.
  *
+ * THE API VERSION HEADER HAS MET NO LIVE SERVICE: every request now sends `Stripe-Version:
+ * 2026-11-18.endive` (`STRIPE_API_VERSION`, added on 2026-12-03, the version current on the day
+ * the pages were read). The test-mode run of 2026-11-29 above sent no version, so it ran at the
+ * account's default; nothing has been sent to Stripe with this header. A delivery takes the
+ * version of its webhook endpoint, which is to be made with this same one. With this version an
+ * invoice carries its subscription under `parent.subscription_details.subscription` and not at
+ * its top level, so `readStripeEvent` finds no subscription id on an invoice delivery; that id is
+ * kept for the record only, and the buyer is found by the customer, so nothing reads it.
+ *
  * THE BUYING PASS'S CALLS HAVE MET NO LIVE SERVICE: `createPassCheckout`, `expireCheckout`,
  * `presentPass` (with its lookup of a promotion code) and `readPassPrompt` were written on
  * 2026-11-29 from Stripe's API reference as read that day on docs.stripe.com: "Create a
@@ -101,6 +110,16 @@ import { readSubscriptionStatus, type SubscriptionStatus, statusMeaning } from "
 import type { ProviderChange } from "./types.js";
 
 export const STRIPE_DEFAULT_BASE_URL = "https://api.stripe.com";
+/**
+ * The API version every request is sent with, as its `Stripe-Version` header (by `exchange`, the
+ * one function every request goes through), so the shape of each answer is fixed here and not by
+ * the account's default. The version current on 2026-12-03, the day the pages this adapter was
+ * last checked against were read on docs.stripe.com. Nothing has met Stripe with this header: the
+ * test-mode run of 2026-11-29 sent no version. A delivery to the webhook takes the version of
+ * its endpoint, not of a request, so the live endpoint is made with this same version
+ * (docs/deploy.md, step 10).
+ */
+export const STRIPE_API_VERSION = "2026-11-18.endive";
 /** How far a delivery's timestamp may be from our clock, either way (docs/billing.md, rule 6). */
 export const STRIPE_TIMESTAMP_TOLERANCE_SECONDS = 300;
 /** The largest delivery that is read at all. */
@@ -665,8 +684,9 @@ export class StripePayments implements PaymentsAdapter {
   /**
    * Whether a subscription ends at its period's end, and when that period ends. The period's end
    * is on each item from API version `2025-03-31.basil` on, and on the subscription itself
-   * before that; our requests send no `Stripe-Version`, so the account's default decides which
-   * shape comes back, and both are read: the end of the item whose price is `STRIPE_PRICE_PLUS`
+   * before that. Our requests send `STRIPE_API_VERSION`, a version after basil, so the item's is
+   * the shape that comes back; both are still read, since nothing has met Stripe with that header
+   * yet (the test-mode run of 2026-11-29 sent none): the end of the item whose price is `STRIPE_PRICE_PLUS`
    * (never simply the first item, which on a subscription with another product beside Plus may
    * be that product's), then the subscription's own. A missing `cancel_at_period_end` is false.
    */
@@ -895,6 +915,8 @@ export class StripePayments implements PaymentsAdapter {
         method,
         headers: {
           Authorization: `Bearer ${this.options.secretKey}`,
+          // Every answer in one shape, whatever the account's default version is.
+          "Stripe-Version": STRIPE_API_VERSION,
           ...(form ? { "Content-Type": "application/x-www-form-urlencoded" } : {}),
           // Stripe answers a repeat of the same key with the first answer, so a retry of the
           // same event never makes a second checkout.

@@ -10,6 +10,7 @@ import {
   CUSTOMER_METADATA_KEY,
   readCardSetupPrompt,
   readStripeEvent,
+  STRIPE_API_VERSION,
   StripePayments,
   verifyStripeSignature,
 } from "../src/billing/stripe.js";
@@ -374,6 +375,65 @@ describe("the Stripe adapter", () => {
       .ensureCustomer({ customerRef: CUSTOMER })
       .catch((caught: unknown) => caught);
     expect((refused as PaymentsError).details).toEqual({ status: 402, code: 2, readable: true });
+  });
+
+  it("sends the one fixed API version with every call the adapter makes, GET, POST and DELETE alike", async () => {
+    expect(STRIPE_API_VERSION).toBe("2026-11-18.endive");
+    const sent: Sent[] = [];
+    const stripe = new StripePayments({
+      secretKey: "sk_test_123",
+      pricePlus: "price_Plus1",
+      pricePass: "price_Pass1",
+      returnUrl: "https://ambaron.test",
+      // Every answer is empty, so most calls refuse it after sending: only what was sent is read.
+      fetch: answering(200, {}, sent),
+    });
+    const ids = { providerCustomerId: "cus_1", providerSubscriptionId: "sub_1" };
+    const calls: Record<string, () => Promise<unknown>> = {
+      ensureCustomer: () => stripe.ensureCustomer({ customerRef: CUSTOMER }),
+      createCheckout: () =>
+        stripe.createCheckout({ customerRef: CUSTOMER, idempotencyKey: "k", ...ids }),
+      readCheckout: () => stripe.readCheckout({ ...ids, sessionId: "cs_1" }),
+      setEndAtPeriodEnd: () => stripe.setEndAtPeriodEnd({ ...ids, end: true }),
+      cancelNow: () => stripe.cancelNow(ids),
+      readSubscription: () => stripe.readSubscription(ids),
+      createCardSetup: () => stripe.createCardSetup({ ...ids, customerRef: CUSTOMER }),
+      readCardSetup: () => stripe.readCardSetup({ setupId: "seti_1" }),
+      setSubscriptionCard: () => stripe.setSubscriptionCard({ ...ids, paymentMethodId: "pm_1" }),
+      presentState: () => stripe.presentState(ids),
+      createPassCheckout: () =>
+        stripe.createPassCheckout({ customerRef: CUSTOMER, idempotencyKey: "k", ...ids }),
+      expireCheckout: () => stripe.expireCheckout({ ...ids, sessionId: "cs_1" }),
+      presentPass: () => stripe.presentPass({ ...ids, sessionId: "cs_1" }),
+      refundPass: () =>
+        stripe.refundPass({
+          providerPaymentId: "pi_1",
+          idempotencyKey: "k",
+          passId: CUSTOMER,
+          amountCents: 19_900,
+        }),
+      listRefunds: () => stripe.listRefunds({ providerPaymentId: "pi_1" }),
+      deleteCustomer: () => stripe.deleteCustomer(ids),
+      customerPresence: () => stripe.customerPresence(ids),
+    };
+    // Every call of the adapter's that can send is here: a new one is added to the list or fails.
+    const sending = Object.getOwnPropertyNames(StripePayments.prototype).filter(
+      (name) =>
+        !["constructor", "post", "request", "exchange", "present", "periodFacts"].includes(name),
+    );
+    expect(Object.keys(calls).sort()).toEqual(sending.sort());
+    const methods = new Set<string>();
+    for (const [name, call] of Object.entries(calls)) {
+      const before = sent.length;
+      await call().catch(() => undefined);
+      expect(sent.length, name).toBeGreaterThan(before);
+      for (const request of sent.slice(before)) {
+        const headers = request.init.headers as Record<string, string>;
+        expect(headers["Stripe-Version"], name).toBe(STRIPE_API_VERSION);
+        methods.add(String(request.init.method));
+      }
+    }
+    expect([...methods].sort()).toEqual(["DELETE", "GET", "POST"]);
   });
 
   it("makes a subscription checkout for the buyer's own customer, carrying our id, with the price and an idempotency key", async () => {
@@ -1222,7 +1282,10 @@ describe("the Stripe adapter", () => {
       expect(sent[0]?.url).toBe(`https://api.stripe.com/v1/customers/${CUS}`);
       expect(sent[0]?.init.method).toBe(method);
       expect(sent[0]?.init.body).toBeUndefined();
-      expect(sent[0]?.init.headers).toEqual({ Authorization: "Bearer sk_test_123" });
+      expect(sent[0]?.init.headers).toEqual({
+        Authorization: "Bearer sk_test_123",
+        "Stripe-Version": STRIPE_API_VERSION,
+      });
       expect(sent[0]?.init.signal).toBeInstanceOf(AbortSignal);
     };
 
