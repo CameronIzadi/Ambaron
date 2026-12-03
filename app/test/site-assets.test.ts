@@ -186,8 +186,9 @@ describe("the site's files", () => {
 describe("the parts", () => {
   it("are filled for the page they are on", () => {
     const nav = fillPart("shared/nav.html", { page: "pricing", closing: true, signedIn: false });
-    expect(nav).toContain('<a href="/pricing" aria-current="page">Pricing</a>');
-    expect(nav).toContain('<a href="/#what">Product</a>');
+    expect(nav).toContain('<a class="kt-nav__top" href="/pricing" aria-current="page">Pricing</a>');
+    expect(nav).toContain('<a class="kt-nav__go" href="/#what"><b>How it works</b>');
+    expect(nav).toContain('<a class="kt-nav__go" href="/pricing" aria-current="page"><b>Plans</b>');
     expect(nav).toContain('href="#close">Get started</a>');
     expect(nav).not.toContain("Account");
     const signedIn = fillPart("shared/nav.html", {

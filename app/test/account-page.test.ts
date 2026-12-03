@@ -142,9 +142,10 @@ function blockOf(html: string, title: string): string {
   return html.slice(start, end === -1 ? html.indexOf("</section>", start) : end);
 }
 
-// The account's own part of the page: the footer's columns of links are the site's and are on every
-// page (a link to the home page's Buying Pass section among them).
-const aboveFooter = (html: string): string => html.slice(0, html.indexOf("<footer"));
+// The account's own part of the page: the bar's panel and the footer's columns of links are the
+// site's and are on every page (a link to the home page's Buying Pass section in each).
+const aboveFooter = (html: string): string =>
+  html.slice(html.indexOf("</header>"), html.indexOf("<footer"));
 
 describe("the account page of a buyer on Free", () => {
   it("shows the plan, the month's texts, the search as it was read back and its three cars", async () => {

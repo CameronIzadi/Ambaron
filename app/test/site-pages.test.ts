@@ -607,7 +607,9 @@ describe("the pricing page", () => {
 
   it("marks Pricing as the current page, and sends every button to the page's email field", async () => {
     const { html } = await page("/pricing");
-    expect(html).toContain('<a href="/pricing" aria-current="page">Pricing</a>');
+    expect(html).toContain(
+      '<a class="kt-nav__top" href="/pricing" aria-current="page">Pricing</a>',
+    );
     expect(html).toContain('<a class="btn btn--sm" href="#close">Get started</a>');
     for (const button of html.match(/<a class="btn [^"]*" href="[^"]*">/g) ?? []) {
       expect(button).toMatch(/href="#close">$/);
@@ -667,7 +669,24 @@ describe("the home page shows only what launches", () => {
       const sheet = /<div class="kt-nav__sheet"[^>]*>([\s\S]*?)<\/div>/.exec(html)?.[1] ?? "";
       const words = (part: string) =>
         [...part.matchAll(/<a [^>]*>([^<]*)<\/a>/g)].map((m) => String(m[1]));
-      expect(words(bar), path).toEqual(["Product", "Channels", "Pricing"]);
+      // The bar's three words: Product opens the panel and is no link; the other two are links.
+      const tops = [...bar.matchAll(/class="kt-nav__top"[^>]*>([^<]*)</g)].map((m) => String(m[1]));
+      expect(tops, path).toEqual(["Product", "Channels", "Pricing"]);
+      // The panel's links go only to places the footer's columns already go to, and to the
+      // section of the home page on what each car comes with.
+      const panel = [...bar.matchAll(/<a class="kt-nav__go" href="([^"]*)"[^>]*><b>([^<]*)<\/b>/g)];
+      const here = (address: string) => (path === "/" ? address.replace(/^\/(?=#)/, "") : address);
+      expect(
+        panel.map((m) => [m[2], m[1]]),
+        path,
+      ).toEqual([
+        ["How it works", here("/#what")],
+        ["The whole picture", here("/#cards")],
+        ["Buying Pass", here("/#sheet")],
+        ["Channels", here("/#reach")],
+        ["Plans", "/pricing"],
+        ["Out-the-door calculator", "/calculator"],
+      ]);
       expect(words(sheet).slice(0, 3), path).toEqual(["Product", "Channels", "Pricing"]);
       // The phone menu ends with Log in and, held at the bottom of the screen, the main button.
       expect(words(sheet).slice(3), path).toEqual(["Log in", "Get started"]);
