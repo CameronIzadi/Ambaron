@@ -1,0 +1,22 @@
+WORKER B: colour fields, patterns, light grounds, dark glows. Read worker-common.txt first. Your letter is B.
+Your list, in priority order (nn-company : where to start):
+21-lovable    : the gradient picture in the right-hand panel of lovable.dev's sign-in page. S\lovable (signin) ; G2\lovable. Is it an image file, a video, or code? Is the same gradient on its home page?
+22-stripe     : the moving colour gradient at the top of stripe.com's home page (known to be drawn on a canvas). R2\nav-stripe ; R2\stripe-signup. If no capture shows the home page's top, one fresh read of https://stripe.com/ at 1440. Find the canvas, the script that draws it and the colours it is given; cut bg.jpg from the page picture.
+23-sierra     : the blurred green-blue ground behind the chat window near the top of sierra.ai's home page. S\sierra\home ; R2\nav-sierra.
+24-deepgram   : the halftone (dotted) rock at the foot of deepgram.com's sign-up page. R2\deepgram-signup.
+25-abridge    : the red pixel mark on warm paper beside the form on abridge.com's sign-in page, and the paper ground its home page's product cards stand on. S\abridge.
+26-baseten    : the green blocks and dotted rules on baseten.co's sign-up page, and the diagram / blocks its home page uses. S\baseten.
+27-loops      : the orange-brown stripes that come round the corner of the product window on loops.so's home page. R2\loops-home.
+28-wispr      : the cream ground and the drawn character on wisprflow.ai's sign-up page. S\wispr.
+29-attio      : the pale gradient band behind the product window on attio.com's home page, and the sign-in page's ground. R2\attio-home ; R2\attio-signin.
+30-bolt       : the blue glow on near-black behind bolt.new's sign-in dialog. G2\bolt.
+31-vapi       : the dot grid on near-black on dashboard.vapi.ai's sign-in page. R2\vapi-signin.
+32-fireflies  : the dark ground with a glow under the product card on app.fireflies.ai's sign-up page. R2\fireflies-signup.
+33-monday     : the pale lilac ground behind the product cards on monday.com's sign-up page. R2\monday-signup.
+34-typeform   : the dark aubergine panel with the product carousel on typeform.com's sign-up page. R2\typeform-signup.
+35-mistral    : the bands / pixel blocks of orange and red that mistral.ai uses as its picture (home page top or footer). S\mistral.
+36-ramp       : the dotted grid ground under the top of ramp.com's home page. R2\ramp-home.
+37-poke       : the sky / landscape picture behind the top of poke.com's home page. S\poke\home.
+38-anthropic  : ONE of the hand-drawn illustrations on a flat colour that anthropic.com or claude.com uses on its home page. S\anthropic ; S\claude.
+39-elevenlabs : whatever picture or gradient stands behind the product at the top of elevenlabs.io's home page. S\elevenlabs.
+40-modal      : the dark panel with the green diagram on modal.com's sign-up page. S\modal.
