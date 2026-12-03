@@ -84,7 +84,9 @@ globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestIni
   if (!LOCAL_HOSTS.has(url.hostname)) {
     throw new Error(`site-walk: refused a request to another host (${url.hostname})`);
   }
-  return realFetch(input, init);
+  // A redirect is never followed: its destination would not have been looked at. The script's own
+  // calls read a redirect as an answer (`manual`); for any other, one is an error.
+  return realFetch(input, { ...init, redirect: init?.redirect === "manual" ? "manual" : "error" });
 }) as typeof fetch;
 
 // --- Google, stood in for ---

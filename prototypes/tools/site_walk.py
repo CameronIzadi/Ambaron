@@ -81,19 +81,48 @@ def is_local(url):
     return parts.scheme in ("http", "https") and (parts.hostname or "") in LOCAL_HOSTS
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """The refresh is one request to the walk's own server: an answer that points elsewhere is refused."""
+
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def local_paths(value, where="walk"):
+    """Every address in the walk is a path on its own server: none names a host."""
+    if isinstance(value, dict):
+        for key, inner in value.items():
+            if key not in ("base", "buyerCookie"):
+                local_paths(inner, f"{where}.{key}")
+    elif isinstance(value, str) and value.startswith(("/", "http:", "https:")):
+        if not value.startswith("/") or value.startswith("//") or "\\" in value:
+            raise SystemExit(f"site_walk: {where} is not a path on the walk's own server")
+
+
 def load_walk(path):
     walk = json.loads(Path(path).read_text(encoding="utf-8"))
-    if not is_local(walk["base"]):
+    base = walk["base"]
+    if not is_local(base):
         raise SystemExit("site_walk: the walk's server is not on this machine")
-    # A texted link lives ten minutes: the server hands out one made in the last five.
+    # A texted link lives ten minutes: the server hands out one made in the last five. The answer
+    # is also the proof that the server at this address is the walk's own and no other program's
+    # that has taken its port since: without it no page is opened and no form is sent.
     refresh = walk.get("refresh")
-    if refresh:
-        try:
-            with urllib.request.urlopen(walk["base"] + refresh, timeout=60) as answer:
-                walk = json.loads(answer.read().decode("utf-8"))
-        except OSError as error:
-            print(f"site_walk: could not refresh the walk ({error.__class__.__name__}); using the file")
-    return walk
+    if not isinstance(refresh, str) or not refresh.startswith("/") or refresh.startswith("//"):
+        raise SystemExit("site_walk: the walk names no address to refresh it from")
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect)
+    try:
+        with opener.open(base + refresh, timeout=60) as answer:
+            fresh = json.loads(answer.read().decode("utf-8"))
+    except (OSError, ValueError) as error:
+        raise SystemExit(
+            f"site_walk: the walk's server did not answer at {base} ({error.__class__.__name__}); "
+            "start app/scripts/site-walk.ts again"
+        ) from None
+    if not isinstance(fresh, dict) or fresh.get("base") != base:
+        raise SystemExit("site_walk: the server at the walk's address is not the walk's own")
+    local_paths(fresh)
+    return fresh
 
 
 def scan_html(html):
@@ -220,6 +249,10 @@ def main():
     facts = {"base": base, "phone": phone_name, "pages": {}}
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(
+            # Every request that is not to this machine goes to a proxy that is not there, so it
+            # fails in the browser itself: a redirect's destination and a worker's request too,
+            # which the route below is never asked about.
+            proxy={"server": "http://127.0.0.1:9", "bypass": "127.0.0.1,localhost,[::1]"},
             args=[
                 "--disable-background-networking",
                 "--disable-component-update",
@@ -234,6 +267,7 @@ def main():
                 context_options = {
                     "viewport": {"width": first_w, "height": first_h},
                     "reduced_motion": "reduce" if options.reduced_motion else "no-preference",
+                    "service_workers": "block",
                 }
                 if phone_name:
                     context_options.update(is_mobile=True, has_touch=True, device_scale_factor=3)
