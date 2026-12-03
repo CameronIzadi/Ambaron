@@ -14,7 +14,7 @@
    card, after Abridge's sign-in page.
    These are private pages: no script, so every motion here is CSS and each page is whole without it. */
 .kt-signin {
-  --stage: clamp(620px, calc(100svh - 94px), 940px);
+  --stage: clamp(560px, calc(100svh - 94px), 940px);
   --in-shadow: rgba(58, 70, 92, 0.42);
   position: relative;
   isolation: isolate;
@@ -457,6 +457,11 @@
         1fr
       );
     padding-inline: 0;
+  }
+  /* The split's panel is never under 620px tall, the least in which each picture keeps its parts
+     whole. A notice keeps the stage's own least height, so its page is no taller than it was. */
+  .kt-signin--split {
+    --stage: clamp(620px, calc(100svh - 94px), 940px);
   }
   /* The column starts a fixed distance down, about where centring would put the form. It is not centred:
      a centred column moves when the web fonts arrive and its lines wrap differently (measured: the heading
