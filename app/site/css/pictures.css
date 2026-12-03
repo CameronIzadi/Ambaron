@@ -560,6 +560,13 @@
     display: none;
   }
 }
+/* Narrower still, the panel's edge would cut a row's tag in the middle of its word: the rows are
+   then the cars alone, and the notes above still say what is new and what came down. */
+@container (max-width: 539px) {
+  .pc-back__rows .pc-tag {
+    display: none;
+  }
+}
 
 /* ---------- The emailed code: the email ---------- */
 /* The letter is after the mail card on Superhuman's home page (superhuman.com, read 3 December 2026;
