@@ -1125,8 +1125,11 @@
     gap: 72px;
     padding-inline: max(48px, calc((100% - 1160px) / 2));
   }
+  /* two lines in any font: at some widths the fallback's narrower letters held the heading on one
+     line until Newsreader arrived and broke it */
   .kt-signin__say {
     justify-self: start;
+    max-width: 6em;
     font-size: clamp(64px, 6vw, 88px);
     text-align: left;
   }
