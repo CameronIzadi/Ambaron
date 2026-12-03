@@ -11,6 +11,9 @@
 // from that try's confirmation stored under the same key (settleToolStop), so no model is asked
 // again for it.
 //
+// It is the one gate asked about a text the provider recovered late (GateInput.late), and for such
+// a text it acts only on a stop: a late start turns nothing on.
+//
 // It does not pause the buyer's searches: the check and the idle question already skip a buyer
 // whose unasked texts are off, so "start" has nothing to restore.
 
@@ -37,9 +40,17 @@ export function readOptOut(body: string): "off" | "on" | undefined {
 export function optOutGate(deps: GateDeps & { db: Db }): MessageGate {
   return {
     name: "opt-out",
+    readsLateTexts: true,
     async check(input) {
       const way = readOptOut(input.message.body);
-      if (!way) {
+      if (input.late) {
+        // A text recovered late may be older than something the buyer said since: a stop is
+        // honoured, and a start turns nothing on, since a stop may have come after it. No try of
+        // a late text's event ever ran a model, so there is no tool's stop to settle.
+        if (way !== "off") {
+          return "go_on";
+        }
+      } else if (!way) {
         return settleToolStop(deps, input);
       }
       const text = await setUnaskedTexts(deps.db, deps.outbox, {

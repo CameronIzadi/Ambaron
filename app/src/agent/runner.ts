@@ -198,6 +198,13 @@ type EventRow = typeof events.$inferSelect;
 const NOTHING: RunSummary = { status: "skipped", steps: 0, toolsUsed: [], replied: false };
 
 /**
+ * Logged when a text the provider recovered late is kept and not answered (handle). Fixed words,
+ * with no id, no number and none of the buyer's words.
+ */
+export const LATE_TEXT_KEPT_LOG =
+  "linq: a text recovered late was kept as history and not answered";
+
+/**
  * What the buyer is told when an event is given up on. Events of other types are dropped
  * quietly. search.found is one of them on purpose: an alert is a text the buyer did not ask
  * for, and an apology for one that never came would be a second (docs/alerts.md, rule 5).
@@ -792,7 +799,9 @@ export class Runner {
               senderKind: "customer",
               body: message.body,
               externalId,
-              createdAt: this.deps.clock.now(),
+              // A text the provider recovered late is dated when the buyer sent it, so the model's
+              // view shows that time above it (sentLine); it is still stored last, by seq.
+              createdAt: message.sentAt ? new Date(message.sentAt) : this.deps.clock.now(),
             })
             .onConflictDoNothing({ target: [messages.customerId, messages.externalId] });
           // Read back, so that a gate is handed the message as it was stored, by this run or
@@ -836,11 +845,27 @@ export class Runner {
         // welcome, which the welcome gate sends to every first text), or a buyer past their
         // plan's texts. The first gate that does ends the event here, with no model asked, no
         // fixed line and no contact card from here: the gate wrote whatever text was owed.
-        for (const gate of this.deps.gates ?? []) {
-          const answer = await gate.check({ scope, eventId: event.id, message: thread.stored });
+        // A text the provider recovered late is history (src/channels/linq.ts): it may be older
+        // than something the buyer said since, and an answer to it hours on can be worse than
+        // none. Only the gate that honours a stop is asked, and nothing else answers it. The
+        // buyer's first text is the exception: they have never heard from Ambaron, and the
+        // welcome, late, is better than none. A retry finds the same, from the stored messages.
+        const late = message.late === true && !thread.first;
+        const gates = (this.deps.gates ?? []).filter((gate) => !late || gate.readsLateTexts);
+        for (const gate of gates) {
+          const answer = await gate.check({
+            scope,
+            eventId: event.id,
+            message: thread.stored,
+            ...(late ? { late: true } : {}),
+          });
           if (answer === "handled") {
             return { status: "done", steps: 0, toolsUsed: [], replied: false };
           }
+        }
+        if (late) {
+          console.info(LATE_TEXT_KEPT_LOG);
+          return { status: "done", steps: 0, toolsUsed: [], replied: false };
         }
         // This event's own welcome, if code sent one: the first-message note says the model was
         // already introduced only when that welcome may have reached the buyer.

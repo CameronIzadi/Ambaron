@@ -18,6 +18,14 @@ export const MessageReceived = z.object({
    * goes into the path of a request.
    */
   chatId: z.uuid().optional(),
+  /**
+   * Present, and true, only when the provider recovered this text late, after the buyer sent it
+   * (Linq's `reconciled_at`, src/channels/linq.ts). Such a text is kept as history and not
+   * answered, except a stop and the buyer's first text (handle in src/agent/runner.ts).
+   */
+  late: z.literal(true).optional(),
+  /** When the buyer sent a late text, as the provider says, when that can be read. */
+  sentAt: z.iso.datetime().optional(),
 });
 
 /**

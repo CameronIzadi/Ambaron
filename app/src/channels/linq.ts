@@ -63,6 +63,13 @@
  * reply, how soon the status moves after a reply, and whether a send's answer or its message.sent
  * already counts that send.
  *
+ * NEVER RUN: a text Linq recovered late (`reconciled_at` on message.received). Written from the
+ * field's description in Linq's published API contract, read on 2026-12-01 and 2026-12-03, not
+ * from a delivery: none carrying the field has ever been seen. One sent more than
+ * LINQ_RECONCILED_MAX_AGE_MINUTES before it arrives is marked late on its event, with its sending
+ * time when that can be read, and the runner keeps it as history and answers it only when it is a
+ * stop or the buyer's first text.
+ *
  * NEVER RUN: shareContactCard, written on 2026-11-15 from Linq's contact-card guide and the
  * reference page of the share call. No card was set up and no share was sent. The page
  * documents no answer for a share that worked, so any 2xx is taken as one.
@@ -90,8 +97,9 @@ export const LINQ_DEFAULT_BASE_URL = "https://api.linqapp.com/api/partner";
 /** How far a webhook's timestamp may be from our clock, either way. */
 export const LINQ_TIMESTAMP_TOLERANCE_SECONDS = 300;
 /**
- * A message Linq recovered late is acted on only if it was sent this recently. Our own number:
- * Linq's API contract says to treat such a message as history and gives no age (readLinqEvent).
+ * A message Linq recovered late is live only if it was sent this recently; an older one is kept as
+ * history and marked late. Our own number: Linq's API contract says to treat such a message as
+ * history and gives no age (readLinqEvent).
  */
 export const LINQ_RECONCILED_MAX_AGE_MINUTES = 15;
 /** What stands in for the words of a message that had only attachments. */
@@ -1010,18 +1018,26 @@ function read(raw: unknown, options: { ourNumber: string; now: Date }): LinqEven
     // iMessage can come from an email address, and a customer is known by their phone number.
     return ignored("the sender is not a phone number");
   }
+  // Whether the text came late, and when it was sent: marked on the event, never a reason to drop it.
+  let late: { late: true; sentAt?: string } | undefined;
   if (data.reconciled_at !== undefined && data.reconciled_at !== null) {
     // Linq's published API contract (linq-api-v3.yaml, linked from docs.linqapp.com/llms.txt),
-    // in its description of `reconciled_at` on the received-message webhook, read 2026-12-01:
-    // such a message "is genuine but is arriving late and out of real-time order, so treat it as
-    // history rather than as a live inbound (for example, suppress auto-replies)". Linq's guides
-    // do not mention the field. Acting on a stale request could do something the buyer no longer
-    // wants. The 15 minutes (LINQ_RECONCILED_MAX_AGE_MINUTES) is our own number: no Linq page
-    // gives one. A message older than that is not stored at all (README, "Known limits").
+    // in its description of `reconciled_at` on the received-message webhook, read 2026-12-01 and
+    // by the build's lead again on 2026-12-03: such a message "is genuine but is arriving late and
+    // out of real-time order, so treat it as history rather than as a live inbound (for example,
+    // suppress auto-replies)". Linq's guides do not mention the field. Acting on a stale request
+    // could undo something the buyer said since. So a text sent more than
+    // LINQ_RECONCILED_MAX_AGE_MINUTES ago, or whose sending time cannot be read, is kept and marked
+    // late (rule 7: nothing of the buyer's is dropped), and the runner keeps it as history and
+    // answers it only when it is a stop or the buyer's first text. The 15 minutes is our own
+    // number: no Linq page gives one. One sent inside it is live, as any text.
     const sentAt = typeof data.sent_at === "string" ? Date.parse(data.sent_at) : Number.NaN;
     const oldest = options.now.getTime() - LINQ_RECONCILED_MAX_AGE_MINUTES * 60_000;
     if (!(sentAt >= oldest)) {
-      return ignored("a message recovered late, too old to act on");
+      const when = Number.isFinite(sentAt) ? new Date(sentAt).toISOString() : undefined;
+      // A time outside the four-digit years is not one the event can carry: the text is still late.
+      late =
+        when !== undefined && /^\d{4}-/.test(when) ? { late: true, sentAt: when } : { late: true };
     }
   }
 
@@ -1101,6 +1117,7 @@ function read(raw: unknown, options: { ourNumber: string; now: Date }): LinqEven
     ...(typeof data.chat.id === "string" && UUID.test(data.chat.id)
       ? { chatId: data.chat.id.toLowerCase() }
       : {}),
+    ...late,
   });
   if (!event.success) {
     // Checked here so the router never drops, in silence, an event this file built.

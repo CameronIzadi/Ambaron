@@ -29,12 +29,12 @@ export type IngestResult =
   | { status: "dropped"; reason: string }
   /**
    * A text from a number that has not signed up. Nothing of it was kept. "answered" says
-   * what became of the fixed answer, or "not_again" when the number was answered already
-   * within the day.
+   * what became of the fixed answer, "not_again" when the number was answered already
+   * within the day, or "late" when the text was recovered late and is owed no answer.
    */
   | {
       status: "turned_away";
-      answered: TurnedAwayStatus | "not_again";
+      answered: TurnedAwayStatus | "not_again" | "late";
       /**
        * Present when the text held a live code but every place under SIGNUP_CAP was taken: the
        * code was used up and its address put on the waitlist (docs/waitlist.md).
@@ -489,6 +489,13 @@ export class Router {
     now: Date,
     waitlisted: boolean,
   ): Promise<Stored> {
+    if (message.late) {
+      // A text the provider recovered late is history, and its provider says to suppress
+      // auto-replies to it (src/channels/linq.ts): no fixed answer, and nothing of it is kept.
+      return waitlisted
+        ? { status: "turned_away", answered: "late", waitlisted: true }
+        : { status: "turned_away", answered: "late" };
+    }
     const [seen] = await tx
       .select({ lastAnsweredAt: turnedAway.lastAnsweredAt })
       .from(turnedAway)
