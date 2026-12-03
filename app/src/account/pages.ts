@@ -119,7 +119,8 @@ function sky(name: Sky): string {
 
 /**
  * The grounds a panel's picture stands on (site/img): deeper dawns than the skies, so that a white
- * card stands out from them. "d-01" a painted dawn, "d-03" the three suns, "d-04" the one sun.
+ * card stands out from them. Four are drawn, as SVG: "d-01" the rings of a sunrise, "d-02" a dusk,
+ * "d-03" the three suns, "d-04" the one sun. "d-06" is a painting of a place, a generated picture.
  */
 type Ground = "d-01" | "d-02" | "d-03" | "d-04" | "d-06";
 

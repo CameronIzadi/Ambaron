@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" width="1536" height="1024" viewBox="0 0 1536 1024" preserveAspectRatio="xMidYMid slice">
+<defs>
+<radialGradient id="lit" cx="24%" cy="16%" r="62%"><stop offset="0" stop-color="#fff2d0" stop-opacity="1"/><stop offset=".5" stop-color="#fff2d0" stop-opacity=".25"/><stop offset="1" stop-color="#fff2d0" stop-opacity="0"/></radialGradient>
+<radialGradient id="dark" cx="26%" cy="20%" r="95%"><stop offset=".5" stop-color="#2a0a3a" stop-opacity="0"/><stop offset="1" stop-color="#2a0a3a" stop-opacity=".5"/></radialGradient>
+<linearGradient id="rim" x1="8%" y1="4%" x2="62%" y2="70%"><stop offset="0" stop-color="#fff4dc" stop-opacity="1"/><stop offset=".3" stop-color="#ffe0c0" stop-opacity=".4"/><stop offset=".62" stop-color="#ffe0c0" stop-opacity="0"/></linearGradient>
+<filter id="b6" filterUnits="userSpaceOnUse" x="-600" y="-600" width="2736" height="2224"><feGaussianBlur stdDeviation="7"/></filter>
+<filter id="b30" filterUnits="userSpaceOnUse" x="-600" y="-600" width="2736" height="2224"><feGaussianBlur stdDeviation="30"/></filter>
+<filter id="b90" filterUnits="userSpaceOnUse" x="-600" y="-600" width="2736" height="2224"><feGaussianBlur stdDeviation="90"/></filter>
+<filter id="speck" filterUnits="userSpaceOnUse" x="0" y="0" width="1536" height="1024"><feTurbulence type="fractalNoise" baseFrequency="1.15" numOctaves="2" seed="7" result="n"/><feColorMatrix in="n" values="0 0 0 0 1  0 0 0 0 .96  0 0 0 0 .9  0 0 0 .55 -.17" result="s"/><feComposite in="s" in2="SourceAlpha" operator="in"/></filter>
+<radialGradient id="g" cx="30%" cy="28%" r="95%"><stop offset="0" stop-color="#22235f"/><stop offset=".5" stop-color="#1a1b4e"/><stop offset="1" stop-color="#111138"/></radialGradient>
+<linearGradient id="a" x1="14%" y1="6%" x2="80%" y2="92%"><stop offset="0" stop-color="#c8487a"/><stop offset=".45" stop-color="#912a62"/><stop offset="1" stop-color="#4e1a52"/></linearGradient>
+<linearGradient id="b" x1="14%" y1="6%" x2="80%" y2="92%"><stop offset="0" stop-color="#ff8262"/><stop offset=".45" stop-color="#e2565c"/><stop offset="1" stop-color="#9a3058"/></linearGradient>
+<linearGradient id="c" x1="14%" y1="6%" x2="80%" y2="92%"><stop offset="0" stop-color="#ffd06a"/><stop offset=".4" stop-color="#f7a544"/><stop offset="1" stop-color="#dc7038"/></linearGradient>
+<clipPath id="ka"><circle cx="1300" cy="560" r="530"/></clipPath>
+<clipPath id="kb"><circle cx="1318" cy="800" r="530"/></clipPath>
+<clipPath id="kc"><circle cx="1392" cy="1010" r="536"/></clipPath>
+</defs>
+<rect width="1536" height="1024" fill="url(#g)"/>
+<ellipse cx="1000" cy="640" rx="330" ry="470" fill="#b83a78" opacity=".2" filter="url(#b90)"/>
+<circle cx="1300" cy="560" r="526" fill="none" stroke="url(#rim)" stroke-width="16" opacity="0.38" filter="url(#b6)"/>
+<circle cx="1300" cy="560" r="530" fill="url(#a)"/>
+<circle cx="1300" cy="560" r="530" fill="url(#lit)" opacity="0.12"/>
+<circle cx="1300" cy="560" r="530" fill="url(#dark)"/>
+<circle cx="1300" cy="560" r="530" filter="url(#speck)" opacity="0.6"/>
+<circle cx="1300" cy="560" r="524" fill="none" stroke="url(#rim)" stroke-width="12" opacity="0.45" filter="url(#b6)"/>
+<circle cx="1300" cy="560" r="529" fill="none" stroke="url(#rim)" stroke-width="2" opacity="0.75"/>
+<g clip-path="url(#ka)"><circle cx="1292" cy="778" r="536" fill="#2c0734" opacity=".66" filter="url(#b30)"/></g>
+<circle cx="1318" cy="800" r="526" fill="none" stroke="url(#rim)" stroke-width="16" opacity="0.42" filter="url(#b6)"/>
+<circle cx="1318" cy="800" r="530" fill="url(#b)"/>
+<circle cx="1318" cy="800" r="530" fill="url(#lit)" opacity="0.14"/>
+<circle cx="1318" cy="800" r="530" fill="url(#dark)"/>
+<circle cx="1318" cy="800" r="530" filter="url(#speck)" opacity="0.6"/>
+<circle cx="1318" cy="800" r="524" fill="none" stroke="url(#rim)" stroke-width="12" opacity="0.51" filter="url(#b6)"/>
+<circle cx="1318" cy="800" r="529" fill="none" stroke="url(#rim)" stroke-width="2" opacity="0.85"/>
+<g clip-path="url(#kb)"><circle cx="1366" cy="988" r="542" fill="#64122e" opacity=".6" filter="url(#b30)"/></g>
+<circle cx="1392" cy="1010" r="532" fill="none" stroke="url(#rim)" stroke-width="16" opacity="0.50" filter="url(#b6)"/>
+<circle cx="1392" cy="1010" r="536" fill="url(#c)"/>
+<circle cx="1392" cy="1010" r="536" fill="url(#lit)" opacity="0.2"/>
+<circle cx="1392" cy="1010" r="536" fill="url(#dark)"/>
+<circle cx="1392" cy="1010" r="536" filter="url(#speck)" opacity="0.6"/>
+<circle cx="1392" cy="1010" r="530" fill="none" stroke="url(#rim)" stroke-width="12" opacity="0.60" filter="url(#b6)"/>
+<circle cx="1392" cy="1010" r="535" fill="none" stroke="url(#rim)" stroke-width="2" opacity="1"/>
+</svg>

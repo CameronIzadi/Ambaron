@@ -79,7 +79,7 @@
   background-image: url("../img/h-ground.jpg");
 }
 .kt-signin__sky--d-03 {
-  background-image: url("../img/d-03.jpg");
+  background-image: url("../img/d-03.svg");
 }
 .kt-signin__side .ip,
 .kt-signin__side .pc {
@@ -523,17 +523,17 @@
   /* The panel's ground: a deeper dawn than the sky a phone gets behind its heading, so that a white
      card stands out from it. */
   .kt-signin__side--d-01 .kt-signin__sky {
-    background-image: url("../img/d-01.jpg");
+    background-image: url("../img/d-01.svg");
   }
   .kt-signin__side--d-02 .kt-signin__sky {
-    background-image: url("../img/d-02.jpg");
+    background-image: url("../img/d-02.svg");
   }
   .kt-signin__side--d-03 .kt-signin__sky {
-    background-image: url("../img/d-03.jpg");
+    background-image: url("../img/d-03.svg");
     background-position: 86% 50%;
   }
   .kt-signin__side--d-04 .kt-signin__sky {
-    background-image: url("../img/d-04.jpg");
+    background-image: url("../img/d-04.svg");
   }
   .kt-signin__side--d-06 .kt-signin__sky {
     background-image: url("../img/d-06.jpg");
