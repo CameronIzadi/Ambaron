@@ -391,6 +391,13 @@
   color: var(--ink);
   overflow-wrap: anywhere;
 }
+/* The address always starts a line of its own. Beside the words before it, it fitted on their line
+   in one font and not in the other at some widths, so the line re-wrapped when the page's font
+   arrived and everything under it moved up a line (29px at 1920 wide). */
+.kt-signin__address::before {
+  content: "\a";
+  white-space: pre;
+}
 .kt-signin__lead--next {
   margin-top: 8px;
 }
