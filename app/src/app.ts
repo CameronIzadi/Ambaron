@@ -174,6 +174,12 @@ export interface Overrides {
    * pass their own, a stand-in Google, so nothing reaches the network; unset in production.
    */
   googleFetch?: typeof fetch;
+  /**
+   * The number the pages show a visitor to text, where no texting provider is connected. For a
+   * local walk of the website (scripts/site-walk.ts), so that "One step left" is drawn as a
+   * visitor sees it. A connected line's own number comes first, and src/server.ts passes none.
+   */
+  lineNumber?: string;
 }
 
 /** How often the background work runs. Left out, the pool's POLL_EVERY_MS and HOUSEKEEPING_EVERY_MS. */
@@ -1275,7 +1281,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       plans: billing,
       baseUrl: config.PUBLIC_BASE_URL,
       // The number the buyer texts is shown only when a real line is connected.
-      lineNumber: linq?.fromNumber,
+      lineNumber: linq?.fromNumber ?? overrides.lineNumber,
       clientAddressHeader: config.CLIENT_ADDRESS_HEADER,
       google,
     },
@@ -1283,7 +1289,10 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       db,
       now: () => clock.now(),
       settings: config,
-      account: { baseUrl: config.PUBLIC_BASE_URL, lineNumber: linq?.fromNumber },
+      account: {
+        baseUrl: config.PUBLIC_BASE_URL,
+        lineNumber: linq?.fromNumber ?? overrides.lineNumber,
+      },
     },
     dealerPages: dealerInvitePage,
     onDeliveryFailed: (providerRef) => outbox.markUndelivered("linq", providerRef),

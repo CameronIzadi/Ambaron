@@ -192,6 +192,9 @@ class StandInGoogle {
 
 // --- The app ---
 
+/** The number the walk's pages ask a visitor to text: the one before the first made-up buyer's. */
+const LINE_NUMBER = "+13055550100";
+
 const google = new StandInGoogle(googleRedirectUri(base));
 const config = loadConfig({
   AMBARON_ENV: "development",
@@ -218,7 +221,14 @@ if (config.OPENAI_API_KEY || config.LINQ_API_KEY || config.DATABASE_URL) {
 }
 
 // As src/server.ts makes it: the worker pool and housekeeping in the background.
-const ambaron = createAmbaron(config, { background: true, googleFetch: google.fetch });
+// A made-up number in the range kept for fiction, so that "One step left" shows the code, the
+// button and the written-out text as a visitor sees them. Nothing is sent to it: texting is the
+// stand-in.
+const ambaron = createAmbaron(config, {
+  background: true,
+  googleFetch: google.fetch,
+  lineNumber: LINE_NUMBER,
+});
 if (!ambaron.fakes) {
   throw new Error("site-walk: the stand-in texting adapter is not in use");
 }
