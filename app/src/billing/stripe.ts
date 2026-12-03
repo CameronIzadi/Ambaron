@@ -41,6 +41,10 @@
  * its top level, so `readStripeEvent` finds no subscription id on an invoice delivery; that id is
  * kept for the record only, and the buyer is found by the customer, so nothing reads it.
  *
+ * THE PLUS CHECKOUT'S `allowed_payment_method_types[0]=card` HAS MET NO LIVE SERVICE: added to
+ * `createCheckout` on 2026-12-03. The test-mode run of 2026-11-29 paid with a card on a checkout
+ * that did not send it.
+ *
  * THE BUYING PASS'S CALLS HAVE MET NO LIVE SERVICE: `createPassCheckout`, `expireCheckout`,
  * `presentPass` (with its lookup of a promotion code) and `readPassPrompt` were written on
  * 2026-11-29 from Stripe's API reference as read that day on docs.stripe.com: "Create a
@@ -229,6 +233,12 @@ export class StripePayments implements PaymentsAdapter {
       [`subscription_data[metadata][${CUSTOMER_METADATA_KEY}]`]: input.customerRef,
       success_url: successUrl,
       cancel_url: cancelUrl,
+      // Cards only (wallets that pay by card among them), as the pass's checkout. Stripe's page
+      // on Smart Retries (read 2026-12-03) says it does not retry a failed payment by Cash App Pay
+      // or Amazon Pay: it makes one attempt and the subscription moves at once to the outcome set
+      // for when all retries fail, so a renewal by either would skip the retry period in which
+      // Plus stays on (docs/billing.md, rule 12).
+      "allowed_payment_method_types[0]": "card",
     });
     const answer = await this.post("/v1/checkout/sessions", form, input.idempotencyKey);
     const read = z

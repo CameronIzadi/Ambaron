@@ -474,6 +474,12 @@ describe("the Stripe adapter", () => {
     expect(form.get("client_reference_id")).toBe(CUSTOMER);
     expect(form.get(`subscription_data[metadata][${CUSTOMER_METADATA_KEY}]`)).toBe(CUSTOMER);
     expect(form.get("success_url")).toBe("https://ambaron.test");
+    // Cards only: Stripe retries no failed renewal by Cash App Pay or Amazon Pay.
+    expect(form.getAll("allowed_payment_method_types[0]")).toEqual(["card"]);
+    expect(
+      [...form.keys()].filter((key) => key.startsWith("allowed_payment_method_types")),
+    ).toEqual(["allowed_payment_method_types[0]"]);
+    expect(form.has("payment_method_types[0]")).toBe(false);
     expect(sent[0]?.init.signal).toBeInstanceOf(AbortSignal);
     // Always for the customer the buyer is bound to: Stripe makes no customer of its own.
     expect(form.get("customer")).toBe("cus_Bound1");
