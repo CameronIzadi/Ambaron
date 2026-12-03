@@ -44,6 +44,14 @@
     --z: 1.15;
   }
 }
+/* A browser with no size containers (those from before 2023) cannot place the cards, which stand
+   at lengths of the frame, and never leaves one out: there the picture is not drawn, and the panel
+   is the painted sky alone. The form beside it needs nothing of the picture. */
+@supports not (container-type: size) {
+  .pc {
+    display: none;
+  }
+}
 .pc img {
   display: block;
   width: 100%;
