@@ -184,3 +184,52 @@
 .ip--hung .ip__screen {
   border-radius: 0 0 var(--ip-r-screen) var(--ip-r-screen);
 }
+/* More light on the rim, after the rendered phone the owner set beside this one (option B of the
+   frame test): a polished edge that catches the light along the upper left and down the right side,
+   brighter and a little wider than the rim's hairline, with a thin line of shade at its very edge, and
+   the band's thin breaks (two on the sides, one on the top). One block, which repeats the rim's
+   background and shadows with the light added: take it out and the rim is as it was. */
+.ip {
+  --ip-polish: calc(var(--ip-w) * 0.0042);
+  --ip-break: rgba(226, 226, 222, 0.95);
+  --ip-break-w: calc(var(--ip-w) * 0.0075);
+  background:
+    linear-gradient(var(--ip-break), var(--ip-break)) left 0 top calc(var(--ip-w) * 0.26) /
+    calc(var(--ip-rim) + 1px) var(--ip-break-w) no-repeat,
+    linear-gradient(var(--ip-break), var(--ip-break)) right 0 top calc(var(--ip-w) * 0.26) /
+    calc(var(--ip-rim) + 1px) var(--ip-break-w) no-repeat,
+    linear-gradient(var(--ip-break), var(--ip-break)) left calc(var(--ip-w) * 0.73) top 0 /
+    var(--ip-break-w) calc(var(--ip-rim) + 1px) no-repeat,
+    linear-gradient(
+      135deg,
+      rgba(255, 255, 255, 0.2) 0%,
+      rgba(255, 255, 255, 0) 26%,
+      rgba(255, 255, 255, 0) 74%,
+      rgba(255, 255, 255, 0.12) 100%
+    ),
+    conic-gradient(
+      from 0deg,
+      #c5c5c3 0deg,
+      #b6b6b4 26deg,
+      #aaaaa8 60deg,
+      #b3b3b1 120deg,
+      #d6d6d3 154deg,
+      #bcbcba 180deg,
+      #a8a8a6 206deg,
+      #aeaeac 270deg,
+      #bbbbb9 310deg,
+      #d9d9d6 334deg,
+      #c5c5c3 360deg
+    );
+  box-shadow:
+    inset 0 0 0 0.5px rgba(96, 96, 94, 0.45),
+    inset var(--ip-polish) var(--ip-polish) calc(var(--ip-polish) * 0.9)
+    calc(var(--ip-polish) * -0.1) rgba(255, 255, 255, 0.92),
+    inset calc(var(--ip-polish) * -1.1) 0 calc(var(--ip-polish) * 0.9) 0 rgba(255, 255, 255, 0.8),
+    inset 0 0 0 0.75px rgba(255, 255, 255, 0.5),
+    0 0 0 0.75px rgb(var(--ip-shade) / 0.3),
+    0 1px 2px rgb(var(--ip-shade) / calc(0.2 * var(--ip-depth))),
+    0 8px 8px rgb(var(--ip-shade) / calc(0.14 * var(--ip-depth))),
+    0 8px 32px rgb(var(--ip-shade) / calc(0.2 * var(--ip-depth))),
+    0 28px 72px rgb(var(--ip-shade) / calc(0.3 * var(--ip-depth)));
+}
