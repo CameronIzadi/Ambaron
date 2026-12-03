@@ -48,8 +48,9 @@ export interface DecisionAsk {
 
 /**
  * Records a decision that is not an offer (too few dealers, not in the state, not on sale): the
- * ask and, with `text`, the text that says so, in one owner transaction. The event's claim is
- * renewed first (ClaimLost when another run has the event), then the buyer's lock is taken. When
+ * ask and, with `text`, the text that says so, in one owner transaction. The buyer's lock is taken
+ * first and the event's claim renewed after it (ClaimLost when another run has the event), the one
+ * order with the deletion's door (docs/deletion.md, "The door"). When
  * the event's decision is already recorded, nothing is written and its text is handed back.
  * Without `text` (no more texts may go in the run) only the ask is recorded.
  */
@@ -69,10 +70,10 @@ export async function recordPassDecision(
 ): Promise<{ action?: ActionRow | undefined; earlier: boolean }> {
   const key = passDecisionKey(input.eventId);
   return systemRun(db, async (tx) => {
+    await lockCustomer(tx, input.customerId);
     if (input.claim) {
       await renewClaim(tx, input.claim);
     }
-    await lockCustomer(tx, input.customerId);
     const earlier = await outbox.findByKey(tx, key);
     if (earlier) {
       return { action: earlier, earlier: true };

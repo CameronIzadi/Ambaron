@@ -317,7 +317,9 @@ export class QuoteStore implements QuoteRecorder {
     const { customerId } = input;
     return systemRun(this.deps.db, async (tx): Promise<RecordAnswer> => {
       // The buyer's lock first, then the run's claim, held to the end of the write: a run that
-      // was replaced finds out here and stores nothing, and two readings never race.
+      // was replaced finds out here and stores nothing, and two readings never race. It is the
+      // one order every transaction that takes both keeps, the run's own scoped ones included
+      // (src/db/scope.ts), so this write and the successor's never wait on each other.
       await lockCustomer(tx, customerId);
       await renewClaim(tx, input.claim);
       const [own] = await tx

@@ -167,6 +167,36 @@ describe("boundaries in the code", () => {
     expect(closing?.text).not.toMatch(/\.(insert|update|delete)\(/);
   });
 
+  it("takes the buyer's lock before it renews a run's claim on the event's row, in every transaction", () => {
+    // One order for the two (AGENTS.md, "Deciding for a customer"; docs/deletion.md, "The door"):
+    // the door takes the buyer's lock and then ends the buyer's events, so a writer that renewed
+    // its event's row and then waited for the buyer's lock would wait on the door as it waits on
+    // the writer. Each call of renewClaim must have lockCustomer between it and the start of its
+    // transaction, a few lines above.
+    const opens = /\bsystemRun\(|\.transaction\(|\.run\(/;
+    const wrong: string[] = [];
+    for (const file of files) {
+      const lines = file.text.split("\n");
+      lines.forEach((line, index) => {
+        if (!/\brenewClaim\(/.test(line) || /function renewClaim\(/.test(line)) {
+          return;
+        }
+        let start = -1;
+        for (let back = index - 1; back >= Math.max(0, index - 15); back -= 1) {
+          if (opens.test(lines[back] ?? "")) {
+            start = back;
+            break;
+          }
+        }
+        const between = start < 0 ? [] : lines.slice(start, index);
+        if (!between.some((above) => /\blockCustomer\(/.test(above))) {
+          wrong.push(`${file.name}:${index + 1}`);
+        }
+      });
+    }
+    expect(wrong).toEqual([]);
+  });
+
   it("keeps tools and the context builder inside the customer's scope", () => {
     for (const name of ["src/agent/tools.ts", "src/agent/context.ts", "src/agent/policy.ts"]) {
       const file = files.find((candidate) => candidate.name === name);

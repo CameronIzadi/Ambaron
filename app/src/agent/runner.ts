@@ -10,7 +10,7 @@ import type { LongDistanceSettings } from "../config.js";
 import type { Clock } from "../core/clock.js";
 import { idempotencyKey } from "../core/ids.js";
 import type { Db, Tx } from "../db/client.js";
-import { ensureCustomerConversation } from "../db/queries.js";
+import { ensureCustomerConversation, lockCustomer } from "../db/queries.js";
 import {
   type ActionStatus,
   actions,
@@ -647,6 +647,11 @@ export class Runner {
    * renewal is (the event's id, its attempt number and `processing`, renewing `claimed_at`): when
    * the fence matches no row the run was replaced, ClaimLost is thrown and nothing is written. For
    * the writes that settle a try and touch what the run role may not write (rule 7).
+   *
+   * The buyer's lock comes first, as in the scope. The write then updates the event's row a second
+   * time in the transaction, and the server checks that row's foreign key again, with a share lock
+   * on the customer's row, which the deletion's door holds FOR UPDATE while it ends the buyer's
+   * events: without the buyer's lock first the two would wait on each other.
    */
   private settleTry<T>(scope: Scope, fn: (tx: Tx) => Promise<T>): Promise<T> {
     const claim = scope.claim;
@@ -654,6 +659,7 @@ export class Runner {
       throw new Error("a try is settled only under the run's own claim");
     }
     return systemRun(this.deps.db, async (tx) => {
+      await lockCustomer(tx, scope.customerId);
       await renewClaim(tx, claim);
       return fn(tx);
     });

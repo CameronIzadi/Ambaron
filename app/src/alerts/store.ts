@@ -128,17 +128,19 @@ export async function setUnaskedTexts(
     now: Date;
     /**
      * The run's hold on the event, when the gate runs under one (the runner's scope). Renewed
-     * first in this owner-role transaction, so a run that was replaced writes nothing
-     * (AGENTS.md, rule 7): a stale STOP could otherwise turn alerts off after a later START.
+     * in this owner-role transaction before anything is read, so a run that was replaced writes
+     * nothing (AGENTS.md, rule 7): a stale STOP could otherwise turn alerts off after a later START.
      */
     claim?: Claim | undefined;
   },
 ): Promise<ActionRow | undefined> {
   return systemRun(db, async (tx) => {
+    // The buyer's lock before the event's row, the one order with the deletion's door, which
+    // holds the buyer's lock while it ends the buyer's events (docs/deletion.md, "The door").
+    await lockCustomer(tx, input.customerId);
     if (input.claim) {
       await renewClaim(tx, input.claim);
     }
-    await lockCustomer(tx, input.customerId);
     const key = optOutTextKey(input.eventId);
     const done = await outbox.findByKey(tx, key);
     if (done) {

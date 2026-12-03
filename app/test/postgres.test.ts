@@ -327,10 +327,10 @@ describe.skipIf(!onServer)("on a real Postgres server", () => {
 
   // One order for the buyer's lock and an event's row, the buyer's lock first: the door has to hold
   // the buyer before it can know which events to end, so everything else that takes both takes the
-  // buyer's lock before the event's row. Each test queues two writers at the buyer's lock in a known
-  // order and asserts that neither is ended as one side of a deadlock.
+  // buyer's lock before the event's row. Each test queues two writers in a known order, behind a
+  // holder on a third connection, and asserts that neither is ended as one side of a deadlock.
 
-  it.fails("(fails until the buyer's lock comes first) never lets the opt-out's write and the deletion's door wait on each other", async () => {
+  it("never lets the opt-out's write and the deletion's door wait on each other", async () => {
     const h = harness(database, { script: replyOnce("Hi.") });
     const buyer = await buyerWithEvent(h);
     const [door, optOut] = await queuedForTheBuyersLock(
@@ -365,7 +365,7 @@ describe.skipIf(!onServer)("on a real Postgres server", () => {
     expect(confirmation).toEqual([]);
   });
 
-  it.fails("(fails until the buyer's lock comes first) never lets a run's scoped write and the deletion's door wait on each other", async () => {
+  it("never lets a run's scoped write and the deletion's door wait on each other", async () => {
     const h = harness(database, { script: replyOnce("Hi.") });
     const buyer = await buyerWithEvent(h);
     const content = `written under the claim ${randomUUID()}`;
@@ -447,7 +447,7 @@ describe.skipIf(!onServer)("on a real Postgres server", () => {
     expect(written).toHaveLength(1);
   });
 
-  it.fails("(fails until the buyer's lock comes first) never lets a run's give-up and the deletion's door wait on each other", async () => {
+  it("never lets a run's give-up and the deletion's door wait on each other", async () => {
     // The give-up is an owner transaction fenced by the run's claim (settleTry): it renews the claim
     // and then updates the same event's row again to drop it. Updating a row this transaction has
     // already updated makes the server check the row's foreign key, which reads the customer's row

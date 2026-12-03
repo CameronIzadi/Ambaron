@@ -542,7 +542,10 @@ export class PassPlans {
       return { kind: "reach_failed" };
     }
     return systemRun(db, async (tx): Promise<PlanMade> => {
-      // A run that was replaced makes no plan: its claim is renewed inside the write.
+      // A run that was replaced makes no plan: its claim is renewed inside the write, after the
+      // buyer's lock, the one order with the deletion's door (docs/deletion.md, "The door").
+      // lockDealerKeys below takes the buyer's lock again, at no cost, before the dealers'.
+      await lockCustomer(tx, customerId);
       if (options.claim) {
         await renewClaim(tx, options.claim);
       }
