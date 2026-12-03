@@ -772,8 +772,11 @@ export class Account {
    * (expireGoogleCodes). One never seen before, or one the sweep removed after it was read, is made
    * as this buyer's. Only "connected" writes: the card is never written here.
    *
-   * Locks: the one lock of all Google accounts first, then the buyer's own lock, and never another
-   * customer's lock (lockGoogleAccounts in src/account/google-store.ts says why); then the
+   * Locks: the cap's lock first, since the step ends the account's codes and every step that
+   * changes a sign-up's row takes it before anything (CAP_LOCK in src/account/waitlist.ts; without
+   * it, a text claiming another of the account's codes and this step could each hold the row the
+   * other waits for); then the one lock of all Google accounts, then the buyer's own lock, and never
+   * another customer's lock (lockGoogleAccounts in src/account/google-store.ts says why); then the
    * session's row, and the holder's row FOR UPDATE.
    */
   async googleConnect(
@@ -790,6 +793,7 @@ export class Account {
     const authoritative = proof.authoritative === true;
     const now = this.deps.clock.now();
     return systemRun(this.deps.db, async (tx): Promise<GoogleConnectAnswer> => {
+      await lockCap(tx);
       await lockGoogleAccounts(tx);
       await lockCustomer(tx, session.customerId);
       if (!(await isBuyersLiveSession(tx, session, now))) {
@@ -865,6 +869,9 @@ export class Account {
       eq(googleAccounts.customerId, input.customerId),
     );
     return systemRun(this.deps.db, async (tx) => {
+      // The cap's lock first, as every step that changes a sign-up's row takes it (CAP_LOCK in
+      // src/account/waitlist.ts), then the Google accounts' lock and the buyer's, as a tie takes them.
+      await lockCap(tx);
       await lockGoogleAccounts(tx);
       await lockCustomer(tx, input.customerId);
       const [account] = await tx
@@ -1047,9 +1054,9 @@ export class Account {
    *
    * Locks: the cap's lock, then the one lock of all Google accounts, both before any row, so that
    * no Connect or tie on the phone runs between this step's read of an account and its delete, and
-   * no tie that holds the Google accounts' lock waits on a code's row this step has touched (the
-   * sessions' delete below empties signups.web_session_id). Nothing takes the Google accounts'
-   * lock and then the cap's. The candidates are taken FOR UPDATE SKIP LOCKED: a sign-in holds its
+   * no tie waits on a code's row this step has touched (the sessions' delete below empties
+   * signups.web_session_id). The ties, Connect and Disconnect take the two in the same order, and
+   * nothing takes the Google accounts' lock and then the cap's. The candidates are taken FOR UPDATE SKIP LOCKED: a sign-in holds its
    * account's row while it makes a session, and such an account is left for the next pass. The
    * delete tests again that no session names the account.
    */

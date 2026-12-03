@@ -296,8 +296,12 @@ export class Router {
       // holds the cap's lock (src/account/waitlist.ts) waits on neither; so nothing an ingest
       // waits on can be waiting on an ingest. Recording a Google account's question after the
       // insert is one conditional update of its row, under neither the Google accounts' lock nor
-      // the buyer's: it can wait only on another writer of that row, and no writer of a Google
-      // account's row takes the cap's lock after writing it or waits on a phone: or arrival: key.
+      // the buyer's: it can wait only on another writer of that row. Such a writer that also
+      // changes a code's row (the phone's YES, Connect Google, Disconnect, the account's sweep)
+      // takes the cap's lock before anything, so it cannot hold the account's row while this
+      // ingest holds the cap's lock and a claimed code's row; the others (the question on the
+      // phone, a sign-in, the deletion's last step) wait on no code's row an ingest holds, nor on a
+      // phone: or arrival: key.
       const arrivalOf = texter ?? claimedCustomer(event);
       if (arrivalOf !== undefined) {
         await lockArrival(tx, arrivalOf);

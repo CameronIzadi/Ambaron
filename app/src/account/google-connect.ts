@@ -30,6 +30,7 @@ import { events, googleAccounts, webSessions } from "../db/schema.js";
 import { type Claim, renewClaimForBuyer, systemRun } from "../db/scope.js";
 import { GOOGLE_QUESTION_LIFE_MS, lockGoogleAccounts } from "./google-store.js";
 import { claimSignUpWithTime, expireGoogleCodes } from "./signups.js";
+import { lockCap } from "./waitlist.js";
 import { isSignUpTextOnly, welcomeKey } from "./welcome.js";
 
 /**
@@ -109,7 +110,11 @@ export async function claimGoogleCode(
  * update, which writes nothing once the account has a customer (tied since its code was shown).
  * The latest question to a customer is the one that counts, so any other Google account's question
  * to them is cleared. The router takes neither the Google accounts' lock nor the buyer's: the tie
- * checks everything again under both.
+ * checks everything again under both. The router holds the cap's lock here, and every step that
+ * writes an account's row and changes a live code's row (the two ties, Disconnect, the sweep)
+ * takes the cap's lock first, so none of them can be holding an account's row while it waits for
+ * the code's row this ingest claimed. The question (askFor) changes no code's row, and the
+ * deletion's last step changes only rows an ingest cannot hold (removeAccountRows says why).
  */
 export async function recordGoogleQuestion(
   tx: Tx,
@@ -340,8 +345,8 @@ async function askFor(
 }
 
 /**
- * The YES: ties the Google account the live question to this customer names, under the Google
- * accounts' lock and then the buyer's, and records the "connected" line; or the "already" line
+ * The YES: ties the Google account the live question to this customer names, under the cap's lock,
+ * the Google accounts' lock and then the buyer's, and records the "connected" line; or the "already" line
  * when the customer has a Google account by now. Undefined when the YES does not answer that
  * question: by the Buying Pass's own tests for its question (answerEndQuestion in
  * src/billing/pass-store.ts), the question's own action was sent and not reported undelivered, the
@@ -380,6 +385,11 @@ async function answerYes(
     ) {
       return undefined;
     }
+    // The cap's lock before the Google accounts' lock, as every step that changes a sign-up's row
+    // takes it (CAP_LOCK in src/account/waitlist.ts): the tie writes the account's row and then
+    // ends its codes, and a text's ingest claims a code's row under the cap's lock and then writes
+    // the account's row, so without it each could hold the row the other waits for.
+    await lockCap(tx);
     await lockGoogleAccounts(tx);
     if (input.claim) {
       await renewClaimForBuyer(tx, input.customerId, input.claim);

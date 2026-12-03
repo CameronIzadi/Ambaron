@@ -33,9 +33,13 @@ const GOOGLE_ACCOUNTS_LOCK = "ambaron google accounts";
  * the buyer's own lock, and never with another customer's lock, so two buyers' steps take turns
  * and nothing waits in a circle. Connecting Google is rare, so one lock for all costs nothing.
  * The router does not take it: it records a question with one conditional update, and the tie
- * checks everything again under this lock. The account's sweep takes the cap's lock and then
- * this one, so that it cannot remove a Google account between a Connect's read of it and its
- * write; nothing may take this lock and then the cap's.
+ * checks everything again under this lock. Every step that takes it and changes a sign-up's row
+ * (the phone's YES and Connect Google, which end the account's codes; Disconnect, which removes
+ * them; the account's sweep) takes the cap's lock just before it, as every changer of a sign-up's
+ * row does: a text's ingest claims a code's row under the cap's lock and then writes the account's
+ * row, so a tie that wrote the account's row first and then waited for that code's row would wait
+ * in a circle with it. The question on the phone changes no code's row and takes this lock alone.
+ * Nothing may take this lock and then the cap's.
  */
 export async function lockGoogleAccounts(tx: Tx): Promise<void> {
   await lockKey(tx, GOOGLE_ACCOUNTS_LOCK);
