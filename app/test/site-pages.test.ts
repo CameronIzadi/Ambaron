@@ -493,7 +493,7 @@ describe("the footer's line about examples", () => {
     }
   });
 
-  it("is on the private pages that draw the example phone, and on no other private page", async () => {
+  it("is on the private pages whose picture shows examples, and on no other private page", async () => {
     const withExample = [
       (await page("/signup")).html,
       (await page("/signin")).html,
@@ -502,7 +502,7 @@ describe("the footer's line about examples", () => {
     for (const html of withExample) {
       expect(legal(html)).toBe(`${COPYRIGHT} ${EXAMPLES}`);
     }
-    // The line goes where the drawn phone goes: both are hidden below 960px, where a phone shows
+    // The line goes where the picture goes: both are hidden below 960px, where a phone shows
     // the column alone, and shown from 960px.
     const css = await (
       await h.ambaron.http.request(
@@ -510,10 +510,10 @@ describe("the footer's line about examples", () => {
       )
     ).text();
     expect(css).toMatch(
-      /\.kt-signin__side \.ip \{\s*display: none;\s*\}[\s\S]*?\.kt-foot__examples \{\s*display: none;\s*\}/,
+      /\.kt-signin__side \.ip,\s*\.kt-signin__side \.pc \{\s*display: none;\s*\}[\s\S]*?\.kt-foot__examples \{\s*display: none;\s*\}/,
     );
     expect(css).toMatch(
-      /@media \(min-width: 960px\) \{[\s\S]*?\.kt-foot__examples \{\s*display: inline;\s*\}[\s\S]*?\.kt-signin__side \.ip \{\s*display: flex;\s*\}/,
+      /@media \(min-width: 960px\) \{[\s\S]*?\.kt-foot__examples \{\s*display: inline;\s*\}[\s\S]*?\.kt-signin__side \.pc \{\s*display: block;\s*\}/,
     );
     const without = [
       // One step left, the calculator's answer, the dead link pages of signing in, the waitlist
@@ -532,21 +532,35 @@ describe("the footer's line about examples", () => {
     }
   });
 
-  it("sits under a drawn phone that says what the home page's thread says", async () => {
-    const home = (await page("/")).html;
+  it("sits under pictures whose example is the home page's own: the same search, car and figures", async () => {
+    const home = (await page("/")).html.replaceAll(String.fromCharCode(0xb7), "&#183;");
     const signUp = (await page("/signup")).html;
     const signIn = (await page("/signin")).html;
+    // The home page's thread, which the pictures take their example from.
     for (const line of [
       "2022 or newer compact SUV under $28,000, not white, near 33130",
-      "Watching for: 2022 or newer compact SUVs. Under $28,000. Any colour but white. Within 50 miles of 33130.",
       "$25,480 &#183; 31,204 mi",
       "About $900 under similar cars",
-      "Listed today, and under your budget.",
     ]) {
-      expect(home.replaceAll(String.fromCharCode(0xb7), "&#183;"), line).toContain(line);
-      expect(signUp, line).toContain(line);
+      expect(home, line).toContain(line);
     }
-    expect(signIn).toContain("Listed today, and under your budget.");
+    for (const html of [signUp, signIn]) {
+      for (const piece of [
+        "2022 or newer compact SUVs",
+        "Under $28,000",
+        "Not white",
+        "2022 Honda CR-V EX",
+        "$25,480",
+        "31,204 mi",
+        "$900 under similar cars",
+      ]) {
+        expect(html, piece).toContain(piece);
+      }
+      // Three different cars wherever cars are shown.
+      const cars = new Set([...html.matchAll(/\/assets\/(p-1[123])\./g)].map((m) => m[1]));
+      expect(cars.size === 1 || cars.size === 3).toBe(true);
+    }
+    expect(new Set([...signIn.matchAll(/\/assets\/(p-1[123])\./g)].map((m) => m[1])).size).toBe(3);
     for (const html of [signUp, signIn]) {
       expect(html).not.toMatch(/every listing|\b9 ?m(?:in)? ago\b/i);
     }

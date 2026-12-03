@@ -7,28 +7,31 @@
 // need none. Their stylesheet is the site's own file, site/css/signin.css, after the site's shared
 // ones (src/site/layout.ts).
 //
-// Two frames (site/css/signin.css says which page of which company each is built after). The split:
-// the page's column on the left and, from 960px, a panel of sky in the right half that holds the
-// drawn iPhone at the size the home page draws it; a phone gets the column alone, with the sky
-// behind its top. The notice: one message in one card with its one or two actions, on a sky that
-// fades into the paper, for a dead link and every page that only says one thing; the page a
-// texted link opens sets its heading beside the card. The older centred panel (panelPage) is kept
-// for the waitlist's pages and the account page's plan panels until their own redesign.
+// Two frames (site/css/signin.css and site/css/pictures.css say which part of which company's site
+// each is built after). The split: the page's column on the left and, from 960px, a panel in the
+// right half that holds the page's own picture (src/account/pictures.ts) on its ground, or on
+// "One step left" the drawn iPhone (site/css/device.css) with the buyer's own text; a phone gets
+// the column alone, with a pale sky behind its top. The notice: one message in one crisp card with
+// its one or two actions, in front of the product out of focus, for a dead link, the day's limit
+// and every page that only says one thing; the page a texted link opens sets its heading beside
+// the card. The older centred panel (panelPage) is kept for the waitlist's pages and the account
+// page's plan panels until their own redesign.
 
 import { assetPath } from "../site/assets.js";
 import { escapeHtml } from "../site/html.js";
 import type { CurrentPage } from "../site/layout.js";
 import { sitePage } from "../site/layout.js";
 import { GOOGLE_CODE_LIFE_MS } from "./google-store.js";
+import { type Picture, picture } from "./pictures.js";
 import { qrSvg } from "./qr.js";
 
 export { escapeHtml };
 
-const STYLES = ["css/signin.css"] as const;
+const STYLES = ["css/device.css", "css/pictures.css", "css/signin.css"] as const;
 
 /** The address of the pages' stylesheet. Throws when the file is missing, so the start can check it. */
 export function signInStylesheet(): string {
-  return assetPath(STYLES[0]);
+  return assetPath(STYLES[2]);
 }
 
 // ---------- The drawn iPhone ----------
@@ -55,26 +58,10 @@ const STATUS_BAR = `<div class="ip__status">
 
 const PLUS = `<span class="ip__plus"><svg width="12" height="12" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M7 1.5v11M1.5 7h11" fill="none"/></svg></span>`;
 
-const EMPTY_BAR = `<div class="ip__bar">
-${PLUS}
-<span class="ip__field">iMessage <svg width="18" height="16" viewBox="0 0 18 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M1 7v2M4.2 5v6M7.4 2v12M10.6 4.5v7M13.8 6v4M17 7v2" fill="none"/></svg></span>
-</div>`;
-
-/** The match the example thread shows, as a photo card. */
-function exampleCard(): string {
-  return `<p class="im im--time"><b>Thursday</b> 9:04 AM</p>
-<div class="im im--ag im--card">
-<img class="im__photo" src="${assetPath("img/p-01.jpg")}" alt="" width="800" height="450" decoding="async" loading="lazy">
-<strong>2022 Honda CR-V EX</strong>
-<span>$25,480 &#183; 31,204 mi</span>
-<em>About $900 under similar cars</em>
-</div>
-<p class="im im--ag im--tail">Listed today, and under your budget.</p>`;
-}
-
 function phone(label: string, thread: string, bar: string, start = false): string {
   return `<div class="ip${start ? " ip--start" : ""}" role="img" aria-label="${escapeHtml(label)}">
 <div class="ip__screen" aria-hidden="true">
+<span class="ip__island"></span>
 ${STATUS_BAR}
 <div class="ip__thread">
 ${thread}
@@ -100,35 +87,6 @@ const KEYBOARD = `<div class="ip__kb">
 <div class="ip__keys"><span class="ip__key--mod ip__key--left">&#8679;</span>${keys("zxcvbnm")}<span class="ip__key--mod ip__key--right">&#9003;</span></div>
 <div class="ip__keys"><span class="ip__key--wide">123</span><span class="ip__key--space">space</span><span class="ip__key--wide">return</span></div>
 </div>`;
-
-/** On the sign-in pages: a thread that ends with the sign-in text, in the words the server sends. */
-function signInPhone(): string {
-  return phone(
-    "Example of the sign-in text in Messages. It reads: Your Ambaron sign-in link, then a link card titled Sign in to Ambaron, then: It works once and expires in 10 minutes. If you did not ask for it, ignore this text.",
-    `${exampleCard()}
-<p class="im im--time"><b>Today</b> 9:41 AM</p>
-<p class="im im--ag">Your Ambaron sign-in link:</p>
-<div class="im im--ag im--link im--next">
-<span class="im__band"><span class="im__mark">A</span></span>
-<span class="im__title">Sign in to Ambaron</span>
-</div>
-<p class="im im--ag im--tail im--next">It works once and expires in 10 minutes. If you did not ask for it, ignore this text.</p>`,
-    EMPTY_BAR,
-  );
-}
-
-/** On the page that starts an account: the buyer's first message and what follows it. */
-function joinPhone(): string {
-  return phone(
-    "Example of a text thread with Ambaron in Messages. You: 2022 or newer compact SUV under $28,000, not white, near 33130. Ambaron: Watching for: 2022 or newer compact SUVs. Under $28,000. Any colour but white. Within 50 miles of 33130. Then a photo card of a 2022 Honda CR-V EX, and: Listed today, and under your budget.",
-    `<p class="im im--time"><b>Tuesday</b> 9:14 PM</p>
-<p class="im im--me im--tail">2022 or newer compact SUV under $28,000, not white, near 33130</p>
-<span class="im__typing"><i></i><i></i><i></i></span>
-<p class="im im--ag im--tail">Watching for: 2022 or newer compact SUVs. Under $28,000. Any colour but white. Within 50 miles of 33130.</p>
-${exampleCard()}`,
-    EMPTY_BAR,
-  );
-}
 
 /**
  * On "One step left": a new thread with the buyer's own first text typed and not yet sent. It
@@ -159,22 +117,34 @@ function sky(name: Sky): string {
   return `<span class="kt-signin__sky kt-signin__sky--${name}" aria-hidden="true"></span>`;
 }
 
-/** The split: the page's own column, and the drawn phone on a panel of sky beside it on a wide screen. */
+/**
+ * The grounds a panel's picture stands on (site/img): deeper dawns than the skies, so that a white
+ * card stands out from them. "d-01" a painted dawn, "d-03" the three suns, "d-04" the one sun.
+ */
+type Ground = "d-01" | "d-02" | "d-03" | "d-04" | "d-06";
+
+/**
+ * The split: the page's own column and, beside it on a wide screen, a panel that holds the page's
+ * own picture on its ground. Under 960px the panel is not shown and a pale sky lies behind the top
+ * of the page.
+ */
 export function columnPage(options: {
   title: string;
   current?: CurrentPage;
   column: string;
-  /** The drawn phone's markup, or "join" for the example thread the sign-up page shows, still. */
-  phone: string;
+  /** What the panel holds: one of the pictures by name, or the drawn phone's markup. */
+  picture: Picture | { phone: string };
+  ground: Ground;
   sky: Sky;
   start?: boolean;
-  /** Whether the panel's example thread arrives a message at a time. Only the sign-up page's does. */
-  play?: boolean;
-  /** Whether the drawn phone shows the example card, which the footer then calls an example. */
+  /** Whether the picture shows example listings, which the footer then calls examples. */
   examples?: boolean;
   /** A page answered behind a sign-in: its nav shows Account, as the account page's does. */
   signedIn?: boolean;
 }): string {
+  const held =
+    typeof options.picture === "string" ? picture(options.picture) : options.picture.phone;
+  const name = typeof options.picture === "string" ? options.picture : "phone";
   return sitePage({
     title: options.title,
     kind: "private",
@@ -182,16 +152,16 @@ export function columnPage(options: {
     signedIn: options.signedIn === true,
     examples: options.examples === true,
     styles: STYLES,
-    body: `<section class="kt-signin kt-signin--split${options.play ? " kt-signin--play" : ""}">
+    body: `<section class="kt-signin kt-signin--split">
 <div class="kt-signin__a">
 <div class="kt-signin__main">
 <div class="kt-signin__state${options.start ? " kt-signin__state--start" : ""}">
 ${options.column}
 </div>
 </div>
-<div class="kt-signin__side">
+<div class="kt-signin__side kt-signin__side--${name} kt-signin__side--${options.ground}">
 ${sky(options.sky)}
-${options.phone === "join" ? joinPhone() : options.phone}
+${held}
 </div>
 </div>
 </section>`,
@@ -233,15 +203,26 @@ ${inner}
 }
 
 /**
- * The notice: one card with one message and its actions, on a sky. `inner` is what follows the
- * heading: a lead, then `actions(...)`, then at most one small line. `signedIn` is for a page
- * answered behind a session: its nav shows Account.
+ * What a notice stands in front of: the product (the saved search of the sign-in page's picture),
+ * which the stylesheet draws out of focus under a veil. A drawing: hidden from screen readers.
+ */
+function stage(): string {
+  return `<div class="kt-signin__ground" aria-hidden="true">
+<span class="kt-signin__sky kt-signin__sky--d-03"></span>
+${picture("back")}
+</div>`;
+}
+
+/**
+ * The notice: a card in the foreground with one message and its actions, in front of the product
+ * dimmed. `inner` is what follows the heading: a lead, then `actions(...)`, then at most one small
+ * line. `signedIn` is for a page answered behind a session: its nav shows Account.
  */
 export function noticePage(
   title: string,
   heading: string,
   inner: string,
-  options: { signedIn?: boolean; sky?: Sky } = {},
+  options: { signedIn?: boolean } = {},
 ): string {
   return sitePage({
     title,
@@ -249,10 +230,8 @@ export function noticePage(
     ...(options.signedIn ? { current: "account" as const, signedIn: true } : {}),
     styles: STYLES,
     body: `<section class="kt-signin kt-signin--notice">
-<div class="kt-signin__ground" aria-hidden="true">
-${sky(options.sky ?? "g-04")}
-</div>
 <div class="kt-signin__n">
+${stage()}
 <div class="kt-signin__card">
 <span class="ip__avatar" aria-hidden="true">A</span>
 <h1 class="kt-signin__cardh1">${heading}</h1>
@@ -336,9 +315,9 @@ export function signUpForm(problem?: "email", options: FormOptions = {}): string
     : "Start with your email address. Then send Ambaron your first text.";
   return columnPage({
     title: "Sign up | Ambaron",
-    phone: joinPhone(),
+    picture: "watch",
+    ground: "d-01",
     sky: "g-02",
-    play: true,
     examples: true,
     column: `<h1 class="kt-signin__h1">Get started.</h1>
 <p class="kt-signin__lead">${lead}</p>
@@ -469,7 +448,8 @@ ${own.codeLine}
 </div>`;
   return columnPage({
     title: "Text Ambaron to start | Ambaron",
-    phone: startPhone(done.text),
+    picture: { phone: startPhone(done.text) },
+    ground: "d-04",
     sky: "g-01",
     start: true,
     signedIn: own.signedIn,
@@ -525,25 +505,19 @@ export function googlePhoneStepPage(
 
 /**
  * What GET /account shows a signed-in Google account that has been made as many codes in a day as
- * it may have (GOOGLE_CODES_PER_DAY): the step's frame and heading with no code, so no way to send
- * one and no consent line, and Sign out. The drawn phone shows a new thread with nothing typed.
+ * it may have (GOOGLE_CODES_PER_DAY): the step's heading with no code, so no way to send one and no
+ * consent line, and Sign out. It is a notice: a card in front of the product, like every page that
+ * has one thing to say and nothing to do on it but leave.
  */
 export function googleCodeLimitPage(input: { email: string; formToken: string }): string {
-  return columnPage({
-    title: "Come back tomorrow | Ambaron",
-    phone: phone(
-      "Example of a new Messages thread to Ambaron, with nothing typed yet",
-      '<p class="im im--time ip__new"><b>iMessage</b><br>Today 9:41 AM</p>',
-      EMPTY_BAR,
-    ),
-    sky: "g-01",
-    start: true,
-    signedIn: true,
-    column: `<h1 class="kt-signin__h1">One step left.</h1>
-${signedInWithGoogle(input.email)}
+  return noticePage(
+    "Come back tomorrow | Ambaron",
+    "One step left.",
+    `${signedInWithGoogle(input.email)}
 <p class="kt-signin__lead kt-signin__lead--next">This account has been shown as many sign-up codes as it can have in one day. Come back tomorrow for a new one.</p>
 ${signOutForm(input.formToken)}`,
-  });
+    { signedIn: true },
+  );
 }
 
 export function signUpLimitPage(): string {
@@ -571,7 +545,8 @@ export function signInForm(options: FormOptions = {}): string {
   return columnPage({
     title: "Sign in | Ambaron",
     current: "signin",
-    phone: signInPhone(),
+    picture: "back",
+    ground: "d-03",
     sky: "g-03",
     examples: true,
     column: `<h1 class="kt-signin__h1">Welcome back.</h1>
@@ -596,7 +571,8 @@ export function signInAskedPage(): string {
   return columnPage({
     title: "Check your texts | Ambaron",
     current: "signin",
-    phone: signInPhone(),
+    picture: "text",
+    ground: "d-06",
     sky: "g-03",
     examples: true,
     column: `<h1 class="kt-signin__h1">Check your texts.</h1>
@@ -612,10 +588,8 @@ export function linkPage(): string {
     kind: "private",
     styles: STYLES,
     body: `<section class="kt-signin kt-signin--notice">
-<div class="kt-signin__ground" aria-hidden="true">
-${sky("h-ground")}
-</div>
 <div class="kt-signin__n kt-signin__n--link">
+${stage()}
 <h1 class="kt-signin__say">Sign in to Ambaron</h1>
 <div class="kt-signin__card">
 <span class="ip__avatar" aria-hidden="true">A</span>

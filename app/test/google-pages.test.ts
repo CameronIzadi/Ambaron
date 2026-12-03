@@ -216,7 +216,7 @@ describe("the code limit page for a signed-in Google account", () => {
     const html = googleCodeLimitPage({ email: "maya@gmail.com", formToken: TOKEN });
     const main = mainOf(html);
     expect(main).toContain(
-      '<h1 class="kt-signin__h1">One step left.</h1>\n<p class="kt-signin__lead">Signed in with Google as <span class="kt-signin__address">maya@gmail.com</span>.</p>\n<p class="kt-signin__lead kt-signin__lead--next">This account has been shown as many sign-up codes as it can have in one day. Come back tomorrow for a new one.</p>\n<form class="kt-signin__signout" method="post" action="/signout">',
+      '<h1 class="kt-signin__cardh1">One step left.</h1>\n<p class="kt-signin__lead">Signed in with Google as <span class="kt-signin__address">maya@gmail.com</span>.</p>\n<p class="kt-signin__lead kt-signin__lead--next">This account has been shown as many sign-up codes as it can have in one day. Come back tomorrow for a new one.</p>\n<form class="kt-signin__signout" method="post" action="/signout">',
     );
     expect(main).toContain(
       `<input type="hidden" name="form" value="${TOKEN}">\n<button type="submit" class="btn btn--line btn--sm">Sign out</button>`,
@@ -236,7 +236,7 @@ describe("the code limit page for a signed-in Google account", () => {
 
   it("escapes the address and the token", () => {
     const html = googleCodeLimitPage({ email: `<img src=x>"@example.com`, formToken: `"><b>` });
-    expect(html).not.toContain("<img");
+    expect(html).not.toContain("<img src=x>");
     expect(html).toContain("&lt;img src=x&gt;&quot;@example.com");
     expect(html).toContain('name="form" value="&quot;&gt;&lt;b&gt;"');
     expect(googleCodeLimitPage({ email: LONG, formToken: TOKEN })).toContain(

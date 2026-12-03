@@ -28,7 +28,8 @@ export function emailCodePage(input: EmailCode): string {
     input.problem === "code" ? ' aria-invalid="true" aria-describedby="code-problem"' : "";
   return columnPage({
     title: "Check your email | Ambaron",
-    phone: "join",
+    picture: "mail",
+    ground: "d-02",
     sky: "g-02",
     examples: true,
     column: `<h1 class="kt-signin__h1">Check your email.</h1>

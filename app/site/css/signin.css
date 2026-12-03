@@ -1,15 +1,17 @@
 /* Getting in: signing up, "One step left", signing in, the pages a texted link opens, and the notices
    of the same flow. Two frames.
    The split (the forms, "Check your email", "Check your texts", "One step left"): the page's column on
-   the paper at the left and, from 960px, a rounded panel of sky in the right half that runs to the
-   window's edge, stays in view and holds one large object, the phone at the size the home page draws
-   it, cut by the panel's lower edge. After Lovable's sign-up page (two halves, the controls on the
-   ground with no card round them, an inset panel with one living object) and Clay's sign-in page.
-   "One step left" is after the opening of Raycast's iOS page: one large phone, and a card to scan.
-   The notice (a dead link, Google's return refused, the day's limit, a form refused): one card with one
-   message and its one or two actions, on a sky that fades into the paper, after Perplexity's sign-in
-   dialog; on a phone it is a sheet at the foot of the first screen, as that dialog is. The page a
-   texted link opens sets its heading beside the card, after Abridge's sign-in page.
+   the paper at the left and, from 960px, a rounded panel in the right half that runs to the window's
+   edge, stays in view and holds the page's own picture on its ground (pictures.css says which part of
+   which company's site each picture is built after). The frame is after Lovable's sign-up page (two
+   halves, the controls on the ground with no card round them, an inset panel). "One step left" holds
+   the drawn iPhone (device.css, after Copilot Money's) with the buyer's own text, and a card to scan,
+   after the opening of Raycast's iOS page.
+   The notice (a dead link, Google's return refused, the day's limit, a form refused): one crisp card
+   in the foreground, 600 wide with 16px corners and squarish buttons, centred in front of the product
+   out of focus under a veil, after Perplexity's sign-in dialog; on a phone it is a sheet at the foot
+   of the first screen, as that dialog is. The page a texted link opens sets its heading beside the
+   card, after Abridge's sign-in page.
    These are private pages: no script, so every motion here is CSS and each page is whole without it. */
 .kt-signin {
   --stage: clamp(560px, calc(100svh - 94px), 940px);
@@ -76,7 +78,11 @@
 .kt-signin__sky--h-ground {
   background-image: url("../img/h-ground.jpg");
 }
-.kt-signin__side .ip {
+.kt-signin__sky--d-03 {
+  background-image: url("../img/d-03.jpg");
+}
+.kt-signin__side .ip,
+.kt-signin__side .pc {
   display: none;
 }
 /* The footer's line that the page's listings are examples is about the drawn phone: it goes where the
@@ -456,8 +462,8 @@
     grid-column: 2;
     justify-items: start;
     min-height: var(--stage);
-    /* 14px in: the bar's name stands that far inside the measure, and the column starts under it */
-    padding: 0 0 0 14px;
+    /* the column starts under the bar's name, which stands at the measure's own edge */
+    padding: 0;
   }
   .kt-signin__state {
     width: min(440px, 100%);
@@ -506,6 +512,54 @@
   }
   .kt-signin__side .ip {
     display: flex;
+    --ip-shade: 12 10 34;
+    --ip-depth: 1.35;
+  }
+  .kt-signin__side .pc {
+    display: block;
+  }
+  /* The panel's ground: a deeper dawn than the sky a phone gets behind its heading, so that a white
+     card stands out from it. */
+  .kt-signin__side--d-01 .kt-signin__sky {
+    background-image: url("../img/d-01.jpg");
+  }
+  .kt-signin__side--d-02 .kt-signin__sky {
+    background-image: url("../img/d-02.jpg");
+  }
+  .kt-signin__side--d-03 .kt-signin__sky {
+    background-image: url("../img/d-03.jpg");
+    background-position: 86% 50%;
+  }
+  .kt-signin__side--d-04 .kt-signin__sky {
+    background-image: url("../img/d-04.jpg");
+  }
+  .kt-signin__side--d-06 .kt-signin__sky {
+    background-image: url("../img/d-06.jpg");
+  }
+}
+/* One step left on a wide screen: the three ways stand a little closer and the code is drawn 176
+   wide, so that the texting consent line under them starts inside the first screen of a 1440 by 900
+   window (it started just under it). A phone's camera reads the code as well at this size. */
+@media (min-width: 960px) {
+  .kt-signin__state:has(.kt-signin__ways--wide) {
+    padding-top: max(40px, calc((var(--stage) - 716px) / 2));
+  }
+  .kt-signin__ways--wide {
+    margin-top: 26px;
+  }
+  .kt-signin__ways--wide .qr {
+    width: 176px;
+    height: 176px;
+  }
+  .kt-signin__ways--wide .kt-signin__already,
+  .kt-signin__ways--wide .kt-signin__manual {
+    margin-top: 18px;
+  }
+  .kt-signin__ways--wide .kt-signin__dl > div {
+    padding-block: 8px;
+  }
+  .kt-signin__ways--wide .kt-signin__consent {
+    margin-top: 16px;
   }
 }
 @media (min-width: 960px) and (min-height: 640px) {
@@ -525,12 +579,6 @@
     filter: blur(4px);
   }
 }
-@keyframes kt-in-pop {
-  from {
-    opacity: 0;
-    transform: translateY(6px) scale(0.97);
-  }
-}
 
 /* ---------- The drawn iPhone, at the size the home page's opening draws it ---------- */
 .kt-signin .ip {
@@ -542,49 +590,9 @@
   top: clamp(40px, 8.5%, 84px);
   bottom: -72px;
   left: 50%;
-  width: 404px;
+  width: var(--ip-w);
   translate: -50% 0;
-  padding: 11px 11px 0;
-  border-radius: 62px 62px 0 0;
-  background: rgba(255, 255, 255, 0.62);
-  -webkit-backdrop-filter: blur(18px) saturate(1.2);
-  backdrop-filter: blur(18px) saturate(1.2);
-  box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.9),
-    0 0 0 1px rgba(20, 20, 18, 0.07),
-    0 60px 120px -30px var(--in-shadow),
-    0 24px 48px -24px rgba(58, 70, 92, 0.3);
-  font-family:
-    -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Helvetica Neue", Arial, sans-serif;
-  letter-spacing: -0.012em;
   animation: kt-in-clear 1.1s var(--ease) 0.2s both;
-}
-.kt-signin .ip__screen {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-width: 0;
-  border-radius: 52px 52px 0 0;
-  background: #ffffff;
-  color: #000000;
-  overflow: hidden;
-  box-shadow: 0 0 0 1px rgba(20, 20, 18, 0.05);
-}
-.kt-signin .ip__status {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex: none;
-  height: 52px;
-  padding: 14px 30px 0 38px;
-  font-size: 16.5px;
-  font-weight: 600;
-}
-.kt-signin .ip__status span {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
 }
 .kt-signin .ip__head {
   display: grid;
@@ -907,7 +915,7 @@
 .kt-signin .ip__keys span {
   display: grid;
   place-items: center;
-  width: 32px;
+  width: 31.4px;
   height: 43px;
   border-radius: 6px;
   background: #ffffff;
@@ -917,7 +925,7 @@
   color: #000000;
 }
 .kt-signin .ip__keys .ip__key--mod {
-  width: 43px;
+  width: 42px;
   background: #abb0bb;
   font-size: 16px;
 }
@@ -928,12 +936,12 @@
   margin-left: 8px;
 }
 .kt-signin .ip__keys .ip__key--wide {
-  width: 88px;
+  width: 86px;
   background: #abb0bb;
   font-size: 16px;
 }
 .kt-signin .ip__keys .ip__key--space {
-  width: 184px;
+  width: 181px;
   font-size: 16px;
 }
 /* The panel's phone at narrower and wider desktops: the same drawing, scaled as one piece. */
@@ -952,125 +960,66 @@
     zoom: 1.12;
   }
 }
-/* Signing up: the example thread arrives once, a message at a time, as a new thread would. It is the
-   one panel that moves, as the panel of Lovable's sign-up page is the one thing there that does. That
-   page's box types at 30ms a letter and holds each line 1.54s (measured); a page with no script cannot
-   type, so what is taken is its beat: a new part of the thread every 1.54s, each arriving the way the
-   home page's messages do, with the three dots of a reply being written in between. It plays once
-   and does not loop. The sign-in pages' phone and the first text on "One step left" never move, so
-   nothing there can read as proof that a text was sent (the design's NOTES, items 14 and 16). */
-.kt-signin .im__typing {
-  display: none;
-}
-.kt-signin--play .ip__thread > * {
-  animation: kt-in-pop 0.38s var(--ease) both;
-}
-.kt-signin--play .ip__thread > :nth-child(1) {
-  animation-delay: 0.8s;
-}
-.kt-signin--play .ip__thread > :nth-child(2) {
-  animation-delay: 0.9s;
-}
-.kt-signin--play .ip__thread > .im__typing {
-  align-self: flex-start;
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  flex: none;
-  overflow: hidden;
-  border-radius: 20px;
-  background: var(--gray);
-  animation: kt-in-typing 1.1s linear 1.34s both;
-}
-.kt-signin .im__typing i {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: #8e8e93;
-  animation: kt-in-blink 1.2s ease-in-out infinite;
-}
-.kt-signin .im__typing i:nth-child(2) {
-  animation-delay: 0.2s;
-}
-.kt-signin .im__typing i:nth-child(3) {
-  animation-delay: 0.4s;
-}
-@keyframes kt-in-typing {
-  0%,
-  100% {
-    height: 0;
-    margin-top: 0;
-    padding: 0 15px;
-    opacity: 0;
-  }
-  8%,
-  99.9% {
-    height: 38px;
-    margin-top: 6px;
-    padding: 0 15px;
-    opacity: 1;
-  }
-}
-@keyframes kt-in-blink {
-  0%,
-  60%,
-  100% {
-    opacity: 0.35;
-  }
-  30% {
-    opacity: 1;
-  }
-}
-.kt-signin--play .ip__thread > :nth-child(4) {
-  animation-delay: 2.44s;
-}
-.kt-signin--play .ip__thread > :nth-child(5) {
-  animation-delay: 3.9s;
-}
-.kt-signin--play .ip__thread > :nth-child(6) {
-  animation-delay: 3.98s;
-}
-.kt-signin--play .ip__thread > :nth-child(7) {
-  animation-delay: 4.5s;
-}
-
-/* ---------- The notice: one card, one message, one or two actions ---------- */
+/* ---------- The notice: a card in the foreground ---------- */
+/* After Perplexity's sign-in dialog (perplexity.ai, read 3 December 2026; the study is
+   06-perplexity): a card 600 wide with corners of 16, a hairline ring and a faint shadow, centred in
+   the window over the product, which is dimmed by half and blurred; its buttons are squarish (corners
+   of 8 on 40 high); on a phone it is a sheet at the foot of the screen with its two upper corners
+   rounded. Notion's sign-up, Bolt's sign-in and Stripe's sign-up stand a card the same way: crisp,
+   centred, over their own product dimmed. Ours stands on a stage as large as the split's panel and
+   placed like it, which holds the product (the saved search of the sign-in page's picture), blurred
+   under a veil. The site's bar stays above it, in use. */
 .kt-signin--notice {
-  margin-top: -70px;
-  padding: 70px 0 0;
-}
-.kt-signin__ground {
-  position: absolute;
-  inset: 0 0 auto;
-  z-index: -1;
-  height: min(100%, 720px);
-  overflow: hidden;
-  pointer-events: none;
-  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 52%, transparent 100%);
-  mask-image: linear-gradient(to bottom, #000 0%, #000 52%, transparent 100%);
-  animation: kt-in-fade 0.6s cubic-bezier(0.215, 0.61, 0.355, 1) both;
+  padding-block: 8px 56px;
 }
 .kt-signin__n {
+  position: relative;
+  isolation: isolate;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   justify-items: center;
   align-items: end;
-  min-height: calc(100svh - 70px);
-  padding: 24px max(8px, env(safe-area-inset-right, 0px)) max(8px, env(safe-area-inset-bottom, 0px))
-    max(8px, env(safe-area-inset-left, 0px));
+  min-height: calc(100svh - 78px);
+  overflow: hidden;
+  background: #17143a;
+}
+.kt-signin__ground {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+}
+/* the product, out of focus, drawn 1.5 times larger than the panel draws it. Perplexity's blur is
+   not in the rules that were read; on its pictures 14px words smear over about 40px, which a blur
+   of about 8px gives */
+.kt-signin__ground .pc {
+  display: block;
+  inset: -16px;
+  filter: blur(8px);
+}
+.kt-signin__ground .pc__in {
+  zoom: 1.5;
+}
+/* the veil: Perplexity's is black at 50%; ours is the ground's own indigo at 60% */
+.kt-signin__ground::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: rgba(14, 11, 40, 0.6);
 }
 .kt-signin__card {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   justify-items: center;
   width: 100%;
-  padding: 36px 24px 28px;
-  border-radius: 32px;
-  background: var(--card);
+  padding: 36px 24px max(28px, env(safe-area-inset-bottom, 0px));
+  border-radius: 16px 16px 0 0;
+  background: #fdfcfa;
   box-shadow:
-    0 0 0 1px rgba(20, 20, 18, 0.06),
-    0 40px 90px -36px var(--in-shadow),
-    0 14px 30px -18px rgba(58, 70, 92, 0.26);
+    0 0 0 1px rgba(11, 10, 30, 0.1),
+    0 2px 4px rgba(11, 10, 30, 0.1),
+    0 24px 60px rgba(11, 10, 30, 0.4);
   text-align: center;
   /* How the card arrives is Abridge's sign-in card, measured: a fade of 0.3s on the plain ease
      curve, and nothing slides. */
@@ -1104,24 +1053,31 @@
 .kt-signin__acts {
   display: grid;
   gap: 12px;
-  width: min(364px, 100%);
+  width: min(384px, 100%);
   margin-top: 30px;
 }
 .kt-signin__acts form {
   display: grid;
 }
+/* squarish buttons, as the reference's are: its 8 on 40 high is 10 on our 52 */
+.kt-signin__card .btn {
+  border-radius: 10px;
+}
 .kt-signin__card .kt-signin__small {
   max-width: 26em;
   margin-top: 20px;
 }
-/* The page a texted link opens: the heading stands on the sky and the card holds the one button. */
+.kt-signin__card .kt-signin__signout {
+  margin-top: 24px;
+}
+/* The page a texted link opens: the heading stands on the stage and the card holds the one button. */
 .kt-signin__say {
   justify-self: start;
   align-self: start;
-  padding: clamp(20px, 5svh, 48px) 16px 0;
+  padding: clamp(28px, 6svh, 56px) 24px 0;
   font: 400 clamp(48px, 13vw, 64px) / 1 var(--serif);
   letter-spacing: -0.024em;
-  color: var(--ink);
+  color: #fdfcfa;
   text-wrap: balance;
 }
 .kt-signin__n--link {
@@ -1129,21 +1085,26 @@
   gap: 24px;
 }
 @media (min-width: 640px) {
+  .kt-signin--notice {
+    padding-inline: 12px;
+  }
   .kt-signin__n {
-    align-items: start;
-    min-height: clamp(560px, calc(100svh - 70px), 860px);
-    padding: clamp(48px, 12svh, 128px) var(--gut) 88px;
+    align-items: center;
+    min-height: var(--stage);
+    padding: 48px var(--gut);
+    border-radius: 28px;
   }
   .kt-signin__card {
-    width: min(560px, 100%);
-    padding: 48px 44px 40px;
+    width: min(600px, 100%);
+    padding: 52px 44px 48px;
+    border-radius: 16px;
   }
   .kt-signin__cardh1 {
     font-size: clamp(36px, 3.1vw, 42px);
   }
   .kt-signin__n--link {
     grid-template-rows: none;
-    align-content: start;
+    align-content: center;
     gap: 40px;
   }
   .kt-signin__n--link .kt-signin__card {
@@ -1159,12 +1120,8 @@
   .kt-signin__n--link {
     grid-template-columns: minmax(0, 1fr) minmax(0, 440px);
     align-items: center;
-    align-content: center;
     gap: 72px;
-    width: 100%;
-    max-width: 1240px;
-    margin-inline: auto;
-    padding: 48px calc(var(--gut) + 14px) 96px;
+    padding-inline: max(48px, calc((100% - 1160px) / 2));
   }
   .kt-signin__say {
     justify-self: start;
@@ -1175,15 +1132,9 @@
 @media (prefers-reduced-motion: reduce) {
   .kt-signin__side,
   .kt-signin .ip,
-  .kt-signin--play .ip__thread > *,
-  .kt-signin--play .ip__thread > .im__typing,
-  .kt-signin .im__typing i,
   .kt-signin__ground,
   .kt-signin__card {
     animation: none;
-  }
-  .kt-signin--play .ip__thread > .im__typing {
-    display: none;
   }
 }
 
