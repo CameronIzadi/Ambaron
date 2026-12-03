@@ -12,6 +12,7 @@
 // the card page. The <details> that opens "Cancel Plus" needs no script.
 
 import type { PlanBilling } from "../billing/plan-management.js";
+import { storedStatusMeaning } from "../billing/status.js";
 import { escapeHtml } from "../site/html.js";
 import { sitePage } from "../site/layout.js";
 import { PAGE_PATHS } from "../site/parts.js";
@@ -35,13 +36,6 @@ export const BILLING_OFF: PlanBilling = {
   cardForm: false,
   checking: false,
 };
-
-/**
- * The provider's words for a subscription whose payment is overdue and which it may still collect.
- * Such a subscription gives no Plus, and is cancelled at once by its own form, which posts to
- * /account/plan/cancel-now (PlanManagement.cancelNow).
- */
-const OVERDUE = new Set(["past_due", "unpaid"]);
 
 /**
  * Said under the plan's line while the provider reports a payment for Plus as overdue. It says why
@@ -213,14 +207,21 @@ ${inside}
 </div>
 </div>`;
 
-  // An overdue payment comes first whatever plan is stored: the provider may still collect it, so
-  // the buyer can change the card or cancel, and is offered neither Get Plus nor Keep Plus.
-  if (live && OVERDUE.has(billing.status)) {
-    return {
-      pill: "",
-      lines: [{ words: PAST_DUE_LINE, ink: true }],
-      below: cancelBlock(changeCard, CANCEL_AT_ONCE_SENTENCE, token, "/account/plan/cancel-now"),
-    };
+  // What the stored state means comes first whatever plan is stored (src/billing/status.ts): a
+  // payment the provider may still collect is changed by card or cancelled at once, and is offered
+  // neither Get Plus nor Keep Plus.
+  const block = live ? storedStatusMeaning(billing.status).block : "by_plan";
+  switch (block) {
+    case "stopped_retrying":
+      return {
+        pill: "",
+        lines: [{ words: PAST_DUE_LINE, ink: true }],
+        below: cancelBlock(changeCard, CANCEL_AT_ONCE_SENTENCE, token, "/account/plan/cancel-now"),
+      };
+    case "by_plan":
+      break;
+    default:
+      return unhandledBlock(block);
   }
   if (plan.plan !== "plus") {
     return {
@@ -248,6 +249,10 @@ ${inside}
     lines: date === undefined ? [] : [{ words: renewsLine(date) }],
     below: cancelBlock(changeCard, cancelSentence(date), token, "/account/plan/cancel"),
   };
+}
+
+function unhandledBlock(block: never): never {
+  throw new Error(`the account page draws no plan block for ${String(block)}`);
 }
 
 /**

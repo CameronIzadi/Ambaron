@@ -72,7 +72,7 @@ export interface PlanLinks {
   hasProviderCustomer(customerId: string): Promise<boolean>;
   /**
    * Whether the buyer's stored subscription, of the connected provider, is one whose payment is
-   * overdue (`OVERDUE_STATES` in src/billing/service.ts). Such a buyer is stored Free while the
+   * overdue (`owedWithoutPlus` in src/billing/status.ts). Such a buyer is stored Free while the
    * provider still tries to collect, so the chat makes no checkout for them: a second
    * subscription would be sold beside the first. Reaches no provider. False when payments are off.
    */

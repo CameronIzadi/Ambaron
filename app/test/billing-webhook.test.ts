@@ -157,7 +157,7 @@ async function eventCount(h: Harness): Promise<number> {
 const plus = (sub: string) => ({
   plan: "plus" as const,
   providerSubscriptionId: sub,
-  status: "active",
+  status: "active" as const,
 });
 const free = (sub: string, status: string) => ({
   plan: "free" as const,

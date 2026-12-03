@@ -97,6 +97,7 @@ import {
   type PresentState,
   type ProviderRefundRecord,
 } from "./payments.js";
+import { readSubscriptionStatus, type SubscriptionStatus, statusMeaning } from "./status.js";
 import type { ProviderChange } from "./types.js";
 
 export const STRIPE_DEFAULT_BASE_URL = "https://api.stripe.com";
@@ -330,12 +331,13 @@ export class StripePayments implements PaymentsAdapter {
    * One subscription as Stripe says it is now (`GET /v1/subscriptions/{id}`): the card it charges,
    * its own `default_payment_method` (an id or an expanded object with one, or null when it has
    * none of its own), and its `status`, or null when the answer has none. The answer must be that
-   * subscription, of that customer.
+   * subscription, of that customer, and a state that is none of Stripe's eight is refused, as in
+   * `presentState`: a cancel at once is confirmed by this state.
    */
   async readSubscription(input: {
     providerCustomerId: string;
     providerSubscriptionId: string;
-  }): Promise<{ paymentMethodId: string | null; status: string | null }> {
+  }): Promise<{ paymentMethodId: string | null; status: SubscriptionStatus | null }> {
     checkSubscriptionIds(input);
     const answer = await this.request("GET", `/v1/subscriptions/${input.providerSubscriptionId}`);
     const read = UpdatedSubscription.safeParse(answer);
@@ -350,10 +352,11 @@ export class StripePayments implements PaymentsAdapter {
         "Stripe's subscription answer named another subscription or customer",
       );
     }
-    return {
-      paymentMethodId: read.data.default_payment_method,
-      status: read.data.status ?? null,
-    };
+    const status = read.data.status === undefined ? null : readSubscriptionStatus(read.data.status);
+    if (status === undefined) {
+      throw new PaymentsError("Stripe's subscription answer named a state this code does not know");
+    }
+    return { paymentMethodId: read.data.default_payment_method, status };
   }
 
   /**
@@ -452,21 +455,21 @@ export class StripePayments implements PaymentsAdapter {
   /**
    * Lists this customer's subscriptions to the Plus price (`GET /v1/subscriptions` with
    * `customer`, `price` set to `STRIPE_PRICE_PLUS`, and `status=all`, which Stripe needs to
-   * include the ended ones), so a subscription to anything else is never in the answer. Plus
-   * when any is `active` or `trialing`. When none on a page is and there are more, the next page
-   * is asked for (`starting_after` the last one's id), up to SUBSCRIPTION_PAGES pages; a
-   * customer with more than that is refused rather than answered Free on half a list, so the ask
-   * fails and is made again later. With none that gives Plus, the newest whose payment is
-   * overdue (`past_due` or `unpaid`) is named ahead of ended ones, so that the buyer can cancel
-   * it while Stripe can still collect it; then the newest of the rest. Of the subscription
-   * named, whether it ends at its period's end and when that period ends are read too
-   * (`periodFacts`).
+   * include the ended ones), so a subscription to anything else is never in the answer. Which
+   * one is named, and the plan it gives, is what its state means (`statusMeaning` in
+   * src/billing/status.ts): the newest paid one (`active` or `trialing`) at once; otherwise, once
+   * every page is read, the newest of the next rank. When none on a page is paid and there are
+   * more, the next page is asked for (`starting_after` the last one's id), up to
+   * SUBSCRIPTION_PAGES pages; a customer with more than that is refused rather than answered Free
+   * on half a list, so the ask fails and is made again later. A state that is none of Stripe's
+   * eight is refused the same way, never read as Free or as Plus. Of the subscription named,
+   * whether it ends at its period's end and when that period ends are read too (`periodFacts`).
    */
   async presentState(input: { providerCustomerId: string }): Promise<PresentState> {
     if (!STRIPE_ID.test(input.providerCustomerId)) {
       throw new PaymentsError("the Stripe customer id is not in Stripe's shape");
     }
-    const seen: z.infer<typeof SubscriptionList>["data"] = [];
+    const seen: ListedSubscription[] = [];
     let after: string | undefined;
     for (let page = 0; page < SUBSCRIPTION_PAGES; page += 1) {
       const query = new URLSearchParams({
@@ -481,31 +484,38 @@ export class StripePayments implements PaymentsAdapter {
       if (!read.success) {
         throw new PaymentsError("Stripe's list of subscriptions could not be read");
       }
-      seen.push(...read.data.data);
-      // The newest first, so that of two that give Plus, the latest is the one named.
-      const giving = [...seen]
-        .sort((a, b) => b.created - a.created)
-        .find((subscription) => PLUS_STATES.has(subscription.status));
-      if (giving) {
-        return {
-          plan: "plus",
-          providerSubscriptionId: giving.id,
-          status: giving.status,
-          ...this.periodFacts(giving),
-        };
+      for (const subscription of read.data.data) {
+        const status = readSubscriptionStatus(subscription.status);
+        if (!status) {
+          // A state this code gives no meaning (src/billing/status.ts) is never read as Free or as
+          // Plus: the whole answer is refused, so the ask fails, nothing changes, and it stays owed.
+          throw new PaymentsError(
+            "Stripe's list of subscriptions named a state this code does not know",
+          );
+        }
+        seen.push({ ...subscription, status });
+      }
+      // The lowest rank, and the newest within it: a paid one first, then one being retried, then
+      // one Stripe stopped retrying, then the newest of the rest (`statusMeaning`).
+      const named = [...seen].sort(
+        (a, b) =>
+          statusMeaning(a.status).rank - statusMeaning(b.status).rank || b.created - a.created,
+      )[0];
+      // A paid one is named at once: nothing on a later page can come before it.
+      if (named && statusMeaning(named.status).rank === 0) {
+        return this.present(named);
       }
       const last = read.data.data.at(-1);
       if (!read.data.has_more) {
-        const newestFirst = [...seen].sort((a, b) => b.created - a.created);
-        const named =
-          newestFirst.find((subscription) => OVERDUE_STATES.has(subscription.status)) ??
-          newestFirst[0];
-        return {
-          plan: "free",
-          providerSubscriptionId: named?.id ?? null,
-          status: named?.status ?? "none",
-          ...(named ? this.periodFacts(named) : { endsAtPeriodEnd: false, periodEndsAt: null }),
-        };
+        return named
+          ? this.present(named)
+          : {
+              plan: "free",
+              providerSubscriptionId: null,
+              status: "none",
+              endsAtPeriodEnd: false,
+              periodEndsAt: null,
+            };
       }
       if (!last) {
         // More pages and nothing to start the next one after: an answer that cannot be followed.
@@ -640,6 +650,16 @@ export class StripePayments implements PaymentsAdapter {
       .object({ id: z.literal(promotionId), code: z.string().regex(PROMOTION_CODE) })
       .safeParse(code);
     return read.success ? { ...state, promotionCode: read.data.code } : state;
+  }
+
+  /** The present state that names one listed subscription, its plan from what its state means. */
+  private present(named: ListedSubscription): PresentState {
+    return {
+      plan: statusMeaning(named.status).plan,
+      providerSubscriptionId: named.id,
+      status: named.status,
+      ...this.periodFacts(named),
+    };
   }
 
   /**
@@ -1098,9 +1118,6 @@ const PROMPTS: Record<string, "names_customer" | "subscription"> = {
   "invoice.payment_failed": "names_customer",
 };
 
-/** The subscription states in which the buyer has Plus. Any other state is the free plan. */
-const PLUS_STATES = new Set(["active", "trialing"]);
-
 /** How many subscriptions one page of the list asks for: the most Stripe gives in one. */
 const SUBSCRIPTION_PAGE_SIZE = 100;
 /**
@@ -1129,6 +1146,11 @@ const SubscriptionList = z.object({
   has_more: z.boolean(),
 });
 
+/** A subscription read from the list, its state one of the eight this code knows. */
+type ListedSubscription = Omit<z.infer<typeof SubscriptionList>["data"][number], "status"> & {
+  status: SubscriptionStatus;
+};
+
 /** A subscription's items, as far as each one's price and period's end go. */
 const ItemPeriods = z.object({
   data: z
@@ -1153,12 +1175,6 @@ function priceIdOf(value: unknown): string | null {
         : undefined;
   return typeof id === "string" && STRIPE_ID.test(id) ? id : null;
 }
-
-/**
- * The states of a subscription whose payment is overdue and that Stripe may still collect: named
- * ahead of ended ones when none gives Plus, so the account page can cancel it.
- */
-const OVERDUE_STATES = new Set(["past_due", "unpaid"]);
 
 /** The latest instant a period's end is taken to be: the last second of the year 9999. */
 const LATEST_EPOCH_SECONDS = 253_402_300_799;

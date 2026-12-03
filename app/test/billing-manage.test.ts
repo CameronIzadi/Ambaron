@@ -16,6 +16,7 @@ import {
   RECONCILE_FIRST_MINUTES,
   refusedByProvider,
 } from "../src/billing/service.js";
+import { statusMeaning } from "../src/billing/status.js";
 import { claimPlanChange, releasePlanChange, storeCardSetup } from "../src/billing/store.js";
 import { backToFreeText, nowPlusText } from "../src/billing/wording.js";
 import { loadConfig } from "../src/config.js";
@@ -633,6 +634,43 @@ describe("a subscription whose payment is overdue", () => {
     expect(await h.ambaron.billing.refresh(customerId)).toBe(true);
     expect(await billingWith(h, { payments: undefined }).overdue(customerId)).toBe(false);
   });
+
+  it("reads a stored state that is none of the provider's words as unrecognised, owing nothing, until the next answer writes one", async () => {
+    const h = harness(database, { script: replyOnce("hi") });
+    const { customerId, cus } = await boundBuyer(h);
+    // As a development database written by older code could hold.
+    await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .update(billingAccounts)
+        .set({ status: "suspended" })
+        .where(eq(billingAccounts.customerId, customerId)),
+    );
+    expect(await h.ambaron.billing.planBilling(customerId)).toMatchObject({
+      hasProviderCustomer: true,
+      status: "unrecognised",
+    });
+    expect(await h.ambaron.billing.overdue(customerId)).toBe(false);
+    fake(h).present.set(cus, {
+      plan: "free",
+      providerSubscriptionId: "sub_gone1",
+      status: "canceled",
+    });
+    expect(await h.ambaron.billing.refresh(customerId)).toBe(true);
+    expect((await h.ambaron.billing.planBilling(customerId)).status).toBe("canceled");
+  });
+
+  it("changes nothing on an answer with a state none of the provider's words, and leaves the ask owed", async () => {
+    const h = harness(database, { script: replyOnce("hi") });
+    const { customerId, cus } = await boundBuyer(h);
+    fake(h).present.set(cus, plusState("sub_live1"));
+    expect(await h.ambaron.billing.refresh(customerId)).toBe(true);
+    fake(h).present.set(cus, { plan: "free", providerSubscriptionId: "sub_live1", status: "odd" });
+    expect(await h.ambaron.billing.refresh(customerId)).toBe(false);
+    expect(await stored(h, customerId)).toMatchObject({
+      plan: "plus",
+      row: { status: "active", reconcileDueAt: inMinutes(h, RECONCILE_FIRST_MINUTES) },
+    });
+  });
 });
 
 describe("one checkout for Plus, from the page and the chat alike", () => {
@@ -923,8 +961,11 @@ describe("the card set-up and its card", () => {
       });
     }
     expect(fake(h).cardSetups.size).toBe(0);
-    for (const status of ["active", "trialing", "past_due", "unpaid"]) {
-      fake(h).present.set(cus, plusState("sub_live1", { status }));
+    for (const status of ["active", "trialing", "past_due", "unpaid"] as const) {
+      fake(h).present.set(
+        cus,
+        plusState("sub_live1", { status, plan: statusMeaning(status).plan }),
+      );
       const ready = await billing.cardSetup(customerId);
       expect(ready, status).toMatchObject({ kind: "ready", publishableKey: KEY });
       if (ready.kind !== "ready") {

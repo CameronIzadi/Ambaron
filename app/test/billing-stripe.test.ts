@@ -855,6 +855,10 @@ describe("the Stripe adapter", () => {
           "Stripe's subscription answer named another subscription or customer",
         );
       }
+      // A state none of Stripe's eight is refused: a cancel at once is confirmed by this read.
+      await expect(
+        adapter(answering(200, subscription({ status: "cancelled" }), [])).readSubscription(asked),
+      ).rejects.toThrow("Stripe's subscription answer named a state this code does not know");
     });
   });
 
@@ -1138,6 +1142,19 @@ describe("the Stripe adapter", () => {
         adapter(paging([list([])], sent)).presentState({ providerCustomerId: "cus_1&x=y" }),
       ).rejects.toThrow("the Stripe customer id is not in Stripe's shape");
       expect(sent).toHaveLength(0);
+    });
+
+    it("refuses a list that names a state none of Stripe's eight, never reading it as Free or as Plus", async () => {
+      for (const odd of ["suspended", "active_until", "none", "past_due_soon"]) {
+        await expect(present([list([sub("sub_odd", odd, 300)])]), odd).rejects.toThrow(
+          "Stripe's list of subscriptions named a state this code does not know",
+        );
+        // Beside one that gives Plus too: an answer with a word this code cannot mean is not read.
+        await expect(
+          present([list([sub("sub_live", "active", 400), sub("sub_odd", odd, 300)])]),
+          odd,
+        ).rejects.toThrow("Stripe's list of subscriptions named a state this code does not know");
+      }
     });
   });
 

@@ -677,6 +677,22 @@ describe("the page as a function of its view", () => {
     };
     const CHANGE_CARD = '<a class="btn btn--line btn--sm" href="/account/card">Change card</a>';
 
+    it("draws a stored state it does not know by the stored plan, each button asking the provider first", () => {
+      const free = planOf(
+        accountPage(
+          view({ plan: { ...PLUS, plan: "free" }, billing: paying({ status: "unrecognised" }) }),
+        ),
+      );
+      expect(free).toContain('action="/account/plus"');
+      expect(free).not.toMatch(/overdue|cancel-now|Cancel Plus/);
+      const plus = planOf(
+        accountPage(view({ plan: PLUS, billing: paying({ status: "unrecognised" }) })),
+      );
+      expect(plus).toContain("Renews on December 28.");
+      expect(plus).toContain('action="/account/plan/cancel"');
+      expect(plus).not.toMatch(/overdue|cancel-now/);
+    });
+
     it("offers See Plus on Free while payments are off, and Get Plus once they are on", () => {
       const off = planOf(accountPage(view()));
       expect(off).toContain('<a class="kt-account__pill" href="/pricing">See Plus</a>');
@@ -785,7 +801,7 @@ ${CHANGE_CARD}
     });
 
     it("says an overdue payment in ink, and why the plan reads Free, whatever the stored plan, with Change card and Cancel Plus at once on its own route", () => {
-      for (const status of ["past_due", "unpaid"]) {
+      for (const status of ["past_due", "unpaid"] as const) {
         for (const plan of [PLUS, { ...PLUS, plan: "free" as const }]) {
           const block = planOf(accountPage(view({ plan, billing: paying({ status }) })));
           expect(block).toContain(

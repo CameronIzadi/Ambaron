@@ -30,6 +30,7 @@ import type {
   PlanManagement,
   PlusCheckout,
 } from "./plan-management.js";
+import { statusMeaning, storedStatusMeaning } from "./status.js";
 import {
   applyPlanChange,
   bindProviderCustomer,
@@ -86,18 +87,6 @@ function minutesFrom(at: Date, minutes: number): Date {
 }
 
 /**
- * The provider's words for the states of a subscription whose card can be changed: giving Plus
- * (`active`, `trialing`), or not, for now, because a payment is overdue (`past_due`, `unpaid`),
- * which a new card is how to put right. The account page offers "Change card" for each of them.
- */
-export const CARD_STATES: ReadonlySet<string> = new Set([
-  "active",
-  "trialing",
-  "past_due",
-  "unpaid",
-]);
-
-/**
  * How long after a checkout's stored end (Stripe's own `expires_at`) the provider is still asked
  * about it before another is made: our clock is not Stripe's, so a checkout whose time has passed
  * by ours may still be open by Stripe's. Past this, a checkout that still cannot be read no longer
@@ -126,12 +115,6 @@ export function refusedByProvider(error: unknown): boolean {
   return status !== undefined && status >= 400 && status <= 499 && !NOT_REFUSALS.has(status);
 }
 
-/**
- * The states of a subscription whose payment is overdue and that the provider may still collect.
- * One of these that does not give Plus can be cancelled from the account page, at once.
- */
-export const OVERDUE_STATES: ReadonlySet<string> = new Set(["past_due", "unpaid"]);
-
 /** Why the chat was given no checkout: the buyer's stored subscription's payment is overdue. */
 export const OVERDUE_NO_CHECKOUT =
   "the buyer has a Plus subscription whose payment is overdue, so no checkout is made";
@@ -154,14 +137,12 @@ const SETUP_STILL_CONFIRMING: ReadonlySet<string> = new Set([
 
 /**
  * The buyer holds a subscription for Plus that a second one must not be sold beside: one that
- * gives Plus, one whose card can be changed (`CARD_STATES`), or one whose payment is overdue and
- * may still be collected (`OVERDUE_STATES`).
+ * gives Plus, or one the provider may still collect (`blocksCheckout` in src/billing/status.ts).
  */
 function holdsSubscription(present: PresentState): boolean {
   return (
     present.plan === "plus" ||
-    (present.providerSubscriptionId !== null &&
-      (CARD_STATES.has(present.status) || OVERDUE_STATES.has(present.status)))
+    (present.providerSubscriptionId !== null && statusMeaning(present.status).blocksCheckout)
   );
 }
 
@@ -461,7 +442,7 @@ export class Billing implements BillingEvents, Omit<PlanLinks, "accountLink">, P
     // As stored, from the provider's last answer applied: the chat sells no second subscription
     // beside one the provider may still collect, and asks nothing of the provider to know it.
     const stored = await storedPlanBilling(this.deps.db, { customerId, provider: payments.name });
-    return stored.hasProviderCustomer && OVERDUE_STATES.has(stored.status);
+    return stored.hasProviderCustomer && storedStatusMeaning(stored.status).owedWithoutPlus;
   }
 
   /**
@@ -662,7 +643,7 @@ export class Billing implements BillingEvents, Omit<PlanLinks, "accountLink">, P
       return { kind: "failed" };
     }
     const { present } = asked;
-    if (!present.providerSubscriptionId || !CARD_STATES.has(present.status)) {
+    if (!present.providerSubscriptionId || !statusMeaning(present.status).cardChange) {
       return { kind: "no_subscription" };
     }
     const target = {
@@ -874,7 +855,7 @@ export class Billing implements BillingEvents, Omit<PlanLinks, "accountLink">, P
     }
     const { present } = asked;
     const subscriptionId = present.providerSubscriptionId;
-    if (!subscriptionId || !CARD_STATES.has(present.status)) {
+    if (!subscriptionId || !statusMeaning(present.status).cardChange) {
       return "refused";
     }
     const subscription = {
@@ -1060,15 +1041,16 @@ export class Billing implements BillingEvents, Omit<PlanLinks, "accountLink">, P
       return "nothing_to_change";
     }
     const end = change === "end";
+    const meaning = statusMeaning(present.status);
     if (change === "now") {
-      // Only a subscription whose payment is overdue: a form shown for one, sent after its payment
-      // went through, cancels nothing.
-      if (present.plan === "plus" || !OVERDUE_STATES.has(present.status)) {
+      // Only a subscription whose payment failed and that the provider may still collect: a form
+      // shown for one, sent after its payment went through, cancels nothing.
+      if (!meaning.cancelAtOnce) {
         return "nothing_to_change";
       }
-    } else if (present.plan !== "plus" || present.endsAtPeriodEnd === end) {
-      // Only a subscription that gives Plus, and only when the flag is not already as asked: a
-      // renewing plan's form, sent after its payment failed, deletes nothing.
+    } else if (!meaning.periodEndChange || present.endsAtPeriodEnd === end) {
+      // Only a paid subscription, and only when the flag is not already as asked: a renewing
+      // plan's form, sent after its payment failed, deletes nothing.
       return "nothing_to_change";
     }
     const subscription = {

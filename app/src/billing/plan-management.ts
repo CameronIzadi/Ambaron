@@ -12,6 +12,8 @@
 //   form except a card set-up's, and that one is checked against the buyer's bound provider
 //   customer by asking the provider before anything is done with it.
 
+import type { StoredStatus } from "./status.js";
+
 /**
  * What the account page shows of the buyer's paid plan besides `customers.plan`: what the
  * provider said when last asked, as stored in `billing_accounts`. Read as the owner role, since
@@ -22,8 +24,12 @@ export interface PlanBilling {
   connected: boolean;
   /** A customer of the connected provider is on record for this buyer. */
   hasProviderCustomer: boolean;
-  /** The provider's word for the subscription's state when last asked, or "none". */
-  status: string;
+  /**
+   * The provider's word for the subscription's state when last asked, or "none"; "unrecognised"
+   * for a stored word that is none of them (src/billing/status.ts). What it means is
+   * `storedStatusMeaning`'s to say.
+   */
+  status: StoredStatus;
   /** The provider said the subscription ends at the end of the paid period. */
   endsAtPeriodEnd: boolean;
   /** When the paid period ends, as the provider said when last asked, or undefined. */
