@@ -43,15 +43,14 @@ export function optOutGate(deps: GateDeps & { db: Db }): MessageGate {
     readsLateTexts: true,
     async check(input) {
       const way = readOptOut(input.message.body);
-      if (input.late) {
-        // A text recovered late may be older than something the buyer said since: a stop is
-        // honoured, and a start turns nothing on, since a stop may have come after it. No try of
-        // a late text's event ever ran a model, so there is no tool's stop to settle.
-        if (way !== "off") {
-          return "go_on";
-        }
-      } else if (!way) {
+      if (!way) {
         return settleToolStop(deps, input);
+      }
+      if (input.late && way === "on") {
+        // A text recovered late may be older than something the buyer said since: a stop is
+        // honoured, and a start turns nothing on, since a stop may have come after it. So also
+        // for the buyer's first text, which is otherwise handled as a live one.
+        return "go_on";
       }
       const text = await setUnaskedTexts(deps.db, deps.outbox, {
         customerId: input.scope.customerId,

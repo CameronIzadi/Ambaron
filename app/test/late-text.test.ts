@@ -13,9 +13,12 @@ import { optOutTextKey } from "../src/alerts/store.js";
 import { ALERTS_OFF_TEXT, ALERTS_ON_TEXT } from "../src/alerts/wording.js";
 import { textsRunSince } from "../src/billing/meter.js";
 import type { Database } from "../src/db/client.js";
-import { actions, customers, messages, runs, turnedAway } from "../src/db/schema.js";
+import { ownerFaults } from "../src/db/schema/live.js";
+import { actions, customers, events, messages, runs, turnedAway } from "../src/db/schema.js";
 import type { Scope } from "../src/db/scope.js";
 import { systemRun } from "../src/db/scope.js";
+import { LATE_BEFORE_ACCOUNT_REASON } from "../src/events/router.js";
+import { lastTextReceived } from "../src/timers/pacing.js";
 import { freshDatabase, type Harness, harness, newPhone, replyOnce } from "./helpers.js";
 
 let database: Database;
@@ -55,6 +58,9 @@ async function buyer(options: Parameters<typeof harness>[1] = {}) {
   const phone = newPhone();
   accepted(await h.text(phone, "Looking for a CR-V under 30k"));
   const scope = await h.scopeFor(phone);
+  // A day on: a text recovered late in these tests was sent after the account began, so it is
+  // this buyer's (one sent before it is not kept, as its own test shows).
+  h.clock.advanceMinutes(24 * 60);
   return { h, phone, scope };
 }
 
@@ -218,6 +224,97 @@ describe("a text recovered late", () => {
     expect(h.model.requests).toHaveLength(asked);
     expect(h.messaging.sent).toHaveLength(sent);
     expect(await counts(scope)).toEqual(before);
+  });
+
+  it("that is a start turns nothing on even as the buyer's first stored text", async () => {
+    // The first-text exception opens the other gates; the opt-out gate still hears it is late.
+    const h = harness(database, { script: replyOnce("Hello."), welcome: true });
+    const phone = newPhone();
+    const eventId = accepted(await h.text(phone, "START", { late: { sentAt: hoursAgo(h, 2) } }));
+
+    expect(await h.eventStatus(eventId)).toBe("done");
+    expect(h.messaging.bodies(phone)).not.toContain(ALERTS_ON_TEXT);
+    expect(h.messaging.bodies(phone)[0]).toBe(WELCOME_TEXT);
+  });
+
+  it("sent before the account's first event is not kept: it was not this account's", async () => {
+    const h = harness(database, { script: replyOnce("Got it.") });
+    const phone = newPhone();
+    accepted(await h.text(phone, "Looking for a CR-V under 30k"));
+    const scope = await h.scopeFor(phone);
+    const before = await counts(scope);
+    const asked = h.model.requests.length;
+    const sent = h.messaging.sent.length;
+    h.clock.advanceMinutes(30);
+
+    // Sent an hour ago, half an hour before this account's first text arrived: an earlier,
+    // deleted account's text, or a stranger's.
+    const result = await h.text(phone, "my old address is 12 Elm St", {
+      late: { sentAt: hoursAgo(h, 1) },
+    });
+
+    expect(result).toEqual({ status: "dropped", reason: LATE_BEFORE_ACCOUNT_REASON });
+    const kept = await scope.run((tx) =>
+      tx.select({ body: messages.body }).from(messages).where(eq(messages.direction, "in")),
+    );
+    expect(kept.map((row) => row.body)).toEqual(["Looking for a CR-V under 30k"]);
+    const held = await systemRun(h.ambaron.db, (tx) =>
+      tx.select({ id: events.id }).from(events).where(eq(events.customerId, scope.customerId)),
+    );
+    expect(held).toHaveLength(1);
+    expect(await counts(scope)).toEqual(before);
+    expect(h.model.requests).toHaveLength(asked);
+    expect(h.messaging.sent).toHaveLength(sent);
+    // One sent after the account began is kept, as is one with no readable time.
+    accepted(await h.text(phone, "blue please", { late: { sentAt: hoursAgo(h, 0.4) } }));
+    accepted(await h.text(phone, "or grey", { late: {} }));
+  });
+
+  it("is not the buyer's text that pacing counts", async () => {
+    const { h, phone, scope } = await buyer();
+    const live = await scope.run((tx) => lastTextReceived(tx, scope.customerId));
+    h.clock.advanceMinutes(60);
+    accepted(await h.text(phone, "still there?", { late: { sentAt: hoursAgo(h, 0.5) } }));
+    accepted(await h.text(phone, "hello?", { late: {} }));
+
+    expect(await scope.run((tx) => lastTextReceived(tx, scope.customerId))).toEqual(live);
+    accepted(await h.text(phone, "a live one"));
+    expect(await scope.run((tx) => lastTextReceived(tx, scope.customerId))).toEqual(h.clock.now());
+  });
+
+  it("is given up on with no apology, and the owner is told", async () => {
+    const broken: MessageGate = {
+      name: "broken",
+      readsLateTexts: true,
+      async check(input) {
+        if (input.late) {
+          throw new Error("the gate is down");
+        }
+        return "go_on";
+      },
+    };
+    const { h, phone, scope } = await buyer({ gates: [broken] });
+    const sent = h.messaging.sent.length;
+    const before = await counts(scope);
+    const eventId = accepted(await h.text(phone, "one more", { late: { sentAt: hoursAgo(h, 1) } }));
+    expect(await h.eventStatus(eventId)).toBe("failed");
+    h.clock.advanceMinutes(1);
+    await expect(h.ambaron.runner.processEvent(eventId)).rejects.toThrow("the gate is down");
+    h.clock.advanceMinutes(5);
+    await expect(h.ambaron.runner.processEvent(eventId)).rejects.toThrow("the gate is down");
+
+    expect(await h.eventStatus(eventId)).toBe("dropped");
+    expect(h.messaging.sent).toHaveLength(sent);
+    expect((await counts(scope)).actions).toBe(before.actions);
+    const faults = await systemRun(h.ambaron.db, (tx) =>
+      tx.select().from(ownerFaults).where(eq(ownerFaults.about, eventId)),
+    );
+    expect(faults.map((fault) => fault.fault)).toEqual(["event_given_up"]);
+    // The buyer's words are still on the event's row.
+    const [event] = await systemRun(h.ambaron.db, (tx) =>
+      tx.select({ payload: events.payload }).from(events).where(eq(events.id, eventId)),
+    );
+    expect(event?.payload).toMatchObject({ body: "one more", late: true });
   });
 });
 

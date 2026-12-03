@@ -741,7 +741,13 @@ export class Runner {
     reason: string,
     failure: TryFailure = NO_CAUSE,
   ): Promise<void> {
-    const body = GIVE_UP_TEXT[event.type];
+    // A text the provider recovered late is history and is owed no automatic answer, the apology
+    // included (src/channels/linq.ts). Nothing is lost in silence by that: the event's row keeps
+    // the buyer's words, and the owner is told below, as of every give-up.
+    const body =
+      event.type === "message.received" && event.payload.late === true
+        ? undefined
+        : GIVE_UP_TEXT[event.type];
     // One step: drop the event, tell the owner, and write down the text that tells the buyer,
     // all or none. A crash cannot leave the event dropped with nothing on record to send, nor
     // with the owner never told. The fault's table is closed to the run role, so the step is
@@ -812,7 +818,8 @@ export class Runner {
               externalId,
               // A text the provider recovered late is dated when the buyer sent it, so the model's
               // view shows that time above it (sentLine); it is still stored last, by seq.
-              createdAt: message.sentAt ? new Date(message.sentAt) : this.deps.clock.now(),
+              createdAt:
+                message.late && message.sentAt ? new Date(message.sentAt) : this.deps.clock.now(),
             })
             .onConflictDoNothing({ target: [messages.customerId, messages.externalId] });
           // Read back, so that a gate is handed the message as it was stored, by this run or
@@ -868,7 +875,9 @@ export class Runner {
             scope,
             eventId: event.id,
             message: thread.stored,
-            ...(late ? { late: true } : {}),
+            // Said of the buyer's first text too, which every gate is asked about: a start
+            // recovered late turns nothing on, first or not (src/alerts/opt-out.ts).
+            ...(message.late === true ? { late: true } : {}),
           });
           if (answer === "handled") {
             return { status: "done", steps: 0, toolsUsed: [], replied: false };

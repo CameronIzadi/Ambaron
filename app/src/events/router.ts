@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, lt, lte, min, or, sql } from "drizzle-orm";
 import { claimSignUpWithTime, isSignUpCode, SIGNUP_CODE_SHAPE } from "../account/signups.js";
 import { listFromClaim, lockCap, mayJoinAtClaim } from "../account/waitlist.js";
 import { DefiniteFailure, type MessagingAdapter, RecipientOptedOut } from "../channels/types.js";
@@ -175,6 +175,8 @@ export const NO_THREAD_REASON = "no thread has this address";
  * closing (docs/deletion.md): the same words for both, and nothing of it is stored.
  */
 export const NO_CUSTOMER_REASON = "no customer matched this event";
+/** Why a text recovered late was not kept: it was sent before this account's first event. */
+export const LATE_BEFORE_ACCOUNT_REASON = "a text recovered late, sent before this account began";
 
 /**
  * The front door for every event. It stores the event once, works out which customer it
@@ -269,6 +271,21 @@ export class Router {
           return input.type === "message.received"
             ? this.turnAway(tx, input, now, false)
             : { status: "dropped", reason: NO_CUSTOMER_REASON };
+        }
+      }
+      if (input.type === "message.received" && input.late && input.sentAt && texter) {
+        // A text recovered late that was sent before anything of this account existed is not this
+        // account's: the number signed up after it was sent, perhaps after deleting an earlier
+        // account whose text it was (docs/deletion.md). It is treated as the stranger's text it
+        // was when sent, of which nothing is kept, and a late text is owed no answer. Read under
+        // the arrival lock, so the account's first event is committed or is this one (none yet,
+        // and then the text is kept: it is the buyer's first).
+        const [first] = await tx
+          .select({ at: min(events.receivedAt) })
+          .from(events)
+          .where(eq(events.customerId, texter));
+        if (first?.at && new Date(input.sentAt).getTime() < first.at.getTime()) {
+          return { status: "dropped", reason: LATE_BEFORE_ACCOUNT_REASON };
         }
       }
       const [stored] = await tx

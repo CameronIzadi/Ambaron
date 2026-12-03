@@ -102,6 +102,25 @@ export const LINQ_TIMESTAMP_TOLERANCE_SECONDS = 300;
  * history and gives no age (readLinqEvent).
  */
 export const LINQ_RECONCILED_MAX_AGE_MINUTES = 15;
+/**
+ * The oldest sending time a recovered message's `sent_at` is believed at. Our own number, as the
+ * 15 minutes is: an older one is taken for a mistake, and the text is kept with no sending time.
+ */
+export const LINQ_RECONCILED_OLDEST_DAYS = 365;
+
+const WHOLE_DATE_TIME = z.iso.datetime({ offset: true });
+
+/**
+ * A recovered message's `sent_at` in milliseconds, or undefined when it is not a whole ISO
+ * date-time of a day that exists. Date.parse alone would turn 30 February into a day in March.
+ */
+function readSentAt(value: unknown): number | undefined {
+  if (typeof value !== "string" || !WHOLE_DATE_TIME.safeParse(value).success) {
+    return undefined;
+  }
+  const at = Date.parse(value);
+  return Number.isFinite(at) ? at : undefined;
+}
 /** What stands in for the words of a message that had only attachments. */
 export const LINQ_MEDIA_ONLY_BODY = "[attachment, no text]";
 /** What stands in for words that were too long to keep whole. A cut text is never acted on. */
@@ -916,7 +935,9 @@ const ReceivedData = z.object({
     is_group: z.boolean().nullish(),
     owner_handle: Handle.nullish(),
   }),
-  sent_at: z.string().nullish(),
+  // Read only for a message recovered late, by readSentAt, which takes any value: a sending time
+  // that is not text must not make the whole delivery unreadable and the buyer's words with it.
+  sent_at: z.unknown().optional(),
   reconciled_at: z.unknown().optional(),
 });
 
@@ -1031,13 +1052,22 @@ function read(raw: unknown, options: { ourNumber: string; now: Date }): LinqEven
     // late (rule 7: nothing of the buyer's is dropped), and the runner keeps it as history and
     // answers it only when it is a stop or the buyer's first text. The 15 minutes is our own
     // number: no Linq page gives one. One sent inside it is live, as any text.
-    const sentAt = typeof data.sent_at === "string" ? Date.parse(data.sent_at) : Number.NaN;
-    const oldest = options.now.getTime() - LINQ_RECONCILED_MAX_AGE_MINUTES * 60_000;
-    if (!(sentAt >= oldest)) {
-      const when = Number.isFinite(sentAt) ? new Date(sentAt).toISOString() : undefined;
-      // A time outside the four-digit years is not one the event can carry: the text is still late.
-      late =
-        when !== undefined && /^\d{4}-/.test(when) ? { late: true, sentAt: when } : { late: true };
+    //
+    // The sending time is the provider's word and is held to what can be true before it is used:
+    // a whole date-time with its offset, a real calendar day, not after now (but for the clocks'
+    // tolerance) and not more than LINQ_RECONCILED_OLDEST_DAYS ago. Anything else (no time, a
+    // number, a date that does not exist, a time in the future or absurdly long ago) is a late
+    // text with no sending time: it is never live, and its time reaches no row and no model.
+    const sentAt = readSentAt(data.sent_at);
+    const now = options.now.getTime();
+    const usable =
+      sentAt !== undefined &&
+      sentAt <= now + LINQ_TIMESTAMP_TOLERANCE_SECONDS * 1000 &&
+      sentAt >= now - LINQ_RECONCILED_OLDEST_DAYS * 86_400_000;
+    if (!usable) {
+      late = { late: true };
+    } else if (sentAt < now - LINQ_RECONCILED_MAX_AGE_MINUTES * 60_000) {
+      late = { late: true, sentAt: new Date(sentAt).toISOString() };
     }
   }
 

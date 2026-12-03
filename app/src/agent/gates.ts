@@ -28,8 +28,8 @@ export interface GateInput {
   eventId: string;
   message: StoredMessage;
   /**
-   * True when the texting provider recovered the text late (MessageReceived.late) and it is not
-   * the buyer's first: it is history, and only a gate that says `readsLateTexts` is asked.
+   * True when the texting provider recovered the text late (MessageReceived.late). Unless it is
+   * the buyer's first text, it is history, and only a gate that says `readsLateTexts` is asked.
    */
   late?: boolean;
 }
