@@ -13,7 +13,7 @@ and printed. Each page state is loaded once in a browser context of its own, so 
 cookies reach another; then for each size the viewport is set, the fonts are waited for and then
 --wait seconds for the arrival animations, and <page>-<W>x<H>.png is saved (the viewport only;
 with --full also <page>-<W>x<H>-full.png). With --phone W the context is a touch phone
-(is_mobile, has_touch, device scale 3) at W by 844, or 844 by 390 for --phone landscape, and the
+(is_mobile, has_touch, device scale 3, an iPhone's user agent) at W by 844, or 844 by 390 for --phone landscape, and the
 pictures are whole pages named <page>-phone-<W>.png (or -phone-landscape.png).
 
 <out dir>/facts.json holds, for every page and size, the page's scrollWidth against the
@@ -36,6 +36,10 @@ from urllib.parse import urlsplit
 
 from playwright.sync_api import sync_playwright
 
+PHONE_AGENT = (
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 "
+    "(KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
+)
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "[::1]", "::1"}
 ALL_PAGES = [
     "signup",
@@ -270,7 +274,11 @@ def main():
                     "service_workers": "block",
                 }
                 if phone_name:
-                    context_options.update(is_mobile=True, has_touch=True, device_scale_factor=3)
+                    # A phone's own name for itself, so that a page the server arranges for a phone
+                    # ("One step left" puts the button before the code to scan) is the one drawn.
+                    context_options.update(
+                        is_mobile=True, has_touch=True, device_scale_factor=3, user_agent=PHONE_AGENT
+                    )
                 context = browser.new_context(**context_options)
                 context.route("**/*", blocker)
                 if key == "account":
