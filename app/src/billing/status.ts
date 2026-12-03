@@ -43,10 +43,12 @@ export type StoredStatus = BillingStatus | "unrecognised";
  * What the account page's plan block draws for a state, with payments connected and a provider
  * customer on record:
  * - "by_plan": as the stored plan says (Plus renewing or set to end; or Free with Get Plus);
- * - "stopped_retrying": a payment is overdue and may still be collected: the overdue line,
- *   "Change card" and the cancel at once.
+ * - "retrying": Plus, whose last payment failed while Stripe retries it: the retry line, no
+ *   renewal date, "Change card" and the cancel at once;
+ * - "stopped_retrying": Free, a payment Stripe has stopped retrying and may still be collected:
+ *   the unpaid line, "Change card" and the cancel at once.
  */
-export type PlanBlock = "by_plan" | "stopped_retrying";
+export type PlanBlock = "by_plan" | "retrying" | "stopped_retrying";
 
 /** What one state means. */
 export interface StatusMeaning {
@@ -67,7 +69,8 @@ export interface StatusMeaning {
   cancelAtOnce: boolean;
   /**
    * The chat's question (`Billing.overdue`): it gives no Plus and a payment may still be owed, so
-   * the chat sells nothing and says the payment is overdue.
+   * the chat sells nothing and says the payment is overdue. Only "unpaid": a past_due buyer is on
+   * Plus and is treated as Plus everywhere.
    */
   owedWithoutPlus: boolean;
   /**
@@ -112,8 +115,24 @@ export function statusMeaning(status: BillingStatus): StatusMeaning {
       // the dashboard is read as Stripe means it.
       return PAID;
     case "past_due":
+      // A renewal's payment failed and Stripe is retrying it under the dashboard's retry rules
+      // (new accounts: "up to 8 retries within 2 weeks"). Plus stays on meanwhile, as
+      // Stripe's webhook guide says (revoke access on canceled or unpaid, not on past_due); when
+      // the last retry fails the dashboard's setting moves it to canceled (docs/billing.md,
+      // "Settings in Stripe's dashboard that this code relies on").
+      return {
+        plan: "plus",
+        block: "retrying",
+        blocksCheckout: true,
+        cardChange: true,
+        periodEndChange: false,
+        cancelAtOnce: true,
+        owedWithoutPlus: false,
+        rank: 1,
+      };
     case "unpaid":
-      // A payment is overdue and the provider may still collect it.
+      // Stripe has stopped retrying and leaves the invoice open: "revoke access to your product".
+      // The payment may still be collected if the buyer pays it, so no second one is sold.
       return {
         plan: "free",
         block: "stopped_retrying",
@@ -122,7 +141,7 @@ export function statusMeaning(status: BillingStatus): StatusMeaning {
         periodEndChange: false,
         cancelAtOnce: true,
         owedWithoutPlus: true,
-        rank: 1,
+        rank: 2,
       };
     case "incomplete":
       // The first payment has not been made ("must make a successful payment within 23 hours to

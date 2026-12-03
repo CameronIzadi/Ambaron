@@ -38,11 +38,20 @@ export const BILLING_OFF: PlanBilling = {
 };
 
 /**
- * Said under the plan's line while the provider reports a payment for Plus as overdue. It says why
- * the plan above reads Free while "Cancel Plus" is offered under it.
+ * Said under Plus's line while Stripe retries a failed payment (past_due). The plan stays Plus; the
+ * stored period is the unpaid one, so no renewal date is given. With the card form the line ends
+ * by saying what fixes it.
+ */
+export const RETRYING_LINE =
+  "Your last payment for Plus failed. Plus stays on while Stripe retries the card, and ends if the retries fail.";
+export const RETRYING_LINE_WITH_CARD = `${RETRYING_LINE} To fix it, change the card.`;
+
+/**
+ * Said under the plan's line once Stripe has stopped retrying a payment for Plus (unpaid). It says
+ * why the plan above reads Free while "Cancel Plus" is offered under it.
  */
 export const PAST_DUE_LINE =
-  "Stripe reports that a payment for Plus is overdue, so your account is on Free until it goes through.";
+  "A payment for Plus failed and Stripe has stopped retrying it, so your account is on Free.";
 
 /**
  * The sentence over "Cancel Plus" for a subscription whose payment is overdue. Stripe's page on
@@ -212,6 +221,13 @@ ${inside}
   // neither Get Plus nor Keep Plus.
   const block = live ? storedStatusMeaning(billing.status).block : "by_plan";
   switch (block) {
+    case "retrying":
+      // Plus while Stripe retries the card: no "Renews on" (the stored period is the unpaid one).
+      return {
+        pill: "",
+        lines: [{ words: changeCard === "" ? RETRYING_LINE : RETRYING_LINE_WITH_CARD, ink: true }],
+        below: cancelBlock(changeCard, CANCEL_AT_ONCE_SENTENCE, token, "/account/plan/cancel-now"),
+      };
     case "stopped_retrying":
       return {
         pill: "",

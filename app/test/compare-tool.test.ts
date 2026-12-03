@@ -1114,6 +1114,31 @@ describe("a free buyer", () => {
     expect(await offersOf(h, buyer)).toEqual([]);
   });
 
+  it("compares for a buyer whose payment Stripe is retrying, as for any Plus buyer, with no offer and no checkout", async () => {
+    const h = harness(database, { script: replyOnce("Hello.") });
+    const buyer = await buyerWithCars(h, "free");
+    const cus = await h.ambaron.billing.providerCustomerFor(buyer.scope.customerId);
+    fake(h).present.set(cus, {
+      plan: "plus",
+      providerSubscriptionId: "sub_retry1",
+      status: "active",
+    });
+    expect(await h.ambaron.billing.refresh(buyer.scope.customerId)).toBe(true);
+    fake(h).present.set(cus, {
+      plan: "plus",
+      providerSubscriptionId: "sub_retry1",
+      status: "past_due",
+    });
+    expect(await h.ambaron.billing.refresh(buyer.scope.customerId)).toBe(true);
+    expect(await compare(contextFor(h, buyer), buyer.ids.slice(0, 2))).toMatchObject({
+      ok: true,
+      status: "texted",
+    });
+    expect(sent(h, buyer).at(-1)?.startsWith("Side by side:\n\n")).toBe(true);
+    expect(fake(h).checkouts).toEqual([]);
+    expect(await offersOf(h, buyer)).toEqual([]);
+  });
+
   it("gets the comparison in the next event once they are on Plus", async () => {
     const h = harness(database, { script: replyOnce("Hello.") });
     const buyer = await buyerWithCars(h, "free");

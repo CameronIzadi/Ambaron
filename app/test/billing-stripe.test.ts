@@ -921,8 +921,11 @@ describe("the Stripe adapter", () => {
 
     it("answers free, naming the newest, when none gives Plus, and none when there are none", async () => {
       expect(
-        await present([list([sub("sub_b", "past_due", 200), sub("sub_a", "canceled", 100)])]),
-      ).toEqual({ plan: "free", providerSubscriptionId: "sub_b", status: "past_due", ...RENEWS });
+        await present([list([sub("sub_b", "unpaid", 200), sub("sub_a", "canceled", 100)])]),
+      ).toEqual({ plan: "free", providerSubscriptionId: "sub_b", status: "unpaid", ...RENEWS });
+      expect(
+        await present([list([sub("sub_b", "paused", 200), sub("sub_a", "canceled", 100)])]),
+      ).toEqual({ plan: "free", providerSubscriptionId: "sub_b", status: "paused", ...RENEWS });
       expect(await present([list([])])).toEqual({
         plan: "free",
         providerSubscriptionId: null,
@@ -1005,13 +1008,13 @@ describe("the Stripe adapter", () => {
       expect(
         await present([
           list([
-            { ...sub("sub_due", "past_due", 300), cancel_at_period_end: true, items: item(end) },
+            { ...sub("sub_due", "unpaid", 300), cancel_at_period_end: true, items: item(end) },
           ]),
         ]),
       ).toEqual({
         plan: "free",
         providerSubscriptionId: "sub_due",
-        status: "past_due",
+        status: "unpaid",
         endsAtPeriodEnd: true,
         periodEndsAt: new Date(end * 1000),
       });
@@ -1054,33 +1057,74 @@ describe("the Stripe adapter", () => {
       ).toBeNull();
     });
 
-    it("names the newest overdue subscription ahead of newer ended ones when none gives Plus", async () => {
-      for (const status of ["past_due", "unpaid"]) {
-        expect(
-          await present([
-            list([
-              sub("sub_ended2", "canceled", 400),
-              sub("sub_due", status, 300),
-              sub("sub_ended1", "incomplete_expired", 200),
-              sub("sub_due_old", "past_due", 100),
-            ]),
+    it("answers Plus for a subscription Stripe is retrying (past_due), with no period's end of its own read as a renewal", async () => {
+      const end = Date.UTC(2026, 11, 28, 15) / 1000;
+      expect(
+        await present([
+          list([
+            sub("sub_ended", "canceled", 400),
+            { ...sub("sub_due", "past_due", 300), current_period_end: end },
           ]),
-        ).toEqual({ plan: "free", providerSubscriptionId: "sub_due", status, ...RENEWS });
-      }
-      // Across pages too: an overdue one on the first page is named after the last is read.
+        ]),
+      ).toEqual({
+        plan: "plus",
+        providerSubscriptionId: "sub_due",
+        status: "past_due",
+        endsAtPeriodEnd: false,
+        periodEndsAt: new Date(end * 1000),
+      });
+    });
+
+    it("names the newest active or trialing, else the newest past_due, else the newest unpaid, else the newest of the rest", async () => {
+      // A past_due one ahead of newer unpaid and ended ones, and the newest of two past_due.
+      expect(
+        await present([
+          list([
+            sub("sub_ended2", "canceled", 500),
+            sub("sub_unpaid", "unpaid", 400),
+            sub("sub_due", "past_due", 300),
+            sub("sub_ended1", "incomplete_expired", 200),
+            sub("sub_due_old", "past_due", 100),
+          ]),
+        ]),
+      ).toEqual({ plan: "plus", providerSubscriptionId: "sub_due", status: "past_due", ...RENEWS });
+      // An unpaid one ahead of newer ended and paused ones, and the newest of two unpaid.
+      expect(
+        await present([
+          list([
+            sub("sub_ended2", "canceled", 500),
+            sub("sub_paused", "paused", 450),
+            sub("sub_unpaid", "unpaid", 300),
+            sub("sub_ended1", "incomplete_expired", 200),
+            sub("sub_unpaid_old", "unpaid", 100),
+          ]),
+        ]),
+      ).toEqual({
+        plan: "free",
+        providerSubscriptionId: "sub_unpaid",
+        status: "unpaid",
+        ...RENEWS,
+      });
+      // Across pages too: a past_due one on the first page is named after the last is read.
       const ended = Array.from({ length: 99 }, (_, at) =>
         sub(`sub_end${at}`, "canceled", 1000 - at),
       );
       expect(
         await present([
           list([...ended, sub("sub_due", "past_due", 1)], true),
-          list([sub("sub_newer_end", "canceled", 5000)], false),
+          list([sub("sub_newer_unpaid", "unpaid", 5000)], false),
         ]),
-      ).toMatchObject({ plan: "free", providerSubscriptionId: "sub_due", status: "past_due" });
-      // And Plus still wins over both.
+      ).toMatchObject({ plan: "plus", providerSubscriptionId: "sub_due", status: "past_due" });
+      // And an active or trialing one wins over a newer past_due, on a later page too.
       expect(
         await present([list([sub("sub_due", "past_due", 300), sub("sub_live", "active", 100)])]),
-      ).toMatchObject({ plan: "plus", providerSubscriptionId: "sub_live" });
+      ).toMatchObject({ plan: "plus", providerSubscriptionId: "sub_live", status: "active" });
+      expect(
+        await present([
+          list([sub("sub_due", "past_due", 300)], true),
+          list([sub("sub_trial", "trialing", 100)], false),
+        ]),
+      ).toMatchObject({ plan: "plus", providerSubscriptionId: "sub_trial", status: "trialing" });
     });
 
     it("follows the pages after one with none that gives Plus, and stops at the first that does", async () => {

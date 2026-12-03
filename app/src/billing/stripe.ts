@@ -295,8 +295,8 @@ export class StripePayments implements PaymentsAdapter {
   }
 
   /**
-   * Cancels one subscription at once (`DELETE /v1/subscriptions/{id}`), for one whose payment is
-   * overdue. Stripe's guide to cancelling says its open invoices then stop being collected
+   * Cancels one subscription at once (`DELETE /v1/subscriptions/{id}`), for one whose payment
+   * failed (past_due or unpaid). Stripe's guide to cancelling says its open invoices then stop being collected
    * automatically. No idempotency key, for the reason `setEndAtPeriodEnd` gives: Stripe refuses
    * to cancel a cancelled subscription. The answer must name the same subscription and customer
    * and say `canceled`, or it is refused in fixed words.

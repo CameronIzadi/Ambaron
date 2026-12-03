@@ -47,8 +47,8 @@ export interface PlanBilling {
  * How a cancel or a resume ended.
  * - "done": the provider took the request and its present state was applied. The page shows it.
  * - "nothing_to_change": the provider says there is no subscription of the kind the form was
- *   for (one that gives Plus for a cancel or a keep, one whose payment is overdue for a cancel at
- *   once), or it was already as asked. Its present state was applied, and the page shows it.
+ *   for (a paid one, active or trialing, for a cancel or a keep; one whose payment failed, past_due
+ *   or unpaid, for a cancel at once), or it was already as asked. Its present state was applied, and the page shows it.
  * - "refused": the provider answered and refused. Nothing was changed.
  * - "not_reached": no request to change anything was sent: the provider could not be asked which
  *   subscription to change, its answer was passed by a later ask before it could be acted on, an
@@ -73,8 +73,9 @@ export type PlusCheckout =
   /** The provider's own checkout page, the same kind the texted link opens. */
   | { kind: "page"; url: string }
   /**
-   * The provider says this buyer already has a subscription for Plus: one that gives it, or one
-   * whose payment is overdue and may still be collected. Its present state was applied, and no
+   * The provider says this buyer already has a subscription for Plus: one that gives it (a paid
+   * one, or one whose payment Stripe is retrying), or one Stripe stopped retrying that may still
+   * be collected. Its present state was applied, and no
    * checkout was made, so a second subscription is never sold beside it.
    */
   | { kind: "has_subscription" }
@@ -132,22 +133,22 @@ export type CardApplied = "changed" | "not_finished" | "refused" | "not_confirme
 export interface PlanManagement {
   planBilling(customerId: string): Promise<PlanBilling>;
   /**
-   * Cancels Plus at the end of the paid period, for a subscription that gives Plus. One request to
-   * the provider, then its present state. When the provider's fresh answer is not a subscription
-   * that gives Plus (its payment has since failed, say), nothing is sent: "nothing_to_change", and
-   * the page the buyer goes back to shows the state now and its own button.
+   * Cancels Plus at the end of the paid period, for a paid subscription (active or trialing). One
+   * request to the provider, then its present state. When the provider's fresh answer is not a paid
+   * one (its payment has since failed, say), nothing is sent: "nothing_to_change", and the page the
+   * buyer goes back to shows the state now and its own button.
    */
   cancelAtPeriodEnd(customerId: string): Promise<PlanChangeOutcome>;
   /**
-   * Cancels at once a subscription whose payment is overdue, so the provider stops trying to
-   * collect it: the overdue state's own form. One request to the provider, confirmed by reading
-   * that subscription. When the provider's fresh answer is not an overdue subscription (the
-   * payment has since gone through, say), nothing is sent: "nothing_to_change".
+   * Cancels at once a subscription whose payment failed (past_due, while Stripe retries it, or
+   * unpaid), so the provider stops trying to collect it: those states' own form. One request to
+   * the provider, confirmed by reading that subscription. When the provider's fresh answer is
+   * neither (the payment has since gone through, say), nothing is sent: "nothing_to_change".
    */
   cancelNow(customerId: string): Promise<PlanChangeOutcome>;
   /**
-   * Undoes a cancel at the period's end before the period ends, for a subscription that gives
-   * Plus. One request to the provider, then its present state; otherwise "nothing_to_change".
+   * Undoes a cancel at the period's end before the period ends, for a paid subscription (active
+   * or trialing). One request to the provider, then its present state; otherwise "nothing_to_change".
    */
   resume(customerId: string): Promise<PlanChangeOutcome>;
   /**

@@ -800,15 +800,8 @@ ${CHANGE_CARD}
       expect(now).not.toContain("Renews on");
     });
 
-    it("says an overdue payment in ink, and why the plan reads Free, whatever the stored plan, with Change card and Cancel Plus at once on its own route", () => {
-      for (const status of ["past_due", "unpaid"] as const) {
-        for (const plan of [PLUS, { ...PLUS, plan: "free" as const }]) {
-          const block = planOf(accountPage(view({ plan, billing: paying({ status }) })));
-          expect(block).toContain(
-            '<p class="kt-account__plansub kt-account__plansub--ink">Stripe reports that a payment for Plus is overdue, so your account is on Free until it goes through.</p>',
-          );
-          expect(block).toContain(
-            `<div class="kt-account__manage kt-account__end">
+    /** The row of a subscription whose payment failed: Change card, and Cancel Plus at once. */
+    const CANCEL_AT_ONCE = `<div class="kt-account__manage kt-account__end">
 <div class="kt-account__acts">
 ${CHANGE_CARD}
 <details class="kt-account__cancel">
@@ -820,16 +813,62 @@ ${CHANGE_CARD}
 <p class="kt-account__desc">Plus is cancelled at once, and Stripe stops trying the payment.</p>
 <span><button class="btn btn--sm kt-account__yes" type="submit">Cancel Plus</button></span>
 </form>
-</div>`,
-          );
-          expect(block).not.toMatch(
-            /Keep Plus|Get Plus|See Plus|kt-account__pill|Renews on|Plus ends/,
-          );
-        }
+</div>`;
+
+    it("keeps Plus on the page while Stripe retries a failed payment, says so in ink with no renewal date, and offers Change card and Cancel Plus at once", () => {
+      const block = planOf(
+        accountPage(view({ plan: PLUS, billing: paying({ status: "past_due" }) })),
+      );
+      expect(block).toContain('<h3 class="kt-account__planname">Ambaron Plus</h3>');
+      expect(block).toContain(
+        '<p class="kt-account__plansub">$20 a month. Up to five saved searches, checked twice a day</p>\n<p class="kt-account__plansub kt-account__plansub--ink">Your last payment for Plus failed. Plus stays on while Stripe retries the card, and ends if the retries fail. To fix it, change the card.</p>',
+      );
+      expect(block).toContain(CANCEL_AT_ONCE);
+      expect(block).not.toMatch(
+        /Keep Plus|Get Plus|See Plus|kt-account__pill|Renews on|Plus ends|December 28|overdue|on Free/,
+      );
+      // Set to end at the period's end before the payment failed: still the retry state, since
+      // only the cancel at once acts on it.
+      expect(
+        planOf(
+          accountPage(
+            view({ plan: PLUS, billing: paying({ status: "past_due", endsAtPeriodEnd: true }) }),
+          ),
+        ),
+      ).toBe(block);
+      // Without the card form: the line without its last sentence, and no Change card.
+      const noForm = planOf(
+        accountPage(view({ plan: PLUS, billing: paying({ status: "past_due", cardForm: false }) })),
+      );
+      expect(noForm).toContain(
+        '<p class="kt-account__plansub kt-account__plansub--ink">Your last payment for Plus failed. Plus stays on while Stripe retries the card, and ends if the retries fail.</p>',
+      );
+      expect(noForm).not.toMatch(/Change card|change the card/);
+      expect(noForm).toContain(CANCEL_AT_ONCE.replace(`${CHANGE_CARD}\n`, ""));
+      expect(
+        accountPage(view({ plan: PLUS, billing: paying({ status: "past_due" }) })),
+      ).not.toMatch(/<script/);
+    });
+
+    it("says in ink that Stripe stopped retrying and the account is on Free, whatever the stored plan, with Change card and Cancel Plus at once on its own route", () => {
+      for (const plan of [{ ...PLUS, plan: "free" as const }, PLUS]) {
+        const block = planOf(accountPage(view({ plan, billing: paying({ status: "unpaid" }) })));
+        expect(block).toContain(
+          '<p class="kt-account__plansub kt-account__plansub--ink">A payment for Plus failed and Stripe has stopped retrying it, so your account is on Free.</p>',
+        );
+        expect(block).toContain(CANCEL_AT_ONCE);
+        expect(block).not.toMatch(
+          /Keep Plus|Get Plus|See Plus|kt-account__pill|Renews on|Plus ends|retries the card/,
+        );
       }
       // Change card only while the card page can be offered; the cancel stays.
       const noForm = planOf(
-        accountPage(view({ plan: PLUS, billing: paying({ status: "past_due", cardForm: false }) })),
+        accountPage(
+          view({
+            plan: { ...PLUS, plan: "free" as const },
+            billing: paying({ status: "unpaid", cardForm: false }),
+          }),
+        ),
       );
       expect(noForm).not.toContain("Change card");
       expect(noForm).toContain(

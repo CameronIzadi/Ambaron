@@ -69,8 +69,8 @@ export interface PaymentsAdapter {
   }): Promise<{ endsAtPeriodEnd: boolean }>;
   /**
    * Cancels one subscription of this customer's at once (docs/billing.md, "Managing Plus on the
-   * account page"): used only for one whose payment is overdue, so the provider stops trying to
-   * collect it. One request, with no idempotency key: cancelling a cancelled subscription is
+   * account page"): used only for one whose payment failed (past_due or unpaid), so the provider
+   * stops trying to collect it. One request, with no idempotency key: cancelling a cancelled subscription is
    * refused and changes nothing. Refused in fixed words when the answer does not name that
    * subscription and that customer, or does not say it is cancelled.
    */
@@ -254,8 +254,9 @@ export type CheckoutPresent =
 export interface PresentState {
   plan: Plan;
   /**
-   * The subscription that gives Plus; or else the newest whose payment is overdue; or else the
-   * newest of the rest; null when they have none.
+   * The newest paid one (active or trialing); or else the newest past_due; or else the newest
+   * unpaid; or else the newest of the rest; null when they have none (`rank` in
+   * src/billing/status.ts).
    */
   providerSubscriptionId: string | null;
   /**
