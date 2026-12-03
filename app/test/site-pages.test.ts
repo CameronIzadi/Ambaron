@@ -510,10 +510,10 @@ describe("the footer's line about examples", () => {
       )
     ).text();
     expect(css).toMatch(
-      /\.kt-signin__side \{\s*display: none;\s*\}[\s\S]*?\.kt-foot__examples \{\s*display: none;\s*\}/,
+      /\.kt-signin__side \.ip \{\s*display: none;\s*\}[\s\S]*?\.kt-foot__examples \{\s*display: none;\s*\}/,
     );
     expect(css).toMatch(
-      /\.kt-foot__examples \{\s*display: inline;\s*\}\s*\.kt-signin__side \{\s*align-self: start;\s*display: grid;/,
+      /@media \(min-width: 960px\) \{[\s\S]*?\.kt-foot__examples \{\s*display: inline;\s*\}[\s\S]*?\.kt-signin__side \.ip \{\s*display: flex;\s*\}/,
     );
     const without = [
       // One step left, the calculator's answer, the dead link pages of signing in, the waitlist

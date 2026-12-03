@@ -7,9 +7,13 @@
 // need none. Their stylesheet is the site's own file, site/css/signin.css, after the site's shared
 // ones (src/site/layout.ts).
 //
-// Two layouts, as the design has them. A: the page's column on the left and, above 960px, a drawn
-// iPhone on a Dawn card on the right; a phone gets the column alone. B: one message in one panel,
-// for the texted link and every page that only says one thing.
+// Two frames (site/css/signin.css says which page of which company each is built after). The split:
+// the page's column on the left and, from 960px, a panel of sky in the right half that holds the
+// drawn iPhone at the size the home page draws it; a phone gets the column alone, with the sky
+// behind its top. The notice: one message in one card with its one or two actions, on a sky that
+// fades into the paper, for a dead link and every page that only says one thing; the page a
+// texted link opens sets its heading beside the card. The older centred panel (panelPage) is kept
+// for the waitlist's pages and the account page's plan panels until their own redesign.
 
 import { assetPath } from "../site/assets.js";
 import { escapeHtml } from "../site/html.js";
@@ -68,18 +72,34 @@ function exampleCard(): string {
 <p class="im im--ag im--tail">Listed today, and under your budget.</p>`;
 }
 
-function phone(label: string, thread: string, bar: string): string {
-  return `<div class="ip" role="img" aria-label="${escapeHtml(label)}">
+function phone(label: string, thread: string, bar: string, start = false): string {
+  return `<div class="ip${start ? " ip--start" : ""}" role="img" aria-label="${escapeHtml(label)}">
 <div class="ip__screen" aria-hidden="true">
 ${STATUS_BAR}
 <div class="ip__thread">
 ${thread}
 </div>
 ${bar}
-<span class="ip__home"></span>
+${start ? KEYBOARD : '<span class="ip__home"></span>'}
 </div>
 </div>`;
 }
+
+function keys(letters: string): string {
+  return [...letters].map((letter) => `<span>${letter}</span>`).join("");
+}
+
+/**
+ * The keyboard under a text that is typed and not yet sent, on "One step left". The panel's lower
+ * edge cuts it. A drawing like the rest of the phone: its letters are inside the screen, which is
+ * hidden from screen readers.
+ */
+const KEYBOARD = `<div class="ip__kb">
+<div class="ip__keys">${keys("qwertyuiop")}</div>
+<div class="ip__keys">${keys("asdfghjkl")}</div>
+<div class="ip__keys"><span class="ip__key--mod ip__key--left">&#8679;</span>${keys("zxcvbnm")}<span class="ip__key--mod ip__key--right">&#9003;</span></div>
+<div class="ip__keys"><span class="ip__key--wide">123</span><span class="ip__key--space">space</span><span class="ip__key--wide">return</span></div>
+</div>`;
 
 /** On the sign-in pages: a thread that ends with the sign-in text, in the words the server sends. */
 function signInPhone(): string {
@@ -121,18 +141,34 @@ function startPhone(text: string): string {
 ${PLUS}
 <span class="ip__field ip__field--typed"><span>${escapeHtml(text)}</span><span class="ip__send"><svg width="12" height="14" viewBox="0 0 12 14" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 12.5V1.8M1.5 6L6 1.5 10.5 6" fill="none"/></svg></span></span>
 </div>`,
+    true,
   );
 }
 
 // ---------- The two layouts ----------
 
-/** Layout A: the page's own column, and the drawn phone on a Dawn card beside it on a wide screen. */
-function columnPage(options: {
+/** The skies of the site's own pictures (site/img): one hour of the day to a page of the flow. */
+type Sky = "g-01" | "g-02" | "g-03" | "g-04" | "g-05" | "h-ground";
+
+/**
+ * A sky, as a ground the stylesheet paints: no image is in the page's own markup, so "One step
+ * left" still draws everything it shows in the page itself but its code.
+ */
+function sky(name: Sky): string {
+  return `<span class="kt-signin__sky kt-signin__sky--${name}" aria-hidden="true"></span>`;
+}
+
+/** The split: the page's own column, and the drawn phone on a panel of sky beside it on a wide screen. */
+export function columnPage(options: {
   title: string;
   current?: CurrentPage;
   column: string;
+  /** The drawn phone's markup, or "join" for the example thread the sign-up page shows, still. */
   phone: string;
+  sky: Sky;
   start?: boolean;
+  /** Whether the panel's example thread arrives a message at a time. Only the sign-up page's does. */
+  play?: boolean;
   /** Whether the drawn phone shows the example card, which the footer then calls an example. */
   examples?: boolean;
   /** A page answered behind a sign-in: its nav shows Account, as the account page's does. */
@@ -145,17 +181,16 @@ function columnPage(options: {
     signedIn: options.signedIn === true,
     examples: options.examples === true,
     styles: STYLES,
-    body: `<section class="kt-signin">
-<div class="wrap kt-signin__a">
+    body: `<section class="kt-signin kt-signin--split${options.play ? " kt-signin--play" : ""}">
+<div class="kt-signin__a">
 <div class="kt-signin__main">
 <div class="kt-signin__state${options.start ? " kt-signin__state--start" : ""}">
 ${options.column}
 </div>
 </div>
-<div class="kt-signin__side kt-dawn">
-<span class="kt-dawn__wash" aria-hidden="true"></span>
-<span class="kt-dawn__sun" aria-hidden="true"></span>
-${options.phone}
+<div class="kt-signin__side">
+${sky(options.sky)}
+${options.phone === "join" ? joinPhone() : options.phone}
 </div>
 </div>
 </section>`,
@@ -194,6 +229,44 @@ ${inner}
 </div>
 </section>`,
   });
+}
+
+/**
+ * The notice: one card with one message and its actions, on a sky. `inner` is what follows the
+ * heading: a lead, then `actions(...)`, then at most one small line. `signedIn` is for a page
+ * answered behind a session: its nav shows Account.
+ */
+export function noticePage(
+  title: string,
+  heading: string,
+  inner: string,
+  options: { signedIn?: boolean; sky?: Sky } = {},
+): string {
+  return sitePage({
+    title,
+    kind: "private",
+    ...(options.signedIn ? { current: "account" as const, signedIn: true } : {}),
+    styles: STYLES,
+    body: `<section class="kt-signin kt-signin--notice">
+<div class="kt-signin__ground" aria-hidden="true">
+${sky(options.sky ?? "g-04")}
+</div>
+<div class="kt-signin__n">
+<div class="kt-signin__card">
+<span class="ip__avatar" aria-hidden="true">A</span>
+<h1 class="kt-signin__cardh1">${heading}</h1>
+${inner}
+</div>
+</div>
+</section>`,
+  });
+}
+
+/** A notice's buttons, one under the other, each as wide as the stack. */
+export function actions(...buttons: string[]): string {
+  return `<div class="kt-signin__acts">
+${buttons.join("\n")}
+</div>`;
 }
 
 // ---------- Continue with Google ----------
@@ -263,17 +336,20 @@ export function signUpForm(problem?: "email", options: FormOptions = {}): string
   return columnPage({
     title: "Sign up | Ambaron",
     phone: joinPhone(),
+    sky: "g-02",
+    play: true,
     examples: true,
     column: `<h1 class="kt-signin__h1">Get started.</h1>
 <p class="kt-signin__lead">${lead}</p>
-<form class="kt-signin__panel kt-signin__form" method="post" action="/signup">
+<form class="kt-signin__form" method="post" action="/signup">
 ${google ? continueWithGoogle(GOOGLE_START.signup) : ""}${error}<div class="kt-field">
 <label for="email">Email address</label>
 <input type="email" id="email" name="email" maxlength="254" autocomplete="email" inputmode="email" autocapitalize="none" spellcheck="false" required placeholder="name@example.com"${described}>
 </div>
 <button class="btn btn--lg btn--block" type="submit">Continue</button>
 </form>
-<p class="kt-signin__small">You do not type your phone number. Ambaron learns it from your first text. Already texting Ambaron? <a class="kt-link" href="/signin">Sign in</a></p>`,
+<p class="kt-signin__small">Already texting Ambaron? <a class="kt-link" href="/signin">Sign in</a></p>
+<p class="kt-signin__small">You do not type your phone number. Ambaron learns it from your first text.</p>`,
   });
 }
 
@@ -393,6 +469,7 @@ ${own.codeLine}
   return columnPage({
     title: "Text Ambaron to start | Ambaron",
     phone: startPhone(done.text),
+    sky: "g-01",
     start: true,
     signedIn: own.signedIn,
     column: `<h1 class="kt-signin__h1">One step left.</h1>
@@ -458,6 +535,7 @@ export function googleCodeLimitPage(input: { email: string; formToken: string })
       '<p class="im im--time ip__new"><b>iMessage</b><br>Today 9:41 AM</p>',
       EMPTY_BAR,
     ),
+    sky: "g-01",
     start: true,
     signedIn: true,
     column: `<h1 class="kt-signin__h1">One step left.</h1>
@@ -468,10 +546,11 @@ ${signOutForm(input.formToken)}`,
 }
 
 export function signUpLimitPage(): string {
-  return panelPage(
+  return noticePage(
     "Try again later | Ambaron",
     "Try again later",
-    '<p class="kt-signin__lead">Too many sign-ups have been made for now. Please try again later.</p>',
+    `<p class="kt-signin__lead">Too many sign-ups have been made for now. Please try again later.</p>
+${actions('<a class="btn btn--line btn--lg btn--block" href="/">Back to the home page</a>')}`,
   );
 }
 
@@ -492,17 +571,19 @@ export function signInForm(options: FormOptions = {}): string {
     title: "Sign in | Ambaron",
     current: "signin",
     phone: signInPhone(),
+    sky: "g-03",
     examples: true,
     column: `<h1 class="kt-signin__h1">Welcome back.</h1>
 <p class="kt-signin__lead">${lead}</p>
-${notice}<form class="kt-signin__panel kt-signin__form" method="post" action="/signin">
+${notice}<form class="kt-signin__form" method="post" action="/signin">
 ${google ? continueWithGoogle(GOOGLE_START.signin) : ""}<div class="kt-field">
 <label for="phone">Phone number</label>
 <input type="tel" id="phone" name="phone" maxlength="40" autocomplete="tel" inputmode="tel" required placeholder="(305) 555-0142">
 </div>
 <button class="btn btn--lg btn--block" type="submit">Text me a link</button>
 </form>
-<p class="kt-signin__small">No password to remember. New to Ambaron? <a class="kt-link" href="/signup">Get started</a></p>`,
+<p class="kt-signin__small">New to Ambaron? <a class="kt-link" href="/signup">Get started</a></p>
+<p class="kt-signin__small">No password to remember.</p>`,
   });
 }
 
@@ -515,6 +596,7 @@ export function signInAskedPage(): string {
     title: "Check your texts | Ambaron",
     current: "signin",
     phone: signInPhone(),
+    sky: "g-03",
     examples: true,
     column: `<h1 class="kt-signin__h1">Check your texts.</h1>
 <p class="kt-signin__lead">If that is the number of an Ambaron account, Ambaron will try to text it a sign-in link. The link works once and lasts 10 minutes.</p>
@@ -524,22 +606,34 @@ export function signInAskedPage(): string {
 
 /** The page a texted link opens. Opening it does nothing: only the button signs the buyer in. */
 export function linkPage(): string {
-  return panelPage(
-    "Sign in to Ambaron",
-    "Sign in to Ambaron",
-    `<p class="kt-signin__lead">Tap the button to sign in on this device.</p>
-<form method="post"><button class="btn btn--lg btn--block" type="submit">Sign in</button></form>
-<p class="kt-signin__small">The link works once. Anyone who has it can sign in as you, so do not forward it.</p>`,
-  );
+  return sitePage({
+    title: "Sign in to Ambaron",
+    kind: "private",
+    styles: STYLES,
+    body: `<section class="kt-signin kt-signin--notice">
+<div class="kt-signin__ground" aria-hidden="true">
+${sky("h-ground")}
+</div>
+<div class="kt-signin__n kt-signin__n--link">
+<h1 class="kt-signin__say">Sign in to Ambaron</h1>
+<div class="kt-signin__card">
+<span class="ip__avatar" aria-hidden="true">A</span>
+<p class="kt-signin__lead">Tap the button to sign in on this device.</p>
+${actions('<form method="post"><button class="btn btn--lg btn--block" type="submit">Sign in</button></form>')}
+<p class="kt-signin__small">The link works once. Anyone who has it can sign in as you, so do not forward it.</p>
+</div>
+</div>
+</section>`,
+  });
 }
 
 /** One page for a link that was used, has expired or never existed. It does not say which. */
 export function deadLinkPage(): string {
-  return panelPage(
+  return noticePage(
     "This link does not work | Ambaron",
     "This link does not work.",
     `<p class="kt-signin__lead">A sign-in link works once and lasts 10 minutes.</p>
-<a class="btn btn--lg btn--block" href="/signin">Ask for a new one</a>`,
+${actions('<a class="btn btn--lg btn--block" href="/signin">Ask for a new one</a>')}`,
   );
 }
 
@@ -549,11 +643,11 @@ export function deadLinkPage(): string {
  * Sent back to the account page, the visitor is a signed-in buyer, and the nav says so.
  */
 export function refusedPage(back = "/"): string {
-  return panelPage(
+  return noticePage(
     "Nothing was changed | Ambaron",
     "Nothing was changed",
     `<p class="kt-signin__lead">That request could not be checked, so nothing was changed.</p>
-<a class="btn btn--lg btn--block" href="${escapeHtml(back)}">Go back and try again</a>`,
+${actions(`<a class="btn btn--lg btn--block" href="${escapeHtml(back)}">Go back and try again</a>`)}`,
     { signedIn: back === "/account" },
   );
 }

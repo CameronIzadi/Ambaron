@@ -81,7 +81,7 @@ describe("the pages the return from Google answers with", () => {
 
   it("the failed page: its words, Sign in and Sign up, the signed-out nav, no script", () => {
     const html = googleFailedPage();
-    expect(html).toContain('<h1 class="kt-signin__boxh1">Google did not sign you in</h1>');
+    expect(html).toContain('<h1 class="kt-signin__cardh1">Google did not sign you in</h1>');
     expect(html).toContain(
       '<p class="kt-signin__lead">Google sign-in was not finished. You can try again.</p>',
     );
@@ -100,7 +100,7 @@ describe("the pages the return from Google answers with", () => {
   it("the taken page: its words, the way back to the account, the signed-in nav, no script", () => {
     const html = googleTakenPage();
     expect(html).toContain(
-      '<h1 class="kt-signin__boxh1">That Google account is already connected</h1>',
+      '<h1 class="kt-signin__cardh1">That Google account is already connected</h1>',
     );
     expect(html).toContain(
       "It signs in to another Ambaron account, so it was not connected to this one.",
@@ -185,7 +185,7 @@ describe("the sign-in form's notice after a Disconnect", () => {
   const NOTICE =
     '<p class="kt-signin__small kt-signin__notice">Google is disconnected from your account. Sign in with a link texted to your phone.</p>\n';
 
-  it("says one fixed sentence above the form's panel, and is otherwise the form as it was", () => {
+  it("says one fixed sentence above the form, and is otherwise the form as it was", () => {
     expect(SIGNIN_NOTICES.google_disconnected).toBe(
       "Google is disconnected from your account. Sign in with a link texted to your phone.",
     );
@@ -193,9 +193,9 @@ describe("the sign-in form's notice after a Disconnect", () => {
       const plain = signInForm({ google });
       const told = signInForm({ google, notice: "google_disconnected" });
       expect(told.split(NOTICE)).toHaveLength(2);
-      // Between the lead and the form's panel, and nothing else changed.
+      // Between the lead and the form, and nothing else changed.
       expect(told).toMatch(
-        /<p class="kt-signin__lead">[^<]*<\/p>\n<p class="kt-signin__small kt-signin__notice">[^<]*<\/p>\n<form class="kt-signin__panel kt-signin__form"/,
+        /<p class="kt-signin__lead">[^<]*<\/p>\n<p class="kt-signin__small kt-signin__notice">[^<]*<\/p>\n<form class="kt-signin__form"/,
       );
       expect(told.replace(NOTICE, "")).toBe(plain);
       // With no notice, or one undefined, the form is byte for byte as before.
