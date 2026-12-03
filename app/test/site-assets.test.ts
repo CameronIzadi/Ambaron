@@ -108,6 +108,31 @@ describe("the site's files", () => {
       // what a panel shows on an ordinary screen: about a third of the 200 KB a ground was as made
       expect(siteAssets().get(`img/dawn-${name}.avif`)?.body.byteLength, name).toBeLessThan(70_000);
     }
+    // from 1680 wide a panel is wider than the small cut: the painting's own pixels, at any density
+    const wide = css.slice(css.indexOf("@media (min-width: 1680px)"));
+    for (const name of ["up", "in", "code", "asked", "step"]) {
+      const rule = wide.split(`.kt-signin__side--dawn-${name} .kt-signin__sky {`)[1] ?? "";
+      expect(rule.slice(0, rule.indexOf("}")).replace(/\s+/g, " ").trim(), name).toBe(
+        `background-image: image-set( ${address(`img/dawn-${name}-l.avif`)} type("image/avif") 1x, ${address(`img/dawn-${name}.jpg`)} type("image/jpeg") 1x );`,
+      );
+    }
+    // the ground behind a notice: one size, the same two formats in the same order of rules
+    const notice = css
+      .split(".kt-signin__ground .kt-signin__sky {")
+      .slice(1)
+      .map((rest) => rest.slice(0, rest.indexOf("}")).replace(/\s+/g, " ").trim());
+    expect(notice[0]).toBe(`background-image: ${address("img/dawn-notice.jpg")};`);
+    expect(notice[1]).toBe(
+      `background-image: image-set( ${address("img/dawn-notice.avif")} type("image/avif"), ${address("img/dawn-notice.jpg")} type("image/jpeg") );`,
+    );
+    for (const [file, type] of [
+      ["img/dawn-notice.jpg", "image/jpeg"],
+      ["img/dawn-notice.avif", "image/avif"],
+    ] as const) {
+      const response = await served.request(assetPath(file));
+      expect(response.status, file).toBe(200);
+      expect(response.headers.get("content-type"), file).toBe(type);
+    }
     // five panels and the notice's ground: six cuts, and none of the grounds they replace
     const cuts = [...siteAssets().keys()].filter((file) => /^img\/dawn-[a-z]+\.avif$/.test(file));
     expect(cuts.sort()).toEqual(

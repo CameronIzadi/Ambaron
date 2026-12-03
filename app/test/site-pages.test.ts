@@ -556,11 +556,18 @@ describe("the footer's line about examples", () => {
       ]) {
         expect(html, piece).toContain(piece);
       }
-      // Three different cars wherever cars are shown.
-      const cars = new Set([...html.matchAll(/\/assets\/(p-1[123])\./g)].map((m) => m[1]));
-      expect(cars.size === 1 || cars.size === 3).toBe(true);
     }
-    expect(new Set([...signIn.matchAll(/\/assets\/(p-1[123])\./g)].map((m) => m[1])).size).toBe(3);
+    // Each picture's own cars, read from the picture and not from the whole page: the sign-up
+    // picture is about one car, and the saved search on the sign-in picture lists three
+    // different ones.
+    const carsOf = (html: string, picture: string) => {
+      const from = html.indexOf(`<div class="pc pc--${picture}"`);
+      expect(from, picture).toBeGreaterThan(-1);
+      const drawing = html.slice(from, html.indexOf("</section>", from));
+      return [...drawing.matchAll(/\/assets\/(p-1[123])\./g)].map((m) => m[1]);
+    };
+    expect(carsOf(signUp, "watch")).toEqual(["p-11"]);
+    expect(carsOf(signIn, "back")).toEqual(["p-11", "p-12", "p-13"]);
     for (const html of [signUp, signIn]) {
       expect(html).not.toMatch(/every listing|\b9 ?m(?:in)? ago\b/i);
     }

@@ -46,10 +46,37 @@ describe("the page where an emailed code is typed", () => {
     expect(wrong).toContain('aria-invalid="true" aria-describedby="code-problem"');
   });
 
-  it("is served by no route yet: nothing under src/http names it", () => {
-    const folder = fileURLToPath(new URL("../src/http/", import.meta.url));
-    for (const file of readdirSync(folder)) {
-      expect(readFileSync(`${folder}${file}`, "utf8"), file).not.toMatch(/email-code-page/);
+  it("is served by no route yet: no file of the app names it", () => {
+    const folder = fileURLToPath(new URL("../src/", import.meta.url));
+    const files = readdirSync(folder, { recursive: true, encoding: "utf8" }).filter((file) =>
+      file.endsWith(".ts"),
+    );
+    expect(files.length).toBeGreaterThan(100);
+    for (const file of files) {
+      if (file.replaceAll("\\", "/") === "account/email-code-page.ts") {
+        continue;
+      }
+      expect(readFileSync(`${folder}${file}`, "utf8"), file).not.toMatch(
+        /email-code-page|emailCodePage/,
+      );
     }
+  });
+
+  it("draws a fixed example beside the form: six digits that are no run and no repeat, whatever was typed", () => {
+    const pictureOf = (html: string) =>
+      html.slice(html.indexOf('<div class="pc pc--mail"'), html.indexOf("</section>"));
+    const one = pictureOf(emailCodePage(INPUT));
+    const other = pictureOf(
+      emailCodePage({
+        email: "someone.else@example.org",
+        formToken: "0".repeat(64),
+        problem: "code",
+      }),
+    );
+    expect(one).toContain(
+      '<p class="pc-mail__code"><i>4</i><i>8</i><i>2</i><b></b><i>9</i><i>1</i><i>6</i></p>',
+    );
+    expect(other).toBe(one);
+    expect(one).not.toMatch(/maya|example\.com/);
   });
 });
