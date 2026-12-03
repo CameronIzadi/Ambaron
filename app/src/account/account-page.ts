@@ -3,13 +3,16 @@
 // switch for the use of the buyer's conversations, and the account's phone and email.
 //
 // A private page (src/site/policy.ts): no script, no inline style, nothing from another site.
-// Every word is fixed here, and every value that is not (the number, the email, the searches and
-// the cars, which came from a listings provider) goes through escapeHtml. The page is a plain
-// function of its view (src/account/account-view.ts) and of what billing stored of the buyer's
-// Plus (PlanBilling). It changes nothing itself: its forms are the switch, signing out, and the
+// Every word is fixed here, and every value that is not (the number, the email, the address of
+// the connected Google account and its id, the searches and the cars, which came from a listings
+// provider) goes through escapeHtml. The page is a plain function of its view (src/account/account-view.ts), of what
+// billing stored of the buyer's Plus (PlanBilling) and of the buyer's Google account
+// (GoogleAccountView). It changes nothing itself: its forms are the switch, signing out, the
 // plan's buttons (Get Plus, Cancel Plus, Keep Plus), each a plain POST with the session's form
-// token to a route that asks the payment provider (src/http/account.ts). "Change card" is a link to
-// the card page. The <details> that opens "Cancel Plus" needs no script.
+// token to a route that asks the payment provider (src/http/account.ts), and Disconnect
+// (src/http/google.ts), which names the Google account it acts on. "Change card" is a link to the
+// card page, and "Connect Google" a link to the start of Google's flow, as the forms' "Continue
+// with Google" is. The <details> that opens "Cancel Plus" needs no script.
 
 import type { PlanBilling } from "../billing/plan-management.js";
 import { escapeHtml } from "../site/html.js";
@@ -17,12 +20,26 @@ import { sitePage } from "../site/layout.js";
 import { PAGE_PATHS } from "../site/parts.js";
 import { DEFAULT_TIMEZONE } from "../timers/settings.js";
 import type { AccountFacts, PlanFacts, SearchFacts, ShownCar } from "./account-view.js";
+import type { GoogleAccountView } from "./google-types.js";
+import { GOOGLE_START } from "./pages.js";
 
 export interface AccountView extends AccountFacts {
   /** What every form on the page carries back: the session's form token. */
   formToken: string;
   /** What the payment provider said of the buyer's Plus when last asked, as stored. */
   billing: PlanBilling;
+  /**
+   * The buyer's Google account, for the Sign-in row and the email's tag: "off" while Google
+   * sign-in is off, or when it could not be read. The row is the same whichever way the session
+   * the page is drawn for started.
+   */
+  google: GoogleAccountView;
+  /**
+   * True when the session the page is drawn for was opened by "Continue with Google" (the route's
+   * `!session.byTextedLink`). With a connected Google account the heading line then names the
+   * Google address the browser is signed in with, not the phone.
+   */
+  signedInByGoogle: boolean;
 }
 
 /** The answer of planBilling when payments are off: the page offers nothing that needs them. */
@@ -400,11 +417,72 @@ function privacyGroup(on: boolean, token: string): string {
 </section>`;
 }
 
+/** The Sign-in row's words while Google sign-in is off or not connected. */
+export const SIGNIN_BY_LINK = "A link texted to your phone";
+
+/** The connected Google account's words, the address escaped by the caller. */
+export function googleConnectedLine(email: string): string {
+  return `Google (${email}), or a link texted to your phone`;
+}
+
+/**
+ * Whether the email is shown "Verified by Google", worked out when the page is read and stored
+ * nowhere: exactly when the buyer has a connected Google account, Google is authoritative for its
+ * address, and that address is the card's, compared without regard to case. Nothing writes the
+ * card's own email_verified for this, and the page does not read it.
+ */
+export function verifiedByGoogle(email: string | undefined, google: GoogleAccountView): boolean {
+  return (
+    email !== undefined &&
+    google.state === "connected" &&
+    google.authoritative &&
+    google.email.toLowerCase() === email.toLowerCase()
+  );
+}
+
+/**
+ * The Sign-in row, by the buyer's Google account (GoogleAccountView, read as the owner through
+ * Account.googleAccountOf for the session's customer). Its block carries `id="signin"`, where the
+ * Google routes send the buyer back to. The name is on the left and the value and its one control
+ * on the right, as in every other row; the address is data, escaped, and wraps inside the value.
+ * Connect Google is a link, not a form: it only starts Google's flow, and nothing is tied until
+ * Google proves the account and the start's own session finishes it. Disconnect names the
+ * account the page showed, so a form drawn for one account never acts on another.
+ */
+function signInRow(google: GoogleAccountView, token: string): string {
+  const open = '<div class="kt-account__row kt-account__row--stack" id="signin">';
+  const name = '<p class="kt-account__name">Sign-in</p>';
+  switch (google.state) {
+    case "off":
+      return `${open}
+${name}
+<span class="kt-account__value">${SIGNIN_BY_LINK}</span>
+</div>`;
+    case "none":
+      return `${open}
+${name}
+<span class="kt-account__right"><span class="kt-account__value">${SIGNIN_BY_LINK}</span><a class="btn btn--line btn--sm" href="${GOOGLE_START.connect}">Connect Google</a></span>
+</div>`;
+    case "connected":
+      return `${open}
+${name}
+<span class="kt-account__right"><span class="kt-account__value kt-account__email">${escapeHtml(googleConnectedLine(google.email))}</span><form class="kt-account__actform" method="post" action="/account/google/disconnect">
+<input type="hidden" name="form" value="${token}">
+<input type="hidden" name="account" value="${escapeHtml(google.id)}">
+<button class="btn btn--line btn--sm" type="submit">Disconnect</button>
+</form></span>
+</div>`;
+  }
+}
+
 function accountGroup(view: AccountView, token: string): string {
+  const tag = verifiedByGoogle(view.email, view.google)
+    ? '<span class="tagc tagc--good">Verified by Google</span>'
+    : '<span class="tagc">Not verified</span>';
   const email =
     view.email === undefined
       ? '<span class="kt-account__value">(no email on file)</span>'
-      : `<span class="kt-account__right"><span class="kt-account__value kt-account__email">${escapeHtml(view.email)}</span><span class="tagc">Not verified</span></span>`;
+      : `<span class="kt-account__right"><span class="kt-account__value kt-account__email">${escapeHtml(view.email)}</span>${tag}</span>`;
   return `<section class="kt-account__group" aria-labelledby="account-account">
 <h2 class="kt-account__label" id="account-account">Account</h2>
 <div class="kt-account__card">
@@ -416,12 +494,24 @@ function accountGroup(view: AccountView, token: string): string {
 <p class="kt-account__name">Email</p>
 ${email}
 </div>
+${signInRow(view.google, token)}
 <form class="kt-account__row" method="post" action="/signout">
 <input type="hidden" name="form" value="${token}">
 <span><button type="submit" class="btn btn--line btn--sm">Sign out</button></span>
 </form>
 </div>
 </section>`;
+}
+
+/**
+ * The line under the heading: how this browser is signed in. Google's address only when Google
+ * opened the session and the account the row shows is connected; the masked phone otherwise.
+ */
+function signedInLine(view: AccountView): string {
+  if (view.signedInByGoogle && view.google.state === "connected") {
+    return `<p class="kt-account__who">Signed in with Google as <span class="kt-account__email">${escapeHtml(view.google.email)}</span></p>`;
+  }
+  return `<p class="kt-account__who">Signed in as <span class="kt-account__mono">${escapeHtml(view.maskedPhone ?? "(no number on file)")}</span></p>`;
 }
 
 export function accountPage(view: AccountView): string {
@@ -438,7 +528,7 @@ export function accountPage(view: AccountView): string {
 <div class="kt-account__col">
 <header class="kt-account__head">
 <h1 class="h2" id="account-title">Your account</h1>
-<p class="kt-account__who">Signed in as <span class="kt-account__mono">${escapeHtml(view.maskedPhone ?? "(no number on file)")}</span></p>
+${signedInLine(view)}
 </header>
 ${planGroup(view, token)}
 ${searchesGroup(view.searches, view.searchesKept)}

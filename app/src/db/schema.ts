@@ -527,11 +527,30 @@ export const signups = pgTable(
      * the first to text gets a free place.
      */
     holdsPlace: boolean("holds_place").notNull().default(false),
+    /**
+     * Set only for a code shown to a signed-in Google account that has no phone yet (docs/account.md,
+     * "Signing in with Google"): the text that carries it asks, on the phone, to connect that
+     * Google account to the number. Such a row lives minutes, not a day, holds no place and is
+     * not counted against the limits on sign-ups. It goes with its Google account.
+     */
+    googleAccountId: uuid("google_account_id").references((): AnyPgColumn => googleAccounts.id, {
+      onDelete: "cascade",
+    }),
+    /**
+     * For a Google account's code: the session whose page showed it. When the phone's YES ties
+     * the account, that session alone stays signed in, and the Google account's other sessions
+     * are ended: a browser that proved the Google account long ago does not come into a buyer's
+     * account by a tie made elsewhere. Null once that session's row is gone.
+     */
+    webSessionId: uuid("web_session_id").references((): AnyPgColumn => webSessions.id, {
+      onDelete: "set null",
+    }),
     createdAt: createdAt(),
   },
   (t) => [
     uniqueIndex("signups_code_hash").on(t.codeHash),
     index("signups_created").on(t.createdAt),
+    index("signups_google_account").on(t.googleAccountId),
   ],
 );
 
@@ -603,23 +622,93 @@ export const signinLinks = pgTable(
   ],
 );
 
-/** One signed-in browser. Only a hash of the cookie's value is kept. Never read or written by a run. */
+/**
+ * A Google account that has signed in to Ambaron (docs/account.md, "Signing in with Google"). The
+ * first "Continue with Google" makes the row and signs that browser in; every later one finds it,
+ * by Google's `sub` and by nothing else. Never by the address, which is kept to show the person
+ * which account they are in, to name the account in the question on the phone, and, with
+ * `email_authoritative`, to work out the email's tag when the account page is read. Nothing else
+ * of the Google account is kept: no name, no picture, no token.
+ *
+ * `customer_id` is null until a phone is tied: before its first text an account is this row and
+ * its sessions and nothing else. It is set in two ways only: the buyer's YES on their phone to
+ * the question that names this account (src/account/google-connect.ts), or "Connect Google" from
+ * a buyer's own session (Account.googleConnect). One Google account for a customer, and one
+ * customer for a Google account. Removing the row ends every session it started
+ * (`web_sessions.google_account_id`, ON DELETE CASCADE). Never read or written by a run.
+ */
+export const googleAccounts = pgTable(
+  "google_accounts",
+  {
+    /** What the account page's Disconnect form names, so a stale form changes nothing. */
+    id: id(),
+    /** Google's id for the account: unique among Google accounts and never reused. */
+    sub: text("sub").notNull(),
+    /** The address Google called verified, cleaned as a typed one is. Never matched to find anyone. */
+    email: text("email").notNull(),
+    /** Google is authoritative for the address: a Gmail address, or a Workspace account (`hd`). */
+    emailAuthoritative: boolean("email_authoritative").notNull(),
+    /** The buyer this Google account opens the account page of. Null until a phone is tied. */
+    customerId: uuid("customer_id").references(() => customers.id),
+    /** When the customer was tied, by the phone's YES or by Connect Google. */
+    connectedAt: ts("connected_at"),
+    /**
+     * The question on the phone. A text that carried one of this account's codes came from this
+     * customer's number, and Ambaron asks them there to reply YES: `asked_customer_id` is who was
+     * asked, `asked_until` when the question stops counting, `asked_event_id` the text that
+     * carried the code (the question's text is keyed from it, and whether it was sent, and when,
+     * is read from that text's own action), and `asked_session_id` the session whose page showed
+     * the code (signups.web_session_id). All four are cleared when the account is tied.
+     * `connected_event_id` is the YES that tied it, so that a second try of that event answers as
+     * the first did.
+     */
+    askedCustomerId: uuid("asked_customer_id").references(() => customers.id),
+    askedUntil: ts("asked_until"),
+    askedEventId: uuid("asked_event_id"),
+    askedSessionId: uuid("asked_session_id"),
+    connectedEventId: uuid("connected_event_id"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex("google_accounts_sub").on(t.sub),
+    // One Google account for a customer. Rows with no customer yet are not held to it.
+    uniqueIndex("google_accounts_customer").on(t.customerId),
+    index("google_accounts_asked_customer").on(t.askedCustomerId),
+  ],
+);
+
+/**
+ * One signed-in browser. Only a hash of the cookie's value is kept. Never read or written by a run.
+ *
+ * A session is a customer's or a Google account's, exactly one of the two (a CHECK in the rights
+ * migration): a texted link's tap starts one for the customer, with no Google account; "Continue
+ * with Google" starts one for the Google account, with no customer of its own, and it is the
+ * session of whichever customer that Google account is tied to when it is read, or of nobody yet.
+ */
 export const webSessions = pgTable(
   "web_sessions",
   {
     id: id(),
-    customerId: uuid("customer_id")
-      .notNull()
-      .references(() => customers.id),
+    /** The buyer a texted link signed in. Null for a session a Google account started. */
+    customerId: uuid("customer_id").references(() => customers.id),
     secretHash: text("secret_hash").notNull(),
     expiresAt: ts("expires_at").notNull(),
     lastUsedAt: ts("last_used_at").notNull(),
     endedAt: ts("ended_at"),
+    /**
+     * The Google account a "Continue with Google" sign-in started this session for; null for a
+     * session a texted link started. Removing the Google account deletes the session with it, in
+     * the database itself (docs/account.md).
+     */
+    googleAccountId: uuid("google_account_id").references(() => googleAccounts.id, {
+      onDelete: "cascade",
+    }),
     createdAt: createdAt(),
   },
   (t) => [
     uniqueIndex("web_sessions_secret_hash").on(t.secretHash),
     index("web_sessions_customer").on(t.customerId),
+    index("web_sessions_google_account").on(t.googleAccountId),
   ],
 );
 

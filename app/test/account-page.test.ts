@@ -10,9 +10,14 @@ import {
   accountPage,
   BILLING_OFF,
   barStep,
+  googleConnectedLine,
   moreSearchesSentence,
   planDate,
+  SIGNIN_BY_LINK,
+  verifiedByGoogle,
 } from "../src/account/account-page.js";
+import type { GoogleAccountView } from "../src/account/google-types.js";
+import { GOOGLE_START } from "../src/account/pages.js";
 import { monthStartOnClock, textsRunSince } from "../src/billing/meter.js";
 import type { PlanBilling } from "../src/billing/plan-management.js";
 import type { Database } from "../src/db/client.js";
@@ -555,6 +560,8 @@ describe("the page as a function of its view", () => {
   const view = (over: Partial<AccountView> = {}): AccountView => ({
     maskedPhone: "+*******0142",
     email: "name@example.com",
+    google: { state: "off" },
+    signedInByGoogle: false,
     improvementOn: true,
     formToken: "f".repeat(64),
     plan: {
@@ -889,6 +896,149 @@ ${CHANGE_CARD}
         accountPage(view({ plan: PLUS, billing: paying({ periodEndsAt: january }) })),
       );
       expect(nextYear).toContain("Renews on January 15, 2027.");
+    });
+  });
+
+  // The Sign-in row in its three states (docs/account.md, "Signing in with Google"), and the
+  // email's tag, which is worked out from the same view.
+  describe("the Sign-in row and the email's tag", () => {
+    const TOKEN = "f".repeat(64);
+    const ACCOUNT_ID = "3f2a9c1e-7b4d-4e8f-a6c5-1d0b9e8f7a62";
+    const CONNECTED: GoogleAccountView = {
+      state: "connected",
+      id: ACCOUNT_ID,
+      email: "name@example.com",
+      authoritative: true,
+    };
+    /** The Sign-in row as written, from its block to the sign-out form after it. */
+    const rowOf = (html: string) => {
+      const start = html.indexOf(
+        '<div class="kt-account__row kt-account__row--stack" id="signin">',
+      );
+      expect(start).toBeGreaterThan(-1);
+      return html.slice(
+        start,
+        html.indexOf('<form class="kt-account__row" method="post" action="/signout">'),
+      );
+    };
+    const tagOf = (over: Partial<AccountView>) =>
+      /<span class="(tagc[^"]*)">(Verified by Google|Not verified)<\/span>/
+        .exec(accountPage(view(over)))
+        ?.slice(1);
+    const GOOD = ["tagc tagc--good", "Verified by Google"];
+    const NOT = ["tagc", "Not verified"];
+
+    it("off: the texted link, and nothing to press", () => {
+      const row = rowOf(accountPage(view()));
+      expect(row).toBe(
+        '<div class="kt-account__row kt-account__row--stack" id="signin">\n<p class="kt-account__name">Sign-in</p>\n<span class="kt-account__value">A link texted to your phone</span>\n</div>\n',
+      );
+      expect(SIGNIN_BY_LINK).toBe("A link texted to your phone");
+      expect(tagOf({})).toEqual(NOT);
+    });
+
+    it("none: the texted link, and Connect Google as a link to the start of the connect, drawn as the small outline button", () => {
+      const row = rowOf(accountPage(view({ google: { state: "none" } })));
+      expect(GOOGLE_START.connect).toBe("/auth/google/start?for=connect");
+      expect(row).toBe(
+        `<div class="kt-account__row kt-account__row--stack" id="signin">\n<p class="kt-account__name">Sign-in</p>\n<span class="kt-account__right"><span class="kt-account__value">A link texted to your phone</span><a class="btn btn--line btn--sm" href="${GOOGLE_START.connect}">Connect Google</a></span>\n</div>\n`,
+      );
+      expect(row).not.toMatch(/<form|<button/);
+      expect(tagOf({ google: { state: "none" } })).toEqual(NOT);
+    });
+
+    it("connected: Google with its address, or the texted link, and Disconnect with the form token and the account's id", () => {
+      const row = rowOf(accountPage(view({ google: CONNECTED })));
+      expect(row).toContain(
+        '<span class="kt-account__value kt-account__email">Google (name@example.com), or a link texted to your phone</span>',
+      );
+      expect(googleConnectedLine("name@example.com")).toBe(
+        "Google (name@example.com), or a link texted to your phone",
+      );
+      const forms = [
+        ...row.matchAll(
+          /<form class="kt-account__actform" method="post" action="([^"]*)">\n<input type="hidden" name="form" value="([^"]*)">\n<input type="hidden" name="account" value="([^"]*)">\n<button class="btn btn--line btn--sm" type="submit">([^<]*)<\/button>\n<\/form>/g,
+        ),
+      ].map((m) => m.slice(1));
+      expect(forms).toEqual([["/account/google/disconnect", TOKEN, ACCOUNT_ID, "Disconnect"]]);
+      expect([...row.matchAll(/<input /g)]).toHaveLength(2);
+      expect(row).not.toContain("Connect Google");
+      expect(row).not.toContain("<a ");
+    });
+
+    it("draws no state but the three, and no word of a link waiting to be allowed", () => {
+      for (const google of [
+        { state: "off" },
+        { state: "none" },
+        CONNECTED,
+      ] as GoogleAccountView[]) {
+        const html = accountPage(view({ google }));
+        expect(html, google.state).not.toMatch(
+          /waiting|allow|pending|Remove<|\/account\/google\/(connect|allow|remove)\b/i,
+        );
+        expect(html, google.state).not.toMatch(/<script|\sstyle=|\son[a-z]+=/i);
+      }
+    });
+
+    it("escapes an address with markup in it, in the row and the tag's line", () => {
+      const nasty = `<img src=x onerror="alert(1)">'&@gmail.com`;
+      const html = accountPage(view({ email: nasty, google: { ...CONNECTED, email: nasty } }));
+      expect(html).not.toContain("<img");
+      expect(html).not.toContain('onerror="');
+      expect(html).toContain("&lt;img src=x onerror=&quot;alert(1)&quot;&gt;&#39;&amp;@gmail.com");
+      // And the account's id, which is ours, is escaped all the same.
+      expect(accountPage(view({ google: { ...CONNECTED, id: `"><b>` } }))).toContain(
+        'name="account" value="&quot;&gt;&lt;b&gt;"',
+      );
+    });
+
+    it("says under the heading how this browser is signed in: Google's address only for a Google session of a connected account", () => {
+      const lineOf = (over: Partial<AccountView>) =>
+        /<p class="kt-account__who">[\s\S]*?<\/p>/.exec(accountPage(view(over)))?.[0];
+      const BY_PHONE =
+        '<p class="kt-account__who">Signed in as <span class="kt-account__mono">+*******0142</span></p>';
+      expect(lineOf({ signedInByGoogle: true, google: CONNECTED })).toBe(
+        '<p class="kt-account__who">Signed in with Google as <span class="kt-account__email">name@example.com</span></p>',
+      );
+      // The address is Google's, not the card's, and escaped.
+      expect(
+        lineOf({
+          email: "card@example.com",
+          signedInByGoogle: true,
+          google: { ...CONNECTED, email: `<b>"x"</b>@example.com` },
+        }),
+      ).toBe(
+        '<p class="kt-account__who">Signed in with Google as <span class="kt-account__email">&lt;b&gt;&quot;x&quot;&lt;/b&gt;@example.com</span></p>',
+      );
+      // A texted link's session, or a Google session whose row is not connected: the phone.
+      expect(lineOf({ signedInByGoogle: false, google: CONNECTED })).toBe(BY_PHONE);
+      for (const google of [{ state: "off" }, { state: "none" }] as GoogleAccountView[]) {
+        expect(lineOf({ signedInByGoogle: true, google })).toBe(BY_PHONE);
+      }
+    });
+
+    it("lets a long address wrap inside its value", () => {
+      const long = "a.very.long.name.for.testing.the.wrap@subdomain.example-company.co.uk";
+      const row = rowOf(accountPage(view({ google: { ...CONNECTED, email: long } })));
+      expect(row).toContain(
+        `<span class="kt-account__value kt-account__email">Google (${long}), or a link texted to your phone</span>`,
+      );
+    });
+
+    it("tags the email Verified by Google only for a connected account Google vouches for, over that same address", () => {
+      expect(tagOf({ google: CONNECTED })).toEqual(GOOD);
+      // Without regard to case.
+      expect(tagOf({ google: { ...CONNECTED, email: "NAME@example.com" } })).toEqual(GOOD);
+      expect(tagOf({ email: "Name@Example.com", google: CONNECTED })).toEqual(GOOD);
+      // Not vouched for, another address, off, or none.
+      expect(tagOf({ google: { ...CONNECTED, authoritative: false } })).toEqual(NOT);
+      expect(tagOf({ google: { ...CONNECTED, email: "other@example.com" } })).toEqual(NOT);
+      expect(tagOf({ google: { state: "off" } })).toEqual(NOT);
+      expect(tagOf({ google: { state: "none" } })).toEqual(NOT);
+      // No address on the card: no tag at all, whatever the account.
+      expect(tagOf({ email: undefined, google: CONNECTED })).toBe(undefined);
+      expect(verifiedByGoogle(undefined, CONNECTED)).toBe(false);
+      expect(verifiedByGoogle("name@example.com", CONNECTED)).toBe(true);
     });
   });
 });

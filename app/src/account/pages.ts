@@ -1,6 +1,8 @@
 // The private pages of signing up and signing in, as strings, built to the design's sign-in page
-// (prototypes/build-17/source/pages/signin/10-signin.html). Every word on them is fixed here, and
-// every value that is not (the code, the prepared text, the line's number) goes through escapeHtml.
+// (prototypes/build-17/source/pages/signin/10-signin.html), and the "One step left" a signed-in
+// Google account with no phone yet is shown. Every word on them is fixed here, and every value that
+// is not (the code, the prepared text, the line's number, the address Google proved, the form
+// token) goes through escapeHtml.
 // There is no script: the header forbids it (PRIVATE_CSP in src/site/policy.ts), and the pages
 // need none. Their stylesheet is the site's own file, site/css/signin.css, after the site's shared
 // ones (src/site/layout.ts).
@@ -13,6 +15,7 @@ import { assetPath } from "../site/assets.js";
 import { escapeHtml } from "../site/html.js";
 import type { CurrentPage } from "../site/layout.js";
 import { sitePage } from "../site/layout.js";
+import { GOOGLE_CODE_LIFE_MS } from "./google-store.js";
 import { qrSvg } from "./qr.js";
 
 export { escapeHtml };
@@ -132,11 +135,14 @@ function columnPage(options: {
   start?: boolean;
   /** Whether the drawn phone shows the example card, which the footer then calls an example. */
   examples?: boolean;
+  /** A page answered behind a sign-in: its nav shows Account, as the account page's does. */
+  signedIn?: boolean;
 }): string {
   return sitePage({
     title: options.title,
     kind: "private",
-    current: options.current,
+    current: options.signedIn ? "account" : options.current,
+    signedIn: options.signedIn === true,
     examples: options.examples === true,
     styles: STYLES,
     body: `<section class="kt-signin">
@@ -190,25 +196,78 @@ ${inner}
   });
 }
 
+// ---------- Continue with Google ----------
+
+/**
+ * Where each "Continue with Google" and the account page's "Connect Google" start the flow. Plain
+ * links: the start route answers with the redirect to Google, so no page loads anything from
+ * Google (docs/account.md, "Signing in with Google"). Connect is the account page's, and its start
+ * needs a buyer's session.
+ */
+export const GOOGLE_START = {
+  signin: "/auth/google/start?for=signin",
+  signup: "/auth/google/start?for=signup",
+  connect: "/auth/google/start?for=connect",
+} as const;
+
+/**
+ * Google's mark, as the design draws it (prototypes/build-17/source/pages/signin/10-signin.html):
+ * markup only, its colours as presentation attributes, with no style attribute and nothing loaded.
+ */
+const GOOGLE_MARK =
+  '<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path fill="#4285F4" d="M17.64 9.2045c0-.6381-.0573-1.2518-.1636-1.8409H9v3.4814h4.8436c-.2086 1.125-.8427 2.0782-1.7959 2.7164v2.2581h2.9087c1.7018-1.5668 2.6836-3.874 2.6836-6.615z"/><path fill="#34A853" d="M9 18c2.43 0 4.4673-.8059 5.9564-2.1805l-2.9087-2.2581c-.8059.54-1.8368.8591-3.0477.8591-2.3441 0-4.3282-1.5832-5.036-3.7105H.9574v2.3318C2.4382 15.9832 5.4818 18 9 18z"/><path fill="#FBBC05" d="M3.964 10.71c-.18-.54-.2823-1.1168-.2823-1.71s.1023-1.17.2823-1.71V4.9582H.9574C.3477 6.1732 0 7.5477 0 9s.3477 2.8268.9574 4.0418L3.964 10.71z"/><path fill="#EA4335" d="M9 3.5795c1.3214 0 2.5077.4541 3.4405 1.346l2.5813-2.5814C13.4632.8918 11.4259 0 9 0 5.4818 0 2.4382 2.0168.9574 4.9582L3.964 7.29C4.6718 5.1627 6.6559 3.5795 9 3.5795z"/></svg>';
+
+/**
+ * The quiet full-width pill and the "or" under it, at the top of a form above its field, as the
+ * design has them. A link, not a button: it goes to the app's own start route.
+ */
+function continueWithGoogle(href: string): string {
+  return `<a class="btn btn--lg kt-signin__google" href="${href}">${GOOGLE_MARK}Continue with Google</a>
+<p class="kt-signin__or">or</p>
+`;
+}
+
+/**
+ * What the two forms draw: "Continue with Google" only when Google sign-in is on, and on the
+ * sign-in form a notice chosen by name, never words from the request.
+ */
+export interface FormOptions {
+  google?: boolean | undefined;
+  /**
+   * "google_disconnected": the Google account whose own session pressed Disconnect is gone, and
+   * that session with it, so the browser lands here signed out.
+   */
+  notice?: "google_disconnected" | undefined;
+}
+
+/** The sign-in form's notices, by name. */
+export const SIGNIN_NOTICES = {
+  google_disconnected:
+    "Google is disconnected from your account. Sign in with a link texted to your phone.",
+} as const;
+
 // ---------- Signing up ----------
 
-export function signUpForm(problem?: "email"): string {
+export function signUpForm(problem?: "email", options: FormOptions = {}): string {
   const error =
     problem === "email"
       ? '<p class="kt-signin__error" id="email-problem">Please type your email address, such as name@example.com.</p>\n'
       : "";
   const described =
     problem === "email" ? ' aria-invalid="true" aria-describedby="email-problem"' : "";
-  // "Continue with Google" and its "or" go at the top of this form, above the field, when Google
-  // sign-in is built (a later piece; it changes docs/account.md, rules 13 to 16).
+  // With Google off the page is what it was before Google sign-in existed, byte for byte.
+  const google = options.google === true;
+  const lead = google
+    ? "Continue with Google or your email. Then send Ambaron your first text."
+    : "Start with your email address. Then send Ambaron your first text.";
   return columnPage({
     title: "Sign up | Ambaron",
     phone: joinPhone(),
     examples: true,
     column: `<h1 class="kt-signin__h1">Get started.</h1>
-<p class="kt-signin__lead">Start with your email address. Then send Ambaron your first text.</p>
+<p class="kt-signin__lead">${lead}</p>
 <form class="kt-signin__panel kt-signin__form" method="post" action="/signup">
-${error}<div class="kt-field">
+${google ? continueWithGoogle(GOOGLE_START.signup) : ""}${error}<div class="kt-field">
 <label for="email">Email address</label>
 <input type="email" id="email" name="email" maxlength="254" autocomplete="email" inputmode="email" autocapitalize="none" spellcheck="false" required placeholder="name@example.com"${described}>
 </div>
@@ -237,8 +296,19 @@ export interface SignUpDone {
  */
 export const CONSENT_LINE = `<p class="kt-signin__consent">By texting Ambaron you agree to get texts about your car search, your account and your plan. Message frequency varies. Message and data rates may apply. Reply STOP to stop alerts, HELP for help. <a class="kt-link" href="/terms">Terms</a> and <a class="kt-link" href="/privacy">Privacy</a>.</p>`;
 
+/** Under a typed sign-up's ways: its code lasts a day, and the browser stays signed out. */
 const CODE_LINE =
   '<p class="kt-signin__small">The code works once and for one day. Sending it does not sign this browser in.</p>';
+
+/**
+ * Under a signed-in Google account's ways. Its code is short-lived because it ties a phone to an
+ * account this browser is already signed in to (GOOGLE_CODE_LIFE_MS says why), and whoever sends
+ * it connects their own number, so the page says to send it only from the visitor's own phone.
+ */
+export function googleCodeLine(): string {
+  const minutes = Math.round(GOOGLE_CODE_LIFE_MS / 60_000);
+  return `<p class="kt-signin__small">The code works once and for ${minutes} minutes. Send it only from your own phone: it connects that phone's number to this account.</p>`;
+}
 
 function writtenOut(number: string | undefined, text: string, intro: string): string {
   return `<div class="kt-signin__manual">
@@ -255,7 +325,13 @@ ${number === undefined ? "" : `<div><dt>To</dt><dd>${escapeHtml(number)}</dd></d
  * first, and a phone gets the button first. The consent line sits under the ways the device uses,
  * so a phone reads it before the code meant for a computer.
  */
-function withLine(line: NonNullable<SignUpDone["line"]>, text: string, onPhone: boolean): string {
+function withLine(
+  line: NonNullable<SignUpDone["line"]>,
+  text: string,
+  onPhone: boolean,
+  codeLine: string,
+  phoneNext: string,
+): string {
   const code = qrSvg(line.scan);
   const written = writtenOut(
     line.number,
@@ -267,14 +343,14 @@ function withLine(line: NonNullable<SignUpDone["line"]>, text: string, onPhone: 
     ? `<div class="kt-signin__ways kt-signin__ways--phone">
 <a class="btn btn--lg kt-signin__sms" href="${href}">Text Ambaron</a>
 ${written}
-${CONSENT_LINE}
+${CONSENT_LINE}${phoneNext}
 <div class="kt-signin__scan">
 <p class="kt-signin__phonenote">On a computer? Scan this with your phone's camera instead.</p>
 <div class="kt-signin__panel kt-signin__qrbox">
 ${code}
 </div>
 </div>
-${CODE_LINE}
+${codeLine}
 </div>`
     : `<div class="kt-signin__ways kt-signin__ways--wide">
 <div class="kt-signin__scan">
@@ -289,25 +365,105 @@ ${code}
 </div>
 ${written}
 ${CONSENT_LINE}
-${CODE_LINE}
+${codeLine}
 </div>`;
 }
 
-export function signUpDonePage(done: SignUpDone): string {
+/**
+ * "One step left", for a typed sign-up and for a signed-in Google account alike: the heading, the
+ * page's own lead, the three ways with the consent line, the page's own code line, and what the
+ * page adds after the ways. `next` is the page's line for after the text is sent: on a phone it
+ * comes straight after the ways the phone uses and the consent line, before the code meant for a
+ * computer, so that a phone does not scroll past the code to find it; elsewhere it comes after
+ * the ways.
+ */
+function stepPage(
+  done: SignUpDone,
+  own: { lead: string; codeLine: string; next: string; after: string; signedIn: boolean },
+): string {
+  const onPhone = done.line !== undefined && done.onPhone === true;
+  const next = own.next === "" ? "" : `\n${own.next}`;
   const ways = done.line
-    ? withLine(done.line, done.text, done.onPhone === true)
+    ? withLine(done.line, done.text, onPhone, own.codeLine, onPhone ? next : "")
     : `<div class="kt-signin__ways">
 ${writtenOut(undefined, done.text, "Texting is not connected on this server, so there is no number to text. This is the message a first text would carry:")}
 ${CONSENT_LINE}
-${CODE_LINE}
+${own.codeLine}
 </div>`;
   return columnPage({
     title: "Text Ambaron to start | Ambaron",
     phone: startPhone(done.text),
     start: true,
+    signedIn: own.signedIn,
     column: `<h1 class="kt-signin__h1">One step left.</h1>
-<p class="kt-signin__lead">Send Ambaron your first text. The code in it is how Ambaron matches the number you text from to the sign-up you just made.</p>
-${ways}`,
+${own.lead}
+${ways}${onPhone ? "" : next}${own.after}`,
+  });
+}
+
+export function signUpDonePage(done: SignUpDone): string {
+  return stepPage(done, {
+    lead: '<p class="kt-signin__lead">Send Ambaron your first text. The code in it is how Ambaron matches the number you text from to the sign-up you just made.</p>',
+    codeLine: CODE_LINE,
+    next: "",
+    after: "",
+    signedIn: false,
+  });
+}
+
+/** The line a signed-in Google account's lead opens with, the address escaped. */
+function signedInWithGoogle(email: string): string {
+  return `<p class="kt-signin__lead">Signed in with Google as <span class="kt-signin__address">${escapeHtml(email)}</span>.</p>`;
+}
+
+/** Sign out for a signed-in Google account's pages, drawn as the account page's Sign out. */
+function signOutForm(formToken: string): string {
+  return `<form class="kt-signin__signout" method="post" action="/signout">
+<input type="hidden" name="form" value="${escapeHtml(formToken)}">
+<button type="submit" class="btn btn--line btn--sm">Sign out</button>
+</form>`;
+}
+
+/**
+ * "One step left" for a Google account that is signed in and has no phone yet: the page GET
+ * /account answers it with. Its code is made for this load of the page (Account.googlePhoneStep),
+ * and the phone that sends it is asked to reply YES before anything is tied (src/account/
+ * google-connect.ts), so the page says so. "Continue to your account" only loads /account again,
+ * which shows the account once the phone is tied and this step until then. The address is the one
+ * Google proved, written back only to the browser signed in with it.
+ */
+export function googlePhoneStepPage(
+  done: SignUpDone & { email: string; formToken: string },
+): string {
+  return stepPage(done, {
+    lead: `${signedInWithGoogle(done.email)}
+<p class="kt-signin__lead kt-signin__lead--next">Text Ambaron from your phone. Ambaron will ask you to reply YES, and that connects your number to this account.</p>`,
+    codeLine: googleCodeLine(),
+    next: '<p class="kt-signin__small kt-signin__continue">Replied YES? <a class="kt-link" href="/account">Continue to your account</a></p>',
+    after: `\n${signOutForm(done.formToken)}`,
+    signedIn: true,
+  });
+}
+
+/**
+ * What GET /account shows a signed-in Google account that has been made as many codes in a day as
+ * it may have (GOOGLE_CODES_PER_DAY): the step's frame and heading with no code, so no way to send
+ * one and no consent line, and Sign out. The drawn phone shows a new thread with nothing typed.
+ */
+export function googleCodeLimitPage(input: { email: string; formToken: string }): string {
+  return columnPage({
+    title: "Come back tomorrow | Ambaron",
+    phone: phone(
+      "Example of a new Messages thread to Ambaron, with nothing typed yet",
+      '<p class="im im--time ip__new"><b>iMessage</b><br>Today 9:41 AM</p>',
+      EMPTY_BAR,
+    ),
+    start: true,
+    signedIn: true,
+    column: `<h1 class="kt-signin__h1">One step left.</h1>
+${signedInWithGoogle(input.email)}
+<p class="kt-signin__lead kt-signin__lead--next">This account has been shown as many sign-up codes as it can have in one day. Come back tomorrow for a new one.</p>
+${signOutForm(input.formToken)}`,
   });
 }
 
@@ -321,18 +477,26 @@ export function signUpLimitPage(): string {
 
 // ---------- Signing in ----------
 
-export function signInForm(): string {
-  // "Continue with Google" and its "or" go at the top of this form, above the field, when Google
-  // sign-in is built.
+export function signInForm(options: FormOptions = {}): string {
+  // With Google off the page is what it was before Google sign-in existed, byte for byte.
+  const google = options.google === true;
+  const lead = google
+    ? "Sign in with Google, or with a link texted to the number you text Ambaron from."
+    : "Type the US phone number you text Ambaron from, and Ambaron will try to text it a link that signs you in.";
+  // Only a name the code knows draws a sentence, whatever a caller hands in.
+  const notice =
+    options.notice !== undefined && Object.hasOwn(SIGNIN_NOTICES, options.notice)
+      ? `<p class="kt-signin__small kt-signin__notice">${escapeHtml(SIGNIN_NOTICES[options.notice])}</p>\n`
+      : "";
   return columnPage({
     title: "Sign in | Ambaron",
     current: "signin",
     phone: signInPhone(),
     examples: true,
     column: `<h1 class="kt-signin__h1">Welcome back.</h1>
-<p class="kt-signin__lead">Type the US phone number you text Ambaron from, and Ambaron will try to text it a link that signs you in.</p>
-<form class="kt-signin__panel kt-signin__form" method="post" action="/signin">
-<div class="kt-field">
+<p class="kt-signin__lead">${lead}</p>
+${notice}<form class="kt-signin__panel kt-signin__form" method="post" action="/signin">
+${google ? continueWithGoogle(GOOGLE_START.signin) : ""}<div class="kt-field">
 <label for="phone">Phone number</label>
 <input type="tel" id="phone" name="phone" maxlength="40" autocomplete="tel" inputmode="tel" required placeholder="(305) 555-0142">
 </div>

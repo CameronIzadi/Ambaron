@@ -72,7 +72,11 @@ export interface SearchFacts {
 /** Everything the account page shows but the session's form token. */
 export interface AccountFacts {
   maskedPhone: string | undefined;
-  /** The address the buyer typed when they signed up. Never verified. */
+  /**
+   * The address the buyer gave when they signed up, typed or taken from their Google account. Not
+   * verified by anything here: the account page works out its tag when it is read, from the
+   * buyer's connected Google account (docs/account.md, "Signing in with Google").
+   */
   email: string | undefined;
   improvementOn: boolean;
   plan: PlanFacts;

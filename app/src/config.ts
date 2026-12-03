@@ -521,6 +521,18 @@ const Env = z.object({
    */
   HOUSEKEEPING_SILENT_MINUTES: wholeNumber(5, 1440, 15),
   /**
+   * "Continue with Google" on the sign-in and sign-up pages (docs/account.md, "Signing in with
+   * Google"): the client ID and the client secret of an OAuth client of type "Web application"
+   * made in the owner's Google Cloud project (docs/deploy.md). Both or neither: with neither, no
+   * button is drawn and the routes answer 404. A client ID ends in .apps.googleusercontent.com
+   * (from memory of the console, not from a page read).
+   */
+  GOOGLE_CLIENT_ID: z
+    .string()
+    .regex(/^[A-Za-z0-9._-]{1,200}\.apps\.googleusercontent\.com$/)
+    .optional(),
+  GOOGLE_CLIENT_SECRET: headerSafeKey().optional(),
+  /**
    * How long after a failed first try an event is tried the second time, in seconds, spread by up
    * to a fifth either way at random so that many failed events do not come back together (rule
    * 7). A whole number, 1 to 3600. With the third try's wait the three tries of a buyer's text
@@ -1204,6 +1216,45 @@ function checkLiveSettings(config: Config): void {
     // not open the pilot to everyone. No limit is a large number set on purpose.
     throw new SettingsError(SIGNUP_CAP_MISSING);
   }
+  // Half a Google client is a button that can only fail. PUBLIC_BASE_URL, which the redirect
+  // address is built from, is already held to https in production above.
+  if ((config.GOOGLE_CLIENT_ID === undefined) !== (config.GOOGLE_CLIENT_SECRET === undefined)) {
+    throw new SettingsError(GOOGLE_HALF_GIVEN);
+  }
+  // The redirect address Google is told is the site's origin and the callback's path, one string
+  // for the start and the exchange (googleRedirectUri). A base address with a path, a query or a
+  // fragment could be spelled two ways, so Google sign-in refuses to turn on with one.
+  if (googleSignInOn(config) && !isOriginOnly(config.PUBLIC_BASE_URL)) {
+    throw new SettingsError(GOOGLE_BASE_URL_NOT_ORIGIN);
+  }
+}
+
+/** The loader's refusal of one of the two Google settings without the other. */
+export const GOOGLE_HALF_GIVEN =
+  "Google sign-in needs both GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, or neither";
+
+/** The loader's refusal of Google sign-in on a base address that is more than a site's origin. */
+export const GOOGLE_BASE_URL_NOT_ORIGIN =
+  "Google sign-in needs PUBLIC_BASE_URL to be the site's address alone, with no path, query or fragment";
+
+/**
+ * Whether an address is an http or https origin and nothing more: no user name or password, no
+ * path but "/", no query and no fragment, not even an empty one. Its spelling may differ from the
+ * origin's (upper-case letters, a default port), which `new URL(...).origin` takes away.
+ */
+export function isOriginOnly(value: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return false;
+  }
+  return (url.protocol === "https:" || url.protocol === "http:") && url.href === `${url.origin}/`;
+}
+
+/** Whether "Continue with Google" is on: both of its settings are given. */
+export function googleSignInOn(config: Config): boolean {
+  return config.GOOGLE_CLIENT_ID !== undefined && config.GOOGLE_CLIENT_SECRET !== undefined;
 }
 
 /** The loader's refusal of production without a sign-up cap. */

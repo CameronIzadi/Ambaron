@@ -1,4 +1,7 @@
 import type { Handler, Hono } from "hono";
+import { GoogleFlow, googleDoor } from "./account/google.js";
+import { googleConnectGate } from "./account/google-connect.js";
+import type { GoogleDoor } from "./account/google-types.js";
 import { helpGate } from "./account/help.js";
 import { Account } from "./account/service.js";
 import { welcomeGate } from "./account/welcome.js";
@@ -34,6 +37,7 @@ import { type LinqHealthReading, LinqMessaging } from "./channels/linq.js";
 import type { Adapters } from "./channels/types.js";
 import {
   type Config,
+  googleSignInOn,
   listingsFrom,
   NO_TEXTING_PROVIDER,
   paymentsFrom,
@@ -165,6 +169,11 @@ export interface Overrides {
    * ignored with Stripe, whose key is STRIPE_PUBLISHABLE_KEY.
    */
   standInPublishableKey?: string;
+  /**
+   * What "Continue with Google" sends its requests to Google with (src/account/google.ts). Tests
+   * pass their own, a stand-in Google, so nothing reaches the network; unset in production.
+   */
+  googleFetch?: typeof fetch;
 }
 
 /** How often the background work runs. Left out, the pool's POLL_EVERY_MS and HOUSEKEEPING_EVERY_MS. */
@@ -205,6 +214,12 @@ export interface Ambaron {
   approvals: Approvals;
   /** Sign-ups, sign-in links and sessions for the website. Never reachable from a run. */
   account: Account;
+  /**
+   * "Continue with Google": the flow and the account's side of it, as the routes reach them
+   * (src/account/google-types.ts). Off, with no button and routes that answer 404, unless both
+   * GOOGLE_ settings are given.
+   */
+  google: GoogleDoor;
   /**
    * A buyer's deletion (docs/deletion.md): the one function behind "Delete my data", for the page
    * that takes the customer id from the signed-in session. Never reachable from a run.
@@ -638,7 +653,23 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     baseUrl: config.PUBLIC_BASE_URL,
     cap: config,
     plans: config,
+    googleEnabled: googleSignInOn(config),
   });
+  // "Continue with Google", only with both of its settings (docs/account.md, "Signing in with
+  // Google"). The flow makes no request until a visitor comes back from Google.
+  const google = googleDoor(
+    config.GOOGLE_CLIENT_ID !== undefined && config.GOOGLE_CLIENT_SECRET !== undefined
+      ? new GoogleFlow({
+          clientId: config.GOOGLE_CLIENT_ID,
+          clientSecret: config.GOOGLE_CLIENT_SECRET,
+          baseUrl: config.PUBLIC_BASE_URL,
+          vault,
+          clock,
+          fetch: overrides.googleFetch,
+        })
+      : undefined,
+    account,
+  );
   // What a search.found event does: code checks the event and the limits, and the alerts
   // model may send one alert or nothing.
   const alerts: AlertRunner = new Alerts({
@@ -743,6 +774,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   // In this order: a buyer must always be able to stop, so the opt-out words are read before
   // the allowance can hold a text back (docs/billing.md, rule 4).
   const gateDeps = { outbox, clock, config };
+  const googleGate = googleConnectGate({ ...gateDeps, db });
   // The welcome comes after the opt-out words, so "stop" as a first text is not welcomed, and
   // before the allowance, so the first text is welcomed whatever the month's count says.
   const gates: readonly MessageGate[] = overrides.gates ?? [
@@ -750,8 +782,15 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     // Buying Pass they were not told while Ambaron was silent or asleep (docs/pass.md, rule 14).
     heldNoticesGate({ ...gateDeps, db, settings: config }),
     optOutGate({ ...gateDeps, db }),
-    ...(overrides.welcome === false ? [] : [welcomeGate(gateDeps)]),
+    // The welcome asks the Google gate itself when it handles the sign-up text alone, so the
+    // question on the phone follows the welcome and the contact card.
+    ...(overrides.welcome === false ? [] : [welcomeGate(gateDeps, googleGate)]),
     helpGate(gateDeps),
+    // The question that names a Google account whose code the buyer's text carried, and the YES
+    // that ties it (src/account/google-connect.ts). Before the pass's end gate, so that when both
+    // questions are open a YES answers the Google one: it is the newer in every real case, since
+    // it is asked of the very text the buyer sent from the website's page minutes before.
+    googleGate,
     // The buyer's YES or NO to the question before a Buying Pass ends: before the allowance, so a
     // buyer past their month's messages can still end a pass (docs/pass.md).
     passEndGate({
@@ -1238,6 +1277,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       // The number the buyer texts is shown only when a real line is connected.
       lineNumber: linq?.fromNumber,
       clientAddressHeader: config.CLIENT_ADDRESS_HEADER,
+      google,
     },
     waitlist: {
       db,
@@ -1289,6 +1329,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     outbox,
     approvals,
     account,
+    google,
     deletions,
     vault,
     alerts,

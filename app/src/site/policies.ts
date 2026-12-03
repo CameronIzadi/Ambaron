@@ -30,7 +30,7 @@ import {
 export const POLICIES_DRAFT = true;
 
 /** The date the pages' words last changed, as the notice at the top of each states it. */
-export const POLICIES_CHANGED = "30 November 2026";
+export const POLICIES_CHANGED = "1 December 2026";
 
 /** The notice at the top of both pages. */
 export function policyNotice(): string {

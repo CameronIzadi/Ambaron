@@ -21,7 +21,7 @@
           <li><a class="kt-link" href="#ai">What the AI is sent</a></li>
           <li><a class="kt-link" href="#share">Who else receives it</a></li>
           <li><a class="kt-link" href="#dealers">What a dealer is told</a></li>
-          <li><a class="kt-link" href="#cookie">No selling, no advertising, one cookie</a></li>
+          <li><a class="kt-link" href="#cookie">No selling, no advertising, cookies only to sign in</a></li>
           <li><a class="kt-link" href="#keep">How long it is kept</a></li>
           <li><a class="kt-link" href="#choices">Your choices</a></li>
           <li><a class="kt-link" href="#delete">Deleting your account</a></li>
@@ -45,7 +45,7 @@
       <section class="kt-legal__sec" id="collect" aria-labelledby="collect-h">
         <h2 class="kt-legal__h" id="collect-h">What Ambaron collects</h2>
         <ul class="kt-legal__list">
-          <li><strong>Your email address</strong>, typed into the field on this site. Ambaron does not check that it is yours, and treats it as unconfirmed.</li>
+          <li><strong>Your email address</strong>, typed into the field on this site, or given by Google when you choose "Continue with Google". Ambaron does not check that it is yours. It is shown as verified only while a Google account connected to your account vouches for that same address.</li>
           <li><strong>Your phone number</strong>, from the first text you send.</li>
           <li><strong>Your texts</strong> with Ambaron. Before a text you send is stored, payment card numbers, sign-up codes and Ambaron's own sign-in and payment links are removed from it, and a text too long to keep is replaced by a note. The rest is stored as you typed it, so do not text a Social Security number or any other private number.</li>
           <li><strong>Your searches</strong>: the cars you describe, your ZIP code, how far you will travel, and what else you ask Ambaron to look for, in your own words.</li>
@@ -62,7 +62,7 @@
       <section class="kt-legal__sec" id="ai" aria-labelledby="ai-h">
         <h2 class="kt-legal__h" id="ai-h">What the AI is sent</h2>
         <p>Most of Ambaron's replies, and the short message an alert may carry, are written by an AI model from OpenAI. Code, not the AI, writes every figure on a car card, the out-the-door estimate, and the texts about your plan.</p>
-        <p>To write a reply, the model is sent your most recent messages and a note about you: your searches with their ZIP codes and your own words, the cars recently shown to you, your plan, your time zone, and the notes Ambaron keeps about you. Those notes hold the email address you typed on this site, and any name you gave. While it works, the model is also given what Ambaron looks up for it, such as a car's details, and for an alert, the cars a check found. Your phone number is not put in the note.</p>
+        <p>To write a reply, the model is sent your most recent messages and a note about you: your searches with their ZIP codes and your own words, the cars recently shown to you, your plan, your time zone, and the notes Ambaron keeps about you. Those notes hold the email address on your account, when there is one, and any name you gave. While it works, the model is also given what Ambaron looks up for it, such as a car's details, and for an alert, the cars a check found. Your phone number is not put in the note.</p>
         <p>No one at Ambaron reads your conversations as part of the service. Your account page has a switch, "Use my conversations to improve Ambaron". It is on unless you turn it off. Beside it, the page says: "{{improve-sentence}}"</p>
       </section>
 
@@ -74,6 +74,7 @@
           <li><strong>OpenAI</strong>, the AI model provider: what the section above describes.</li>
           <li><strong>Visor</strong>, the listings provider: the details of your search, with its ZIP code and distance, and a car's VIN when Ambaron checks that car again. Nothing that names you: not your number, not your email address, and not the wishes you wrote in your own words.</li>
           <li><strong>Stripe</strong>, the payment provider: an internal id that is not your name, number or email address, Stripe's own reference to you, and the plan you chose. You type your card details on Stripe's own page, or into Stripe's own fields on your account's card page. That one page loads Stripe's script, so Stripe sees your browser's request for it, as any site you open does.</li>
+          <li><strong>Google</strong>, if you use "Continue with Google" or "Connect Google": your browser goes to Google to sign in. If you finish there, Google tells Ambaron your email address, whether it vouches for the address, and its own reference number for your Google account. Ambaron keeps those three from then on, before you have texted it, and nothing else of your Google account: no name, no picture, no contacts and no token. If you never text Ambaron, they are deleted after every sign-in with that Google account has ended; a sign-in ends when you sign out, <span data-period="session-life">30 days</span> after it began, or after <span data-period="session-idle">14 days</span> unused. No page of Ambaron's loads anything from Google.</li>
           <li><strong>The National Highway Traffic Safety Administration</strong>, for recall flags on Plus when they are switched on: a car's make, model and model year, and nothing about you.</li>
           <li><strong>Render and Neon</strong>, which will host Ambaron's server and its database.</li>
           <li><strong>Amazon Web Services</strong>, later, to send and receive email with dealers once the Buying Pass is on sale.</li>
@@ -93,9 +94,9 @@
       </section>
 
       <section class="kt-legal__sec" id="cookie" aria-labelledby="cookie-h">
-        <h2 class="kt-legal__h" id="cookie-h">No selling, no advertising, one cookie</h2>
+        <h2 class="kt-legal__h" id="cookie-h">No selling, no advertising, cookies only to sign in</h2>
         <p>Ambaron does not sell or rent your data, shows no advertising, and runs no analytics or tracking. The site loads nothing from any other site, but for one page: the page of your account where a card is changed loads Stripe's script, from Stripe.</p>
-        <p>The site sets one cookie, and only when you sign in: a random code that keeps you signed in. Your browser keeps it for <span data-period="session-life">30 days</span>. Ambaron ends the session sooner when you sign out, or when you leave it unused for <span data-period="session-idle">14 days</span>.</p>
+        <p>The site sets a cookie to keep you signed in: a random code. Your browser keeps it for <span data-period="session-life">30 days</span>. Ambaron ends the session sooner when you sign out, or when you leave it unused for <span data-period="session-idle">14 days</span>. When you press "Continue with Google" or "Connect Google", the site sets one more while your browser is at Google, for up to <span data-period="google-cookie">10 minutes</span>, and removes it when you come back; once Google has signed you in, the cookie that keeps you signed in is set as above.</p>
       </section>
 
       <section class="kt-legal__sec" id="keep" aria-labelledby="keep-h">
@@ -108,7 +109,7 @@
           <li><strong>A number that texted without signing up</strong> is deleted <span data-period="turned-away">30 days</span> after Ambaron last tried to answer it.</li>
           <li><strong>A car</strong> Ambaron considered and did not show you is deleted <span data-period="considered">7 days</span> after it was last seen in the listings; a car it showed you, <span data-period="shown">45 days</span> after it was last seen; and every car of a search you ended or changed, <span data-period="ended-search">14 days</span> after the search ended at the latest. A car card Ambaron texted you stays in your conversation.</li>
           <li><strong>An entry on the waitlist</strong> (your email address, any state you chose, and the hash of your network address when there is one) is kept until you use an invitation from the list. It has no end date, and there is not yet a way to take yourself off the list.</li>
-          <li><strong>Everything else</strong> (your texts, your searches, the notes about you, your plan, the references to your payments, and the record of how Ambaron worked) is kept until you delete your account.</li>
+          <li><strong>Everything else</strong> (your texts, your searches, the notes about you, your plan, the references to your payments, and the record of how Ambaron worked) is kept until you delete your account. A connected Google account is kept until you disconnect it or delete your account.</li>
         </ul>
       </section>
 

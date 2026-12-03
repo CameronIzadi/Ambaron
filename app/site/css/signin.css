@@ -1,7 +1,7 @@
 /* Signing up and signing in, from the design's sign-in page (prototypes/build-17/source/pages/signin/
    10-signin.html). The mock held six states in one page and showed one at a time; the server sends each
-   as its own page, so the rules that switched states are gone, and so are "Continue with Google" and its
-   "or", which a later piece adds.
+   as its own page, so the rules that switched states are gone. "Continue with Google" and its "or" are
+   drawn only while Google sign-in is on.
    Layout A (the forms, "Check your texts", "One step left") is Claude's sign-in page: the form in a white
    panel on the left, a rounded picture card on the right that holds our own product on its own colour
    ground, as Lovable's does. Layout B (the texted link, a dead link, and every other one-message page) is
@@ -87,10 +87,45 @@
 .kt-signin__form > * {
   min-width: 0;
 }
+/* Continue with Google, as Claude's and Lovable's sign-in pages have it: a quiet full-width pill above the
+   field, then "or". It is a link to the app's own start route, which sends the browser on to Google. */
+.kt-signin .kt-signin__google {
+  display: flex;
+  width: 100%;
+  gap: 10px;
+  background: var(--bg-2);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.kt-signin .kt-signin__google:hover {
+  background: var(--bg-3);
+  color: var(--ink);
+}
+.kt-signin__google svg {
+  flex: none;
+}
 @media (max-width: 359px) {
   .kt-signin__form {
     padding: 20px;
   }
+  .kt-signin .kt-signin__google {
+    padding-inline: 12px;
+  }
+}
+.kt-signin__or {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  font-size: 13.5px;
+  line-height: 1;
+  color: var(--ink-3);
+}
+.kt-signin__or::before,
+.kt-signin__or::after {
+  content: "";
+  height: 1px;
+  background: var(--line);
 }
 .kt-signin__lead + .kt-signin__small {
   margin-top: 24px;
@@ -215,6 +250,26 @@
 }
 .kt-signin__ways > .kt-signin__small {
   margin-top: 20px;
+}
+/* One step left for a signed-in Google account: the address it is signed in with, wrapped inside the
+   column however long; the lead's second paragraph close under the first; then, after the ways, the
+   link back to the account and Sign out, drawn as the account page's */
+.kt-signin__address {
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.kt-signin__lead--next {
+  margin-top: 8px;
+}
+.kt-signin__continue {
+  margin-top: 24px;
+}
+.kt-signin__signout {
+  margin-top: 16px;
+}
+/* The code limit page has no ways: Sign out follows the lead, a step further down */
+.kt-signin__lead + .kt-signin__signout {
+  margin-top: 32px;
 }
 
 /* a phone already has its messages app: the button first and full width, then the written-out text, then
