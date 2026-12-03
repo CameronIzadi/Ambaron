@@ -1,0 +1,955 @@
+/* The pictures in the right-hand panel of the split pages of signing up and signing in: one of its own
+   for each page (src/account/pictures.ts holds their markup). Each is drawn on a frame 676 wide, the
+   panel's width in a 1440 window, and the frame is scaled as one piece at narrower and wider desktops,
+   as the phone is. Nothing in a picture is under 16px on that frame. These are private pages: no
+   script, so what moves is CSS, and each picture is whole with motion off. */
+.pc {
+  --pc-shade: 12 10 34;
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
+  color: var(--ink);
+  font-family: var(--sans);
+}
+.pc__in {
+  position: absolute;
+  inset: 0;
+}
+.pc img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  object-fit: cover;
+}
+
+/* A window: the large surface of a picture. A card: smaller and nearer. */
+.pc-win,
+.pc-card {
+  position: absolute;
+  min-width: 0;
+  background: #ffffff;
+}
+.pc-win {
+  border-radius: 14px;
+  box-shadow:
+    0 0 0 1px rgb(var(--pc-shade) / 0.1),
+    0 14px 32px rgb(var(--pc-shade) / 0.16),
+    0 28px 70px rgb(var(--pc-shade) / 0.28);
+}
+.pc-card {
+  z-index: 2;
+  border-radius: 12px;
+  box-shadow:
+    0 0 0 1px rgb(var(--pc-shade) / 0.1),
+    0 10px 24px rgb(var(--pc-shade) / 0.2),
+    0 30px 60px rgb(var(--pc-shade) / 0.34);
+}
+
+/* Words and figures */
+.pc-t {
+  font-size: 21px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.018em;
+}
+.pc-k {
+  font-size: 16px;
+  line-height: 1.4;
+  color: var(--ink-3);
+}
+.pc-n {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.012em;
+}
+.pc-tag {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: var(--bg-2);
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.pc-tag--good {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.pc-tag--warm {
+  background: #fbe6d4;
+  color: #8a3d12;
+}
+.pc-tag--on {
+  background: rgba(255, 255, 255, 0.92);
+  color: var(--ink);
+}
+.pc-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 12px;
+}
+.pc-chips span {
+  padding: 4px 11px;
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 1px var(--line-2);
+  font-size: 16px;
+  line-height: 1.35;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.pc-thumb {
+  flex: none;
+  overflow: hidden;
+  border-radius: 9px;
+  background: var(--bg-3);
+}
+.pc-a {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: #1e5b3c;
+  color: #ffffff;
+  font: 500 21px / 1 var(--serif);
+}
+/* the mark of a check that is running */
+.pc-pulse {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #2f9461;
+  box-shadow: 0 0 0 0 rgba(47, 148, 97, 0.5);
+}
+/* a small card that says one thing that happened */
+.pc-note {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 18px 13px 14px;
+}
+.pc-note p {
+  display: grid;
+  min-width: 0;
+  font-size: 16px;
+  line-height: 1.35;
+}
+.pc-note b {
+  font-weight: 600;
+}
+.pc-note p :where(span) {
+  color: var(--ink-2);
+}
+
+/* ---------- Signing up: one car as Ambaron sends it, and the search being watched ---------- */
+.pc-watch__car {
+  left: 40px;
+  top: 88px;
+  width: 468px;
+}
+.pc-watch__photo {
+  position: relative;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  border-radius: 14px 14px 0 0;
+  background: var(--bg-3);
+}
+.pc-watch__photo .pc-tag {
+  position: absolute;
+  left: 14px;
+  bottom: 14px;
+}
+.pc-watch__body {
+  padding: 20px 24px 30px;
+}
+.pc-watch__body .pc-t {
+  font-size: 24px;
+}
+.pc-watch__price {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-top: 14px;
+}
+.pc-watch__price b {
+  font-size: 30px;
+  font-weight: 500;
+  line-height: 1.1;
+}
+.pc-range {
+  margin-top: 18px;
+}
+.pc-range__bar {
+  position: relative;
+  display: block;
+  height: 8px;
+  border-radius: 4px;
+  background: linear-gradient(90deg, #cfe3d6 0%, #e9e6df 46%, #f3d9c4 100%);
+}
+.pc-range__bar i {
+  position: absolute;
+  top: 50%;
+  left: 27%;
+  width: 18px;
+  height: 18px;
+  translate: -50% -50%;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 4px #ffffff;
+}
+.pc-range__ends {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 9px;
+  font-size: 16px;
+  line-height: 1.3;
+  color: var(--ink-3);
+}
+.pc-range__ends span:nth-child(odd) {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.012em;
+}
+.pc-watch__otd {
+  right: 28px;
+  top: 574px;
+  width: 356px;
+  padding: 18px 22px 6px;
+}
+.pc-watch__otd .pc-k {
+  margin-bottom: 10px;
+}
+.pc-lines {
+  position: relative;
+}
+.pc-lines div {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  height: 41px;
+  border-top: 1px solid var(--line);
+  font-size: 16px;
+  line-height: 1.35;
+}
+.pc-lines dt {
+  color: var(--ink-2);
+}
+.pc-lines .pc-lines__sum {
+  height: 47px;
+  font-size: 17px;
+  font-weight: 600;
+}
+/* the line being gone through: a tinted box behind one line at a time, at rest on the total */
+.pc-lines::before {
+  content: "";
+  position: absolute;
+  top: 124px;
+  left: -10px;
+  right: -10px;
+  height: 46px;
+  border-radius: 7px;
+  background: rgb(30 91 60 / 0.07);
+  box-shadow: inset 0 0 0 2px rgb(30 91 60 / 0.13);
+}
+.pc-lines .pc-lines__sum dt {
+  color: var(--ink);
+}
+.pc-watch__search {
+  right: 28px;
+  top: 30px;
+  width: 322px;
+  padding: 16px 20px 18px;
+}
+.pc-watch__live {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 4px;
+  font-size: 16px;
+  font-weight: 500;
+  color: var(--accent);
+}
+
+/* The sign-up picture plays as the product demo under the opening of Cursor's home page plays
+   (cursor.com, read 3 December 2026; the study is 10-cursor-demo). There both windows stand at once
+   and what is in them arrives: each row rises 6px and fades in over 180ms, ease-out, at 0.40s, 0.79s,
+   1.19s and 1.80s, and three more together at 1.95s; the label of work still going on shimmers, its
+   highlight crossing in 2.5s, linear, for as long as it goes on; and afterwards one thing keeps
+   moving, a tinted box that steps from one part to the next every 2.2s, each move 150ms on
+   cubic-bezier(0.4, 0, 0.2, 1). Here the rows are the car's and the estimate's, the label is
+   "Watching", and the box goes down the four lines of the estimate, a loop of 8.8s. Theirs starts
+   when the part scrolls into view; ours is in view from the start, so it starts with the page. */
+@media (prefers-reduced-motion: no-preference) {
+  .pc-watch__body > .pc-t,
+  .pc-watch__body > .pc-k,
+  .pc-watch__price,
+  .pc-watch__body > .pc-range,
+  .pc-watch__otd .pc-lines div {
+    animation: pc-rise 0.18s ease-out both;
+  }
+  .pc-watch__body > .pc-t,
+  .pc-watch__body > .pc-k {
+    animation-delay: 0.4s;
+  }
+  .pc-watch__price {
+    animation-delay: 0.79s;
+  }
+  .pc-watch__body > .pc-range {
+    animation-delay: 1.19s;
+  }
+  .pc-watch__otd .pc-lines div {
+    animation-delay: 1.95s;
+  }
+  .pc-watch__otd .pc-lines div:first-child {
+    animation-delay: 1.8s;
+  }
+  .pc-watch__otd .pc-lines::before {
+    animation:
+      pc-rise 0.18s ease-out 1.8s backwards,
+      pc-pick 8.8s linear 1.95s infinite backwards;
+  }
+  .pc-watch__live {
+    background:
+      linear-gradient(
+        90deg,
+        var(--accent) 0%,
+        var(--accent) 40%,
+        #7cc7a0 50%,
+        var(--accent) 60%,
+        var(--accent) 100%
+      )
+      200% 0 / 200% 100%;
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    animation: pc-shimmer 2.5s linear infinite;
+  }
+}
+@keyframes pc-rise {
+  from {
+    opacity: 0;
+    translate: 0 6px;
+  }
+}
+@keyframes pc-shimmer {
+  from {
+    background-position-x: 200%;
+  }
+  to {
+    background-position-x: -200%;
+  }
+}
+/* four stops of 2.2s; the last 150ms of each (1.7% of the loop) is the move to the next */
+@keyframes pc-pick {
+  0%,
+  23.3% {
+    top: 1px;
+    height: 40px;
+    animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+  }
+  25%,
+  48.3% {
+    top: 42px;
+    height: 40px;
+    animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+  }
+  50%,
+  73.3% {
+    top: 83px;
+    height: 40px;
+    animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+  }
+  75%,
+  98.3% {
+    top: 124px;
+    height: 46px;
+    animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+  }
+  100% {
+    top: 1px;
+    height: 40px;
+  }
+}
+
+/* ---------- Signing in: the saved search and its newest cars ---------- */
+.pc-back__list {
+  left: 112px;
+  top: 244px;
+  width: 660px;
+  padding-bottom: 80px;
+}
+.pc-back__head {
+  padding: 24px 28px 22px;
+  border-bottom: 1px solid var(--line);
+}
+.pc-back__head .pc-t {
+  margin-top: 2px;
+  font-size: 24px;
+}
+.pc-back__rows {
+  list-style: none;
+  margin: 0;
+  padding: 0 28px;
+}
+.pc-back__rows li {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 18px 0;
+  border-bottom: 1px solid var(--line);
+}
+.pc-back__rows .pc-thumb {
+  width: 132px;
+  height: 96px;
+}
+.pc-back__what {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.pc-back__what b {
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+  white-space: nowrap;
+}
+.pc-back__what .pc-n {
+  font-size: 16px;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+/* Depth is told as Clay's sign-in picture tells it (app.clay.com, read 3 December 2026; the study is
+   11-clay-signin-art): no card throws a shadow, and how far back one stands is its fill alone, white
+   at 40%, then at 60%, then solid. The cards step down and to the right towards the list, none
+   touching another, and only the nearest, which lies over the list's top edge, is in full contrast.
+   The list is a flat sheet cut by the panel's right and lower edges. Nothing in it moves: theirs is
+   one still picture. */
+.pc-back__list {
+  box-shadow: 0 0 0 1px rgb(var(--pc-shade) / 0.12);
+}
+.pc--back .pc-note {
+  box-shadow: inset 0 0 0 2px rgb(255 255 255 / 0.14);
+}
+.pc--back .pc-back__n1 :where(span),
+.pc--back .pc-back__n3 :where(span) {
+  color: var(--ink);
+}
+.pc-back__n3 {
+  left: 36px;
+  top: 28px;
+  width: 330px;
+  z-index: 1;
+  background: rgb(255 255 255 / 0.4);
+}
+.pc-back__n1 {
+  left: 118px;
+  top: 138px;
+  width: 334px;
+  background: rgb(255 255 255 / 0.6);
+}
+.pc--back .pc-back__n2 {
+  right: 28px;
+  top: 196px;
+  padding-left: 18px;
+  box-shadow: inset 0 0 0 2px #e6e8ec;
+}
+
+/* ---------- The emailed code: the email ---------- */
+/* After the mail card on Superhuman's home page (superhuman.com, read 3 December 2026; the study is
+   12-superhuman-mail-card): a flat deep ground, a block of sky in the upper right, a block of
+   colour beside it, a dashed arc over the sky, and in front of all three one white card that holds
+   a row of the inbox, the message in a box with a gradient edge, and a quiet line with a clock. */
+.pc--mail {
+  background: linear-gradient(180deg, #2a1d58 0%, #3d2569 100%);
+}
+.pc-mail__sky,
+.pc-mail__block {
+  position: absolute;
+}
+.pc-mail__sky {
+  top: 0;
+  right: 0;
+  width: 50%;
+  height: 60%;
+  overflow: hidden;
+  background: url("../img/d-02.jpg") 50% 100% / auto 240% no-repeat;
+}
+/* the arc: a dashed circle, most of it outside the block that clips it */
+.pc-mail__sky::after {
+  content: "";
+  position: absolute;
+  top: 5%;
+  left: 12%;
+  width: 190%;
+  aspect-ratio: 1;
+  border: 2px dashed rgba(255, 255, 255, 0.78);
+  border-radius: 50%;
+}
+.pc-mail__block {
+  top: calc(30% - 44px);
+  left: 22px;
+  width: calc(50% - 22px);
+  height: 300px;
+  background: linear-gradient(200deg, #ff9256 0%, #e0577a 62%, #a23b8f 100%);
+}
+/* the reference's own shadow, soft and low: 0 4px 25px at 15% on its 446-wide window */
+.pc-mail__letter {
+  left: 62px;
+  top: 30%;
+  width: 552px;
+  padding: 26px 28px 24px;
+  border-radius: 22px;
+  box-shadow: 0 5px 31px rgba(28, 8, 64, 0.2);
+}
+.pc-mail__row {
+  display: flex;
+  align-items: baseline;
+  gap: 22px;
+  font-size: 18px;
+  line-height: 1.4;
+}
+.pc-mail__row b {
+  flex: none;
+  font-weight: 500;
+}
+.pc-mail__row span {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* the message: a box whose edge is a gradient, drawn as two grounds, one clipped to the padding */
+.pc-mail__box {
+  margin-top: 20px;
+  padding: 22px 24px 26px;
+  border: 2px solid transparent;
+  border-radius: 16px;
+  background:
+    linear-gradient(#ffffff, #ffffff) padding-box,
+    linear-gradient(120deg, #ff9256 0%, #e0577a 48%, #6c7fe0 100%) border-box;
+}
+.pc-mail__subject {
+  font-size: 19px;
+  line-height: 1.35;
+}
+.pc-mail__subject b {
+  background: linear-gradient(100deg, #e8662d 0%, #c9416f 60%, #5b6fd6 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  font-weight: 500;
+}
+.pc-mail__say {
+  margin-top: 12px;
+  font-size: 19px;
+  line-height: 1.45;
+}
+.pc-mail__code {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 20px;
+}
+.pc-mail__code i {
+  position: relative;
+  width: 58px;
+  height: 68px;
+  border-radius: 10px;
+  background: var(--bg-2);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.pc-mail__code i::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 14px;
+  height: 14px;
+  translate: -50% -50%;
+  border-radius: 50%;
+  background: var(--ink);
+}
+.pc-mail__code b {
+  width: 12px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--line-2);
+}
+.pc-mail__foot {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 20px;
+  font-size: 18px;
+  line-height: 1.4;
+  color: var(--ink-3);
+}
+/* a clock: a ring and its two hands */
+.pc-mail__foot i {
+  position: relative;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.75px var(--ink-3);
+}
+.pc-mail__foot i::after {
+  content: "";
+  position: absolute;
+  top: 5px;
+  left: 9px;
+  width: 5px;
+  height: 6px;
+  border-left: 1.75px solid var(--ink-3);
+  border-bottom: 1.75px solid var(--ink-3);
+}
+
+/* ---------- Check your texts: the sign-in text, large, with no device round it ---------- */
+.pc-text__sheet {
+  --blue: #006fe6;
+  --gray: #e9e9eb;
+  position: absolute;
+  left: 50%;
+  top: 96px;
+  bottom: -40px;
+  width: 496px;
+  translate: -50% 0;
+  display: flex;
+  flex-direction: column;
+  border-radius: 64px 64px 0 0;
+  background: #ffffff;
+  color: #000000;
+  box-shadow:
+    0 0 0 1px rgb(var(--pc-shade) / 0.08),
+    0 14px 32px rgb(var(--pc-shade) / 0.16),
+    0 40px 90px rgb(var(--pc-shade) / 0.34);
+  font-family:
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Helvetica Neue", Arial, sans-serif;
+  letter-spacing: -0.012em;
+}
+.pc-text__status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: none;
+  height: 66px;
+  padding: 10px 46px 0 54px;
+  font-size: 20px;
+  font-weight: 600;
+}
+.pc-text__marks {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+}
+.pc-text__marks i {
+  width: 5px;
+  border-radius: 1.5px;
+  background: #000000;
+}
+.pc-text__marks i:nth-child(1) {
+  height: 8px;
+}
+.pc-text__marks i:nth-child(2) {
+  height: 11px;
+}
+.pc-text__marks i:nth-child(3) {
+  width: 30px;
+  height: 14px;
+  margin-left: 6px;
+  border-radius: 4.5px;
+}
+.pc-text__head {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: start;
+  flex: none;
+  padding: 4px 22px 6px;
+}
+.pc-text__btn {
+  width: 50px;
+  height: 50px;
+  margin-top: 6px;
+  border-radius: 50%;
+  background: #f1f1f3;
+}
+.pc-text__btn--cam {
+  justify-self: end;
+}
+.pc-text__who {
+  display: grid;
+  justify-items: center;
+  gap: 5px;
+}
+.pc-text__who .pc-a {
+  width: 68px;
+  height: 68px;
+  font-size: 34px;
+}
+.pc-text__name {
+  padding: 3px 13px;
+  border-radius: 999px;
+  background: #f1f1f3;
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.pc-text__thread {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 0 24px;
+  font-size: 21px;
+  line-height: 1.3;
+}
+.pc-text__time {
+  align-self: center;
+  margin-top: 14px;
+  padding-bottom: 4px;
+  font-size: 17px;
+  color: #6c6c70;
+}
+.pc-text__time b {
+  font-weight: 600;
+}
+.pc-b {
+  position: relative;
+  isolation: isolate;
+  max-width: 80%;
+  margin-top: 3px;
+  padding: 11px 18px;
+  border-radius: 25px;
+  background: var(--gray);
+}
+.pc-b--link {
+  display: flex;
+  flex-direction: column;
+  width: 80%;
+  padding: 0;
+  overflow: hidden;
+}
+.pc-b__band {
+  display: grid;
+  place-items: center;
+  height: 112px;
+  background: #f6f6f8;
+}
+.pc-b__band .pc-a {
+  width: 52px;
+  height: 52px;
+  font-size: 27px;
+}
+.pc-b__title {
+  padding: 12px 18px 13px;
+  font-weight: 600;
+}
+.pc-b--tail::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  bottom: 0;
+  left: -6px;
+  width: 22px;
+  height: 20px;
+  background: var(--gray);
+  border-bottom-right-radius: 18px 16px;
+}
+.pc-b--tail::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  bottom: 0;
+  left: -12px;
+  width: 12px;
+  height: 20px;
+  background: #ffffff;
+  border-bottom-right-radius: 11px;
+}
+.pc-text__slot {
+  position: relative;
+  width: 80%;
+  margin-top: 3px;
+}
+.pc-text__slot .pc-b--link {
+  width: 100%;
+  margin-top: 0;
+}
+/* the three dots of a text being written, in the place its text will take */
+.pc-text__dots {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 52px;
+  padding: 0 21px;
+  border-radius: 26px;
+  background: var(--gray);
+  opacity: 0;
+}
+.pc-text__dots i {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #bbbbbb;
+}
+
+/* "Check your texts" plays as Linq's large thread plays (linqapp.com, "Talk like a human", read
+   3 December 2026; the study is 09-linq-large-thread): one loop of 10.417s in which the texts arrive
+   from the top down, each fading in over two frames and rising 5.5px, the dots stand 1.17s where
+   the next text will be, the last text rises 10.5px on a faster curve, everything is held, fades out
+   together in 0.29s, and the sheet stands empty about 1.2s before it begins again. A loop, and the
+   same for every visitor, so it reads as a picture of such a text and never as news of one. Each
+   element runs one animation as long as the loop, its steps the measured times as shares of it. */
+@media (prefers-reduced-motion: no-preference) {
+  .pc-text__b1 {
+    animation: pc-text-1 10.417s linear infinite both;
+  }
+  .pc-text__dots {
+    animation: pc-text-dots 10.417s linear infinite both;
+  }
+  .pc-text__dots i {
+    animation: pc-text-dot 0.868s ease-in-out infinite both;
+  }
+  .pc-text__dots i:nth-child(2) {
+    animation-delay: 0.17s;
+  }
+  .pc-text__dots i:nth-child(3) {
+    animation-delay: 0.34s;
+  }
+  .pc-text__b2 {
+    animation: pc-text-2 10.417s linear infinite both;
+  }
+  .pc-text__b3 {
+    animation: pc-text-3 10.417s linear infinite both;
+  }
+}
+@keyframes pc-text-1 {
+  0%,
+  5.2% {
+    opacity: 0;
+    translate: 0 5.5px;
+    animation-timing-function: cubic-bezier(0.25, 1, 0.5, 1);
+  }
+  5.6% {
+    opacity: 1;
+  }
+  7.6% {
+    opacity: 1;
+    translate: 0 0;
+  }
+  90.8% {
+    opacity: 1;
+    translate: 0 0;
+  }
+  93.6%,
+  100% {
+    opacity: 0;
+    translate: 0 0;
+  }
+}
+@keyframes pc-text-dots {
+  0%,
+  16.79% {
+    opacity: 0;
+  }
+  16.8%,
+  28% {
+    opacity: 1;
+  }
+  28.01%,
+  100% {
+    opacity: 0;
+  }
+}
+@keyframes pc-text-dot {
+  0%,
+  100% {
+    background: #bbbbbb;
+  }
+  50% {
+    background: #8c8c8c;
+  }
+}
+@keyframes pc-text-2 {
+  0%,
+  28.4% {
+    opacity: 0;
+    translate: 0 5.5px;
+    animation-timing-function: cubic-bezier(0.25, 1, 0.5, 1);
+  }
+  28.8% {
+    opacity: 1;
+  }
+  31.6% {
+    opacity: 1;
+    translate: 0 0;
+  }
+  90.8% {
+    opacity: 1;
+    translate: 0 0;
+  }
+  93.6%,
+  100% {
+    opacity: 0;
+    translate: 0 0;
+  }
+}
+@keyframes pc-text-3 {
+  0%,
+  41.6% {
+    opacity: 0;
+    translate: 0 10.5px;
+    animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  42.6% {
+    opacity: 1;
+  }
+  44.4% {
+    opacity: 1;
+    translate: 0 0;
+  }
+  90.8% {
+    opacity: 1;
+    translate: 0 0;
+  }
+  93.6%,
+  100% {
+    opacity: 0;
+    translate: 0 0;
+  }
+}
+
+/* The frame at narrower and wider desktops, scaled as one piece */
+@media (min-width: 960px) and (max-width: 1099px) {
+  .pc__in {
+    zoom: 0.66;
+  }
+}
+@media (min-width: 1100px) and (max-width: 1239px) {
+  .pc__in {
+    zoom: 0.78;
+  }
+}
+@media (min-width: 1240px) and (max-width: 1379px) {
+  .pc__in {
+    zoom: 0.88;
+  }
+}
+@media (min-width: 1680px) {
+  .pc__in {
+    zoom: 1.2;
+  }
+}
