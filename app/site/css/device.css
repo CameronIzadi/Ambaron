@@ -139,7 +139,16 @@
 .ip__status span {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 0.3em;
+}
+/* the marks are sized by the row's type, as the time is, so that they keep clear of the island on a
+   small body: 11px and 12px tall on the 412 body */
+.ip__status svg {
+  width: auto;
+  height: 0.66em;
+}
+.ip__status svg:last-child {
+  height: 0.72em;
 }
 /* Where the browser draws a superellipse, the corners are the phone's own: flatter where they
    meet the straight sides and a quarter larger, as the reference sets them. */

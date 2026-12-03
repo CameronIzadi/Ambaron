@@ -587,8 +587,10 @@
   .kt-hero__ground img {
     object-position: 74% 100%;
   }
+  /* never wider than the room a small phone leaves it (the window less the two 20px gutters), so
+     that the island, the rim and the status row keep their shares of the body that is drawn */
   .kt-hero .ip {
-    --ip-w: 344px;
+    --ip-w: min(344px, calc(100vw - 40px));
   }
   .kt-hero .ip__avatar {
     width: 44px;
