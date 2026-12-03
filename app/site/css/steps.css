@@ -242,9 +242,16 @@
   }
 }
 
-/* The phone: cut by the scene's lower edge, its compose bar at the foot of what shows */
+/* The phone: the opening's device (device.css), cut by the scene's lower edge, its compose bar at the
+   foot of what shows. Its screen is 398 wide on the stage, as round four's frame drew it, so the
+   device's body is 398 / 0.9386 = 424 and its edge 13; where the frame's edge was 11, the body starts
+   2px further out, and the screen and the thread stand exactly where they stood. The shadow is tinted
+   with the scenes' own. */
 .kt-st__phone {
-  top: 42px;
+  --ip-w: 424px;
+  --ip-shade: 40 46 62;
+  --ip-depth: 0.8;
+  top: 40px;
   bottom: 0;
 }
 .kt-st .sph__screen {
@@ -340,9 +347,8 @@
 .kt-st--text .kt-st__phone {
   /* round four: the frame is 64px of the design shorter, so the phone starts higher and the thread
      has no time line (the status bar gives the time) */
-  top: 20px;
-  left: 5%;
-  width: 420px;
+  top: 18px;
+  left: calc(5% - 2px);
 }
 .kt-st--text .kt-st__slot > .sb--ag {
   max-width: 56%;
@@ -535,8 +541,7 @@
   --g-y: 75%;
 }
 .kt-st--hear .kt-st__phone {
-  right: 4%;
-  width: 420px;
+  right: calc(4% - 2px);
 }
 .kt-st--hear .sb--card {
   width: 88%;
@@ -620,16 +625,17 @@
   .kt-st {
     aspect-ratio: 4 / 5;
   }
+  /* The device is sized from its screen here too: round four's frame was --st-w of the scene with an
+     edge of 8, so the screen is that less 16, and the body starts where the screen keeps its place.
+     The thread runs to the screen's top (no status bar or contact), so the island is not drawn: it
+     would sit on the first message. */
   .kt-st__phone {
-    top: 16px;
+    --st-w: 84cqw;
+    --st-top: 16px;
+    --ip-w: calc((var(--st-w) - 16px) / 0.9386);
+    top: calc(var(--st-top) + 8px - var(--ip-w) * 0.0307);
   }
-  .kt-st .sph--close {
-    padding: 8px 8px 0;
-    border-radius: 44px 44px 0 0;
-  }
-  .kt-st .sph--close .sph__screen {
-    border-radius: 36px 36px 0 0;
-  }
+  .kt-st .ip__island,
   .kt-st .sph__status,
   .kt-st .sph__who {
     display: none;
@@ -680,9 +686,11 @@
   }
 
   /* the first text: the thread across most of the width, the saved search under it with three rows */
+  /* the first text's frame stood 20px down here, its scene's own top outranking the 16 above */
   .kt-st--text .kt-st__phone {
-    left: 4%;
-    width: 84%;
+    --st-top: 20px;
+    top: calc(var(--st-top) + 8px - var(--ip-w) * 0.0307);
+    left: calc(4% + 8px - var(--ip-w) * 0.0307);
   }
   .kt-st--text .kt-st__slot > .sb--ag {
     max-width: 80%;
@@ -784,9 +792,9 @@
 
   /* when a car fits: the notification across the top, the thread opening under it */
   .kt-st--hear .kt-st__phone {
-    top: 40px;
-    right: 4%;
-    width: 82%;
+    --st-w: 82cqw;
+    --st-top: 40px;
+    right: calc(4% + 8px - var(--ip-w) * 0.0307);
   }
   .kt-st--hear .sph--close .sph__thread {
     padding-top: 84px;
@@ -844,10 +852,10 @@
   }
   .kt-st--text .kt-st__phone,
   .kt-st--hear .kt-st__phone {
-    width: 90%;
+    --st-w: 90cqw;
   }
   .kt-st--text .kt-st__phone {
-    left: 3%;
+    left: calc(3% + 8px - var(--ip-w) * 0.0307);
   }
   .kt-st--text .sph__thread .sb {
     max-width: 86%;

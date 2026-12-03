@@ -9,8 +9,11 @@
    does not draw, and throws a deeper shadow, because it stands on a sky and theirs on near-white.
    Nothing here is a picture: the phone scales, and the thread on its screen is text.
    Every length comes from --ip-w, the body's width. The pages place the phone (.kt-hero .ip in
-   hero.css, .kt-signin .ip in signin.css): where it stands, how wide it is and where it is cut. It is
-   always cut by the lower edge of what holds it, so only its upper corners are drawn. */
+   hero.css, .kt-signin .ip in signin.css, and the home page's scenes in steps.css and rows.css): where
+   it stands, how wide it is and where it is cut. It is cut by the lower edge of what holds it, so only
+   its upper corners are drawn, or with .ip--hung (below) by the upper edge. The screen is the body
+   less two edges, 93.86% of --ip-w, so a page that knows the screen it wants sets --ip-w to that
+   width divided by 0.9386. */
 .ip {
   --ip-w: 412px;
   --ip-rim: calc(var(--ip-w) * 0.0136);
@@ -163,4 +166,21 @@
   .ip__screen {
     corner-shape: superellipse(1.4);
   }
+}
+/* A phone hung from the top of what holds it (the home page's out-the-door row): cut by the upper
+   edge instead of the lower, so only its lower corners are drawn. Its buttons would be above the cut
+   on a real phone, so none are drawn, and it has no island. */
+.ip--hung {
+  padding: 0 var(--ip-edge) var(--ip-edge);
+  border-radius: 0 0 var(--ip-r) var(--ip-r);
+}
+.ip--hung::before {
+  inset: 0 var(--ip-rim) var(--ip-rim);
+  border-radius: 0 0 var(--ip-r-in) var(--ip-r-in);
+}
+.ip--hung::after {
+  display: none;
+}
+.ip--hung .ip__screen {
+  border-radius: 0 0 var(--ip-r-screen) var(--ip-r-screen);
 }
