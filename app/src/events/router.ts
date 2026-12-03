@@ -400,14 +400,14 @@ export class Router {
     const known = () => this.customerOf(tx, message.from);
     const already = await known();
     if (already) {
-      return this.customerTexted(tx, already, message.body, now);
+      return this.customerTexted(tx, already, message, now);
     }
     // Two first texts from one number can arrive together. They take turns here, so the
     // second finds the account the first one made, or the answer the first one was given.
     await lockKey(tx, `phone:${message.from}`);
     const made = await known();
     if (made) {
-      return this.customerTexted(tx, made, message.body, now);
+      return this.customerTexted(tx, made, message, now);
     }
     // The cap's lock before the claim changes the sign-up's row, in the one order every path
     // keeps (CAP_LOCK in src/account/waitlist.ts). Only a text with a word of a code's shape can
@@ -467,14 +467,23 @@ export class Router {
    * account's code only, under the cap's lock as any claim of a sign-up's row is. A typed
    * sign-up's code stays unused and nothing on the card is replaced. A buyer whose deletion has
    * closed the door, or whose rows are gone, uses up no code: their text is turned away below.
+   *
+   * A text the provider recovered late (`message.late`) uses up no code either. It is history
+   * (src/channels/linq.ts): the runner asks it of no gate but the stop's, so the question a code
+   * calls for would never be sent, and recording it would only spend the code and take the place of
+   * the question the buyer was really sent. The code stays live for a text that arrives on time.
+   * The runner's exception for a late first text is not lost: a customer is made only by
+   * whoTexted, with the event of the text that made them, so a customer's later text is never the
+   * first the runner stores for them, save when that first event was given up before its words
+   * were stored, and then this text is welcomed and the code is simply not used.
    */
   private async customerTexted(
     tx: Tx,
     customerId: string,
-    body: string,
+    message: Message,
     now: Date,
   ): Promise<{ customerId: string; google?: ClaimedGoogleCode | undefined }> {
-    const tried = this.codesTried(body);
+    const tried = message.late === true ? [] : this.codesTried(message.body);
     if (tried.length === 0) {
       return { customerId };
     }

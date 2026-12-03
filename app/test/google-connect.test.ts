@@ -7,7 +7,7 @@
 
 import { randomUUID } from "node:crypto";
 import { desc, eq, sql } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   GOOGLE_ALREADY_TEXT,
   GOOGLE_CONNECTED_TEXT,
@@ -772,6 +772,63 @@ describe("the question beside the welcome", () => {
     expect((await accountRow(h, accountId)).customerId).toBeNull();
     const asked = await questionOf(h, (await accountRow(h, accountId)).askedEventId ?? "");
     expect(asked).toBeUndefined();
+  });
+});
+
+describe("a text the provider recovered late (MessageReceived.late)", () => {
+  it("from a buyer uses up no code and leaves the question they were asked: their YES still ties it", async () => {
+    const h = wired("Hi!");
+    const { phone, customerId } = await buyer(h);
+    const asked = await googleAccount(h, "asked@gmail.com");
+    await h.text(phone, signUpText(await googleCode(h, asked)), { chatId: CHAT });
+    expect(h.messaging.bodies(phone).slice(-1)).toEqual([googleQuestionText("asked@gmail.com")]);
+    const before = await accountRow(h, asked);
+    h.clock.advanceMinutes(1);
+
+    // A text with another account's live code, recovered late with a sending time that cannot be
+    // read: history, which the runner answers with nothing and asks no gate about but the stop's.
+    const other = await googleAccount(h, "other@gmail.com");
+    const code = await googleCode(h, other);
+    const sent = h.messaging.bodies(phone).length;
+    vi.spyOn(console, "info").mockImplementation(() => {});
+    const late = eventOf(await h.text(phone, signUpText(code), { chatId: CHAT, late: {} }));
+    vi.restoreAllMocks();
+
+    expect(await h.eventStatus(late)).toBe("done");
+    expect(h.messaging.bodies(phone)).toHaveLength(sent);
+    expect(await unusedSignUps(h, "other@gmail.com")).toBe(1);
+    expect(await accountRow(h, other)).toMatchObject({
+      customerId: null,
+      askedCustomerId: null,
+      askedEventId: null,
+    });
+    expect(await accountRow(h, asked)).toEqual(before);
+    // The code is still not stored: the marker stands where it was written.
+    const scope = await h.scopeFor(phone);
+    expect((await latestIn(scope)).body).toBe(signUpText(SIGNUP_CODE_REMOVED));
+
+    // The question the buyer was sent is still the one their YES answers.
+    h.clock.advanceMinutes(1);
+    await h.text(phone, "yes", { chatId: CHAT });
+    expect((await accountRow(h, asked)).customerId).toBe(customerId);
+    expect(h.messaging.bodies(phone).slice(-1)).toEqual([GOOGLE_CONNECTED_TEXT]);
+    expect((await accountRow(h, other)).customerId).toBeNull();
+  });
+
+  it("from a number that has not texted before still makes a buyer, welcomed and asked", async () => {
+    const h = wired();
+    const accountId = await googleAccount(h, "late.first@gmail.com");
+    const phone = newPhone();
+    await h.text(phone, signUpText(await googleCode(h, accountId)), { chatId: CHAT, late: {} });
+
+    const customerId = await customerOf(h, phone);
+    expect(customerId).toBeDefined();
+    expect(h.messaging.bodies(phone)).toEqual([
+      WELCOME_TEXT,
+      CONTACT_CARD_LINE,
+      googleQuestionText("late.first@gmail.com"),
+    ]);
+    expect((await accountRow(h, accountId)).askedCustomerId).toBe(customerId);
   });
 });
 
