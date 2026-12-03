@@ -95,6 +95,19 @@ describe("the last text", () => {
     expect(h.messaging.bodies(buyer.phone).at(-1)).toBe(LAST_TEXT);
   });
 
+  it("is not recorded when the START after a STOP waiting at the door was recovered late", async () => {
+    const h = deletionApp(database, { queueMode: "manual" });
+    const buyer = await textedBuyer(h);
+    await h.text(buyer.phone, "stop");
+    // Sent before the STOP and delivered after it: it turns nothing on (src/alerts/opt-out.ts).
+    await h.text(buyer.phone, "start", {
+      late: { sentAt: new Date(h.clock.now().getTime() - 3 * 3_600_000) },
+    });
+    const sent = h.messaging.sent.length;
+    expect(await deleted(h, buyer)).toBe("none");
+    expect(h.messaging.sent.length).toBe(sent);
+  });
+
   it("records nothing for a caller that read a step the job has since left, even once the rows are gone", async () => {
     const h = deletionApp(database);
     const buyer = await textedBuyer(h);
