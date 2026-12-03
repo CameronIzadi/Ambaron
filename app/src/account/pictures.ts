@@ -102,6 +102,14 @@ function mailPicture(): string {
 </div>`;
 }
 
+// The marks of a phone's status bar and of a Messages header, drawn as the drawn iPhone draws them
+// (pages.ts), a third larger for this sheet.
+const SIGNAL = `<svg width="24" height="16" viewBox="0 0 18 12"><rect x="0" y="8" width="3" height="4" rx="1" fill="#000000"/><rect x="5" y="5.5" width="3" height="6.5" rx="1" fill="#000000"/><rect x="10" y="3" width="3" height="9" rx="1" fill="#000000"/><rect x="15" y="0" width="3" height="12" rx="1" fill="#000000"/></svg>`;
+const WIFI = `<svg width="22" height="16" viewBox="0 0 16 12" fill="none" stroke="#000000" stroke-width="1.8" stroke-linecap="round"><path d="M1.5 4.2a9.5 9.5 0 0 1 13 0" fill="none"/><path d="M4 7a6 6 0 0 1 8 0" fill="none"/><circle cx="8" cy="10" r="1.1" fill="#000000" stroke="none"/></svg>`;
+const BATTERY = `<svg width="35" height="17" viewBox="0 0 27 13"><rect x=".5" y=".5" width="22" height="12" rx="3.5" fill="none" stroke="#000000" stroke-opacity=".4"/><rect x="2" y="2" width="19" height="9" rx="2.2" fill="#000000"/><rect x="24" y="4.2" width="2" height="4.6" rx="1" fill="#000000" fill-opacity=".45"/></svg>`;
+const BACK = `<svg width="13" height="22" viewBox="0 0 13 22" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M11 2L2.5 11 11 20" fill="none"/></svg>`;
+const VIDEO = `<svg width="27" height="18" viewBox="0 0 27 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="1" y="2" width="17" height="14" rx="4" fill="none"/><path d="M18 7.5l7-4v11l-7-4z" fill="none"/></svg>`;
+
 /**
  * "Check your texts": what a sign-in text looks like, large, with no device round it. The same for
  * every visitor and in a loop, so it is a picture of such a text and never news of one.
@@ -110,8 +118,8 @@ function textPicture(): string {
   return `<div class="pc pc--text" role="img" aria-label="Example of the sign-in text in Messages. It reads: Your Ambaron sign-in link, then a link card titled Sign in to Ambaron, then: It works once and expires in 10 minutes. If you did not ask for it, ignore this text.">
 <div class="pc__in" aria-hidden="true">
 <div class="pc-text__sheet">
-<div class="pc-text__status"><span>9:41</span><span class="pc-text__marks"><i></i><i></i><i></i></span></div>
-<div class="pc-text__head"><span class="pc-text__btn pc-text__btn--back"></span><div class="pc-text__who">${A}<span class="pc-text__name">Ambaron</span></div><span class="pc-text__btn pc-text__btn--cam"></span></div>
+<div class="pc-text__status"><span>9:41</span><span class="pc-text__marks">${SIGNAL}${WIFI}${BATTERY}</span></div>
+<div class="pc-text__head"><span class="pc-text__btn pc-text__btn--back">${BACK}</span><div class="pc-text__who">${A}<span class="pc-text__name">Ambaron</span></div><span class="pc-text__btn pc-text__btn--cam">${VIDEO}</span></div>
 <div class="pc-text__thread">
 <p class="pc-text__time"><b>Today</b> 9:41 AM</p>
 <p class="pc-b pc-text__b1">Your Ambaron sign-in link:</p>

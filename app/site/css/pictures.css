@@ -8,7 +8,6 @@
   position: absolute;
   inset: 0;
   overflow: hidden;
-  border-radius: inherit;
   color: var(--ink);
   font-family: var(--sans);
 }
@@ -480,7 +479,7 @@
   top: 0;
   right: 0;
   width: 50%;
-  height: 60%;
+  height: 66%;
   overflow: hidden;
   background: url("../img/d-02.jpg") 50% 100% / auto 240% no-repeat;
 }
@@ -496,7 +495,7 @@
   border-radius: 50%;
 }
 .pc-mail__block {
-  top: calc(30% - 44px);
+  top: calc(35% - 44px);
   left: 22px;
   width: calc(50% - 22px);
   height: 300px;
@@ -505,7 +504,7 @@
 /* the reference's own shadow, soft and low: 0 4px 25px at 15% on its 446-wide window */
 .pc-mail__letter {
   left: 62px;
-  top: 30%;
+  top: 35%;
   width: 552px;
   padding: 26px 28px 24px;
   border-radius: 22px;
@@ -650,25 +649,8 @@
 }
 .pc-text__marks {
   display: flex;
-  align-items: flex-end;
-  gap: 4px;
-}
-.pc-text__marks i {
-  width: 5px;
-  border-radius: 1.5px;
-  background: #000000;
-}
-.pc-text__marks i:nth-child(1) {
-  height: 8px;
-}
-.pc-text__marks i:nth-child(2) {
-  height: 11px;
-}
-.pc-text__marks i:nth-child(3) {
-  width: 30px;
-  height: 14px;
-  margin-left: 6px;
-  border-radius: 4.5px;
+  align-items: center;
+  gap: 7px;
 }
 .pc-text__head {
   display: grid;
@@ -678,11 +660,14 @@
   padding: 4px 22px 6px;
 }
 .pc-text__btn {
+  display: grid;
+  place-items: center;
   width: 50px;
   height: 50px;
   margin-top: 6px;
   border-radius: 50%;
   background: #f1f1f3;
+  color: #1c1c1e;
 }
 .pc-text__btn--cam {
   justify-self: end;

@@ -492,7 +492,9 @@
     align-self: start;
     height: var(--stage);
     margin: 0 12px 0 32px;
-    border-radius: 28px;
+    /* rounded by a clip and not by a radius: a radius paints the ground's own edge first, and a
+       white sheet that runs off a corner then leaves a hairline of the ground along the curve */
+    clip-path: inset(0 round 28px);
     isolation: isolate;
     background: var(--dawn);
     -webkit-mask-image: none;
