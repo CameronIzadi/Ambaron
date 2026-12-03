@@ -1,0 +1,157 @@
+/* The device: an iPhone drawn in styles, built after the phone in the opening of Copilot Money's home
+   page (copilot.money, read 3 December 2026; the study is 07-copilot-device). What that phone is, from
+   its own rules, which are kept here as shares of the body's width (theirs is 381.4): a rim that is a
+   conic gradient of ten light greys with two highlights (titanium, lit from the lower left and the
+   upper right) under a white sheen, 1.36% wide; a near-black bezel inside it, so that the screen starts
+   3.07% in; corners of 17.75%, or a superellipse a quarter larger where the browser draws one; an
+   island 29.2% wide; a hairline of light inside the rim's edge and one of dark outside it; and soft
+   shadows tinted by the ground it stands on. Ours adds the buttons on the two sides, which theirs
+   does not draw, and throws a deeper shadow, because it stands on a sky and theirs on near-white.
+   Nothing here is a picture: the phone scales, and the thread on its screen is text.
+   Every length comes from --ip-w, the body's width. The pages place the phone (.kt-hero .ip in
+   hero.css, .kt-signin .ip in signin.css): where it stands, how wide it is and where it is cut. It is
+   always cut by the lower edge of what holds it, so only its upper corners are drawn. */
+.ip {
+  --ip-w: 412px;
+  --ip-rim: calc(var(--ip-w) * 0.0136);
+  --ip-edge: calc(var(--ip-w) * 0.0307);
+  --ip-r: calc(var(--ip-w) * 0.1775);
+  --ip-r-in: calc(var(--ip-w) * 0.1639);
+  --ip-r-screen: calc(var(--ip-w) * 0.1468);
+  /* the colour of the shadow the phone throws: the pages set it from their ground */
+  --ip-shade: 58 70 92;
+  --ip-depth: 1;
+  isolation: isolate;
+  display: flex;
+  padding: var(--ip-edge) var(--ip-edge) 0;
+  border-radius: var(--ip-r) var(--ip-r) 0 0;
+  background:
+    linear-gradient(
+      135deg,
+      rgba(255, 255, 255, 0.2) 0%,
+      rgba(255, 255, 255, 0) 26%,
+      rgba(255, 255, 255, 0) 74%,
+      rgba(255, 255, 255, 0.12) 100%
+    ),
+    conic-gradient(
+      from 0deg,
+      #c5c5c3 0deg,
+      #b6b6b4 26deg,
+      #aaaaa8 60deg,
+      #b3b3b1 120deg,
+      #d6d6d3 154deg,
+      #bcbcba 180deg,
+      #a8a8a6 206deg,
+      #aeaeac 270deg,
+      #bbbbb9 310deg,
+      #d9d9d6 334deg,
+      #c5c5c3 360deg
+    );
+  box-shadow:
+    inset 0 0 0 0.75px rgba(255, 255, 255, 0.5),
+    0 0 0 0.75px rgb(var(--ip-shade) / 0.3),
+    0 1px 2px rgb(var(--ip-shade) / calc(0.2 * var(--ip-depth))),
+    0 8px 8px rgb(var(--ip-shade) / calc(0.14 * var(--ip-depth))),
+    0 8px 32px rgb(var(--ip-shade) / calc(0.2 * var(--ip-depth))),
+    0 28px 72px rgb(var(--ip-shade) / calc(0.3 * var(--ip-depth)));
+  font-family:
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Helvetica Neue", Arial, sans-serif;
+  letter-spacing: -0.012em;
+}
+/* the bezel: the black glass between the rim and the screen */
+.ip::before {
+  content: "";
+  position: absolute;
+  inset: var(--ip-rim) var(--ip-rim) 0;
+  z-index: -1;
+  border-radius: var(--ip-r-in) var(--ip-r-in) 0 0;
+  background: linear-gradient(160deg, #151a22 0%, #0b0e14 22%, #090b10 80%, #11151c 100%);
+  box-shadow:
+    0 0 0 0.75px rgba(28, 33, 42, 0.7),
+    inset 0 0 0 0.75px rgba(255, 255, 255, 0.07);
+}
+/* the buttons on the two sides: the action button and the volume pair at the left, power at the right */
+.ip::after {
+  content: "";
+  position: absolute;
+  top: calc(var(--ip-w) * 0.34);
+  left: calc(var(--ip-w) * -0.0075);
+  right: calc(var(--ip-w) * -0.0075);
+  z-index: -2;
+  height: calc(var(--ip-w) * 0.62);
+  border-radius: 2px;
+  background:
+    linear-gradient(
+      to bottom,
+      #b4b4b1 0 13%,
+      transparent 13% 25%,
+      #b4b4b1 25% 50%,
+      transparent 50% 57%,
+      #b4b4b1 57% 82%,
+      transparent 82%
+    )
+    left / calc(var(--ip-w) * 0.012) 100% no-repeat,
+    linear-gradient(to bottom, transparent 0 30%, #b4b4b1 30% 70%, transparent 70%) right /
+    calc(var(--ip-w) * 0.012) 100% no-repeat;
+}
+.ip__screen {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  border-radius: var(--ip-r-screen) var(--ip-r-screen) 0 0;
+  background: #ffffff;
+  color: #000000;
+  overflow: hidden;
+}
+/* the island, with the glint of its lens */
+.ip__island {
+  position: absolute;
+  top: calc(var(--ip-w) * 0.026);
+  left: 50%;
+  z-index: 3;
+  width: calc(var(--ip-w) * 0.292);
+  height: calc(var(--ip-w) * 0.0865);
+  translate: -50% 0;
+  border-radius: 999px;
+  background:
+    radial-gradient(
+      circle at 76% 50%,
+      #2a3350 0,
+      #151b2c calc(var(--ip-w) * 0.008),
+      #05070b calc(var(--ip-w) * 0.016),
+      transparent calc(var(--ip-w) * 0.017)
+    ),
+    #05070b;
+}
+/* the status row: the time and the three marks stand in the ears beside the island */
+.ip__status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: none;
+  height: calc(var(--ip-w) * 0.1385);
+  padding: 0 calc(var(--ip-w) * 0.068) 0 calc(var(--ip-w) * 0.098);
+  font-size: calc(var(--ip-w) * 0.0405);
+  font-weight: 600;
+}
+.ip__status span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+/* Where the browser draws a superellipse, the corners are the phone's own: flatter where they
+   meet the straight sides and a quarter larger, as the reference sets them. */
+@supports (corner-shape: superellipse(2)) {
+  .ip {
+    --ip-r: calc(var(--ip-w) * 0.2219);
+    --ip-r-in: calc(var(--ip-w) * 0.2049);
+    --ip-r-screen: calc(var(--ip-w) * 0.1835);
+    corner-shape: superellipse(1.4);
+  }
+  .ip::before,
+  .ip__screen {
+    corner-shape: superellipse(1.4);
+  }
+}

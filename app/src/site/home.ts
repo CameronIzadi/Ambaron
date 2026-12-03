@@ -36,6 +36,6 @@ export function homePage(settings: SiteSettings = defaultSiteSettings()): string
       fillWords(section.part, fillPart(section.part, context), words),
     ).join("\n"),
     // The scenes of the steps and the rows share one sheet, ahead of their own.
-    styles: ["css/scene.css", ...SECTIONS.map((section) => section.style)],
+    styles: ["css/scene.css", "css/device.css", ...SECTIONS.map((section) => section.style)],
   });
 }
