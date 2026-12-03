@@ -51,7 +51,7 @@ The buyer's lock first, their `customers` row `FOR UPDATE` after it, and the row
 - `customers.closing_at` is set. The run role may read it (it reads every column of its own buyer's row, and the outbox's claim, in the buyer's scope, needs it) and never write it.
 - The `deletions` row is stored, with `phone_hash` the vault's keyed hash of the number in `customer_identities` (purpose `ambaron deleted number`).
 - Every web session is ended and every sign-in link removed (`endEverySession` in `src/account/service.ts`; the links first, so a tap being redeemed at that moment has its session ended too). These are the only rows the door removes or ends before the provider's customer is gone.
-- Every unfinished event (received, failed, processing) is set to `dropped` with `CLOSING_NOT_RUN`. That is the runner's own mechanism: a run that holds one finds its claim gone at its next transaction (`renewClaim`, `src/db/scope.ts`) and writes nothing more. No give-up apology is written (only the runner's give-up writes one), and neither `requeueStale` nor the pool's poll reads a dropped event.
+- Every unfinished event (received, failed, processing) is set to `dropped` with `CLOSING_NOT_RUN`. That is the runner's own mechanism: a run that holds one finds its claim gone at its next transaction (`renewClaimForBuyer`, `src/db/scope.ts`) and writes nothing more. No give-up apology is written (only the runner's give-up writes one), and neither `requeueStale` nor the pool's poll reads a dropped event.
 - Every approved action is failed with `CLOSING_NOT_SENT`, with no notice. One being sent is left to its own outcome. Every approval link that could still be used is expired.
 
 From that commit, each part asks `src/deletion/closing.ts` in the step it decides in:
