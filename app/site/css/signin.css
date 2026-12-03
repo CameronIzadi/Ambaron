@@ -505,7 +505,9 @@
     -webkit-mask-image: none;
     mask-image: none;
     opacity: 1;
-    animation: kt-in-fade 0.6s cubic-bezier(0.215, 0.61, 0.355, 1) both;
+    /* the fade holds its first frame and lets go at its end: a fill that lasts keeps the panel on
+       a layer of its own, and the clip then leaves a dark tick outside two of its corners */
+    animation: kt-in-fade 0.6s cubic-bezier(0.215, 0.61, 0.355, 1) backwards;
   }
   .kt-signin__side .ip {
     display: flex;
