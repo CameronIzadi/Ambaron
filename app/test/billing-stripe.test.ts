@@ -171,6 +171,8 @@ describe("what a Stripe event means for a plan", () => {
       "customer.subscription.created",
       "customer.subscription.updated",
       "customer.subscription.deleted",
+      "customer.subscription.paused",
+      "customer.subscription.resumed",
     ]) {
       for (const status of ["active", "trialing", "past_due", "canceled", "incomplete"]) {
         expect(readStripeEvent(event(type, subscription(status))), type).toEqual(prompt);
@@ -238,7 +240,7 @@ describe("what a Stripe event means for a plan", () => {
       "charge.refunded",
       "invoice.created",
       "checkout.session.expired",
-      "customer.subscription.paused",
+      "customer.subscription.trial_will_end",
     ]) {
       expect(readStripeEvent(event(type, {})).kind, type).toBe("ignored");
     }

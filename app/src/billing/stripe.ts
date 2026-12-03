@@ -1147,6 +1147,11 @@ const PROMPTS: Record<string, "names_customer" | "subscription"> = {
   "customer.subscription.updated": "subscription",
   "customer.subscription.deleted": "subscription",
   "invoice.paid": "names_customer",
+  // A move into or out of `paused` has events of its own (Stripe's event types, read 2026-12-03:
+  // "Only applies when subscriptions enter status=paused"); the page does not say `updated` is
+  // sent too, so each is a prompt to ask. Asking twice changes nothing.
+  "customer.subscription.paused": "subscription",
+  "customer.subscription.resumed": "subscription",
   "invoice.payment_failed": "names_customer",
 };
 
