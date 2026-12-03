@@ -176,7 +176,7 @@ def take(pw, url, out, width, opts, shared):
         # address of a redirect and not a socket: no name but this machine's resolves, every other
         # address is sent to a proxy port where nothing listens, and the route refuses what is left.
         launch = dict(args=["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp", "--dns-prefetch-disable"],
-                      proxy={"server": "http://127.0.0.1:9", "bypass": "localhost;127.0.0.1;[::1]"})
+                      proxy={"server": "http://127.0.0.1:9", "bypass": "localhost,127.0.0.1,[::1]"})
     browser = pw.chromium.launch(**launch)
     ctx_args = dict(viewport={"width": width, "height": height}, locale="en-US", accept_downloads=False)
     if own:

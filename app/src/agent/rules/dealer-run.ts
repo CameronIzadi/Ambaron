@@ -22,9 +22,11 @@ What to do with each email:
 - The car has sold: class it car_gone and tell the buyer, kind car_gone. Send no reply.
 - An answer about a different car, or an offer of another car: class it wrong_car, reply this_car, and tell the buyer, kind wrong_car.
 - A question only the buyer can answer (how they will pay, a trade-in, their name or contact details, a visit or a test drive, a deposit or a hold, color, options or another car): class it other unless another kind above fits, tell the buyer with note_for_buyer, kind needs_buyer, with its topic, then reply passed_on. Never answer it yourself.
+- A question who or what Ambaron is, whether the buyer is real, who pays, or whether the dealership is charged: class it asked_about_ambaron and reply about_ambaron. Send the buyer no note for it. When the email also asks or says something else, class it by that other thing if one of the fixed replies answers it, and needs_free_text if none does.
 - An email that asks or says something none of the fixed replies answers: class it needs_free_text and tell the buyer, kind needs_buyer, with its topic. Send no reply.
 - A request not to be written to again, in any words: class it opt_out. Nothing more is done; the run ends.
 - A hostile or abusive email: class it other and finish.
+- When the email answers Ambaron's earlier question whether requests from Ambaron's other buyers may be sent to this address, record its yes or no with record_future_answer, once. The answer changes nothing else: class the email, reply and tell the buyer as you would without it.
 
 How the run works:
 - At most one reply a run. Send a reply only when it answers the email. When none of the fixed replies fits, sending nothing is right.

@@ -358,14 +358,28 @@ describe("a public page as served", () => {
       );
       expect(html, path).not.toMatch(/\shidden[\s>]/);
       expect(html, path).not.toContain('method="dialog"');
-      // Every form posts to /signup, but the calculator's own, which posts to itself, at its answer.
+      // Every form posts to /signup, but the calculator's own, which posts to itself, at its answer,
+      // and the pricing page's way to the calculator, which posts the same two fields to it.
       const forms = html.match(/<form [^>]*>/g) ?? [];
       const own = forms.filter((one) => / method="post" action="\/calculator#result">$/.test(one));
-      expect(own, path).toHaveLength(path === "/calculator" ? 1 : 0);
+      expect(own, path).toHaveLength(path === "/calculator" || path === "/pricing" ? 1 : 0);
       for (const one of forms.filter((f) => !own.includes(f))) {
         expect(one, path).toMatch(/ method="post" action="\/signup">$/);
       }
     }
+  });
+
+  it("gives the pricing page's way to the calculator the calculator's own fields and limits", async () => {
+    // A shorter limit than the calculator's would cut a pasted price before it is read.
+    const fields = (html: string) =>
+      (html.match(/<input [^>]*name="(?:price|zip)"[^>]*>/g) ?? []).map((one) => ({
+        name: one.match(/ name="([^"]*)"/)?.[1],
+        maxlength: one.match(/ maxlength="([^"]*)"/)?.[1],
+        inputmode: one.match(/ inputmode="([^"]*)"/)?.[1],
+      }));
+    const calculator = fields((await page("/calculator")).html);
+    expect(calculator.map((one) => one.name)).toEqual(["price", "zip"]);
+    expect(fields((await page("/pricing")).html)).toEqual(calculator);
   });
 });
 
@@ -563,8 +577,9 @@ describe("the home page's words", () => {
 
   it("says what the design says, with its links made real", async () => {
     const { html } = await page("/");
+    // The wording study's own line (prototypes/build-16/source/COPY.md, section 3).
     expect(html).toContain(
-      "The cars that match your search, texted to you with an estimate of what they may cost out the door.",
+      "The right car, a fair price in writing, and paperwork checked line by line. Without the haggling.",
     );
     expect(html).toContain('href="/signin">Log in</a>');
     expect(html).toContain('<a class="btn btn--sm" href="#start">Get started</a>');
@@ -574,12 +589,16 @@ describe("the home page's words", () => {
 });
 
 describe("the pricing page", () => {
-  it("states the three prices and that the pass is not on sale", async () => {
+  it("states the three prices and the pass as a product, with no not-on-sale line", async () => {
     const { html } = await page("/pricing");
     expect(html).toContain('<span class="kt-pricing__fig">$0</span>');
     expect(html).toContain('<span class="kt-pricing__fig">$20</span>');
     expect(html).toContain('<span class="kt-pricing__fig">$199</span>');
-    expect(html).toContain("Not on sale yet.");
+    // The owner, 2 December 2026: the pricing page too is written for the product as designed.
+    expect(html).not.toMatch(
+      /not on sale|opens first|as planned|is planned for|would then|It would be/i,
+    );
+    expect(html).toContain('<h2 class="kt-pricing__plan-name" id="pass-label">Buying Pass</h2>');
     expect(html).toContain("90 days");
     expect(html).toContain("Florida");
     expect(html).not.toContain("proxy number");
@@ -597,8 +616,12 @@ describe("the pricing page", () => {
 });
 
 // The owner's decisions of 29 and 30 November: dealers are reached by email only, and the pass's
-// financing comparison, contract review and pickup or delivery are put off until after launch. Each
-// pattern would have caught a line the copy pass of 30 November took out, and none matches a true one.
+// financing comparison, contract review and pickup or delivery are put off until after launch. The
+// pricing page says exactly what a payment buys, so it names none of them. The home page is written
+// for the product as it is designed, in the wording study's own lines (the owner, 2 December 2026:
+// "You dont know what can be added or done not just tomorrow but later in the line so being 100% on
+// what we currently have is not helpful"), so it is held only to what is about facts and money: no
+// result promised here, and no partner, figure or customer in the tests below.
 describe("what the public pages may not say the product does", () => {
   const PUT_OFF: Record<string, RegExp> = {
     "a financing comparison": /financ|loan offer|lender|refinanc|\bAPR\b/i,
@@ -606,16 +629,26 @@ describe("what the public pages may not say the product does", () => {
     "pickup or delivery": /deliver|\bpick ?up\b|\bpickup\b/i,
     "texting or chatting with dealers": /\btexting\b[^.<]*\bdealer|\btext &amp; email\b|\bchat\b/i,
     "a ChatGPT app or an MCP server": /ChatGPT|\bMCP\b/,
-    "a result promised": /\bquotes coming\b/i,
   };
+  const PROMISED = /\bquotes coming\b/i;
 
-  it("names none of the put-off things, no dealer channel but email, and promises no result", async () => {
-    for (const path of ["/", "/pricing"]) {
-      const { html } = await page(path);
-      for (const [what, pattern] of Object.entries(PUT_OFF)) {
-        expect(html, `${path}: ${what}`).not.toMatch(pattern);
-      }
+  it("names none of the put-off things on the pricing page, and no dealer channel but email", async () => {
+    const { html } = await page("/pricing");
+    for (const [what, pattern] of Object.entries(PUT_OFF)) {
+      expect(html, what).not.toMatch(pattern);
     }
+  });
+
+  it("promises no result on either page", async () => {
+    for (const path of ["/", "/pricing"]) {
+      expect((await page(path)).html, path).not.toMatch(PROMISED);
+    }
+  });
+
+  it("gives the home page the study's channels: Text, Email and Chat", async () => {
+    const { html } = await page("/");
+    const words = [...html.matchAll(/<h3 class="kt-reach__word" id="[^"]*">([^<]*)<\/h3>/g)];
+    expect(words.map((m) => String(m[1]))).toEqual(["Text", "Email", "Chat"]);
   });
 
   it("has no partner strip and none of the figures without a source", async () => {
@@ -636,7 +669,8 @@ describe("the home page shows only what launches", () => {
         [...part.matchAll(/<a [^>]*>([^<]*)<\/a>/g)].map((m) => String(m[1]));
       expect(words(bar), path).toEqual(["Product", "Channels", "Pricing"]);
       expect(words(sheet).slice(0, 3), path).toEqual(["Product", "Channels", "Pricing"]);
-      expect(words(sheet).slice(3), path).toEqual(["Log in"]);
+      // The phone menu ends with Log in and, held at the bottom of the screen, the main button.
+      expect(words(sheet).slice(3), path).toEqual(["Log in", "Get started"]);
     }
   });
 
@@ -664,26 +698,23 @@ describe("the home page shows only what launches", () => {
     }
     const { html } = await page("/");
     expect(html).toContain("Listed today,");
-    expect(html).toContain("intelligent checks of dealer listings");
+    // The second step's sentence, in the wording study's shape (two quality words on the thing,
+    // what it does, then "so" and what it gives).
+    expect(html).toContain("Always-on, intelligent search across dealer listings");
   });
 
-  it("accepts a quote by a tap on a texted link, never by a typed YES", async () => {
+  // The sections that showed a quote being accepted (by a tap on a texted link) are parked while
+  // the home page shows the watch; what must still hold is that nothing asks for a typed YES.
+  it("never shows a quote accepted by a typed YES", async () => {
     const { html } = await page("/");
     expect(html).not.toMatch(/Reply YES|>\s*YES\s*</);
-    expect(html).toContain("To accept this quote, tap the link in this text.");
-    expect(html).toContain('<span class="kt-how__lockpill">Accept by the texted link</span>');
   });
 
   it("serves nothing from the parked parts, and reads none of them", async () => {
     const files = [...siteAssets().keys()];
     expect(files.filter((file) => file.startsWith("parked/"))).toEqual([]);
     const home = (await page("/")).html;
-    for (const marker of [
-      "kt-after__",
-      "kt-how__checklist",
-      "kt-hero__cells",
-      'kt-reach__word">Chat',
-    ]) {
+    for (const marker of ["kt-after__", "kt-how__checklist", "kt-hero__cells"]) {
       expect(home, marker).not.toContain(marker);
     }
     const parked = readdirSync(`${SITE_FOLDER}parked`, { recursive: true, withFileTypes: true })

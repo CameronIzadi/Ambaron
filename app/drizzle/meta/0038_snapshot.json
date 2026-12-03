@@ -1,6 +1,6 @@
 {
-  "id": "4679be4f-7520-4b83-9792-3ac4e9beade9",
-  "prevId": "9680d9eb-5046-46d8-9d5a-87c3c70d970b",
+  "id": "5bfd62a4-cc31-4bb8-95d1-1bb973e695de",
+  "prevId": "1cd302be-7d91-40de-832b-453e4d2a8a15",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -977,166 +977,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.google_accounts": {
-      "name": "google_accounts",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "sub": {
-          "name": "sub",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "email": {
-          "name": "email",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "email_authoritative": {
-          "name": "email_authoritative",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "customer_id": {
-          "name": "customer_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "connected_at": {
-          "name": "connected_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "asked_customer_id": {
-          "name": "asked_customer_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "asked_until": {
-          "name": "asked_until",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "asked_event_id": {
-          "name": "asked_event_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "asked_session_id": {
-          "name": "asked_session_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "connected_event_id": {
-          "name": "connected_event_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "google_accounts_sub": {
-          "name": "google_accounts_sub",
-          "columns": [
-            {
-              "expression": "sub",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "with": {},
-          "method": "btree",
-          "concurrently": false
-        },
-        "google_accounts_customer": {
-          "name": "google_accounts_customer",
-          "columns": [
-            {
-              "expression": "customer_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "with": {},
-          "method": "btree",
-          "concurrently": false
-        },
-        "google_accounts_asked_customer": {
-          "name": "google_accounts_asked_customer",
-          "columns": [
-            {
-              "expression": "asked_customer_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "with": {},
-          "method": "btree",
-          "concurrently": false
-        }
-      },
-      "foreignKeys": {
-        "google_accounts_customer_id_customers_id_fk": {
-          "name": "google_accounts_customer_id_customers_id_fk",
-          "tableFrom": "google_accounts",
-          "columnsFrom": [
-            "customer_id"
-          ],
-          "tableTo": "customers",
-          "columnsTo": [
-            "id"
-          ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
-        },
-        "google_accounts_asked_customer_id_customers_id_fk": {
-          "name": "google_accounts_asked_customer_id_customers_id_fk",
-          "tableFrom": "google_accounts",
-          "columnsFrom": [
-            "asked_customer_id"
-          ],
-          "tableTo": "customers",
-          "columnsTo": [
-            "id"
-          ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.listing_calls": {
       "name": "listing_calls",
       "schema": "",
@@ -1395,6 +1235,12 @@
         },
         "inventory_status": {
           "name": "inventory_status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "stock_number": {
+          "name": "stock_number",
           "type": "text",
           "primaryKey": false,
           "notNull": false
@@ -2586,18 +2432,6 @@
           "notNull": true,
           "default": false
         },
-        "google_account_id": {
-          "name": "google_account_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "web_session_id": {
-          "name": "web_session_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -2636,51 +2470,9 @@
           "with": {},
           "method": "btree",
           "concurrently": false
-        },
-        "signups_google_account": {
-          "name": "signups_google_account",
-          "columns": [
-            {
-              "expression": "google_account_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "with": {},
-          "method": "btree",
-          "concurrently": false
         }
       },
-      "foreignKeys": {
-        "signups_google_account_id_google_accounts_id_fk": {
-          "name": "signups_google_account_id_google_accounts_id_fk",
-          "tableFrom": "signups",
-          "columnsFrom": [
-            "google_account_id"
-          ],
-          "tableTo": "google_accounts",
-          "columnsTo": [
-            "id"
-          ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
-        },
-        "signups_web_session_id_web_sessions_id_fk": {
-          "name": "signups_web_session_id_web_sessions_id_fk",
-          "tableFrom": "signups",
-          "columnsFrom": [
-            "web_session_id"
-          ],
-          "tableTo": "web_sessions",
-          "columnsTo": [
-            "id"
-          ],
-          "onUpdate": "no action",
-          "onDelete": "set null"
-        }
-      },
+      "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
@@ -3172,7 +2964,7 @@
           "name": "customer_id",
           "type": "uuid",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
         "secret_hash": {
           "name": "secret_hash",
@@ -3195,12 +2987,6 @@
         "ended_at": {
           "name": "ended_at",
           "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "google_account_id": {
-          "name": "google_account_id",
-          "type": "uuid",
           "primaryKey": false,
           "notNull": false
         },
@@ -3242,21 +3028,6 @@
           "with": {},
           "method": "btree",
           "concurrently": false
-        },
-        "web_sessions_google_account": {
-          "name": "web_sessions_google_account",
-          "columns": [
-            {
-              "expression": "google_account_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "with": {},
-          "method": "btree",
-          "concurrently": false
         }
       },
       "foreignKeys": {
@@ -3272,19 +3043,6 @@
           ],
           "onUpdate": "no action",
           "onDelete": "no action"
-        },
-        "web_sessions_google_account_id_google_accounts_id_fk": {
-          "name": "web_sessions_google_account_id_google_accounts_id_fk",
-          "tableFrom": "web_sessions",
-          "columnsFrom": [
-            "google_account_id"
-          ],
-          "tableTo": "google_accounts",
-          "columnsTo": [
-            "id"
-          ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -4019,7 +3777,7 @@
           "name": "email_id",
           "type": "uuid",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "kind": {
           "name": "kind",
@@ -4093,6 +3851,22 @@
           "isUnique": true,
           "with": {},
           "method": "btree",
+          "concurrently": false
+        },
+        "dealer_news_second_wave_thread": {
+          "name": "dealer_news_second_wave_thread",
+          "columns": [
+            {
+              "expression": "thread_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "with": {},
+          "method": "btree",
+          "where": "\"dealer_news\".\"kind\" = 'second_wave'",
           "concurrently": false
         },
         "dealer_news_state": {
@@ -6283,6 +6057,345 @@
         "pass_notices_customer_id_customers_id_fk": {
           "name": "pass_notices_customer_id_customers_id_fk",
           "tableFrom": "pass_notices",
+          "columnsFrom": [
+            "customer_id"
+          ],
+          "tableTo": "customers",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "cascade"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.pass_plan_dealers": {
+      "name": "pass_plan_dealers",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "customer_id": {
+          "name": "customer_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "plan_id": {
+          "name": "plan_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "pass_id": {
+          "name": "pass_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "dealer_id": {
+          "name": "dealer_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "listing_id": {
+          "name": "listing_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "wave": {
+          "name": "wave",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "position": {
+          "name": "position",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "state": {
+          "name": "state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'planned'"
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "thread_id": {
+          "name": "thread_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "first_email_action_id": {
+          "name": "first_email_action_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "decided_at": {
+          "name": "decided_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "pass_plan_dealers_plan_dealer": {
+          "name": "pass_plan_dealers_plan_dealer",
+          "columns": [
+            {
+              "expression": "plan_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "dealer_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        },
+        "pass_plan_dealers_plan_position": {
+          "name": "pass_plan_dealers_plan_position",
+          "columns": [
+            {
+              "expression": "plan_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "position",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        },
+        "pass_plan_dealers_customer": {
+          "name": "pass_plan_dealers_customer",
+          "columns": [
+            {
+              "expression": "customer_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        },
+        "pass_plan_dealers_pass": {
+          "name": "pass_plan_dealers_pass",
+          "columns": [
+            {
+              "expression": "pass_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        },
+        "pass_plan_dealers_thread": {
+          "name": "pass_plan_dealers_thread",
+          "columns": [
+            {
+              "expression": "thread_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        }
+      },
+      "foreignKeys": {
+        "pass_plan_dealers_customer_id_customers_id_fk": {
+          "name": "pass_plan_dealers_customer_id_customers_id_fk",
+          "tableFrom": "pass_plan_dealers",
+          "columnsFrom": [
+            "customer_id"
+          ],
+          "tableTo": "customers",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "cascade"
+        },
+        "pass_plan_dealers_dealer_id_dealers_id_fk": {
+          "name": "pass_plan_dealers_dealer_id_dealers_id_fk",
+          "tableFrom": "pass_plan_dealers",
+          "columnsFrom": [
+            "dealer_id"
+          ],
+          "tableTo": "dealers",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.pass_plans": {
+      "name": "pass_plans",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "customer_id": {
+          "name": "customer_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "pass_id": {
+          "name": "pass_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "action_id": {
+          "name": "action_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "search_id": {
+          "name": "search_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "state": {
+          "name": "state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'waiting'"
+        },
+        "made_at": {
+          "name": "made_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "released_at": {
+          "name": "released_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "ended_at": {
+          "name": "ended_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "pass_plans_one_in_force": {
+          "name": "pass_plans_one_in_force",
+          "columns": [
+            {
+              "expression": "pass_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "with": {},
+          "method": "btree",
+          "where": "\"pass_plans\".\"state\" in ('waiting', 'released')",
+          "concurrently": false
+        },
+        "pass_plans_action": {
+          "name": "pass_plans_action",
+          "columns": [
+            {
+              "expression": "action_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        },
+        "pass_plans_customer": {
+          "name": "pass_plans_customer",
+          "columns": [
+            {
+              "expression": "customer_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        }
+      },
+      "foreignKeys": {
+        "pass_plans_customer_id_customers_id_fk": {
+          "name": "pass_plans_customer_id_customers_id_fk",
+          "tableFrom": "pass_plans",
           "columnsFrom": [
             "customer_id"
           ],

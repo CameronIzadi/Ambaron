@@ -12,7 +12,7 @@
 -- signups.web_session_id are nullable with no default, and the old server neither reads nor
 -- writes them.
 --
--- The order of the statements in 0037_google_accounts.sql is not drizzle-kit's: they were put in
+-- The order of the statements in 0039_google_accounts.sql is not drizzle-kit's: they were put in
 -- order by hand so that every statement on signups comes before any statement on web_sessions
 -- (the foreign key from signups.web_session_id, which locks web_sessions too, last among those on
 -- signups). The sweep of the server version still running during a deploy (Account.sweep) deletes
@@ -50,6 +50,6 @@ ALTER TABLE google_accounts ADD CONSTRAINT google_accounts_connected_check
 -- no pairing key between the two, as there was for google_links: a Google account's session has
 -- no customer of its own to pair, and it follows the account to whichever customer the account is
 -- tied to when the session is read. Removing the Google account deletes its sessions (the foreign
--- key's ON DELETE CASCADE in 0037_google_accounts.sql).
+-- key's ON DELETE CASCADE in 0039_google_accounts.sql).
 ALTER TABLE web_sessions ADD CONSTRAINT web_sessions_owner_check
   CHECK ((customer_id IS NULL) <> (google_account_id IS NULL));

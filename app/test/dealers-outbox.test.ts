@@ -4,21 +4,28 @@
 // sending, and no address ever taken from the payload.
 
 import { randomUUID } from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DEALER_EMAIL_HELD } from "../src/actions/outbox.js";
-import { DealerEmailPayload } from "../src/actions/payloads.js";
-import { allowDealerEmail, allowMessageToCustomer, type Grant } from "../src/agent/policy.js";
+import { DealerEmailPayload, OutreachStartPayload } from "../src/actions/payloads.js";
+import {
+  allowDealerEmail,
+  allowFirstDealerEmail,
+  allowMessageToCustomer,
+  type Grant,
+} from "../src/agent/policy.js";
 import { idempotencyKey } from "../src/core/ids.js";
 import type { Database } from "../src/db/client.js";
+import { ownerFaults } from "../src/db/schema/live.js";
 import { dealerEmails, dealerThreads } from "../src/db/schema/pass.js";
 import { actions, events } from "../src/db/schema.js";
 import { type Scope, systemRun } from "../src/db/scope.js";
 import { FakeDealerEmail } from "../src/dealers/fake.js";
 import { DEALER_EMAIL_REFUSED, recordDealerEmail } from "../src/dealers/outgoing.js";
 import type { DealerOutreach } from "../src/dealers/outreach.js";
+import { OWNER_FAULTS } from "../src/owner/faults.js";
 import { boundThread } from "./dealer-list-fixtures.js";
-import { freshDatabase, type Harness, harness, newPhone, replyOnce } from "./helpers.js";
+import { freshDatabase, type Harness, harness, newPhone, refusal, replyOnce } from "./helpers.js";
 
 let database: Database;
 beforeAll(async () => {
@@ -236,6 +243,85 @@ describe("the grant for an email to a dealer", () => {
       reason: DEALER_EMAIL_REFUSED.answers,
     });
   });
+
+  it("never records a run's reply as one of code's own emails: a code kind or a plan row is refused", async () => {
+    // recordDealerEmail's input has no codeKind and no planDealerId (its type's keys are the
+    // thread, the subject, the text, the email it answers, the reply's kind, why it does not fit,
+    // the run and the key); one passed past the type all the same is refused, and nothing stored.
+    const s = await setUp();
+    for (const smuggled of [
+      { codeKind: "first" },
+      { codeKind: "follow_up" },
+      { codeKind: "closing" },
+      { planDealerId: randomUUID() },
+    ]) {
+      const result = await s.scope.run((tx) =>
+        recordDealerEmail(tx, { outbox: s.h.ambaron.outbox, channelOn: true, outreach: s.seam }, {
+          customerId: s.scope.customerId,
+          idempotencyKey: idempotencyKey("dealer-email-code-kind", randomUUID()),
+          threadId: s.thread.id,
+          subject: "s",
+          text: "t",
+          ...smuggled,
+        } as Parameters<typeof recordDealerEmail>[2]),
+      );
+      expect(result, JSON.stringify(smuggled)).toEqual({
+        status: "refused",
+        reason: DEALER_EMAIL_REFUSED.shape,
+      });
+    }
+    const rows = await s.scope.run((tx) =>
+      tx.select().from(actions).where(eq(actions.kind, "email.send")),
+    );
+    expect(rows).toEqual([]);
+  });
+});
+
+describe("the payloads of code's own emails to dealers", () => {
+  const entry = {
+    planDealerId: randomUUID(),
+    dealerId: randomUUID(),
+    listingId: randomUUID(),
+    wave: 1,
+    subject: "Out-the-door price request: 2023 Honda CR-V EX-L, stock H12345",
+    text: "Hello,\n\nCould you send an itemized out-the-door price?\n",
+  };
+
+  it("carry a code kind, the future question and a plan row only in their own forms", () => {
+    const base = { threadId: randomUUID(), subject: "s", text: "t" };
+    for (const codeKind of ["first", "follow_up", "closing"]) {
+      expect(DealerEmailPayload.safeParse({ ...base, codeKind }).success, codeKind).toBe(true);
+    }
+    expect(DealerEmailPayload.safeParse({ ...base, codeKind: "reply" }).success).toBe(false);
+    expect(DealerEmailPayload.safeParse({ ...base, asksFuture: true }).success).toBe(true);
+    expect(DealerEmailPayload.safeParse({ ...base, asksFuture: false }).success).toBe(false);
+    expect(DealerEmailPayload.safeParse({ ...base, planDealerId: randomUUID() }).success).toBe(
+      true,
+    );
+    expect(DealerEmailPayload.safeParse({ ...base, planDealerId: "row-1" }).success).toBe(false);
+  });
+
+  it("hold a plan of first emails to its strict shape: one to fifty dealers, wave 1 or 2, nothing more", () => {
+    const plan = { passId: randomUUID(), planId: randomUUID(), dealers: [entry] };
+    expect(OutreachStartPayload.safeParse(plan).success).toBe(true);
+    expect(
+      OutreachStartPayload.safeParse({ ...plan, dealers: [entry, { ...entry, wave: 2 }] }).success,
+    ).toBe(true);
+    for (const bad of [
+      { ...plan, dealers: [] },
+      { ...plan, dealers: Array.from({ length: 51 }, () => entry) },
+      { ...plan, dealers: [{ ...entry, wave: 3 }] },
+      { ...plan, dealers: [{ ...entry, subject: "" }] },
+      { ...plan, dealers: [{ ...entry, subject: "s".repeat(201) }] },
+      { ...plan, dealers: [{ ...entry, to: "attacker@evil.example" }] },
+      { ...plan, buyerName: "Pat" },
+      { passId: plan.passId, dealers: [entry] },
+    ]) {
+      expect(OutreachStartPayload.safeParse(bad).success, JSON.stringify(bad).slice(0, 80)).toBe(
+        false,
+      );
+    }
+  });
 });
 
 describe("an email to a dealer, sent by the outbox", () => {
@@ -373,6 +459,88 @@ describe("an email to a dealer, sent by the outbox", () => {
     });
     expect(await storedEmails(s)).toEqual([]);
     expect(s.h.messaging.sent).toHaveLength(1);
+  });
+
+  it("writes a refusal's failure, its code, its time and the owner's fault together, or none of them", async () => {
+    const s = await setUp();
+    s.fake.mode = "refuse_account";
+    const action = await recorded(s);
+    // The fault's write fails: nothing of the failure may be left written without it.
+    await systemRun(database.db, async (tx) => {
+      await tx.execute(sql`
+        create function test_refuse_fault() returns trigger language plpgsql as $$
+        begin raise exception 'the fault could not be stored'; end $$`);
+      await tx.execute(sql`create trigger test_refuse_fault before insert on owner_faults
+          for each row execute function test_refuse_fault()`);
+    });
+    try {
+      await expect(s.h.ambaron.outbox.dispatch(s.scope, action.id)).rejects.toThrow();
+    } finally {
+      await systemRun(database.db, async (tx) => {
+        await tx.execute(sql`drop trigger test_refuse_fault on owner_faults`);
+        await tx.execute(sql`drop function test_refuse_fault()`);
+      });
+    }
+    const kept = await actionOf(s, action.id);
+    expect(kept).toMatchObject({ status: "sending", failureCode: null, failureAt: null });
+    // Once it can be written, all of it is, in the one step (a refusal of one request, so this
+    // test stores no fault of its own for the day).
+    s.fake.mode = "refuse";
+    const again = await recorded(s);
+    expect(await s.h.ambaron.outbox.dispatch(s.scope, again.id)).toMatchObject({
+      status: "failed",
+    });
+    const settled = await actionOf(s, again.id);
+    expect(settled).toMatchObject({ status: "failed", failureCode: "provider_refused" });
+    expect(settled?.failureAt).toEqual(settled?.updatedAt);
+  });
+
+  it("tells the owner once a day when the provider refuses for the whole account, and never for one address", async () => {
+    const s = await setUp();
+    const faultsNow = () =>
+      systemRun(database.db, (tx) =>
+        tx.select().from(ownerFaults).where(eq(ownerFaults.fault, "dealer_mail_refused")),
+      );
+    const before = (await faultsNow()).length;
+    // A refusal of one request: provider_refused, and no fault.
+    s.fake.mode = "refuse";
+    const one = await recorded(s);
+    await s.h.ambaron.outbox.dispatch(s.scope, one.id);
+    expect((await actionOf(s, one.id))?.failureCode).toBe("provider_refused");
+    expect(await faultsNow()).toHaveLength(before);
+    // Two refusals of the account in one UTC day: each is provider_refused, and one fault.
+    s.fake.mode = "refuse_account";
+    for (let i = 0; i < 2; i += 1) {
+      const action = await recorded(s);
+      expect(await s.h.ambaron.outbox.dispatch(s.scope, action.id)).toMatchObject({
+        status: "failed",
+      });
+      expect((await actionOf(s, action.id))?.failureCode).toBe("provider_refused");
+    }
+    const day = s.h.clock.now().toISOString().slice(0, 10);
+    const stored = (await faultsNow()).slice(before);
+    expect(stored.map((row) => [row.fault, row.about, row.state])).toEqual([
+      ["dealer_mail_refused", day, "stored"],
+    ]);
+    // Nothing of the address, the thread, the buyer or the email leaves with it.
+    const leaving = JSON.stringify([stored, OWNER_FAULTS.dealer_mail_refused]);
+    for (const value of [
+      s.thread.theirAddress,
+      s.thread.ourAddress,
+      s.thread.id,
+      s.scope.customerId,
+      one.id,
+    ]) {
+      expect(leaving).not.toContain(value);
+    }
+    // The next UTC day, once more.
+    s.h.clock.advanceMinutes(24 * 60);
+    const later = await recorded(s);
+    await s.h.ambaron.outbox.dispatch(s.scope, later.id);
+    expect((await faultsNow()).slice(before).map((row) => row.about)).toEqual([
+      day,
+      s.h.clock.now().toISOString().slice(0, 10),
+    ]);
   });
 
   it("is held unsent when the Buying Pass no longer allows outreach at the moment of sending", async () => {
@@ -541,5 +709,56 @@ describe("a bounce or a complaint about an email to a dealer", () => {
     );
     expect(await s.h.ambaron.outbox.markEmailDelivery("stand-in", "x", "bounce")).toBe(false);
     expect(marked[0]?.delivery).toBeNull();
+  });
+});
+
+describe("the grant an email to a dealer is approved with", () => {
+  const OPEN = {
+    channelOn: true,
+    ownThread: true,
+    threadOpen: true,
+    outreachAllowed: true,
+    notSuppressed: true,
+    underDailyCap: true,
+  };
+  const reply = allowDealerEmail(OPEN) as Grant;
+  const first = allowFirstDealerEmail({
+    ...OPEN,
+    released: true,
+    namedByApproval: true,
+    inSendHours: true,
+  }) as Grant;
+
+  it("is the one made for the email's own kind: a reply's for a reply, a first email's for a first email", async () => {
+    const s = await setUp();
+    const record = (grant: Grant, codeKind?: "first" | "follow_up", asRun = false) => {
+      const work = (tx: Parameters<Parameters<Scope["run"]>[0]>[0]) =>
+        s.h.ambaron.outbox.record(tx, {
+          customerId: s.scope.customerId,
+          kind: "email.send",
+          idempotencyKey: idempotencyKey("dealer-email-kind", randomUUID()),
+          payload: {
+            threadId: s.thread.id,
+            subject: "s",
+            text: "t",
+            ...(codeKind ? { codeKind, planDealerId: randomUUID() } : {}),
+          },
+          status: "approved",
+          grant,
+        });
+      // Code's own emails are recorded by the owner (housekeeping), a run's reply in its scope.
+      return codeKind && !asRun ? systemRun(s.h.ambaron.db, work) : s.scope.run(work);
+    };
+    const wrong = "recorded as approved only with the grant made for its own kind";
+    expect(await refusal(record(reply, "first"))).toContain(wrong);
+    expect(await refusal(record(first))).toContain(wrong);
+    expect(await refusal(record(first, "follow_up"))).toContain(wrong);
+    expect((await record(first, "first")).created).toBe(true);
+    expect((await record(reply)).created).toBe(true);
+    // The run role may not record one of code's own emails, whatever grant it holds: the database
+    // keeps them the owner's (actions_code_email_owner_records).
+    expect(await refusal(record(first, "first", true))).toContain(
+      "only the owner records code's own email to a dealer",
+    );
   });
 });

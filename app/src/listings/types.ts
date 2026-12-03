@@ -143,6 +143,11 @@ export interface CleanListing {
   titleStatus: string | null;
   previousUse: string | null;
   inventoryStatus: string | null;
+  /**
+   * The dealer's stock number for the car, Visor's `stock_number`: 1 to 40 letters, digits and
+   * dashes after trimming, or null when it has none or one of any other form.
+   */
+  stockNumber: string | null;
   /** The listing's page, held to rule 5, or null. */
   pageUrl: string | null;
   /** The photo rule 10 chose from the first five, or null when none is likely to be of the car. */

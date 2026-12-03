@@ -80,21 +80,44 @@ describe("the tables a buyer's deletion covers", () => {
       { table: "pass_asks", action: "c" },
     ]);
     expect(listed.has("pass_asks")).toBe(false);
-    // Four tables cascade from customers and no other: any other cascade would delete rows the
+    // Six tables cascade from customers and no other: any other cascade would delete rows the
     // list does not name. pass_asks goes by its cascade. passes cascades and is refused at the door
     // all the same (REFUSED_NOT_DELETED above). dealer_news (the Buying Pass's news of a dealer's
-    // run) and pass_notices (the pass's notices kept for the catch-up) never decide a deletion:
-    // each of their rows names a dealer thread or a pass, which is not null, so a buyer who has
-    // one has a row in dealer_threads or passes and is refused at the door before anything changes.
-    expect([...cascading].sort()).toEqual(["dealer_news", "pass_asks", "pass_notices", "passes"]);
+    // run), pass_notices (the pass's notices kept for the catch-up), and pass_plans and
+    // pass_plan_dealers (the plan of first emails to dealers and its rows) never decide a
+    // deletion: each of their rows names a dealer thread or a pass, which is not null, so a buyer
+    // who has one has a row in dealer_threads or passes and is refused at the door before anything
+    // changes.
+    expect([...cascading].sort()).toEqual([
+      "dealer_news",
+      "pass_asks",
+      "pass_notices",
+      "pass_plan_dealers",
+      "pass_plans",
+      "passes",
+    ]);
     const newsThread = await ask<{ nullable: string }>(sql`
       select is_nullable as nullable from information_schema.columns
        where table_schema = 'public' and table_name = 'dealer_news' and column_name = 'thread_id'`);
     expect(newsThread).toEqual([{ nullable: "NO" }]);
-    const noticePass = await ask<{ nullable: string }>(sql`
-      select is_nullable as nullable from information_schema.columns
-       where table_schema = 'public' and table_name = 'pass_notices' and column_name = 'pass_id'`);
-    expect(noticePass).toEqual([{ nullable: "NO" }]);
+    for (const table of ["pass_notices", "pass_plans", "pass_plan_dealers"]) {
+      const pass = await ask<{ nullable: string }>(sql`
+        select is_nullable as nullable from information_schema.columns
+         where table_schema = 'public' and table_name = ${table} and column_name = 'pass_id'`);
+      expect(pass).toEqual([{ nullable: "NO" }]);
+    }
+    // And that pass is a row of passes: a plan points at its pass, and a plan's dealer at its plan
+    // and that plan's pass together.
+    const planKeys = await ask<{ child: string; parent: string }>(sql`
+      select c.conrelid::regclass::text as child, c.confrelid::regclass::text as parent
+        from pg_constraint c
+       where c.contype = 'f'
+         and c.conrelid::regclass::text in ('pass_plans', 'pass_plan_dealers')
+         and c.confrelid::regclass::text in ('passes', 'pass_plans')`);
+    expect(planKeys.map((key) => `${key.child}->${key.parent}`).sort()).toEqual([
+      "pass_plan_dealers->pass_plans",
+      "pass_plans->passes",
+    ]);
   });
 
   it("follows links one step further: a table that points at a covered table is itself covered, cascades, or is named", async () => {

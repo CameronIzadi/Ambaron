@@ -289,14 +289,16 @@ export type DealerReply =
   | "wrong_car"
   | "opt_out"
   | "quote_in_attachment"
-  | "needs_free_text";
+  | "needs_free_text"
+  | "asked_about_ambaron";
 
 /**
  * What one inbound email was, as its dealer's run recorded it (docs/dealers.md, "A dealer's run"):
  * the thread's classes that a model may say, "other" for anything else, and "full_quote", which
  * only code sets. "no_reply" is a thread's, never an email's. "quote_in_attachment": the price is
  * only in an attachment, which this build cannot open; "needs_free_text": the email asks or says
- * something none of the fixed replies answers.
+ * something none of the fixed replies answers; "asked_about_ambaron": the dealer asks who or what
+ * Ambaron is, whether the buyer is real, who pays, or whether the dealer is charged.
  */
 export type DealerEmailClass =
   | "full_quote"
@@ -309,6 +311,7 @@ export type DealerEmailClass =
   | "opt_out"
   | "quote_in_attachment"
   | "needs_free_text"
+  | "asked_about_ambaron"
   | "other";
 
 /** Why code closed a thread, in fixed words (docs/dealers.md, "A dealer's no"). */
@@ -921,6 +924,8 @@ export const dealerQuoteLines = pgTable(
 /**
  * What a dealer's run may tell the buyer, each in code's fixed words (src/dealers/news-wording.ts).
  * "quote_arrived" is code's alone: it is written when a quote that passes is recorded.
+ * "second_wave" is code's alone too: that the second group of dealers the buyer approved is now
+ * being emailed, recorded once for a pass with its first wave-two thread and no email.
  */
 export type DealerNewsKind =
   | "asked_to_talk"
@@ -929,7 +934,8 @@ export type DealerNewsKind =
   | "visit_required"
   | "quote_arrived"
   | "quote_in_attachment"
-  | "needs_buyer";
+  | "needs_buyer"
+  | "second_wave";
 
 /** What a dealer asked that only the buyer can answer (needs_buyer), each in code's words. */
 export type DealerNewsTopic =
@@ -964,9 +970,11 @@ export const dealerNews = pgTable(
     threadId: uuid("thread_id")
       .notNull()
       .references(() => dealerThreads.id),
-    emailId: uuid("email_id")
-      .notNull()
-      .references(() => dealerEmails.id),
+    /**
+     * The inbound email it is about. Null for "second_wave" alone, which is about no email: it is
+     * recorded with the first thread of the second wave (a CHECK holds the two together).
+     */
+    emailId: uuid("email_id").references(() => dealerEmails.id),
     kind: text("kind").$type<DealerNewsKind>().notNull(),
     /** For needs_buyer: what the dealer asked about. Null for every other kind. */
     topic: text("topic").$type<DealerNewsTopic>(),
@@ -987,6 +995,11 @@ export const dealerNews = pgTable(
   },
   (t) => [
     uniqueIndex("dealer_news_email_kind").on(t.emailId, t.kind),
+    // The second wave's news is about a thread and no email: once for its thread. Code records it
+    // once for a pass, under the buyer's lock, with the pass's first wave-two thread.
+    uniqueIndex("dealer_news_second_wave_thread")
+      .on(t.threadId)
+      .where(sql`${t.kind} = 'second_wave'`),
     index("dealer_news_state").on(t.customerId, t.state),
   ],
 );
@@ -1066,5 +1079,134 @@ export const passAsks = pgTable(
   (t) => [
     uniqueIndex("pass_asks_customer").on(t.customerId),
     index("pass_asks_outcome_state").on(t.outcome, t.state),
+  ],
+);
+
+// The plan of first emails the buyer approves by one tap (docs/pass.md, "The plan and the one
+// approval").
+
+/**
+ * Where a plan stands. "waiting": made, its outreach.start action waiting for the buyer's tap.
+ * "released": the tap was redeemed and the outbox released it; its rows are emailed in dealers'
+ * hours. "replaced": a newer plan of the same pass took its place before any tap. "void": the
+ * pass stopped being live. Only forward: waiting to released, replaced or void; released to void
+ * (a trigger in the pass outreach rights migration, for every role).
+ */
+export type PassPlanState = "waiting" | "released" | "replaced" | "void";
+
+/**
+ * One plan of first emails for a live pass: the pass, its outreach.start action, the search it
+ * was made from, and when it was made, released and ended. At most one plan of a pass is waiting
+ * or released. Written only by owner-role code; a buyer's run may read its own and write none. It
+ * goes with the buyer's customers row (ON DELETE CASCADE).
+ */
+export const passPlans = pgTable(
+  "pass_plans",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    customerId: uuid("customer_id")
+      .notNull()
+      .references(() => customers.id, { onDelete: "cascade" }),
+    /** The pass, paired with the customer id. */
+    passId: uuid("pass_id").notNull(),
+    /** The outreach.start action the buyer's tap releases, paired with the customer id. */
+    actionId: uuid("action_id").notNull(),
+    /** The search the plan was made from; null once that search's row is gone. */
+    searchId: uuid("search_id"),
+    state: text("state").$type<PassPlanState>().notNull().default("waiting"),
+    /**
+     * When it was made, on the app's clock (PassPlans.make writes it), as the approval link's time
+     * is: send_dealer_plan compares the two. The column's default is the database's clock, which
+     * no code relies on.
+     */
+    madeAt: ts("made_at").notNull().defaultNow(),
+    /** The database's own clock when the outbox released it after the buyer's tap. */
+    releasedAt: ts("released_at"),
+    /** When it was replaced or made void. */
+    endedAt: ts("ended_at"),
+  },
+  (t) => [
+    // One plan of a pass in force at a time. Code holds it under the buyer's lock; this is the
+    // database's backstop.
+    uniqueIndex("pass_plans_one_in_force")
+      .on(t.passId)
+      .where(sql`${t.state} in ('waiting', 'released')`),
+    uniqueIndex("pass_plans_action").on(t.actionId),
+    index("pass_plans_customer").on(t.customerId),
+  ],
+);
+
+/**
+ * Where one dealer of a plan stands. "planned": not yet decided. "asked": its first email was
+ * recorded, in the thread it names. "not_asked": it will not be emailed under this plan, for the
+ * reason in `reason`. Only forward: planned to asked or not_asked, and both final.
+ */
+export type PassPlanDealerState = "planned" | "asked" | "not_asked";
+
+/**
+ * Why a dealer of a plan was not asked: each refusal of openDealerThread but the closed second
+ * wave (which leaves the row planned), by a code of its own (planReasonOf in
+ * src/dealers/open-thread.ts); "car_gone", its car is no longer for sale or has no VIN;
+ * "car_not_stored", its car's row is gone; "pass_ended", the pass stopped being live;
+ * "plan_replaced", a newer plan took this one's place.
+ */
+export const PASS_PLAN_REASONS = [
+  "no_pass",
+  "not_buyers_car",
+  "dealer_not_in_florida",
+  "buyer_not_in_florida",
+  "not_on_list",
+  "suppressed",
+  "not_reachable",
+  "dealers_max",
+  "wave_full",
+  "car_gone",
+  "car_not_stored",
+  "pass_ended",
+  "plan_replaced",
+] as const;
+
+export type PassPlanReason = (typeof PASS_PLAN_REASONS)[number];
+
+/**
+ * One dealer of a plan, in its order: the dealer on Ambaron's list, the car the approved first
+ * email is about, its wave (1 or 2) and position (from 1), where it stands, and once asked the
+ * thread and the first email's action. Unique on the plan and the dealer. Written only by
+ * owner-role code; a buyer's run may read its own and write none. It goes with the buyer's
+ * customers row (ON DELETE CASCADE), and with its plan.
+ */
+export const passPlanDealers = pgTable(
+  "pass_plan_dealers",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    customerId: uuid("customer_id")
+      .notNull()
+      .references(() => customers.id, { onDelete: "cascade" }),
+    /** The plan, paired with the customer id and the pass. */
+    planId: uuid("plan_id").notNull(),
+    /** The plan's pass, the same as the plan's. */
+    passId: uuid("pass_id").notNull(),
+    dealerId: uuid("dealer_id")
+      .notNull()
+      .references(() => dealers.id),
+    /** The car, paired with the customer id; null once its row is swept. */
+    listingId: uuid("listing_id"),
+    wave: integer("wave").notNull(),
+    position: integer("position").notNull(),
+    state: text("state").$type<PassPlanDealerState>().notNull().default("planned"),
+    reason: text("reason").$type<PassPlanReason>(),
+    /** Once asked: the thread the first email went into, paired with the customer id. */
+    threadId: uuid("thread_id"),
+    /** Once asked: the first email's email.send action, paired with the customer id. */
+    firstEmailActionId: uuid("first_email_action_id"),
+    /** When it was asked or not asked. */
+    decidedAt: ts("decided_at"),
+  },
+  (t) => [
+    uniqueIndex("pass_plan_dealers_plan_dealer").on(t.planId, t.dealerId),
+    uniqueIndex("pass_plan_dealers_plan_position").on(t.planId, t.position),
+    index("pass_plan_dealers_customer").on(t.customerId),
+    index("pass_plan_dealers_pass").on(t.passId),
+    index("pass_plan_dealers_thread").on(t.threadId),
   ],
 );

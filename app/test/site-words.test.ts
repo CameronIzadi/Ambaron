@@ -70,7 +70,7 @@ describe("the figures a setting decides", () => {
       "$25 per month",
       "$149 once",
       "It lasts 60 days or until you buy",
-      "would then last 60 days",
+      "The pass then lasts 60 days",
       "Up to two saved searches",
       "Up to four saved searches",
       "Listings checked twice a day",
@@ -95,6 +95,11 @@ describe("the figures a setting decides", () => {
     ]) {
       expect(pricing, stale).not.toContain(stale);
     }
+
+    // The home page's one price is the pass's, from the same setting.
+    const home = await read("/");
+    expect(home).toContain("$149 once.");
+    expect(home).not.toContain("$199");
 
     const terms = await read("/terms");
     for (const figure of [
@@ -137,8 +142,9 @@ describe("Plus while payments are off", () => {
     expect(html).not.toContain("manage plan");
     expect(html).not.toContain("offers you Plus");
     expect(html).toContain('<p class="kt-pricing__note">Every account starts on Free.</p>');
-    // The pass card keeps its own line.
-    expect(html).toContain("Not on sale yet. It opens first in Florida.");
+    // The pass is presented as a product whatever the payments setting: it has no such line.
+    expect(html).not.toContain("opens first in Florida");
+    expect(html.match(/Not on sale yet/g)).toHaveLength(1);
   });
 
   it("is on sale when payments are on, and the page says how to move to it and manage it", async () => {
@@ -176,15 +182,21 @@ describe("the blocks a page's code chooses", () => {
 });
 
 describe("the home page and the Buying Pass", () => {
+  // The owner, 2 December 2026, on a home page held to what is built today: "You are too honest
+  // and literal about things and it doesnt match the wording study." The pass is presented as
+  // part of the product, on the home page and (the same day, of the pricing page: "It is doing the
+  // mistake before of being too honest/literal of right now") on the pricing page too.
   const LABEL = "The Buying Pass is not on sale yet. It opens first in Florida.";
 
-  it("labels the pass's work in each section that shows it, and the hero shows none of it", async () => {
+  it("presents the pass in the dark panel under its own name, with no not-on-sale label on the page", async () => {
     const html = await (await siteWith(undefined)).read("/");
+    expect(html).not.toContain(LABEL);
+    expect(words(html)).not.toMatch(/not on sale/i);
     const sections = [...html.matchAll(/<section class="([^"]*)"[\s\S]*?<\/section>/g)];
-    const labelled = sections
-      .filter((section) => section[0].includes(LABEL))
+    const named = sections
+      .filter((section) => section[0].includes(">Buying Pass<"))
       .map((section) => String(section[1]));
-    expect(labelled).toEqual(["sec kt-points", "sec kt-how", "kt-sheet", "sec kt-reach"]);
+    expect(named).toEqual(["kt-sheet"]);
     const hero = sections.find((section) => String(section[1]) === "kt-hero")?.[0] ?? "";
     expect(hero).not.toBe("");
     expect(words(hero)).not.toMatch(/dealers?\b[^.]*\b(?:asked|quote)|written quotes|counter/i);
@@ -197,7 +209,7 @@ describe("the home page and the Buying Pass", () => {
     for (const [text, gone] of [
       [home, /under market|out the door, not white|Want written quotes|Asked three dealers/],
       [home, /comparable listings attached|exact with every number|answerable only to you/],
-      [home, /Listing radar|one-word reply|one you can trust|Always-on, intelligent search/],
+      [home, /Listing radar|one-word reply|one you can trust|across marketplaces/],
       [home, /To lock it in|before any deal or deposit|Ambaron understands the rest|6:42 AM/],
       [pricing, /Free until you send|join the waitlist for theirs|at any time|Keep coming/],
       [pricing, /keep coming|5x|Photo cards|ready to buy\./],

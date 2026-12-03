@@ -6,6 +6,7 @@
 import { and, eq, inArray, isNotNull, lte, sql } from "drizzle-orm";
 import type { Clock } from "../core/clock.js";
 import type { Db } from "../db/client.js";
+import { dealerThreads, passes, passPlanDealers, passPlans } from "../db/schema/pass.js";
 import { listings, searches } from "../db/schema.js";
 import { systemRun } from "../db/scope.js";
 import { ENDED_SEARCH_LIFE_MS, SHOWN_LIFE_MS } from "./store.js";
@@ -48,9 +49,29 @@ export class ListingSweep {
             sql`${listings.expiresAt} > ${searches.endedAt} + ${`${ENDED_SEARCH_LIFE_MS / 1000} seconds`}::interval`,
           ),
         );
+      // A car a live Buying Pass is working on is kept while the pass is live, whatever its own end:
+      // one a dealer of a plan not yet ended is to be, or was, emailed about, and one an open
+      // dealer thread of a live pass names. Its first email, its follow-up and its closing note name
+      // it from the row. Once the pass is no longer live, the ordinary rule applies from that day.
+      // Live by the database's clock, its end not passed, whether or not housekeeping has ended the
+      // pass's row yet.
       const deleted = await tx
         .delete(listings)
-        .where(lte(listings.expiresAt, now))
+        .where(
+          and(
+            lte(listings.expiresAt, now),
+            sql`not exists (select 1 from ${passPlanDealers} r
+              join ${passPlans} p on p.id = r.plan_id and p.customer_id = r.customer_id
+              join ${passes} s on s.id = p.pass_id and s.customer_id = p.customer_id
+              where r.customer_id = ${listings.customerId} and r.listing_id = ${listings.id}
+                and r.state in ('planned', 'asked') and p.state in ('waiting', 'released')
+                and s.status = 'live' and s.ends_at > now())`,
+            sql`not exists (select 1 from ${dealerThreads} t
+              join ${passes} s on s.id = t.pass_id and s.customer_id = t.customer_id
+              where t.customer_id = ${listings.customerId} and t.listing_id = ${listings.id}
+                and t.status = 'open' and s.status = 'live' and s.ends_at > now())`,
+          ),
+        )
         .returning({ id: listings.id });
       return { deleted: deleted.length };
     });

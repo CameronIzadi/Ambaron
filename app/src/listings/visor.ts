@@ -40,6 +40,13 @@
 // returns them for the fields asked at the ordinary listing-search class, in what form (a
 // whole number of dollars and one of five words, as documented), or how often either is
 // filled. The desk keeps a value only in the documented form and stores null otherwise.
+//
+// ONE MORE FIELD NOT MET BY THE LIVE SERVICE. `stock_number` was added to VISOR_FIELDS on 1
+// December 2026 from Visor's documentation alone, as read on 30 November 2026 with no call: a
+// listing carries `stock_number`, a string or null, "Dealer stock number when available.", and it
+// is among the fields a search may ask for. No request with it in `fields` has been sent to
+// Visor, so how often it is filled and in what form are not known. The desk keeps it only as 1
+// to 40 letters, digits and dashes, and stores null otherwise.
 
 import {
   type DealerQuery,
@@ -83,6 +90,8 @@ export const VISOR_FIELDS: readonly string[] = [
   "title_status",
   "previous_use",
   "inventory_status",
+  // Added from the documentation on 1 December 2026 and not yet met live: see the top.
+  "stock_number",
   "vdp_url",
   "dealer_id",
   "dealer_name",

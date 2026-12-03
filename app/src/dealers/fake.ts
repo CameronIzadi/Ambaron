@@ -21,7 +21,11 @@ import {
   type OutboundEmail,
 } from "./types.js";
 
-export type FakeEmailMode = "ok" | "refuse" | "unknown";
+/**
+ * How the stand-in answers a send: "refuse" as a provider refusing one request, "refuse_account"
+ * as one refusing for the whole account (sending paused, say), and "unknown" as a timeout.
+ */
+export type FakeEmailMode = "ok" | "refuse" | "refuse_account" | "unknown";
 
 /** The region, topic and bucket the stand-in's SES lives in. */
 export const STAND_IN_SES = {
@@ -140,6 +144,15 @@ export class FakeDealerEmail implements DealerEmailAdapter {
       throw new DefiniteFailure("the provider refused the email", {
         failureCode: "provider_refused",
       });
+    }
+    if (this.mode === "refuse_account") {
+      throw new DefiniteFailure(
+        "the provider refused the email: sending is paused for the account",
+        {
+          failureCode: "provider_refused",
+          accountRefused: true,
+        },
+      );
     }
     if (this.mode === "unknown") {
       throw new Error("the request timed out");

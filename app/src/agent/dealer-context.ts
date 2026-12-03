@@ -103,6 +103,7 @@ export async function dealerRunContext(
             trim: listings.trim,
             vin: listings.vin,
             price: listings.price,
+            stockNumber: listings.stockNumber,
             dealerName: listings.dealerName,
           })
           .from(listings)
@@ -189,7 +190,7 @@ export async function dealerRunContext(
           trim: state.car.trim === null ? null : cleanLabel(state.car.trim, 60),
           vin: state.car.vin,
           listed_price: state.car.price === null ? null : quoteDollars(state.car.price * 100),
-          stock_number: "not on file",
+          stock_number: state.car.stockNumber ?? "not on file",
         }
       : "The car's stored listing has run out: refer to it as the car you asked about.",
     dealer: cleanLabel(state.thread.dealerName ?? state.car?.dealerName ?? "", 80) || null,

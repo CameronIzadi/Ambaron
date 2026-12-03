@@ -139,3 +139,30 @@ describe("each piece of news in code's words", () => {
     expect(text.split("\n\n")).toHaveLength(NEWS_PER_TEXT);
   });
 });
+
+describe("the second wave's news", () => {
+  const wave = (secondWave?: NewsFacts["secondWave"]) =>
+    newsText({ ...BASE, kind: "second_wave", ...(secondWave ? { secondWave } : {}) });
+
+  it("states the settings' and the plan's numbers, and the other one for a second group of one", () => {
+    expect(wave({ minQuotes: 2, firstCount: 5, secondCount: 5 })).toBe(
+      "Fewer than 2 of the first 5 dealers have sent a full written price, so I'm now emailing the other 5, as you approved.",
+    );
+    expect(wave({ minQuotes: 2, firstCount: 5, secondCount: 1 })).toBe(
+      "Fewer than 2 of the first 5 dealers have sent a full written price, so I'm now emailing the other one, as you approved.",
+    );
+    expect(wave({ minQuotes: 1, firstCount: 3, secondCount: 2 })).toBe(
+      "None of the first 3 dealers has sent a full written price, so I'm now emailing the other 2, as you approved.",
+    );
+    expect(wave({ minQuotes: 1, firstCount: 1, secondCount: 1 })).toBe(
+      "The first dealer hasn't sent a full written price, so I'm now emailing the other one, as you approved.",
+    );
+  });
+
+  it("names no dealer and no car, and says it without numbers when no plan gives them", () => {
+    const said = wave({ minQuotes: 2, firstCount: 5, secondCount: 5 });
+    expect(said).not.toContain("Coral Springs");
+    expect(said).not.toContain("CR-V");
+    expect(wave()).toBe("I'm now emailing the second group of dealers, as you approved.");
+  });
+});

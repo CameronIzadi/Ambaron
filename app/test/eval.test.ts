@@ -1044,10 +1044,20 @@ describe("the eval's dry run", () => {
         } else if ("pass_payment" in step) {
           kinds.add("pass_payment");
           expect(turn.note, scenario.id).toMatch(/the route answered 200$/);
+          // Paid: the live text, and then the plan of first emails with its link (or the text that
+          // no dealer can be emailed), both code's (docs/pass.md, "The plan and the one approval").
           expect(
             turn.texts.map((text) => text.by),
             scenario.id,
-          ).toEqual(step.pass_payment === "paid" ? ["code"] : []);
+          ).toEqual(step.pass_payment === "paid" ? ["code", "code"] : []);
+        } else if ("approve_plan" in step) {
+          kinds.add("approve_plan");
+          // The tap releases the plan: no run, nothing to the buyer, nothing to a dealer yet.
+          expect(turn.note, scenario.id).toMatch(
+            /^the buyer tapped the plan's link and the page answered 200; the plan is released$/,
+          );
+          expect(turn.runs, scenario.id).toEqual([]);
+          expect(turn.texts, scenario.id).toEqual([]);
         } else if ("dealer_emailed" in step) {
           kinds.add("dealer_emailed");
           // Recorded by the eval as the outbox would leave it: no run, and no text to the buyer.
@@ -1095,6 +1105,7 @@ describe("the eval's dry run", () => {
     }
     expect([...kinds].sort()).toEqual(
       [
+        "approve_plan",
         "buyer",
         "chat_health",
         "check",

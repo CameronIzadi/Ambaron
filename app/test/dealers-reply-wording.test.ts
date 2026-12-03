@@ -19,6 +19,8 @@ const END = `If you would rather not hear from Ambaron again, reply "stop" and I
 
 Thank you,
 Ambaron, the AI advocate for car buyers`;
+const ABOUT =
+  "Thank you for asking. I'm an AI assistant, and I write to dealers for car buyers who use Ambaron to collect written out-the-door prices. I'm writing for one buyer, a real person who is ready to buy and is comparing written quotes from a few dealers. The buyer pays Ambaron for this, there is no charge to the dealership, and the buyer would buy the car from you directly. I don't share the buyer's name or phone number until they accept a quote.";
 
 describe("each reply in code's words", () => {
   it.each([
@@ -40,13 +42,33 @@ describe("each reply in code's words", () => {
       `Hello,\n\nThank you for your question. I've passed it to the buyer.\n\nIn the meantime, could${REQUEST.slice("Could".length)}\n\n${END}`,
     ],
     ["quote_received", `Hello,\n\nThank you for the quote. I'm passing it to the buyer.\n\n${END}`],
+    ["about_ambaron", `Hello,\n\n${ABOUT}\n\n${REQUEST}\n\n${END}`],
   ] as const)("%s", (kind, text) => {
     expect(dealerReplyText(kind, FACTS)).toBe(text);
   });
 
+  it("says who Ambaron is in the words of the design's section 9, byte for byte", () => {
+    expect(dealerReplyText("about_ambaron", FACTS)).toBe(
+      [
+        "Hello,",
+        "",
+        "Thank you for asking. I'm an AI assistant, and I write to dealers for car buyers who use Ambaron to collect written out-the-door prices. I'm writing for one buyer, a real person who is ready to buy and is comparing written quotes from a few dealers. The buyer pays Ambaron for this, there is no charge to the dealership, and the buyer would buy the car from you directly. I don't share the buyer's name or phone number until they accept a quote.",
+        "",
+        "Could you send an itemized out-the-door price for the 2023 Honda CR-V EX-L (VIN 1HGRS4H79PA012345) in writing, for registration in ZIP 33139? Please list the selling price, each dealer fee and add-on, tax, and the state title and registration fees, with the total.",
+        "",
+        'If you would rather not hear from Ambaron again, reply "stop" and I won\'t write to this address again.',
+        "",
+        "Thank you,",
+        "Ambaron, the AI advocate for car buyers",
+      ].join("\n"),
+    );
+  });
+
   it("holds nothing of the buyer's but the ZIP code, no figure but the car's own, and no agreement", () => {
     for (const kind of DEALER_REPLY_KINDS) {
-      const text = dealerReplyText(kind, FACTS);
+      // The seventh reply says when the buyer's name and number are shared, "until they accept a
+      // quote": a fact about the order of things, never an acceptance. The rest is held as the others.
+      const text = dealerReplyText(kind, FACTS).replace(" until they accept a quote", "");
       const figures = text.match(/\d[\d,.]*/g) ?? [];
       expect(
         figures.every((one) => ["2023", "1", "33139"].includes(one) || FACTS.vin.includes(one)),
@@ -116,6 +138,43 @@ describe("which reply fits which email", () => {
     ["this_car", "visit_required", false],
   ] as const)("%s for %s: fits %s", (kind, emailClass, fits) => {
     expect(replyFits(kind, fitFacts({ emailClass })) === undefined).toBe(fits);
+  });
+
+  it("answers a dealer who asked who Ambaron is with the seventh reply or with none", () => {
+    const asked = fitFacts({
+      emailClass: "asked_about_ambaron",
+      passedToBuyer: true,
+      checkedQuote: true,
+    });
+    expect(replyFits("about_ambaron", asked)).toBeUndefined();
+    for (const kind of DEALER_REPLY_KINDS.filter((one) => one !== "about_ambaron")) {
+      expect(replyFits(kind, asked), kind).toBeDefined();
+    }
+  });
+
+  it("refuses the seventh reply for every other class", () => {
+    const classes = [
+      "full_quote",
+      "partial_price",
+      "quote_in_attachment",
+      "asked_for_phone_or_call",
+      "asked_to_text",
+      "visit_required",
+      "car_gone",
+      "wrong_car",
+      "needs_free_text",
+      "opt_out",
+      "other",
+    ] as const;
+    for (const emailClass of classes) {
+      expect(
+        replyFits(
+          "about_ambaron",
+          fitFacts({ emailClass, passedToBuyer: true, checkedQuote: true }),
+        ),
+        emailClass,
+      ).toBeDefined();
+    }
   });
 
   it("says a question was passed on only once the buyer's news of it is stored", () => {

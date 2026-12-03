@@ -19,6 +19,7 @@ export const DEALER_REPLY_KINDS = [
   "this_car",
   "passed_on",
   "quote_received",
+  "about_ambaron",
 ] as const;
 export type DealerReplyKind = (typeof DEALER_REPLY_KINDS)[number];
 
@@ -66,20 +67,49 @@ export const REPLY_PARAGRAPHS: Record<DealerReplyKind, (facts: ReplyFacts) => st
     `In the meantime, ${lowerFirst(request(facts, "writing"))}`,
   ],
   quote_received: () => ["Thank you for the quote. I'm passing it to the buyer."],
+  // For a dealer who asks who or what Ambaron is, whether the buyer is real, who pays or whether
+  // the dealership is charged: the lead's words of 2026-12-01, kept after the research on how
+  // other agents say who they are. Then the request, as ask_again has it.
+  about_ambaron: (facts) => [
+    "Thank you for asking. I'm an AI assistant, and I write to dealers for car buyers who use Ambaron to collect written out-the-door prices. I'm writing for one buyer, a real person who is ready to buy and is comparing written quotes from a few dealers. The buyer pays Ambaron for this, there is no charge to the dealership, and the buyer would buy the car from you directly. I don't share the buyer's name or phone number until they accept a quote.",
+    request(facts, "writing"),
+  ],
 };
 
 function lowerFirst(sentence: string): string {
   return sentence.charAt(0).toLowerCase() + sentence.slice(1);
 }
 
-/** A reply's whole text: a greeting, its paragraphs, the opt-out line and the sign-off. */
-export function dealerReplyText(kind: DealerReplyKind, facts: ReplyFacts): string {
+/**
+ * The one paragraph that asks a dealer whether future requests from Ambaron's other buyers may
+ * come to its address (docs/dealers.md, "A dealer's run"). Code puts it into a fixed reply, after
+ * the reply's own paragraphs and before the opt-out line, by its own rule where the reply is
+ * recorded (DealerRuns.recordReply): once for a dealer, ever.
+ */
+export const FUTURE_REQUESTS_PARAGRAPH =
+  'One more question: may I send out-the-door price requests from Ambaron\'s other buyers to this address in the future? A yes or no in your reply is enough, and you can withdraw a yes at any time by replying "stop".';
+
+/**
+ * A reply's whole text: a greeting, its paragraphs, the paragraph about future requests when code
+ * decided to ask it (`asksFuture`), the opt-out line and the sign-off.
+ */
+export function dealerReplyText(
+  kind: DealerReplyKind,
+  facts: ReplyFacts,
+  asksFuture = false,
+): string {
   const clean: ReplyFacts = {
     car: cleanLabel(facts.car, 120),
     vin: cleanLabel(facts.vin, 20),
     zip: cleanLabel(facts.zip, 10),
   };
-  return ["Hello,", ...REPLY_PARAGRAPHS[kind](clean), REPLY_OPT_OUT, REPLY_SIGN_OFF].join("\n\n");
+  return [
+    "Hello,",
+    ...REPLY_PARAGRAPHS[kind](clean),
+    ...(asksFuture ? [FUTURE_REQUESTS_PARAGRAPH] : []),
+    REPLY_OPT_OUT,
+    REPLY_SIGN_OFF,
+  ].join("\n\n");
 }
 
 /**
@@ -120,6 +150,9 @@ const FITS: Record<DealerReplyKind, readonly DealerEmailClass[]> = {
   ],
   // A price is classed partial_price by the run and raised to full_quote by code once it passes.
   quote_received: ["full_quote", "partial_price", "other"],
+  // A dealer who asked who Ambaron is is answered by this reply or by none: no other reply's
+  // list holds the class.
+  about_ambaron: ["asked_about_ambaron"],
 };
 
 /**

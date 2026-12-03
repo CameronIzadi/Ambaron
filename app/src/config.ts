@@ -76,6 +76,65 @@ const clockTimes = () =>
     return times.sort((a, b) => a.hour * 60 + a.minute - (b.hour * 60 + b.minute));
   });
 
+/** A day of the week as ISO 8601 numbers it: Monday is 1 and Sunday 7. */
+export type IsoWeekday = 1 | 2 | 3 | 4 | 5 | 6 | 7;
+
+/**
+ * Days of the week as DEALER_SEND_DAYS gives them: ISO weekdays, each a number or a range of
+ * two with the smaller first, joined by commas ("1-6", "1,3,5", "1-3,6"). Read once at start
+ * into the set of days; a day given twice, a range backwards, or anything else is refused by
+ * name, like any other setting.
+ */
+const dealerSendDays = () =>
+  z.string().transform((value, context): ReadonlySet<IsoWeekday> => {
+    const days: number[] = [];
+    for (const piece of value.split(",").map((part) => part.trim())) {
+      const match = /^([1-7])(?:-([1-7]))?$/.exec(piece);
+      if (!match) {
+        context.addIssue({ code: "custom", message: "not a list of ISO weekdays" });
+        return z.NEVER;
+      }
+      const first = Number(match[1]);
+      const last = match[2] === undefined ? first : Number(match[2]);
+      if (last < first) {
+        context.addIssue({ code: "custom", message: "a range of weekdays runs backwards" });
+        return z.NEVER;
+      }
+      for (let day = first; day <= last; day += 1) {
+        days.push(day);
+      }
+    }
+    if (new Set(days).size !== days.length) {
+      context.addIssue({ code: "custom", message: "a weekday is given twice" });
+      return z.NEVER;
+    }
+    return new Set(days.sort((a, b) => a - b) as IsoWeekday[]);
+  });
+
+/** The hours of a day dealer mail is sent in, from `start` up to but not including `end`. */
+export interface SendHours {
+  /** 0 to 23. */
+  start: number;
+  /** 1 to 24, after `start`. */
+  end: number;
+}
+
+/**
+ * Hours as DEALER_SEND_HOURS gives them: two whole hours joined by a dash, "8-18", the first
+ * before the second, both 0 to 24. Read once at start; anything else is refused by name.
+ */
+const dealerSendHours = () =>
+  z.string().transform((value, context): SendHours => {
+    const match = /^(\d{1,2})-(\d{1,2})$/.exec(value.trim());
+    const start = match ? Number(match[1]) : Number.NaN;
+    const end = match ? Number(match[2]) : Number.NaN;
+    if (!(start >= 0 && end <= 24 && start < end)) {
+      context.addIssue({ code: "custom", message: "not two hours from 0 to 24, the first before" });
+      return z.NEVER;
+    }
+    return { start, end };
+  });
+
 /** A count a setting gives, as a whole number between two bounds. */
 const wholeNumber = (min: number, max: number, fallback: number) =>
   z.coerce.number().int().min(min).max(max).default(fallback);
@@ -714,6 +773,33 @@ const Env = z.object({
    * alerts' cap. News past it waits for the next day.
    */
   PASS_NEWS_PER_DAY: wholeNumber(1, 50, 6),
+  // Asking dealers and following up.
+  /**
+   * How many hours the link in the text that shows the buyer the plan of first emails works
+   * (docs/pass.md, "Settings"). The buyer reads the whole plan before tapping, so it is
+   * longer than a payment's APPROVAL_TTL_MINUTES.
+   */
+  PASS_APPROVAL_HOURS: wholeNumber(1, 72, 24),
+  /**
+   * The days of the week a first email or a follow-up is recorded for a dealer, on Florida's
+   * clock: ISO weekdays, Monday 1 to Sunday 7, as a list or ranges ("1-6", "1-5", "1,2,3,5").
+   * Outside them a due email waits in the plan, never in the outbox.
+   */
+  DEALER_SEND_DAYS: dealerSendDays().prefault("1-6"),
+  /**
+   * The hours of those days, on Florida's clock: "8-18" is from 8:00 up to but not including
+   * 18:00. Whole hours from 0 to 24, the start before the end.
+   */
+  DEALER_SEND_HOURS: dealerSendHours().prefault("8-18"),
+  /** Business days (Monday to Friday, Florida's clock) after the last email code sent a dealer, with no answer, before one follow-up. */
+  DEALER_FOLLOW_UP_AFTER_BUSINESS_DAYS: wholeNumber(1, 10, 2),
+  /** The most follow-ups code sends a dealer who has not answered: 0 sends none. */
+  DEALER_FOLLOW_UPS_MAX: wholeNumber(0, 3, 1),
+  /**
+   * How many hours after a pass ends its closing note to a dealer still in conversation may still
+   * be claimed for sending. One older is not sent, and is never sent again.
+   */
+  PASS_CLOSING_NOTE_HOURS: wholeNumber(1, 72, 24),
 
   // --- Long distance: shippers' quotes and the all-in number. ---
   /**

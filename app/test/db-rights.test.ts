@@ -209,6 +209,8 @@ const SCOPED_TABLES = [
   "pass_asks",
   "pass_dealers",
   "pass_notices",
+  "pass_plan_dealers",
+  "pass_plans",
   "passes",
   "run_steps",
   "runs",
@@ -1145,6 +1147,8 @@ describe("the run role's rights on what listings, searches and plans need", () =
       // The dealer's fee and how it is shown are facts of the car: only the check refreshes them.
       { estimatedDealerFees: 0 },
       { feeDisclosure: "no_dealer_fees" },
+      // So is its stock number, which the first email to a dealer names it by.
+      { stockNumber: "PLANTED1" },
       // What the safety agency lists for the car is owner-role code's to write.
       { recallCount: 0 },
       { recallPark: false },
@@ -1237,6 +1241,7 @@ describe("the run role's rights on what listings, searches and plans need", () =
       titleStatus: "clean",
       previousUse: "personal",
       inventoryStatus: "available",
+      stockNumber: "R2207",
       pageUrl: "https://dealer.example/rav4",
       photoUrl: "https://dealer.example/rav4.jpg",
       photoCount: 8,
@@ -1250,6 +1255,8 @@ describe("the run role's rights on what listings, searches and plans need", () =
       storeListings(tx, scope.customerId, searchId, [found], new Date()),
     );
     expect(stored.map((row) => row.vin)).toEqual([found.vin]);
+    // The stock number is a fact of the car, stored with the rest.
+    expect(stored[0]?.stockNumber).toBe("R2207");
     expect(stored[0]).toMatchObject({ status: "considered", shownAt: null, similarMedian: null });
     // The owner role, which the scheduled check runs as, is not held to this.
     await systemRun(database.db, (tx) =>

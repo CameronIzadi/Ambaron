@@ -822,7 +822,7 @@ async function counts(deps: DealersDeps, json: boolean): Promise<number> {
   deps.out("By the maker of the dealer's site:");
   for (const row of found.bySiteMaker) {
     deps.out(
-      `  ${printable(row.siteMaker)}: ${row.dealers} dealers, ${row.notReachable} not reachable (${row.withForm} with a form), ${row.writtenTo} written to, ${row.noReply} no reply, ${row.askedForCallOrText} asked for a call or a text, ${row.needsFreeText} wrote what no fixed reply answers, ${row.quoteInAttachment} sent a price only in an attachment`,
+      `  ${printable(row.siteMaker)}: ${row.dealers} dealers, ${row.notReachable} not reachable (${row.withForm} with a form), ${row.writtenTo} written to, ${row.noReply} no reply, ${row.askedForCallOrText} asked for a call or a text, ${row.needsFreeText} wrote what no fixed reply answers, ${row.quoteInAttachment} sent a price only in an attachment, ${row.askedAboutAmbaron} asked who Ambaron is`,
     );
   }
   deps.out("Buyers who asked for the Buying Pass, by what came of their latest ask:");

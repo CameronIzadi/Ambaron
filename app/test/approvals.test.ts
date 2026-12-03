@@ -8,6 +8,7 @@ import type { Database } from "../src/db/client.js";
 import { lockCustomer } from "../src/db/queries.js";
 import { actions, approvals, events } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
+import { APPROVAL_PAGE_HEADERS } from "../src/http/app.js";
 import {
   everythingTheModelSaw,
   freshDatabase,
@@ -88,6 +89,27 @@ describe("approval links", () => {
     expect(html).toContain('<p class="amount">$45.00</p>');
     expect(html).toContain("To: Halo Nails.");
     expect(html).toContain("For: Deposit for a gel manicure on Thursday.");
+  });
+
+  it("gives every answer under the link its own headers: never kept, no referrer, no script", async () => {
+    const { h, token } = await askToPay();
+    const answers = [
+      await h.ambaron.http.request(`/a/${token}`),
+      await h.ambaron.http.request(`/a/${token}`, { method: "POST" }),
+      // A second tap is refused, and a link nobody made is not found: both are answers too.
+      await h.ambaron.http.request(`/a/${token}`, { method: "POST" }),
+      await h.ambaron.http.request("/a/no-such-link-0123456789abcdef"),
+    ];
+    expect(answers.map((answer) => answer.status)).toEqual([200, 200, 409, 404]);
+    for (const answer of answers) {
+      for (const [name, value] of Object.entries(APPROVAL_PAGE_HEADERS)) {
+        expect(answer.headers.get(name)).toBe(value);
+      }
+      const html = await answer.text();
+      expect(html).not.toContain("<script");
+      // The policy lets the page's own inline style through and nothing else.
+      expect(answer.headers.get("Content-Security-Policy")).not.toContain("script-src");
+    }
   });
 
   it("releases the stored action on the buyer's tap, once", async () => {

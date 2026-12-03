@@ -1,9 +1,16 @@
 import { describe, expect, it } from "vitest";
 import {
+  allowClosingNote,
   allowContactCard,
+  allowDealerEmail,
+  allowDealerFollowUp,
+  allowFirstDealerEmail,
   allowMessageToCustomer,
   allowSignInLink,
+  dealerEmailGrantKind,
   decidePayment,
+  type Grant,
+  isDealerEmailGrant,
   namedByBuyer,
   payeeKey,
 } from "../src/agent/policy.js";
@@ -98,5 +105,76 @@ describe("a payee the buyer named", () => {
     // The same words, in a run started by anything but the buyer's own message.
     expect(namedByBuyer({ trust: "third_party", buyerWords, payee: "Northside Auto" })).toBe(false);
     expect(namedByBuyer({ trust: "system", buyerWords, payee: "Northside Auto" })).toBe(false);
+  });
+});
+
+describe("the grants for code's own emails to dealers", () => {
+  const OPEN = {
+    channelOn: true,
+    ownThread: true,
+    threadOpen: true,
+    outreachAllowed: true,
+    notSuppressed: true,
+    underDailyCap: true,
+  };
+
+  /** Each fact turned false in turn, the rest true: no grant for any. */
+  function eachFactNeeded<Facts extends Record<string, boolean>>(
+    all: Facts,
+    allow: (facts: Facts) => Grant | undefined,
+  ) {
+    expect(allow(all)).toBeDefined();
+    for (const name of Object.keys(all)) {
+      expect(allow({ ...all, [name]: false }), name).toBeUndefined();
+    }
+  }
+
+  it("grants a first email only when the tap released it, it is the email shown, in dealers' hours, on an open thread", () => {
+    const all = { ...OPEN, released: true, namedByApproval: true, inSendHours: true };
+    eachFactNeeded(all, allowFirstDealerEmail);
+    const made = allowFirstDealerEmail(all);
+    expect(made && dealerEmailGrantKind(made)).toBe("first");
+    expect(made && isDealerEmailGrant(made)).toBe(true);
+    expect(made?.reason).toContain("approved by their tap");
+  });
+
+  it("grants a follow-up only after a sent first email with no answer, under the count, after the gap, in hours", () => {
+    const all = {
+      ...OPEN,
+      released: true,
+      firstEmailSent: true,
+      noReplyYet: true,
+      followUpsLeft: true,
+      gapPassed: true,
+      inSendHours: true,
+    };
+    eachFactNeeded(all, allowDealerFollowUp);
+    const made = allowDealerFollowUp(all);
+    expect(made && dealerEmailGrantKind(made)).toBe("follow_up");
+  });
+
+  it("grants a closing note only to a dealer in conversation, in the thread the pass's end just closed", () => {
+    const all = {
+      channelOn: true,
+      ownThread: true,
+      passEndedJustNow: true,
+      closedByThePassEnd: true,
+      inConversation: true,
+      notSuppressed: true,
+    };
+    eachFactNeeded(all, allowClosingNote);
+    const made = allowClosingNote(all);
+    expect(made && dealerEmailGrantKind(made)).toBe("closing");
+  });
+
+  it("keeps a dealer's run's reply its own kind, and gives no other grant a kind", () => {
+    eachFactNeeded(OPEN, allowDealerEmail);
+    const reply = allowDealerEmail(OPEN);
+    expect(reply && dealerEmailGrantKind(reply)).toBe("reply");
+    expect(dealerEmailGrantKind(allowMessageToCustomer())).toBeUndefined();
+    expect(isDealerEmailGrant(allowMessageToCustomer())).toBe(false);
+    // An object shaped like a grant is none of them.
+    const shaped = { reason: "the first email to a dealer" } as unknown as Grant;
+    expect(dealerEmailGrantKind(shaped)).toBeUndefined();
   });
 });

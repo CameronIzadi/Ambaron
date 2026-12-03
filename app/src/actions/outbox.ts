@@ -2,6 +2,7 @@ import { and, eq, gt, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
 import {
   allowContactCard,
   allowMessageToCustomer,
+  dealerEmailGrantKind,
   type Grant,
   isDealerEmailGrant,
   isPassRefundGrant,
@@ -40,11 +41,22 @@ import {
   type Trust,
 } from "../db/schema.js";
 import { customerScope, type Scope, systemRun } from "../db/scope.js";
-import { settleEmailReceipt, startEmailReceipt } from "../dealers/directory.js";
+import {
+  markFutureQuestionSent,
+  settleEmailReceipt,
+  startEmailReceipt,
+} from "../dealers/directory.js";
 import { lockDealerKeys } from "../dealers/locks.js";
-import { DEALER_EMAILS_PER_DAY_DEFAULT, dealerEmailFor, emailsInDay } from "../dealers/outgoing.js";
+import {
+  closingNoteKey,
+  DEALER_EMAILS_PER_DAY_DEFAULT,
+  dealerEmailFor,
+  emailsInDay,
+  IN_CONVERSATION,
+} from "../dealers/outgoing.js";
 import { type DealerOutreach, noOutreach } from "../dealers/outreach.js";
 import { dealerById, isSuppressed, reachOfDealer } from "../dealers/reach.js";
+import { isDealershipSender } from "../dealers/sender.js";
 import { threadById } from "../dealers/threads.js";
 import { CLOSING_NOT_SENT, closingTextKey, isClosing } from "../deletion/closing.js";
 import { storedCarCardLines } from "../estimate/listing.js";
@@ -57,6 +69,7 @@ import {
   nextListNumber,
 } from "../listings/store.js";
 import { cardText, goneCardText } from "../listings/wording.js";
+import { tellOwner } from "../owner/tell.js";
 import { activateReadBack, readBackNoLongerDue } from "../searches/store.js";
 import { safeErrorText } from "../secrets/redact.js";
 import { insertSecrets, type Vault } from "../secrets/vault.js";
@@ -67,6 +80,7 @@ import {
   ContactCardPayload,
   DealerEmailPayload,
   MessagePayload,
+  OutreachStartPayload,
   PaymentPayload,
   RefundPayload,
   SignInPayload,
@@ -145,6 +159,15 @@ export interface OutboxDeps {
    */
   refunds?: PassRefunds | undefined;
   /**
+   * What releases a plan of first emails to dealers when its outreach.start action is sent, after
+   * the buyer's tap (docs/pass.md, "Asking dealers"): the plan waiting to released, as the owner,
+   * only while its pass is live, and the same answer again for a plan already released by this
+   * action. Sending such an action sends nothing else. Left out, every one fails in fixed words
+   * (OUTREACH_NOT_RELEASED) and nothing is released, so none is ever taken for sent without a
+   * release.
+   */
+  releasePlan?: ((actionId: string) => Promise<PlanRelease>) | undefined;
+  /**
    * PASS_NOTICES_AFTER_STOP: true lets the money notices go to a buyer who said STOP. Off unless
    * set, and nothing turns it on: it waits on counsel's answer about what a STOP revokes.
    */
@@ -164,6 +187,12 @@ export interface OutboxDeps {
    * DEALER_EMAILS_PER_DAY_DEFAULT when left out.
    */
   dealerEmailsPerDay?: number | undefined;
+  /**
+   * PASS_CLOSING_NOTE_HOURS: a closing note to a dealer is sent only while its pass ended less
+   * than this long ago, on the database's clock (docs/dealers.md, "The closing note").
+   * CLOSING_NOTE_HOURS_DEFAULT when left out.
+   */
+  closingNoteHours?: number | undefined;
   /**
    * Called with an email's stored provider reference once it is recorded as sent, so a bounce or
    * a complaint that came before its row is applied at once (applyPendingReports in
@@ -223,7 +252,25 @@ export const DEALER_EMAIL_HELD = {
   dailyCap: "the thread had had as many emails as it may in a day, so the email was not sent",
   unbound:
     "the email's thread is no longer bound to the buyer's live Buying Pass and its dealer's address, so the email was not sent",
+  closingNote:
+    "the closing note's thread was not closed by its pass's end alone, or the pass ended too long ago, so it was not sent",
+  answered:
+    "the dealer had answered in the thread before the follow-up was to be sent, so it was not sent",
 } as const;
+
+/**
+ * Why a plan's approval text that code sent by itself was ended unsent when its turn came
+ * (MessagePayload.byItself). Fixed words, stored as the action's error; the buyer is not told, and
+ * their own ask (send_dealer_plan) brings a fresh link.
+ */
+export const APPROVAL_TEXT_HELD = {
+  off: "unasked texts were turned off before the plan's approval text was sent, so it was not sent",
+  paced:
+    "the texting provider marked the buyer's chat critical or opted out before the plan's approval text was sent, so it was not sent",
+} as const;
+
+/** PASS_CLOSING_NOTE_HOURS's default, for an outbox built without the setting. */
+export const CLOSING_NOTE_HOURS_DEFAULT = 24;
 
 /**
  * Why a money notice was not sent: the buyer had said STOP. It is kept, as this failed action,
@@ -252,6 +299,32 @@ export const PASS_TIMER_HELD = "the Buying Pass's text was no longer due when it
  */
 export const PLAN_LACKS_FEATURE =
   "the buyer's plan no longer has what this text needs, so it was not sent";
+
+/**
+ * Whether an email from the dealership's own sender is stored in the thread (isDealershipSender, the
+ * test housekeeping decides a follow-up by): a stranger's or an unauthenticated email does not
+ * count. In the buyer's scope.
+ */
+async function dealershipWroteIn(
+  tx: Tx,
+  thread: { id: string; customerId: string; theirAddress: string },
+): Promise<boolean> {
+  const inbound = await tx
+    .select({
+      direction: dealerEmails.direction,
+      fromAddress: dealerEmails.fromAddress,
+      verdicts: dealerEmails.verdicts,
+    })
+    .from(dealerEmails)
+    .where(
+      and(
+        eq(dealerEmails.threadId, thread.id),
+        eq(dealerEmails.customerId, thread.customerId),
+        eq(dealerEmails.direction, "in"),
+      ),
+    );
+  return inbound.some((email) => isDealershipSender(email, thread));
+}
 
 /**
  * Whether a thread is still what it was opened to (openDealerThread): a thread of the buyer's
@@ -289,6 +362,15 @@ async function threadStillBound(
 /** The one line sent after the contact card has been shared. Fixed, written by code. */
 export const CONTACT_CARD_LINE =
   "I sent you my contact card too. Save it and you can text me here anytime.";
+
+/**
+ * What releasing a plan answered: released (now, or already by this action), or refused with the
+ * fixed words the action fails with, having changed nothing.
+ */
+export type PlanRelease = { status: "released" } | { status: "refused"; reason: string };
+
+/** Why an outreach.start action failed when nothing could release its plan. */
+export const OUTREACH_NOT_RELEASED = "the plan could not be released";
 
 /**
  * What a send hands back: the provider's reference, and what to save in the same step as
@@ -468,7 +550,10 @@ async function atProvider<T>(secrets: string[], work: () => Promise<T>): Promise
     throw error instanceof RecipientOptedOut
       ? new RecipientOptedOut(text, error.status, error.code)
       : error instanceof DefiniteFailure
-        ? new DefiniteFailure(text, { failureCode: error.failureCode })
+        ? new DefiniteFailure(text, {
+            failureCode: error.failureCode,
+            accountRefused: error.accountRefused,
+          })
         : new Error(text);
   } finally {
     clearTimeout(timer);
@@ -529,6 +614,18 @@ export class Outbox {
       throw new Error(
         "an email to a dealer is recorded as approved only with its own grant, and that grant only for one",
       );
+    }
+    // And with the grant made for its own kind: a run's reply (no codeKind) with a reply's, and
+    // each of code's own emails with the grant of its kind, so a first email is never approved by
+    // a reply's facts, nor a reply by a first email's.
+    if (input.status === "approved" && input.kind === "email.send") {
+      const codeKind = input.payload.codeKind;
+      const wanted = codeKind === undefined ? "reply" : codeKind;
+      if (dealerEmailGrantKind(input.grant) !== wanted) {
+        throw new Error(
+          "an email to a dealer is recorded as approved only with the grant made for its own kind",
+        );
+      }
     }
     // And a refund of a pass only with the grant made for one (docs/pass.md, rule 12).
     if (
@@ -631,6 +728,10 @@ export class Outbox {
       if (timerHeld) {
         return { held: timerHeld };
       }
+      const approvalHeld = await this.holdApprovalByItself(tx, scope.customerId, actionId);
+      if (approvalHeld) {
+        return { held: approvalHeld };
+      }
       const money = await this.holdPassNotice(tx, scope.customerId, actionId);
       if (money === "wait") {
         return { waiting: true as const };
@@ -654,8 +755,14 @@ export class Outbox {
             eq(actions.id, actionId),
             eq(actions.status, "approved"),
             // A money notice is never dropped for its wait (docs/pass.md, rule 14): it is held
-            // through quiet hours however long they, or an outage, last.
-            or(gt(actions.updatedAt, tooOld), sql`${actions.payload} ? 'passNotice'`),
+            // through quiet hours however long they, or an outage, last. Nor is the buyer's tap on
+            // a plan of first emails: releasing it sends nothing to anyone, and the release itself
+            // asks that the pass is still live, so a tap the server was down for is never lost.
+            or(
+              gt(actions.updatedAt, tooOld),
+              sql`${actions.payload} ? 'passNotice'`,
+              eq(actions.kind, "outreach.start"),
+            ),
           ),
         )
         .returning();
@@ -717,6 +824,13 @@ export class Outbox {
           },
         );
       }
+      if (claimed.kind === "email.send") {
+        // An email to a dealer: its outcome, the code that says a failure is ours, its time and the
+        // owner's fault in one owner transaction, so a crash keeps all of them or none of them
+        // (what a refund for a failure of ours counts by, docs/pass.md). It raises no text.
+        await this.settleDealerEmailFailure(claimed, status, message, error);
+        return { status, error: message };
+      }
       // One step: mark the outcome and write the notice. A crash cannot separate them.
       const { notice, offHere } = await scope.run(async (tx) => {
         await lockCustomer(tx, claimed.customerId);
@@ -740,8 +854,9 @@ export class Outbox {
       });
       if (status === "failed" && error instanceof DefiniteFailure && error.failureCode) {
         // The adapter's own word that the failure is ours, beside the words for an email to a
-        // dealer, written by the owner (docs/pass.md).
-        await this.recordFailureCode(claimed.id, error.failureCode);
+        // dealer, written by the owner (docs/pass.md); and, when the provider refused the whole
+        // account, the owner's fault in the same step (docs/owner.md).
+        await this.recordFailureCode(claimed.id, error.failureCode, error.accountRefused);
       }
       if (error instanceof RecipientOptedOut) {
         const confirmation =
@@ -812,6 +927,21 @@ export class Outbox {
       // fails, housekeeping applies it at its next pass.
       await this.deps.onDealerEmailSent(sent.providerRef).catch(() => {
         console.warn(`outbox: email ${claimed.id}: reports held for it are left to housekeeping`);
+      });
+    }
+    if (
+      claimed.kind === "email.send" &&
+      DealerEmailPayload.safeParse(claimed.payload).data?.asksFuture === true
+    ) {
+      // A reply that asked the dealer about future requests counts as asking only now that it is
+      // recorded as sent, as the owner; a failed or unknown send marks nothing (docs/dealers.md,
+      // "A dealer's run"). If this fails, the sent email itself keeps the dealer from being asked
+      // again (futureQuestionDue counts it), but a yes in its thread is not taken.
+      await markFutureQuestionSent(this.deps.db, {
+        customerId: claimed.customerId,
+        actionId: claimed.id,
+      }).catch(() => {
+        console.warn(`outbox: email ${claimed.id}: its question about future requests is unmarked`);
       });
     }
     // If this send does not happen now, housekeeping sends the recorded text later.
@@ -948,12 +1078,22 @@ export class Outbox {
    * Writes why a failed email to a dealer is a failure of ours, and when, as the owner: what a
    * refund for a failure of ours rests on is never the run role's to write (docs/pass.md, Sol's
    * finding 6). Only on a failed email.send with no code yet; anything else is left as it is.
+   *
+   * With `accountRefused`, the provider refused for the whole account (DefiniteFailure), and the
+   * owner is told in the same transaction: dealer_mail_refused, about the UTC day, so once a day
+   * however many emails the refusal fails. Nothing of the email, its thread, its dealer or its
+   * buyer goes with it.
    */
-  private async recordFailureCode(actionId: string, code: OurFailureCode): Promise<void> {
-    await systemRun(this.deps.db, (tx) =>
-      tx
+  private async recordFailureCode(
+    actionId: string,
+    code: OurFailureCode,
+    accountRefused = false,
+  ): Promise<void> {
+    const now = this.deps.clock.now();
+    await systemRun(this.deps.db, async (tx) => {
+      const settled = await tx
         .update(actions)
-        .set({ failureCode: code, failureAt: this.deps.clock.now() })
+        .set({ failureCode: code, failureAt: now })
         .where(
           and(
             eq(actions.id, actionId),
@@ -961,8 +1101,60 @@ export class Outbox {
             eq(actions.status, "failed"),
             isNull(actions.failureCode),
           ),
-        ),
-    );
+        )
+        .returning({ id: actions.id });
+      if (accountRefused && settled.length > 0) {
+        await tellOwner(tx, {
+          fault: "dealer_mail_refused",
+          about: now.toISOString().slice(0, 10),
+        });
+      }
+    });
+  }
+
+  /**
+   * Settles an email to a dealer whose send failed or ended unknown, in one transaction as the
+   * owner under the buyer's lock: the status and its words, and for a definite refusal the adapter
+   * marked as ours, its code and time (actions.failure_code, failure_at), with the owner's
+   * dealer_mail_refused when the provider refused the whole account. Only while the email is still
+   * this worker's claim (sending, as the claim left it): one a sweep has since taken for unknown is
+   * left as it is. Nothing of it raises a text to the buyer (recordNotice).
+   */
+  private async settleDealerEmailFailure(
+    claimed: ActionRow,
+    status: "failed" | "unknown",
+    message: string,
+    error: unknown,
+  ): Promise<void> {
+    const ours =
+      status === "failed" && error instanceof DefiniteFailure ? error.failureCode : undefined;
+    await systemRun(this.deps.db, async (tx) => {
+      await lockCustomer(tx, claimed.customerId);
+      const now = this.deps.clock.now();
+      const settled = await tx
+        .update(actions)
+        .set({
+          status,
+          error: message,
+          updatedAt: now,
+          ...(ours ? { failureCode: ours, failureAt: now } : {}),
+        })
+        .where(
+          and(
+            eq(actions.id, claimed.id),
+            eq(actions.customerId, claimed.customerId),
+            eq(actions.status, "sending"),
+            eq(actions.updatedAt, claimed.updatedAt),
+          ),
+        )
+        .returning({ id: actions.id });
+      if (ours && settled.length > 0 && (error as DefiniteFailure).accountRefused) {
+        await tellOwner(tx, {
+          fault: "dealer_mail_refused",
+          about: now.toISOString().slice(0, 10),
+        });
+      }
+    });
   }
 
   /**
@@ -1214,6 +1406,15 @@ export class Outbox {
     if (await this.deps.passTextsWaitOnPacing?.(tx, { customerId, timezone, now })) {
       return end(MONEY_NOTICE_PACED);
     }
+    // The live text answers a payment the buyer just made: applied from the provider's delivery or
+    // the buyer's own ask, it goes at once at any hour. Found by housekeeping's reconcile (a lost
+    // delivery, perhaps a day later), it waits for the morning as the notices about money do.
+    if (
+      about.kind === "pass_live" &&
+      (about.appliedBy === "delivery" || about.appliedBy === "ask")
+    ) {
+      return undefined;
+    }
     return isQuiet(now, timezone, this.deps.quietHours) ? "wait" : undefined;
   }
 
@@ -1229,7 +1430,7 @@ export class Outbox {
     actionId: string,
   ): Promise<string | undefined> {
     const [row] = await tx
-      .select({ kind: actions.kind, payload: actions.payload })
+      .select({ kind: actions.kind, payload: actions.payload, key: actions.idempotencyKey })
       .from(actions)
       .where(and(eq(actions.id, actionId), eq(actions.status, "approved")))
       .limit(1);
@@ -1244,26 +1445,36 @@ export class Outbox {
     await lockCustomer(tx, customerId);
     const thread = payload.success ? await threadById(tx, payload.data.threadId) : undefined;
     await lockDealerKeys(tx, { dealerIds: [thread?.dealerId], addresses: [thread?.theirAddress] });
-    const reason = !this.deps.adapters.dealerEmail
-      ? DEALER_EMAIL_HELD.off
-      : thread?.status !== "open"
-        ? DEALER_EMAIL_HELD.closed
-        : // A dealer's no and the day's cap are asked again here, in the claim: an email
-          // approved before the dealer said no is not sent after it (docs/dealers.md).
-          (await isSuppressed(tx, { dealerId: thread.dealerId, address: thread.theirAddress }))
-          ? DEALER_EMAIL_HELD.suppressed
-          : !(await (this.deps.dealerOutreach ?? noOutreach).mayContact(tx, customerId))
-            ? DEALER_EMAIL_HELD.outreach
-            : !(await threadStillBound(tx, customerId, thread))
-              ? DEALER_EMAIL_HELD.unbound
-              : (await emailsInDay(tx, {
-                    threadId: thread.id,
-                    now: this.deps.clock.now(),
-                    approved: false,
-                    except: actionId,
-                  })) >= (this.deps.dealerEmailsPerDay ?? DEALER_EMAILS_PER_DAY_DEFAULT)
-                ? DEALER_EMAIL_HELD.dailyCap
-                : undefined;
+    // The one exception: a closing note goes into a thread its pass's end closed, after that end
+    // (docs/dealers.md, "The closing note"). Every other email is held as before.
+    const reason =
+      payload.data?.codeKind === "closing"
+        ? await this.holdClosingNote(tx, thread, row.key)
+        : !this.deps.adapters.dealerEmail
+          ? DEALER_EMAIL_HELD.off
+          : thread?.status !== "open"
+            ? DEALER_EMAIL_HELD.closed
+            : // A dealer's no and the day's cap are asked again here, in the claim: an email
+              // approved before the dealer said no is not sent after it (docs/dealers.md).
+              (await isSuppressed(tx, { dealerId: thread.dealerId, address: thread.theirAddress }))
+              ? DEALER_EMAIL_HELD.suppressed
+              : !(await (this.deps.dealerOutreach ?? noOutreach).mayContact(tx, customerId))
+                ? DEALER_EMAIL_HELD.outreach
+                : !(await threadStillBound(tx, customerId, thread))
+                  ? DEALER_EMAIL_HELD.unbound
+                  : (await emailsInDay(tx, {
+                        threadId: thread.id,
+                        now: this.deps.clock.now(),
+                        approved: false,
+                        except: actionId,
+                      })) >= (this.deps.dealerEmailsPerDay ?? DEALER_EMAILS_PER_DAY_DEFAULT)
+                    ? DEALER_EMAIL_HELD.dailyCap
+                    : // A follow-up is decided again here: one recorded before the dealer's own
+                      // email was stored, or before a run classed a reply, is not sent after it.
+                      payload.data?.codeKind === "follow_up" &&
+                        (thread.reply !== null || (await dealershipWroteIn(tx, thread)))
+                      ? DEALER_EMAIL_HELD.answered
+                      : undefined;
     if (!reason) {
       return undefined;
     }
@@ -1273,6 +1484,56 @@ export class Outbox {
       .where(and(eq(actions.id, actionId), eq(actions.status, "approved")))
       .returning({ id: actions.id });
     return ended ? reason : undefined;
+  }
+
+  /**
+   * Why a closing note may not go now, or undefined when it may: the channel is on; the thread is
+   * the buyer's (read in their scope), a dealer's, and closed with no reason of its own, so by its
+   * pass's end and by nothing else; the dealer was in conversation (IN_CONVERSATION, the list the
+   * recorder uses); the action is the closing note's own for that thread (its key is
+   * closingNoteKey's), so nothing but the recorder's note is let in; that pass has ended, less than
+   * PASS_CLOSING_NOTE_HOURS ago on the database's clock; and neither the dealer nor its address said
+   * no. It asks for no live pass, no open thread and no room in the day's cap: those hold every other
+   * email. Under the buyer's, the dealer's and the address's locks, which holdDealerEmail took.
+   */
+  private async holdClosingNote(
+    tx: Tx,
+    thread: Awaited<ReturnType<typeof threadById>>,
+    key: string,
+  ): Promise<string | undefined> {
+    if (!this.deps.adapters.dealerEmail) {
+      return DEALER_EMAIL_HELD.off;
+    }
+    if (
+      !thread?.passId ||
+      !thread.dealerId ||
+      thread.counterparty !== "dealer" ||
+      thread.status !== "closed" ||
+      thread.closeReason !== null ||
+      thread.reply === null ||
+      !IN_CONVERSATION.includes(thread.reply) ||
+      key !== closingNoteKey(thread.id)
+    ) {
+      return DEALER_EMAIL_HELD.closingNote;
+    }
+    if (await isSuppressed(tx, { dealerId: thread.dealerId, address: thread.theirAddress })) {
+      return DEALER_EMAIL_HELD.suppressed;
+    }
+    const hours = this.deps.closingNoteHours ?? CLOSING_NOTE_HOURS_DEFAULT;
+    const [pass] = await tx
+      .select({
+        fresh: sql<boolean>`${passes.endedAt} > clock_timestamp() - make_interval(hours => ${hours}::int)`,
+      })
+      .from(passes)
+      .where(
+        and(
+          eq(passes.id, thread.passId),
+          eq(passes.customerId, thread.customerId),
+          eq(passes.status, "ended"),
+        ),
+      )
+      .limit(1);
+    return pass?.fresh === true ? undefined : DEALER_EMAIL_HELD.closingNote;
   }
 
   /**
@@ -1289,36 +1550,98 @@ export class Outbox {
       const carried = MessagePayload.safeParse(action.payload);
       const link = carried.success ? carried.data.approval : undefined;
       if (link) {
-        // This text's own link is dead. The request stops waiting only if the buyer holds no
-        // other link for it: a later text may have delivered a fresh one.
-        const now = this.deps.clock.now();
-        await tx
-          .update(approvals)
-          .set({ expiresAt: now })
-          .where(
-            and(eq(approvals.id, link.id), isNull(approvals.usedAt), gt(approvals.expiresAt, now)),
-          );
-        const [other] = await tx
-          .select({ id: approvals.id })
-          .from(approvals)
-          .where(
-            and(
-              eq(approvals.actionId, link.actionId),
-              isNull(approvals.usedAt),
-              gt(approvals.expiresAt, now),
-            ),
-          )
-          .limit(1);
-        if (!other) {
-          await this.cancelWaiting(
-            tx,
-            link.actionId,
-            "the text with the approval link could not be sent",
-          );
-        }
+        await this.endTextsLink(tx, link);
       }
     }
     return this.recordNotice(tx, action, outcome);
+  }
+
+  /**
+   * A text with an approval link that did not go: its own link is dead, and the request stops
+   * waiting only if the buyer holds no other link for it (a later text may have delivered a fresh
+   * one).
+   */
+  private async endTextsLink(tx: Tx, link: { id: string; actionId: string }): Promise<void> {
+    const now = this.deps.clock.now();
+    await tx
+      .update(approvals)
+      .set({ expiresAt: now })
+      .where(
+        and(eq(approvals.id, link.id), isNull(approvals.usedAt), gt(approvals.expiresAt, now)),
+      );
+    const [other] = await tx
+      .select({ id: approvals.id })
+      .from(approvals)
+      .where(
+        and(
+          eq(approvals.actionId, link.actionId),
+          isNull(approvals.usedAt),
+          gt(approvals.expiresAt, now),
+        ),
+      )
+      .limit(1);
+    if (!other) {
+      await this.cancelWaiting(
+        tx,
+        link.actionId,
+        "the text with the approval link could not be sent",
+      );
+    }
+  }
+
+  /**
+   * Ends a plan's approval text that code sent by itself (MessagePayload.byItself) unsent when the
+   * buyer has said STOP or pacing holds them now (passTextsWaitOnPacing), read under the buyer's
+   * lock, and its link with it, so the plan has no live link and the buyer's own ask brings a fresh
+   * one (docs/pass.md, "The plan and the one approval"). Not held for quiet hours: it answers a
+   * payment. Any other action is left as it is.
+   */
+  private async holdApprovalByItself(
+    tx: Tx,
+    customerId: string,
+    actionId: string,
+  ): Promise<string | undefined> {
+    const [row] = await tx
+      .select({ kind: actions.kind, payload: actions.payload })
+      .from(actions)
+      .where(and(eq(actions.id, actionId), eq(actions.status, "approved")))
+      .limit(1);
+    const carried =
+      row?.kind === "message.send" ? MessagePayload.safeParse(row.payload) : undefined;
+    const link = carried?.success ? carried.data.approval : undefined;
+    if (!link || carried?.data?.byItself !== true) {
+      return undefined;
+    }
+    await lockCustomer(tx, customerId);
+    const [buyer] = await tx
+      .select({ timezone: customers.timezone, unaskedOffAt: customers.unaskedOffAt })
+      .from(customers)
+      .where(eq(customers.id, customerId))
+      .limit(1);
+    const now = this.deps.clock.now();
+    const reason =
+      !buyer || buyer.unaskedOffAt
+        ? APPROVAL_TEXT_HELD.off
+        : (await this.deps.passTextsWaitOnPacing?.(tx, {
+              customerId,
+              timezone: buyer.timezone ?? DEFAULT_TIMEZONE,
+              now,
+            }))
+          ? APPROVAL_TEXT_HELD.paced
+          : undefined;
+    if (!reason) {
+      return undefined;
+    }
+    const [ended] = await tx
+      .update(actions)
+      .set({ status: "failed", error: reason, updatedAt: now })
+      .where(and(eq(actions.id, actionId), eq(actions.status, "approved")))
+      .returning({ id: actions.id });
+    if (!ended) {
+      return undefined;
+    }
+    await this.endTextsLink(tx, link);
+    return reason;
   }
 
   /**
@@ -1378,7 +1701,30 @@ export class Outbox {
         return this.sendDealerEmail(scope, action);
       case "refund.make":
         return this.sendRefund(action);
+      case "outreach.start":
+        return this.sendOutreachStart(action);
     }
+  }
+
+  /**
+   * Releases the plan of first emails the buyer approved by their tap, and sends nothing: each
+   * first email is recorded later, inside dealers' hours, with its own grant. A release that was
+   * refused (the pass no longer live, say) fails the action in its fixed words and changed
+   * nothing. One that threw may have committed, so it is unknown, and housekeeping finishes it the
+   * same way, since a release is idempotent. Neither texts the buyer (recordNotice).
+   */
+  private async sendOutreachStart(action: ActionRow): Promise<Sent> {
+    const release = this.deps.releasePlan;
+    if (!release) {
+      throw new DefiniteFailure(OUTREACH_NOT_RELEASED);
+    }
+    await beforeSending(async () => OutreachStartPayload.parse(action.payload));
+    const released = await atProvider([], () => release(action.id));
+    if (released.status !== "released") {
+      throw new DefiniteFailure(released.reason);
+    }
+    // No provider is reached: the reference names what happened, for a person reading the record.
+    return { providerRef: `plan-released:${action.id}` };
   }
 
   /**
@@ -1774,6 +2120,11 @@ export class Outbox {
     // A refund that failed or could not be confirmed raises no text: the buyer was told one is
     // on its way when it was decided, and the provider's own word settles it (docs/pass.md).
     if (action.kind === "refund.make") {
+      return undefined;
+    }
+    // A plan of first emails that could not be released raises no text: the note tells the
+    // buyer's next run that no approved plan is in force, and the buyer asks again.
+    if (action.kind === "outreach.start") {
       return undefined;
     }
     // A payment is the one action left that raises a notice. Its payee was cleaned when

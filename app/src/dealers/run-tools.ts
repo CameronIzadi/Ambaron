@@ -8,9 +8,13 @@
 // - reply_to_dealer chooses one of code's fixed replies (src/dealers/reply-wording.ts), written
 //   from the stored car and the buyer's ZIP code. It acts, so it is marked `acts` and calls
 //   mustBeActing itself, and code decides (decideDealerReply in src/agent/policy.ts, through
-//   recordDealerEmail), allow or deny and never the buyer's tap in this build. One a run.
+//   recordDealerEmail, which the owner's side of the run calls: DealerRuns.recordReply), allow or
+//   deny and never the buyer's tap in this build. One a run. Whether the reply also asks the
+//   dealer once about future requests is code's alone, decided in that same step.
 // - note_for_buyer chooses a kind of news, and for a question only the buyer can answer a topic;
 //   code writes the text (src/dealers/news-wording.ts).
+// - record_future_answer passes on the dealer's yes or no to the one question about future
+//   requests; code decides whether it counts and which address a yes is for (recordThreadOptIn).
 // - finish ends the run with nothing more.
 //
 // Nothing here speaks of financing, a contract, or pickup or delivery: those wait until after
@@ -30,14 +34,13 @@ import { RUN_CLASSES } from "./dealer-runs.js";
 import type { DealerNewsDesk } from "./news.js";
 import { NEWS_REFUSED } from "./news.js";
 import { NEWS_TOPICS } from "./news-wording.js";
-import { DEALER_EMAIL_REFUSED, recordDealerEmail } from "./outgoing.js";
+import { DEALER_EMAIL_REFUSED } from "./outgoing.js";
 import type { DealerOutreach } from "./outreach.js";
 import { passes } from "./quote-facts.js";
 import { threadQuotes } from "./quote-store.js";
 import {
   DEALER_REPLY_KINDS,
   type DealerReplyKind,
-  dealerReplyText,
   replyFits,
   replySubject,
 } from "./reply-wording.js";
@@ -50,8 +53,10 @@ export interface DealerRunState {
   replied: boolean;
   /** The email's class once this run recorded it, or found it recorded: null until then. */
   classed: DealerEmailClass | null;
+  /** Set once this run called record_future_answer: one answer a run. */
+  futureAnswered?: boolean;
   deps: {
-    runs: Pick<DealerRuns, "recordClass">;
+    runs: Pick<DealerRuns, "recordClass" | "recordReply" | "recordFutureAnswer">;
     news: Pick<DealerNewsDesk, "record" | "recordAfterRun" | "settle">;
     /** Whether the dealer channel is on (DEALER_EMAIL is not off). */
     channelOn: boolean;
@@ -173,6 +178,7 @@ type NoteArgs = {
   kind: (typeof NEWS_KINDS)[number];
   topic?: DealerNewsTopic | undefined;
 };
+type FutureArgs = { answer: "yes" | "no" };
 type FinishArgs = { reason: string };
 
 // biome-ignore lint/suspicious/noExplicitAny: the registry holds tools with different argument types.
@@ -180,7 +186,7 @@ export function dealerRunTools(kit: ToolKit): ToolDef<any>[] {
   const recordDealerReply: ToolDef<ClassArgs> = {
     name: "record_dealer_reply",
     description:
-      "Record what the dealer's email that started this run is: first, before anything else, once. partial_price: a price, whole or in part, in the email's own words (code raises it to a full quote when it is itemised and adds up); quote_in_attachment: a price only in an attachment; asked_for_phone_or_call; asked_to_text; visit_required: a price only in person; car_gone: the car has sold; wrong_car: an answer about a different car; needs_free_text: it asks or says something none of the fixed replies answers; opt_out: the dealer asks not to be written to again, in any words; other: anything else. A class once recorded stands.",
+      "Record what the dealer's email that started this run is: first, before anything else, once. partial_price: a price, whole or in part, in the email's own words (code raises it to a full quote when it is itemised and adds up); quote_in_attachment: a price only in an attachment; asked_for_phone_or_call; asked_to_text; visit_required: a price only in person; car_gone: the car has sold; wrong_car: an answer about a different car; asked_about_ambaron: it asks who or what Ambaron is, whether the buyer is real, who pays, or whether the dealership is charged; needs_free_text: it asks or says something none of the fixed replies answers; opt_out: the dealer asks not to be written to again, in any words; other: anything else. A class once recorded stands.",
     args: z.strictObject({ kind: z.enum(RUN_CLASSES).describe("What the email is.") }),
     trust: ["dealer"],
     label: "shopping",
@@ -224,7 +230,7 @@ export function dealerRunTools(kit: ToolKit): ToolDef<any>[] {
   const replyToDealer: ToolDef<ReplyArgs> = {
     name: "reply_to_dealer",
     description:
-      "Send the dealer one of code's fixed replies, in this thread. Code writes every word from the stored car and the buyer's ZIP code, with the sign-off. ask_again: thanks, and the request for the itemized out-the-door price in writing again; email_only: you work by email only and cannot take a call or a text, and the request again; in_the_email: you cannot open attachments yet, so please put the price in the body of the reply; this_car: the buyer is asking about this car specifically, is it still available, and the request again; passed_on: the question was passed to the buyer (after note_for_buyer, needs_buyer), and the request meanwhile; quote_received: thanks, the quote is being passed to the buyer (only once a quote recorded from the email's own words is itemised and adds up). Only after record_dealer_reply, at most once a run, and only a reply that answers the email: when none does, send nothing.",
+      "Send the dealer one of code's fixed replies, in this thread. Code writes every word from the stored car and the buyer's ZIP code, with the sign-off. ask_again: thanks, and the request for the itemized out-the-door price in writing again; email_only: you work by email only and cannot take a call or a text, and the request again; in_the_email: you cannot open attachments yet, so please put the price in the body of the reply; this_car: the buyer is asking about this car specifically, is it still available, and the request again; passed_on: the question was passed to the buyer (after note_for_buyer, needs_buyer), and the request meanwhile; quote_received: thanks, the quote is being passed to the buyer (only once a quote recorded from the email's own words is itemised and adds up); about_ambaron: who Ambaron is (an AI assistant writing for one real buyer who pays Ambaron, with no charge to the dealership), and the request again (only for an email classed asked_about_ambaron). Only after record_dealer_reply, at most once a run, and only a reply that answers the email: when none does, send nothing.",
     args: z.strictObject({
       kind: z.enum(DEALER_REPLY_KINDS).describe("Which of code's replies to send."),
     }),
@@ -273,30 +279,33 @@ export function dealerRunTools(kit: ToolKit): ToolDef<any>[] {
           "the car's stored listing or the buyer's ZIP code is not on file, so code cannot write a reply. Nothing was sent.",
         );
       }
-      const recorded = await ctx.scope.run((tx) =>
-        recordDealerEmail(
-          tx,
-          {
-            outbox: ctx.outbox,
-            channelOn: state.deps.channelOn,
-            outreach: state.deps.outreach,
-            emailsPerDay: state.deps.emailsPerDay,
-            now: ctx.clock.now(),
-          },
-          {
-            customerId: ctx.scope.customerId,
-            runId: ctx.runId,
-            // One reply for one dealer's email, whatever try of its event records it.
-            idempotencyKey: idempotencyKey("dealer_reply", ctx.eventId),
-            threadId: state.threadId,
-            subject: basis.subject,
-            text: dealerReplyText(args.kind, facts),
-            answers: state.emailId,
-            replyKind: args.kind,
-            unfit: replyFits(args.kind, basis.fit),
-          },
-        ),
-      );
+      if (!claim) {
+        return NOT_HERE;
+      }
+      // Recorded by the owner's side of the run, which also decides, by code's rule, whether the
+      // reply asks the dealer about future requests (docs/dealers.md, "A dealer's run").
+      const recorded = await state.deps.runs.recordReply({
+        customerId: ctx.scope.customerId,
+        claim,
+        deps: {
+          outbox: ctx.outbox,
+          channelOn: state.deps.channelOn,
+          outreach: state.deps.outreach,
+          emailsPerDay: state.deps.emailsPerDay,
+          now: ctx.clock.now(),
+        },
+        reply: {
+          runId: ctx.runId,
+          // One reply for one dealer's email, whatever try of its event records it.
+          idempotencyKey: idempotencyKey("dealer_reply", ctx.eventId),
+          threadId: state.threadId,
+          subject: basis.subject,
+          answers: state.emailId,
+          kind: args.kind,
+          facts,
+          unfit: replyFits(args.kind, basis.fit),
+        },
+      });
       if (recorded.status === "refused") {
         return refused(REPLY_REFUSALS[recorded.reason] ?? "the reply was not sent.");
       }
@@ -402,6 +411,50 @@ export function dealerRunTools(kit: ToolKit): ToolDef<any>[] {
     },
   };
 
+  const recordFutureAnswer: ToolDef<FutureArgs> = {
+    name: "record_future_answer",
+    description:
+      "Record the dealer's answer, in this email, to Ambaron's earlier question whether out-the-door price requests from Ambaron's other buyers may be sent to this address: yes or no. Code decides whether it counts (the question was asked earlier in this thread, and this email is from the dealership's own address) and which address a yes is for. It changes nothing else the run does. Only after record_dealer_reply, at most once a run.",
+    args: z.strictObject({
+      answer: z.enum(["yes", "no"]).describe("The dealer's answer to that question."),
+    }),
+    trust: ["dealer"],
+    label: "shopping",
+    async run(ctx, args) {
+      const state = ctx.dealerRun;
+      const claim = ctx.scope.claim;
+      if (!state || !claim || ctx.trust !== "dealer") {
+        return NOT_HERE;
+      }
+      if (state.classed === null) {
+        return CLASS_FIRST;
+      }
+      if (state.futureAnswered) {
+        return refused(
+          "the dealer's answer was already recorded in this run. Nothing more was done.",
+        );
+      }
+      state.futureAnswered = true;
+      const outcome = await state.deps.runs.recordFutureAnswer({
+        customerId: ctx.scope.customerId,
+        claim,
+        emailId: state.emailId,
+        saidYes: args.answer === "yes",
+      });
+      return outcome === "recorded"
+        ? {
+            ok: true,
+            status: "recorded",
+            note: "Code recorded the dealer's yes for the address this email came from. Nothing else changes.",
+          }
+        : {
+            ok: true,
+            status: "not_recorded",
+            note: "Code recorded nothing from this answer. Nothing else changes.",
+          };
+    },
+  };
+
   const finish: ToolDef<FinishArgs> = {
     name: "finish",
     description:
@@ -424,5 +477,5 @@ export function dealerRunTools(kit: ToolKit): ToolDef<any>[] {
     },
   };
 
-  return [recordDealerReply, replyToDealer, noteForBuyer, finish];
+  return [recordDealerReply, replyToDealer, noteForBuyer, recordFutureAnswer, finish];
 }

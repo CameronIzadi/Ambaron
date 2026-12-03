@@ -130,7 +130,9 @@ describe("boundaries in the code", () => {
       "src/approvals/service.ts", // finding an approval by its token
       "src/billing/pass-asks.ts", // the record of who asked for the pass: the run role may read its buyer's row and write none
       "src/billing/pass-decide.ts", // the event's one decision about the pass: the ask, which no run may write, with its text, in one transaction with the claim renewed
+      "src/billing/pass-plan.ts", // the plan of first emails and its approval: the plan, its rows and its outreach.start action, which only the owner writes, and housekeeping's plans owed across buyers
       "src/billing/pass-reach.ts", // the reach shown before paying: it puts dealers on the shared list, stores a site's reading once for every buyer and claims a reading, which no run may write
+      "src/billing/pass-send.ts", // housekeeping's sending of the passes' first emails and follow-ups, and "no reply": a plan's rows and a thread's reply, which no run may write, found across buyers
       "src/billing/pass-store.ts", // writing a Buying Pass and reading the provider's ids for it: the run role cannot write the pass, nor read its provider ids
       "src/billing/store.ts", // changing a buyer's plan and reading their provider ids: the run role can write neither the plan nor billing_accounts
       "src/db/scope.ts", // where it is defined

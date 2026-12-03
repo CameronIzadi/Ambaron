@@ -67,6 +67,8 @@ describe("the closed list", () => {
       "payment_missing_at_provider",
       "event_given_up",
       "model_provider_refusing",
+      "dealer_mail_refused",
+      "refund_needs_owner",
     ]);
     for (const name of OWNER_FAULT_NAMES) {
       const entry = OWNER_FAULTS[name];
@@ -82,6 +84,7 @@ describe("the closed list", () => {
     expect(OWNER_FAULTS.listings_budget_reached.about).toBe("day");
     expect(OWNER_FAULTS.event_given_up.about).toBe("id");
     expect(OWNER_FAULTS.model_provider_refusing.about).toBe("day");
+    expect(OWNER_FAULTS.dealer_mail_refused.about).toBe("day");
   });
 
   it("is the only source of a fault's name: a name not on it does not compile, and is refused at run time", async () => {

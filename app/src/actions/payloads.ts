@@ -35,6 +35,14 @@ export const MessagePayload = z.object({
         "pass_ending",
         "pass_ended",
       ]),
+      /**
+       * For the live text alone: what applied the payment that made the pass live. "delivery" (the
+       * provider's verified delivery) and "ask" (the buyer's own ask for the pass) answer what the
+       * buyer just did, so the text goes at once, at any hour; "reconcile" (housekeeping found the
+       * payment, a delivery having been lost) waits for the end of the buyer's quiet hours, as the
+       * notices about money do (holdPassNotice, docs/pass.md, rule 14). Left out, it waits.
+       */
+      appliedBy: z.enum(["delivery", "ask", "reconcile"]).optional(),
     })
     .optional(),
   /**
@@ -86,6 +94,14 @@ export const MessagePayload = z.object({
   approval: z
     .object({ id: z.uuid(), actionId: z.uuid(), ttlMinutes: z.number().int().positive() })
     .optional(),
+  /**
+   * True on a plan's approval text that code sent by itself, after a payment or from housekeeping's
+   * plans owed, and not on the one the buyer's own ask sends (docs/pass.md, "The plan and the one
+   * approval"). The outbox's claim ends it unsent when the buyer has said STOP or pacing holds them
+   * (APPROVAL_TEXT_HELD), and its link with it; the buyer's own ask brings a fresh one. It is not
+   * held for quiet hours: it answers a payment the buyer just made.
+   */
+  byItself: z.literal(true).optional(),
   /**
    * The cars this text carries, each named by its stored row in the buyer's search
    * (docs/listings.md, rule 3). The only way a picture goes on a text: never an address, a
@@ -206,5 +222,59 @@ export const DealerEmailPayload = z.strictObject({
    * so the buyer's news says "I've asked them again" only after that reply was sent.
    */
   replyKind: z.enum(DEALER_REPLY_KINDS).optional(),
+  /**
+   * For an email code starts and writes in its own fixed words (src/dealers/outreach-wording.ts):
+   * the first email of a plan the buyer approved, a follow-up, or the closing note when the pass
+   * ends. Each is recorded only with its own grant (src/agent/policy.ts). A dealer's run's reply
+   * never carries one: recordDealerEmail has no way to set it.
+   */
+  codeKind: z.enum(["first", "follow_up", "closing"]).optional(),
+  /**
+   * Set by code when this reply carries the one question whether future requests may come to
+   * this address (FUTURE_REQUESTS_PARAGRAPH). Code decides it where the reply is recorded; once
+   * the email is sent, the question is marked asked for its dealer.
+   */
+  asksFuture: z.literal(true).optional(),
+  /** For a first email: the row of the buyer's approved plan it was recorded for. */
+  planDealerId: z.uuid().optional(),
 });
 export type DealerEmailPayload = z.infer<typeof DealerEmailPayload>;
+
+/** Code's kinds of email to a dealer, each with a grant of its own (DealerEmailPayload.codeKind). */
+export type DealerEmailCodeKind = NonNullable<DealerEmailPayload["codeKind"]>;
+
+/**
+ * The most dealers one plan may name. PASS_DEALERS_MAX is the setting, at most 50; the code that
+ * makes a plan holds it to the setting, and this to the setting's own bound.
+ */
+export const OUTREACH_PLAN_DEALERS_MAX = 50;
+
+/**
+ * The plan of first emails the buyer approves by one tap (docs/pass.md, "Asking dealers"): the
+ * pass, the plan, and for each dealer its row of the plan, the dealer on Ambaron's list, the car,
+ * its wave and the first email exactly as it will be sent. Nothing is sent when this action is
+ * sent: the outbox releases the plan, and each first email is recorded later, inside dealers'
+ * hours, with its own grant, copying its subject and text from here. The approval's digest
+ * covers the whole payload, so a changed plan is a different action and an old link cannot
+ * release it. Strict, like every payload that leaves for a dealer.
+ */
+export const OutreachStartPayload = z.strictObject({
+  passId: z.uuid(),
+  planId: z.uuid(),
+  dealers: z
+    .array(
+      z.strictObject({
+        planDealerId: z.uuid(),
+        dealerId: z.uuid(),
+        listingId: z.uuid(),
+        wave: z.union([z.literal(1), z.literal(2)]),
+        /** One line, as DealerEmailPayload's. */
+        subject: z.string().min(1).max(200),
+        /** Plain text, as DealerEmailPayload's. */
+        text: z.string().min(1).max(20_000),
+      }),
+    )
+    .min(1)
+    .max(OUTREACH_PLAN_DEALERS_MAX),
+});
+export type OutreachStartPayload = z.infer<typeof OutreachStartPayload>;

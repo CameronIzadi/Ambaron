@@ -260,6 +260,20 @@ function whole(value: unknown, max: number): number | null {
     : null;
 }
 
+/**
+ * A stock number as the desk keeps it: trimmed, and only when it is 1 to 40 letters, digits and
+ * dashes and nothing else. It is written into the first email to a dealer, so nothing that could
+ * carry words, markup or a second line is kept; the CHECK on `listings.stock_number` holds the
+ * database to the same form.
+ */
+export function cleanStockNumber(value: unknown): string | null {
+  if (typeof value !== "string") {
+    return null;
+  }
+  const trimmed = value.trim();
+  return /^[A-Za-z0-9-]{1,40}$/.test(trimmed) ? trimmed : null;
+}
+
 function distance(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= DISTANCE_MAX
     ? value
@@ -319,6 +333,7 @@ export function cleanListing(
     titleStatus: name(raw.title_status),
     previousUse: name(raw.previous_use),
     inventoryStatus: name(raw.inventory_status),
+    stockNumber: cleanStockNumber(raw.stock_number),
     pageUrl: cleanListingAddress(raw.vdp_url),
     photoUrl: choosePhoto(photos, context.photosMinForReal),
     photoCount: photos.length,

@@ -781,20 +781,15 @@ describe("the owner's faults for a pass's refund and payment (docs/owner.md)", (
     expect(await faultsAbout(h, already.passId)).toEqual(["refund_refused"]);
   });
 
-  it("stores no fault for the reasons that are the owner's list alone, nor for a refund that went through", async () => {
+  it("stores refund_needs_owner once for each of its four reasons, as each is recorded", async () => {
     const h = harness(database, { script });
     vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const quiet: Bought[] = [
-      await ourRefundBecomes(h, "requires_action"),
-      await ourRefundBecomes(h, "canceled"),
-      await ourRefundBecomes(h, "failed", { failure: "merchant_request" }),
-      await ourRefundBecomes(h, "succeeded"),
-    ];
+    // Read twice by ourRefundBecomes: still one fault.
+    const needsAction = await ourRefundBecomes(h, "requires_action");
     // Refunds by someone else that do not cover it.
     const other = await bought(h);
     fake(h).addRefundRecord(other.paymentId ?? "", record({ amountCents: 5_000 }));
     await cancelWithRefund(h, other);
-    quiet.push(other);
     // More than one refund that could be ours.
     const ambiguous = await bought(h);
     fake(h).refundAnswer = "lost";
@@ -806,7 +801,6 @@ describe("the owner's faults for a pass's refund and payment (docs/owner.md)", (
       );
     }
     await later(h, REFUND_READ_AFTER_MINUTES + 1);
-    quiet.push(ambiguous);
     // A capture that is not what the pass recorded.
     fake(h).refundAnswer = "made";
     const short = await bought(h);
@@ -815,21 +809,58 @@ describe("the owner's faults for a pass's refund and payment (docs/owner.md)", (
       fake(h).passPresent.set(short.sessionId, { ...paid, capturedCents: 10_000 });
     }
     await cancelWithRefund(h, short);
-    quiet.push(short);
+    const owed = [needsAction, other, ambiguous, short];
+    // The reads that follow, for days, store nothing more.
+    await later(h, 3 * 24 * 60);
+    const reasons = [];
+    for (const who of owed) {
+      reasons.push((await passRow(h, who.passId)).refundReason);
+      expect(await faultsAbout(h, who.passId)).toEqual(["refund_needs_owner"]);
+    }
+    expect(reasons).toEqual([
+      "requires_action",
+      "found_other_refunds",
+      "ambiguous_refunds",
+      "mismatch",
+    ]);
+  });
+
+  it("stores no fault for a refund stopped by hand, nor for one that went through", async () => {
+    const h = harness(database, { script });
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const quiet: Bought[] = [
+      await ourRefundBecomes(h, "canceled"),
+      await ourRefundBecomes(h, "failed", { failure: "merchant_request" }),
+      await ourRefundBecomes(h, "succeeded"),
+    ];
     const reasons = [];
     for (const who of quiet) {
       reasons.push((await passRow(h, who.passId)).refundReason);
       expect(await faultsAbout(h, who.passId)).toEqual([]);
     }
-    expect(reasons).toEqual([
-      "requires_action",
-      "stopped_by_hand",
-      "stopped_by_hand",
-      null,
-      "found_other_refunds",
-      "ambiguous_refunds",
-      "mismatch",
-    ]);
+    expect(reasons).toEqual(["stopped_by_hand", "stopped_by_hand", null]);
+  });
+
+  it("stores refund_refused alone for a charge already refunded whose reads then find refunds that do not cover it", async () => {
+    const h = harness(database, { script });
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const already = await bought(h);
+    vi.spyOn(fake(h), "refundPass").mockRejectedValueOnce(
+      new PaymentsAlreadyRefunded("Stripe refused the refund", {
+        status: 400,
+        code: 4,
+        stripeCode: "charge_already_refunded",
+        readable: true,
+      }),
+    );
+    await cancelWithRefund(h, already);
+    expect((await passRow(h, already.passId)).refundReason).toBe("found_other_refunds");
+    expect(await faultsAbout(h, already.passId)).toEqual(["refund_refused"]);
+    // Someone else's refund that does not cover the payment, read for days: the same fact.
+    fake(h).addRefundRecord(already.paymentId ?? "", record({ amountCents: 5_000 }));
+    await later(h, 3 * 24 * 60);
+    expect((await passRow(h, already.passId)).refundReason).toBe("found_other_refunds");
+    expect(await faultsAbout(h, already.passId)).toEqual(["refund_refused"]);
   });
 
   it("stores the fault with its fact or neither: a fault that cannot be stored leaves the refund where it was, and the next housekeeping stores both", async () => {
@@ -1099,7 +1130,7 @@ describe("texts about a pass the buyer did not ask for, and STOP", () => {
         },
       );
 
-    it("sends the live text on a healthy or an at-risk status in the middle of a stretch, and the ladder counts it", async () => {
+    it("sends the live text on a healthy or an at-risk status in the middle of a stretch, and the ladder does not count it", async () => {
       for (const status of ["healthy", "at_risk"] as const) {
         const h = harness(database, { script });
         let from = 0;
@@ -1110,8 +1141,9 @@ describe("texts about a pass the buyer did not ask for, and STOP", () => {
         expect(h.messaging.bodies(who.phone).slice(from).at(-1), status).toBe(
           await liveText(h, who),
         );
-        // Two unasked texts since the stretch began: the alert and the live text.
-        expect((await ladder(h, who.customerId)).state, status).toBe("question");
+        // A payment's confirmation is not an unasked text (piece 9): the stretch has counted only
+        // the alert, so the ladder still waits.
+        expect((await ladder(h, who.customerId)).state, status).toBe("wait");
       }
     });
 

@@ -53,6 +53,7 @@ export function visorRow(over: Record<string, unknown> = {}): Record<string, unk
     days_on_market: 1,
     listed_at: "2026-11-26 21:00:01.925000",
     inventory_status: "active",
+    stock_number: "M25017",
     inventory_type: "used",
     title_status: "clean",
     previous_use: "loaner",

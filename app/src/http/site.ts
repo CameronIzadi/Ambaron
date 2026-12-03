@@ -29,7 +29,7 @@ export interface SiteHttpDeps {
 export function registerSite(app: Hono, deps: SiteHttpDeps): void {
   siteAssets();
   const settings = deps.settings ?? defaultSiteSettings();
-  const home = homePage();
+  const home = homePage(settings);
   const pricing = pricingPage(settings);
   const policy = { baseUrl: deps.baseUrl, refused: refusedPage };
 

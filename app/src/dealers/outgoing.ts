@@ -6,13 +6,22 @@
 import { and, asc, eq, gt, inArray, isNotNull, ne, sql } from "drizzle-orm";
 import type { ActionRow, Outbox } from "../actions/outbox.js";
 import { DealerEmailPayload } from "../actions/payloads.js";
-import { decideDealerReply } from "../agent/policy.js";
+import {
+  allowClosingNote,
+  type allowDealerEmail,
+  allowDealerFollowUp,
+  allowFirstDealerEmail,
+  decideDealerReply,
+} from "../agent/policy.js";
 import { DefiniteFailure } from "../channels/types.js";
+import { idempotencyKey } from "../core/ids.js";
 import type { Tx } from "../db/client.js";
 import { lockCustomer } from "../db/queries.js";
-import { dealerEmails, type dealerThreads } from "../db/schema/pass.js";
-import { actions } from "../db/schema.js";
+import { type DealerReply, dealerEmails, dealerThreads, passes } from "../db/schema/pass.js";
+import { actions, listings } from "../db/schema.js";
+import { carName } from "../listings/wording.js";
 import type { DealerOutreach } from "./outreach.js";
+import { closingNote, type OutreachCar } from "./outreach-wording.js";
 import { isSuppressed } from "./reach.js";
 import type { DealerReplyKind } from "./reply-wording.js";
 import { threadById } from "./threads.js";
@@ -97,15 +106,27 @@ export async function recordDealerEmail(
     replyKind?: DealerReplyKind | undefined;
     /** For a dealer's run's reply: why code found it does not fit the email, if it does not. */
     unfit?: string | undefined;
+    /**
+     * For a dealer's run's reply: true when code decided the reply asks the dealer about future
+     * requests (futureQuestionDue in src/dealers/directory.ts), and the text carries the paragraph.
+     */
+    asksFuture?: boolean | undefined;
   },
 ): Promise<DealerEmailRecord> {
   await lockCustomer(tx, input.customerId);
+  // A run's reply is never one of code's own emails: a first email, a follow-up and a closing
+  // note each have a grant of their own (src/agent/policy.ts), and none is recorded here. The
+  // input has no such field; this refuses one smuggled in past the type all the same.
+  if ("codeKind" in input || "planDealerId" in input) {
+    return { status: "refused", reason: DEALER_EMAIL_REFUSED.shape };
+  }
   const payload = DealerEmailPayload.safeParse({
     threadId: input.threadId,
     subject: input.subject,
     text: input.text,
     ...(input.answers ? { answers: input.answers } : {}),
     ...(input.replyKind ? { replyKind: input.replyKind } : {}),
+    ...(input.asksFuture === true ? { asksFuture: true } : {}),
   });
   if (!payload.success) {
     return { status: "refused", reason: DEALER_EMAIL_REFUSED.shape };
@@ -202,7 +223,10 @@ export async function dealerEmailFor(
   if (!thread) {
     throw new DefiniteFailure("the email's thread is not one of the buyer's");
   }
-  if (thread.status !== "open") {
+  // The closing note alone goes into a closed thread: the end of the pass closed it in the same
+  // transaction that recorded the note, and the outbox's claim held it to that (docs/dealers.md,
+  // "The closing note").
+  if (thread.status !== "open" && payload.codeKind !== "closing") {
     throw new DefiniteFailure("the email's thread was closed before it was sent");
   }
   const ids = await tx
@@ -234,5 +258,304 @@ export async function dealerEmailFor(
       ...(inReplyTo ? { inReplyTo } : {}),
       ...(references.length > 0 ? { references } : {}),
     },
+  };
+}
+
+// Code's own emails (docs/dealers.md, "Sending the first emails", "Following up and no reply" and
+// "The closing note"): the first email of a plan the buyer approved, a follow-up, and the closing
+// note when a pass ends. Each is written in code's fixed words (src/dealers/outreach-wording.ts),
+// carries its codeKind, and is recorded as approved only with the grant of its own kind, from the
+// facts the caller found under the buyer's lock. Nothing a model wrote is among them.
+
+type ThreadRow = typeof dealerThreads.$inferSelect;
+
+/** The six facts every email to a dealer in an open thread of a live pass rests on. */
+export type OpenThreadFacts = Parameters<typeof allowDealerEmail>[0];
+
+/**
+ * The six facts of an email in one of the buyer's threads, as recordDealerEmail finds them: the
+ * channel is on, the thread is the buyer's own dealer thread and open, the pass allows outreach now,
+ * neither the dealer nor its address said no, and the thread is under the day's cap (the same key
+ * asked again not counted against itself). Call it under the buyer's lock.
+ */
+export async function openThreadFacts(
+  tx: Tx,
+  deps: {
+    outbox: Outbox;
+    channelOn: boolean;
+    outreach: DealerOutreach;
+    emailsPerDay?: number | undefined;
+    now: Date;
+  },
+  input: { customerId: string; thread: ThreadRow | undefined; idempotencyKey: string },
+): Promise<OpenThreadFacts> {
+  const thread = input.thread;
+  const ownThread =
+    thread !== undefined &&
+    thread.customerId === input.customerId &&
+    thread.counterparty === "dealer";
+  const outreachAllowed = ownThread && (await deps.outreach.mayContact(tx, input.customerId));
+  const notSuppressed =
+    ownThread &&
+    !(await isSuppressed(tx, { dealerId: thread.dealerId, address: thread.theirAddress }));
+  const again = await deps.outbox.findByKey(tx, input.idempotencyKey);
+  const underDailyCap =
+    ownThread &&
+    (await emailsInDay(tx, {
+      threadId: thread.id,
+      now: deps.now,
+      approved: true,
+      except: again?.id,
+    })) < (deps.emailsPerDay ?? DEALER_EMAILS_PER_DAY_DEFAULT);
+  return {
+    channelOn: deps.channelOn,
+    ownThread,
+    threadOpen: ownThread && thread.status === "open",
+    outreachAllowed,
+    notSuppressed,
+    underDailyCap,
+  };
+}
+
+/** One of code's own emails, with the facts its kind's grant is decided from. */
+export type CodeEmail =
+  | {
+      codeKind: "first";
+      /** The row of the buyer's approved plan it is recorded for (pass_plan_dealers). */
+      planDealerId: string;
+      facts: Parameters<typeof allowFirstDealerEmail>[0];
+    }
+  | { codeKind: "follow_up"; facts: Parameters<typeof allowDealerFollowUp>[0] }
+  | { codeKind: "closing"; facts: Parameters<typeof allowClosingNote>[0] };
+
+export type CodeEmailRecord =
+  | { status: "recorded"; action: ActionRow; created: boolean }
+  | { status: "refused"; reason: "denied" | "shape" };
+
+/**
+ * Records one of code's own emails in one of the buyer's threads, as approved, only with the grant
+ * of its kind: allowFirstDealerEmail, allowDealerFollowUp or allowClosingNote, each decided from
+ * the facts given. The subject and text are code's fixed words, held to DealerEmailPayload. The
+ * same key records one action. Call it in the transaction that found the facts, which holds the
+ * buyer's lock; it writes only the action.
+ */
+export async function recordCodeEmail(
+  tx: Tx,
+  outbox: Outbox,
+  input: {
+    customerId: string;
+    idempotencyKey: string;
+    threadId: string;
+    subject: string;
+    text: string;
+  } & CodeEmail,
+): Promise<CodeEmailRecord> {
+  const grant =
+    input.codeKind === "first"
+      ? allowFirstDealerEmail(input.facts)
+      : input.codeKind === "follow_up"
+        ? allowDealerFollowUp(input.facts)
+        : allowClosingNote(input.facts);
+  if (!grant) {
+    return { status: "refused", reason: "denied" };
+  }
+  const payload = DealerEmailPayload.safeParse({
+    threadId: input.threadId,
+    subject: input.subject,
+    text: input.text,
+    codeKind: input.codeKind,
+    ...(input.codeKind === "first" ? { planDealerId: input.planDealerId } : {}),
+  });
+  if (!payload.success) {
+    return { status: "refused", reason: "shape" };
+  }
+  const { action, created } = await outbox.record(tx, {
+    customerId: input.customerId,
+    kind: "email.send",
+    idempotencyKey: input.idempotencyKey,
+    payload: payload.data,
+    status: "approved",
+    grant,
+  });
+  return { status: "recorded", action, created };
+}
+
+/** The key of the first email to one dealer of a plan: one for the plan's row, ever. */
+export function firstEmailKey(planDealerId: string): string {
+  return idempotencyKey("pass-first-email", planDealerId);
+}
+
+/** The key of a thread's follow-up, by its number from 1. */
+export function followUpKey(threadId: string, number: number): string {
+  return idempotencyKey("pass-follow-up", threadId, number);
+}
+
+/** The key of a thread's one closing note. */
+export function closingNoteKey(threadId: string): string {
+  return idempotencyKey("pass-closing-note", threadId);
+}
+
+/**
+ * The replies that mean a dealer is in conversation when its pass ends (docs/dealers.md, "The
+ * closing note"): every class a dealer's answer gives a thread but a no and a sold car. A thread
+ * with no reply (never answered, or only mail no run classed), "no_reply", "opt_out" and "car_gone"
+ * gets no note.
+ */
+export const IN_CONVERSATION: readonly DealerReply[] = [
+  "full_quote",
+  "partial_price",
+  "asked_for_phone_or_call",
+  "asked_to_text",
+  "visit_required",
+  "wrong_car",
+  "quote_in_attachment",
+  "needs_free_text",
+  "asked_about_ambaron",
+];
+
+/**
+ * The car an email code writes names, from the buyer's stored row: carName's words, the stock
+ * number and the VIN, and whether it is for sale as the check reads one (isForSale in
+ * src/searches/check.ts) and not marked gone. Undefined when the row is gone or not the buyer's.
+ */
+export async function outreachCarOf(
+  tx: Tx,
+  customerId: string,
+  listingId: string | null,
+): Promise<(OutreachCar & { forSale: boolean }) | undefined> {
+  if (!listingId) {
+    return undefined;
+  }
+  const [row] = await tx
+    .select({
+      year: listings.year,
+      make: listings.make,
+      model: listings.model,
+      trim: listings.trim,
+      stockNumber: listings.stockNumber,
+      vin: listings.vin,
+      status: listings.status,
+      inventoryStatus: listings.inventoryStatus,
+    })
+    .from(listings)
+    .where(and(eq(listings.id, listingId), eq(listings.customerId, customerId)))
+    .limit(1);
+  if (!row) {
+    return undefined;
+  }
+  const inventory = row.inventoryStatus?.toLowerCase();
+  return {
+    car: carName(row),
+    stockNumber: row.stockNumber,
+    vin: row.vin,
+    forSale: row.status !== "gone" && (inventory === undefined || inventory === "active"),
+  };
+}
+
+/**
+ * The subject of a thread's first email, as code recorded it from the approved plan, or "" when the
+ * thread has none (replySubject then writes the request's own words with the car).
+ */
+export async function firstSubjectOf(
+  tx: Tx,
+  customerId: string,
+  threadId: string,
+): Promise<string> {
+  const [first] = await tx
+    .select({ payload: actions.payload })
+    .from(actions)
+    .where(
+      and(
+        eq(actions.customerId, customerId),
+        eq(actions.kind, "email.send"),
+        sql`${actions.payload} ->> 'threadId' = ${threadId}`,
+        sql`${actions.payload} ->> 'codeKind' = 'first'`,
+      ),
+    )
+    .orderBy(asc(actions.createdAt))
+    .limit(1);
+  const subject = (first?.payload as { subject?: unknown } | undefined)?.subject;
+  return typeof subject === "string" ? subject : "";
+}
+
+/** What records the dealers' closing notes when a pass ends (recordClosingNotes in pass-store.ts). */
+export type ClosingNoteRecorder = (
+  tx: Tx,
+  input: { customerId: string; passId: string; threadIds: readonly string[] },
+) => Promise<void>;
+
+/**
+ * The closing notes of a pass that ends (docs/dealers.md, "The closing note"), recorded in the
+ * owner-role transaction that ended it, after every open thread of the buyer's was closed: for each
+ * thread it closed that is a dealer's and in conversation, one email.send with codeKind "closing",
+ * as approved with allowClosingNote's grant, keyed from the thread. Nothing dispatches it: the
+ * outbox's sweep of approved actions sends it within minutes, at any hour, through the claim's one
+ * exception for a closed thread of a pass just ended. No dealer's or address's lock is taken here:
+ * this transaction already holds the buyer's closed threads, which a dealer's no may be waiting to
+ * close, so the no is read here and again at the claim, under the locks.
+ */
+export function closingNoteRecorder(deps: {
+  outbox: Outbox;
+  channelOn: boolean;
+}): ClosingNoteRecorder {
+  return async (tx, input) => {
+    const [ended] = await tx
+      .select({ endedJustNow: sql<boolean>`${passes.endedAt} = now()` })
+      .from(passes)
+      .where(
+        and(
+          eq(passes.id, input.passId),
+          eq(passes.customerId, input.customerId),
+          eq(passes.status, "ended"),
+        ),
+      )
+      .limit(1);
+    for (const threadId of input.threadIds) {
+      const [found] = await tx
+        .select({
+          row: dealerThreads,
+          // Set from now() in this same transaction by endLivePass, as the pass's end was.
+          closedJustNow: sql<boolean>`${dealerThreads.closedAt} = now()`,
+        })
+        .from(dealerThreads)
+        .where(and(eq(dealerThreads.id, threadId), eq(dealerThreads.customerId, input.customerId)))
+        .limit(1);
+      const thread = found?.row;
+      if (thread?.counterparty !== "dealer") {
+        continue;
+      }
+      const car = await outreachCarOf(tx, input.customerId, thread.listingId);
+      if (!car) {
+        // No stored car to name, and so no note (the listings sweep keeps a live pass's cars).
+        continue;
+      }
+      const note = closingNote({
+        ...car,
+        firstSubject: await firstSubjectOf(tx, input.customerId, thread.id),
+      });
+      await recordCodeEmail(tx, deps.outbox, {
+        customerId: input.customerId,
+        idempotencyKey: closingNoteKey(thread.id),
+        threadId: thread.id,
+        subject: note.subject,
+        text: note.text,
+        codeKind: "closing",
+        facts: {
+          channelOn: deps.channelOn,
+          ownThread: thread.dealerId !== null,
+          passEndedJustNow: ended?.endedJustNow === true,
+          closedByThePassEnd:
+            thread.status === "closed" &&
+            thread.closeReason === null &&
+            thread.passId === input.passId &&
+            found?.closedJustNow === true,
+          inConversation: thread.reply !== null && IN_CONVERSATION.includes(thread.reply),
+          notSuppressed: !(await isSuppressed(tx, {
+            dealerId: thread.dealerId,
+            address: thread.theirAddress,
+          })),
+        },
+      });
+    }
   };
 }
