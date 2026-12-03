@@ -1,10 +1,25 @@
 /* The pictures in the right-hand panel of the split pages of signing up and signing in: one of its own
-   for each page (src/account/pictures.ts holds their markup). Each is drawn on a frame 676 wide, the
-   panel's width in a 1440 window, and the frame is scaled as one piece at narrower and wider desktops,
-   as the phone is. Nothing in a picture is under 16px on that frame. These are private pages: no
-   script, so what moves is CSS, and each picture is whole with motion off. */
+   for each page (src/account/pictures.ts holds their markup), each on its own cut of the painted dawn
+   (signin.css). These are private pages: no script, so what moves is CSS, and each picture is whole
+   with motion off.
+
+   How a picture keeps its parts whole on every desktop window is how the product demo under the
+   opening of Cursor's home page keeps its two windows whole (cursor.com, read 3 December 2026; the
+   study is 10-cursor-demo). There nothing is ever scaled down: each window keeps its size and its
+   type, the front one is fixed by its top left corner, the second by the container's right and
+   lower edges, and the container's height does not follow the browser window's. So on a short
+   screen the second window still shows all of itself and lies further over the first. Ours do the
+   same. Every card keeps its size, so no word in a picture is drawn under 16px at any width; the
+   card that carries a picture's point is fixed by the edge it must never be cut by; the card behind
+   it gives way (the car's photograph is the part that gets shorter); and the panel is never under
+   620px tall (--stage in signin.css). The panel is far taller and wider in a large window than
+   Cursor's container ever is, so there, and only there, the frame is drawn 1.15 times larger, and
+   is at most 800px wide with the painting to either side.
+
+   The frame is a size container: the places of the cards are lengths of its width (cqw) and height
+   (cqh), and a card that has no room in a small frame is left out by a container query. */
 .pc {
-  --pc-shade: 12 10 34;
+  --pc-shade: 24 30 48;
   position: absolute;
   inset: 0;
   overflow: hidden;
@@ -12,8 +27,22 @@
   font-family: var(--sans);
 }
 .pc__in {
+  --z: 1;
+  --cap: 800px;
   position: absolute;
-  inset: 0;
+  top: 0;
+  left: 50%;
+  width: min(calc(100% / var(--z)), var(--cap));
+  height: calc(100% / var(--z));
+  translate: -50% 0;
+  scale: var(--z);
+  transform-origin: 50% 0;
+  container-type: size;
+}
+@media (min-width: 1680px) and (min-height: 1000px) {
+  .kt-signin__side .pc__in {
+    --z: 1.15;
+  }
 }
 .pc img {
   display: block;
@@ -149,14 +178,29 @@
 }
 
 /* ---------- Signing up: one car as Ambaron sends it, and the search being watched ---------- */
+/* The estimate is the point of this picture and its last line is the point of the estimate: it is
+   fixed by the frame's right and lower edges, as Cursor's second window is, and is whole in every
+   frame. The car's card stands behind it, fixed by its top left corner, and ends 21px under the
+   estimate's top edge; in a shorter frame it starts higher, is narrower, and its photograph, the
+   one part with no words in it, is shorter. */
 .pc-watch__car {
-  left: 40px;
-  top: 88px;
-  width: 468px;
+  --l: clamp(16px, calc(11cqw - 34px), 40px);
+  left: var(--l);
+  top: clamp(20px, calc(37.8cqh - 217px), 88px);
+  bottom: 225px;
+  display: flex;
+  flex-direction: column;
+  /* never narrower than its price and the tag beside it */
+  width: min(clamp(416px, calc(71cqh - 104px), 468px), calc(100cqw - var(--l) - 16px));
+}
+/* the car stands in the lower two thirds of its photograph: a shorter cut keeps that part */
+.pc-watch__photo img {
+  object-position: 50% 68%;
 }
 .pc-watch__photo {
   position: relative;
-  aspect-ratio: 16 / 10;
+  flex: 1 1 0;
+  min-height: 0;
   overflow: hidden;
   border-radius: 14px 14px 0 0;
   background: var(--bg-3);
@@ -167,7 +211,14 @@
   bottom: 14px;
 }
 .pc-watch__body {
+  flex: none;
   padding: 20px 24px 30px;
+}
+/* in the narrowest frame the card cannot be 416 wide: its words start nearer its edge */
+@container (max-width: 459px) {
+  .pc-watch__body {
+    padding-inline: 16px;
+  }
 }
 .pc-watch__body .pc-t {
   font-size: 24px;
@@ -217,8 +268,8 @@
   letter-spacing: -0.012em;
 }
 .pc-watch__otd {
-  right: 28px;
-  top: 574px;
+  right: clamp(16px, 4cqw, 28px);
+  bottom: 20px;
   width: 356px;
   padding: 18px 22px 6px;
 }
@@ -263,10 +314,18 @@
   color: var(--ink);
 }
 .pc-watch__search {
-  right: 28px;
+  right: clamp(16px, 4cqw, 28px);
   top: 30px;
   width: 322px;
   padding: 16px 20px 18px;
+}
+/* The search lies over the corner of the car's photograph. In a frame where the photograph is short
+   or the car's card narrow it would cover the car itself, so it is left out there: the picture is
+   then the car and its estimate. */
+@container (max-height: 739px) or (max-width: 619px) {
+  .pc-watch__search {
+    display: none;
+  }
 }
 .pc-watch__live {
   display: flex;
@@ -380,10 +439,22 @@
 }
 
 /* ---------- Signing in: the saved search and its newest cars ---------- */
+/* The frame of this picture is held to the panel's right edge, so that the list runs off that edge
+   however wide the panel is, and the painting is open on the left of a very wide one. In a shorter
+   frame everything starts higher (--up); in a narrower one the list and the nearer note start
+   further left. */
+.pc--back .pc__in {
+  --up: clamp(0px, calc((806px - 100cqh) * 0.3), 56px);
+  right: 0;
+  left: auto;
+  translate: none;
+  transform-origin: 100% 0;
+}
 .pc-back__list {
-  left: 112px;
-  top: 244px;
-  width: 660px;
+  left: clamp(20px, calc(100cqw - 564px), 112px);
+  right: -96px;
+  top: calc(244px - var(--up));
+  min-height: 100cqh;
   padding-bottom: 80px;
 }
 .pc-back__head {
@@ -434,81 +505,69 @@
    The list is a flat sheet cut by the panel's right and lower edges. Nothing in it moves: theirs is
    one still picture. */
 .pc-back__list {
-  box-shadow: 0 0 0 1px rgb(var(--pc-shade) / 0.12);
+  box-shadow:
+    0 0 0 1px rgb(var(--pc-shade) / 0.1),
+    0 18px 50px rgb(var(--pc-shade) / 0.16);
 }
+/* On a painting, which is lighter and busier than the flat ground Clay's cards stand on, a fill of
+   40% lets the cloud through the words: the steps are 80%, 92% and solid, and each card has a light
+   shadow of the sky's own shadow colour. (Direction A, as the owner saw it on 3 December 2026, had
+   76% and 90% over a blur of what is behind the card. A backdrop blur inside the panel's rounded
+   clip leaves a black tick outside each corner in Chromium, so the blur is left out and the fills
+   are a step more solid.) */
 .pc--back .pc-note {
-  box-shadow: inset 0 0 0 2px rgb(255 255 255 / 0.14);
+  box-shadow:
+    0 0 0 1px rgb(var(--pc-shade) / 0.08),
+    0 10px 28px rgb(var(--pc-shade) / 0.14);
 }
 .pc--back .pc-back__n1 :where(span),
 .pc--back .pc-back__n3 :where(span) {
   color: var(--ink);
 }
 .pc-back__n3 {
-  left: 36px;
-  top: 28px;
+  left: clamp(12px, calc(100cqw - 640px), 36px);
+  top: calc(28px - var(--up) * 0.25);
   width: 330px;
   z-index: 1;
-  background: rgb(255 255 255 / 0.4);
+  background: rgb(255 255 255 / 0.8);
 }
 .pc-back__n1 {
-  left: 118px;
-  top: 138px;
+  left: clamp(52px, calc(100cqw - 544px), 118px);
+  top: calc(138px - var(--up) * 0.7);
   width: 334px;
-  background: rgb(255 255 255 / 0.6);
+  background: rgb(255 255 255 / 0.92);
 }
 .pc--back .pc-back__n2 {
   right: 28px;
-  top: 196px;
+  top: calc(196px - var(--up));
   padding-left: 18px;
-  box-shadow: inset 0 0 0 2px #e6e8ec;
+  background: #ffffff;
+}
+/* In a narrow frame the third note has no room beside the second, and is left out. */
+@container (max-width: 589px) {
+  .pc-back__n1 {
+    left: min(118px, calc(100cqw - 350px));
+  }
+  .pc--back .pc-back__n2 {
+    display: none;
+  }
 }
 
 /* ---------- The emailed code: the email ---------- */
-/* After the mail card on Superhuman's home page (superhuman.com, read 3 December 2026; the study is
-   12-superhuman-mail-card): a flat deep ground, a block of sky in the upper right, a block of
-   colour beside it, a dashed arc over the sky, and in front of all three one white card that holds
-   a row of the inbox, the message in a box with a gradient edge, and a quiet line with a clock. */
-.pc--mail {
-  background: linear-gradient(180deg, #2a1d58 0%, #3d2569 100%);
-}
-.pc-mail__sky,
-.pc-mail__block {
-  position: absolute;
-}
-.pc-mail__sky {
-  top: 0;
-  right: 0;
-  width: 50%;
-  height: 66%;
-  overflow: hidden;
-  background: url("../img/d-02.svg") 50% 100% / auto 240% no-repeat;
-}
-/* the arc: a dashed circle, most of it outside the block that clips it */
-.pc-mail__sky::after {
-  content: "";
-  position: absolute;
-  top: 5%;
-  left: 12%;
-  width: 190%;
-  aspect-ratio: 1;
-  border: 2px dashed rgba(255, 255, 255, 0.78);
-  border-radius: 50%;
-}
-.pc-mail__block {
-  top: calc(35% - 44px);
-  left: 22px;
-  width: calc(50% - 22px);
-  height: 300px;
-  background: linear-gradient(200deg, #ff9256 0%, #e0577a 62%, #a23b8f 100%);
-}
-/* the reference's own shadow, soft and low: 0 4px 25px at 15% on its 446-wide window */
+/* The letter is after the mail card on Superhuman's home page (superhuman.com, read 3 December 2026;
+   the study is 12-superhuman-mail-card): one white card that holds a row of the inbox, the message
+   in a box with a gradient edge, and a quiet line with a clock. Theirs stands in front of a block of
+   sky and a block of colour on a flat ground; ours stands on the painting alone, in the calm band of
+   sky through its middle, like the other four pictures (the blocks made this the weak one of the
+   family: a corner of painting on flat colour). The six digits are an example, the same for every
+   visitor. */
 .pc-mail__letter {
-  left: 62px;
-  top: 35%;
-  width: 552px;
+  left: 50%;
+  top: 50%;
+  width: min(552px, calc(100cqw - 40px));
   padding: 26px 28px 24px;
+  translate: -50% -50%;
   border-radius: 22px;
-  box-shadow: 0 5px 31px rgba(28, 8, 64, 0.2);
 }
 .pc-mail__row {
   display: flex;
@@ -561,25 +620,23 @@
   margin-top: 20px;
 }
 .pc-mail__code i {
-  position: relative;
-  width: 58px;
+  display: grid;
+  place-items: center;
+  flex: 0 1 58px;
+  min-width: 0;
   height: 68px;
   border-radius: 10px;
   background: var(--bg-2);
   box-shadow: inset 0 0 0 1px var(--line);
-}
-.pc-mail__code i::after {
-  content: "";
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: 14px;
-  height: 14px;
-  translate: -50% -50%;
-  border-radius: 50%;
-  background: var(--ink);
+  font-size: 32px;
+  font-style: normal;
+  font-weight: 500;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
 }
 .pc-mail__code b {
+  flex: none;
   width: 12px;
   height: 3px;
   border-radius: 2px;
@@ -620,9 +677,9 @@
   --gray: #e9e9eb;
   position: absolute;
   left: 50%;
-  top: 96px;
+  top: clamp(24px, calc(40cqh - 226px), 96px);
   bottom: -40px;
-  width: 496px;
+  width: min(496px, calc(100cqw - 48px));
   translate: -50% 0;
   display: flex;
   flex-direction: column;
@@ -914,27 +971,5 @@
   100% {
     opacity: 0;
     translate: 0 0;
-  }
-}
-
-/* The frame at narrower and wider desktops, scaled as one piece */
-@media (min-width: 960px) and (max-width: 1099px) {
-  .pc__in {
-    zoom: 0.66;
-  }
-}
-@media (min-width: 1100px) and (max-width: 1239px) {
-  .pc__in {
-    zoom: 0.78;
-  }
-}
-@media (min-width: 1240px) and (max-width: 1379px) {
-  .pc__in {
-    zoom: 0.88;
-  }
-}
-@media (min-width: 1680px) {
-  .pc__in {
-    zoom: 1.2;
   }
 }

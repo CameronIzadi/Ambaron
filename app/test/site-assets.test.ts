@@ -77,6 +77,45 @@ describe("the site's files", () => {
     ).toThrow(SiteFileError);
   });
 
+  it("serves each painted ground as AVIF with a JPEG behind it, chosen by the stylesheet alone", async () => {
+    const served = app();
+    const css = await (await served.request(assetPath("css/signin.css"))).text();
+    const address = (file: string) => `url("${assetPath(file)}")`;
+    for (const name of ["up", "in", "code", "asked", "step"]) {
+      const jpeg = address(`img/dawn-${name}.jpg`);
+      const small = address(`img/dawn-${name}.avif`);
+      const large = address(`img/dawn-${name}-l.avif`);
+      // a plain rule first, for a browser that reads no image-set(), then a rule with the set
+      const selector = `.kt-signin__side--dawn-${name} .kt-signin__sky {`;
+      const rules = css
+        .split(selector)
+        .slice(1)
+        .map((rest) => rest.slice(0, rest.indexOf("}")).replace(/\s+/g, " ").trim());
+      expect(rules[0], name).toBe(`background-image: ${jpeg};`);
+      expect(rules[1], name).toContain(
+        `background-image: image-set( ${small} type("image/avif") 1x, ${large} type("image/avif") 1.5x, ${jpeg} type("image/jpeg") 1x );`,
+      );
+      for (const [file, type] of [
+        [`img/dawn-${name}.jpg`, "image/jpeg"],
+        [`img/dawn-${name}.avif`, "image/avif"],
+        [`img/dawn-${name}-l.avif`, "image/avif"],
+      ] as const) {
+        const response = await served.request(assetPath(file));
+        expect(response.status, file).toBe(200);
+        expect(response.headers.get("content-type"), file).toBe(type);
+        expect(response.headers.get("x-content-type-options"), file).toBe("nosniff");
+      }
+      // what a panel shows on an ordinary screen: about a third of the 200 KB a ground was as made
+      expect(siteAssets().get(`img/dawn-${name}.avif`)?.body.byteLength, name).toBeLessThan(70_000);
+    }
+    // five panels and the notice's ground: six cuts, and none of the grounds they replace
+    const cuts = [...siteAssets().keys()].filter((file) => /^img\/dawn-[a-z]+\.avif$/.test(file));
+    expect(cuts.sort()).toEqual(
+      ["asked", "code", "in", "notice", "step", "up"].map((name) => `img/dawn-${name}.avif`),
+    );
+    expect([...siteAssets().keys()].filter((file) => /^img\/d-\d/.test(file))).toEqual([]);
+  });
+
   it("throws for a file a page names that does not exist", () => {
     expect(() => assetPath("css/nothing.css")).toThrow(SiteFileError);
     expect(() => assetPath("../package.json")).toThrow(SiteFileError);

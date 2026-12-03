@@ -14,7 +14,7 @@
    card, after Abridge's sign-in page.
    These are private pages: no script, so every motion here is CSS and each page is whole without it. */
 .kt-signin {
-  --stage: clamp(560px, calc(100svh - 94px), 940px);
+  --stage: clamp(620px, calc(100svh - 94px), 940px);
   --in-shadow: rgba(58, 70, 92, 0.42);
   position: relative;
   isolation: isolate;
@@ -77,9 +77,6 @@
 }
 .kt-signin__sky--h-ground {
   background-image: url("../img/h-ground.jpg");
-}
-.kt-signin__sky--d-03 {
-  background-image: url("../img/d-03.svg");
 }
 .kt-signin__side .ip,
 .kt-signin__side .pc {
@@ -496,21 +493,12 @@
        white sheet that runs off a corner then leaves a hairline of the ground along the curve */
     clip-path: inset(0 round 28px);
     isolation: isolate;
-    background: var(--dawn);
+    /* the painting's own mid sky, for the moment before the painting is in */
+    background: #9fb6c7;
     -webkit-mask-image: none;
     mask-image: none;
     opacity: 1;
     animation: kt-in-fade 0.6s cubic-bezier(0.215, 0.61, 0.355, 1) both;
-  }
-  .kt-signin__side::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    z-index: -1;
-    pointer-events: none;
-    background-image: url("../img/grain.svg");
-    opacity: 0.09;
-    mix-blend-mode: multiply;
   }
   .kt-signin__side .ip {
     display: flex;
@@ -520,23 +508,105 @@
   .kt-signin__side .pc {
     display: block;
   }
-  /* The panel's ground: a deeper dawn than the sky a phone gets behind its heading, so that a white
-     card stands out from it. */
-  .kt-signin__side--d-01 .kt-signin__sky {
-    background-image: url("../img/d-01.svg");
+  /* The panel's ground: a painted dawn, one cut of an oil study of the sky for each page, none used
+     twice (direction A of the six shown to the owner on 3 December 2026). The role is Cursor's, whose
+     product windows each stand on one of a family of quiet oil paintings (cursor.com, read that day).
+     The composition of each sky is ours, from no reference: cloud where the panel is open and plain
+     sky under the cards. The motif is ours too: a dawn sky and nothing else, no land, no sun, no
+     place. They are generated pictures and not code, because their appeal is a painter's hand; the
+     prompts are in site/prompts/ and prototypes/tools/cut_grounds.py cuts them.
+
+     The browser chooses the file, never a script: AVIF at the size the panel is drawn (720 wide),
+     the painting's own 1024 pixels for a dense screen, and a JPEG for a browser that reads no AVIF
+     (the plain rules that come first are for one that reads no image-set() either: it drops the
+     declaration it cannot read and keeps the JPEG). From 1680 wide the panel is over 800 wide, so
+     the larger file is the one for every screen. */
+  .kt-signin__side--dawn-up .kt-signin__sky {
+    background-image: url("../img/dawn-up.jpg");
   }
-  .kt-signin__side--d-02 .kt-signin__sky {
-    background-image: url("../img/d-02.svg");
+  .kt-signin__side--dawn-in .kt-signin__sky {
+    background-image: url("../img/dawn-in.jpg");
   }
-  .kt-signin__side--d-03 .kt-signin__sky {
-    background-image: url("../img/d-03.svg");
-    background-position: 86% 50%;
+  .kt-signin__side--dawn-code .kt-signin__sky {
+    background-image: url("../img/dawn-code.jpg");
   }
-  .kt-signin__side--d-04 .kt-signin__sky {
-    background-image: url("../img/d-04.svg");
+  .kt-signin__side--dawn-asked .kt-signin__sky {
+    background-image: url("../img/dawn-asked.jpg");
   }
-  .kt-signin__side--d-06 .kt-signin__sky {
-    background-image: url("../img/d-06.jpg");
+  .kt-signin__side--dawn-step .kt-signin__sky {
+    background-image: url("../img/dawn-step.jpg");
+  }
+  .kt-signin__side--dawn-up .kt-signin__sky {
+    background-image: image-set(
+      url("../img/dawn-up.avif") type("image/avif") 1x,
+      url("../img/dawn-up-l.avif") type("image/avif") 1.5x,
+      url("../img/dawn-up.jpg") type("image/jpeg") 1x
+    );
+    background-position: 100% 100%;
+  }
+  .kt-signin__side--dawn-in .kt-signin__sky {
+    background-image: image-set(
+      url("../img/dawn-in.avif") type("image/avif") 1x,
+      url("../img/dawn-in-l.avif") type("image/avif") 1.5x,
+      url("../img/dawn-in.jpg") type("image/jpeg") 1x
+    );
+    background-position: 50% 0%;
+  }
+  .kt-signin__side--dawn-code .kt-signin__sky {
+    background-image: image-set(
+      url("../img/dawn-code.avif") type("image/avif") 1x,
+      url("../img/dawn-code-l.avif") type("image/avif") 1.5x,
+      url("../img/dawn-code.jpg") type("image/jpeg") 1x
+    );
+    background-position: 50% 50%;
+  }
+  .kt-signin__side--dawn-asked .kt-signin__sky {
+    background-image: image-set(
+      url("../img/dawn-asked.avif") type("image/avif") 1x,
+      url("../img/dawn-asked-l.avif") type("image/avif") 1.5x,
+      url("../img/dawn-asked.jpg") type("image/jpeg") 1x
+    );
+    background-position: 50% 50%;
+  }
+  .kt-signin__side--dawn-step .kt-signin__sky {
+    background-image: image-set(
+      url("../img/dawn-step.avif") type("image/avif") 1x,
+      url("../img/dawn-step-l.avif") type("image/avif") 1.5x,
+      url("../img/dawn-step.jpg") type("image/jpeg") 1x
+    );
+    background-position: 50% 100%;
+  }
+}
+@media (min-width: 1680px) {
+  .kt-signin__side--dawn-up .kt-signin__sky {
+    background-image: image-set(
+      url("../img/dawn-up-l.avif") type("image/avif") 1x,
+      url("../img/dawn-up.jpg") type("image/jpeg") 1x
+    );
+  }
+  .kt-signin__side--dawn-in .kt-signin__sky {
+    background-image: image-set(
+      url("../img/dawn-in-l.avif") type("image/avif") 1x,
+      url("../img/dawn-in.jpg") type("image/jpeg") 1x
+    );
+  }
+  .kt-signin__side--dawn-code .kt-signin__sky {
+    background-image: image-set(
+      url("../img/dawn-code-l.avif") type("image/avif") 1x,
+      url("../img/dawn-code.jpg") type("image/jpeg") 1x
+    );
+  }
+  .kt-signin__side--dawn-asked .kt-signin__sky {
+    background-image: image-set(
+      url("../img/dawn-asked-l.avif") type("image/avif") 1x,
+      url("../img/dawn-asked.jpg") type("image/jpeg") 1x
+    );
+  }
+  .kt-signin__side--dawn-step .kt-signin__sky {
+    background-image: image-set(
+      url("../img/dawn-step-l.avif") type("image/avif") 1x,
+      url("../img/dawn-step.jpg") type("image/jpeg") 1x
+    );
   }
 }
 /* One step left on a wide screen: the three ways stand a little closer and the code is drawn 176
@@ -983,7 +1053,7 @@
   align-items: end;
   min-height: calc(100svh - 78px);
   overflow: hidden;
-  background: #17143a;
+  background: #9fb6c7;
 }
 .kt-signin__ground {
   position: absolute;
@@ -1001,14 +1071,42 @@
   filter: blur(8px);
 }
 .kt-signin__ground .pc__in {
-  zoom: 1.5;
+  --z: 1.5;
+  --cap: 100vw;
 }
-/* the veil: Perplexity's is black at 50%; ours is the ground's own indigo at 60% */
+/* here the picture's frame is the whole ground, from its left edge, and the list keeps the width it
+   was drawn at: the card stands in front of it */
+.kt-signin__ground .pc--back .pc__in {
+  right: auto;
+  left: 0;
+  transform-origin: 0 0;
+}
+.kt-signin__ground .pc-back__list {
+  right: auto;
+  width: 660px;
+}
+/* its ground: the sixth cut of the painted dawn, a landscape one, which no panel uses */
+.kt-signin__ground .kt-signin__sky {
+  background-image: url("../img/dawn-notice.jpg");
+}
+.kt-signin__ground .kt-signin__sky {
+  background-image: image-set(
+    url("../img/dawn-notice.avif") type("image/avif"),
+    url("../img/dawn-notice.jpg") type("image/jpeg")
+  );
+}
+/* the veil: Perplexity's is black at 50%; ours is the painting's own shadow blue at 46%, as the
+   owner saw it in direction A */
 .kt-signin__ground::after {
   content: "";
   position: absolute;
   inset: 0;
-  background: rgba(14, 11, 40, 0.6);
+  background: rgba(24, 30, 48, 0.46);
+}
+/* where a heading stands on the ground itself (the page a texted link opens), the veil is deeper,
+   so that white words over the out-of-focus white list keep a contrast of about 4 to 1 */
+.kt-signin__n--link .kt-signin__ground::after {
+  background: rgba(24, 30, 48, 0.58);
 }
 .kt-signin__card {
   display: grid;

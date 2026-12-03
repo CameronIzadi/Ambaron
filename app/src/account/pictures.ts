@@ -80,21 +80,19 @@ ${row("p-13", "2022 Mazda CX-5 Select", "$25,150", "22,870 mi", "")}
 }
 
 /**
- * The emailed code: the email, as one card in front of a block of sky and a block of colour. Its
- * code is drawn as six marks, never as digits someone could type. It does not move: the card it is
- * built after does not.
+ * The emailed code: the email, as one card on the painting. Its code is six example digits, the
+ * same for every visitor and no code of anyone's; the real one is only ever in the email. It does
+ * not move: the card it is built after does not.
  */
 function mailPicture(): string {
   return `<div class="pc pc--mail" role="img" aria-label="Example of the email from Ambaron that carries a sign-in code. It reads: Your Ambaron code. Type this code on the page you came from. It works once and for 10 minutes.">
 <div class="pc__in" aria-hidden="true">
-<span class="pc-mail__sky"></span>
-<span class="pc-mail__block"></span>
 <div class="pc-win pc-mail__letter">
 <p class="pc-mail__row"><b>Ambaron</b><span>Your Ambaron code</span></p>
 <div class="pc-mail__box">
 <p class="pc-mail__subject"><b>Sign-in code</b> to you</p>
 <p class="pc-mail__say">Type this code on the page you came from.</p>
-<p class="pc-mail__code"><i></i><i></i><i></i><b></b><i></i><i></i><i></i></p>
+<p class="pc-mail__code"><i>4</i><i>8</i><i>2</i><b></b><i>9</i><i>1</i><i>6</i></p>
 </div>
 <p class="pc-mail__foot"><i></i>It works once and for 10 minutes.</p>
 </div>

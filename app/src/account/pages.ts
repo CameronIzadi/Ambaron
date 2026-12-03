@@ -118,11 +118,12 @@ function sky(name: Sky): string {
 }
 
 /**
- * The grounds a panel's picture stands on (site/img): deeper dawns than the skies, so that a white
- * card stands out from them. Four are drawn, as SVG: "d-01" the rings of a sunrise, "d-02" a dusk,
- * "d-03" the three suns, "d-04" the one sun. "d-06" is a painting of a place, a generated picture.
+ * The grounds a panel's picture stands on (site/img/dawn-*): a painted dawn, one cut of an oil study
+ * of the sky for each page and none used twice. Generated pictures, the one exception to drawing in
+ * code what is not a real thing: their appeal is a painter's hand. The stylesheet chooses each one's
+ * file for the screen.
  */
-type Ground = "d-01" | "d-02" | "d-03" | "d-04" | "d-06";
+type Ground = "dawn-up" | "dawn-in" | "dawn-code" | "dawn-asked" | "dawn-step";
 
 /**
  * The split: the page's own column and, beside it on a wide screen, a panel that holds the page's
@@ -209,7 +210,7 @@ ${inner}
  */
 function stage(): string {
   return `<div class="kt-signin__ground" aria-hidden="true">
-<span class="kt-signin__sky kt-signin__sky--d-03"></span>
+<span class="kt-signin__sky"></span>
 ${picture("back")}
 </div>`;
 }
@@ -317,7 +318,7 @@ export function signUpForm(problem?: "email", options: FormOptions = {}): string
   return columnPage({
     title: "Sign up | Ambaron",
     picture: "watch",
-    ground: "d-01",
+    ground: "dawn-up",
     sky: "g-02",
     examples: true,
     column: `<h1 class="kt-signin__h1">Get started.</h1>
@@ -450,7 +451,7 @@ ${own.codeLine}
   return columnPage({
     title: "Text Ambaron to start | Ambaron",
     picture: { phone: startPhone(done.text) },
-    ground: "d-04",
+    ground: "dawn-step",
     sky: "g-01",
     start: true,
     signedIn: own.signedIn,
@@ -547,7 +548,7 @@ export function signInForm(options: FormOptions = {}): string {
     title: "Sign in | Ambaron",
     current: "signin",
     picture: "back",
-    ground: "d-03",
+    ground: "dawn-in",
     sky: "g-03",
     examples: true,
     column: `<h1 class="kt-signin__h1">Welcome back.</h1>
@@ -573,7 +574,7 @@ export function signInAskedPage(): string {
     title: "Check your texts | Ambaron",
     current: "signin",
     picture: "text",
-    ground: "d-06",
+    ground: "dawn-asked",
     sky: "g-03",
     examples: true,
     column: `<h1 class="kt-signin__h1">Check your texts.</h1>

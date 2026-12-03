@@ -21,6 +21,7 @@ const SERVED_FOLDERS = ["css", "js", "img", "fonts"] as const;
 const TYPES: Readonly<Record<string, string>> = {
   ".css": "text/css; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
+  ".avif": "image/avif",
   ".jpg": "image/jpeg",
   ".svg": "image/svg+xml",
   ".woff2": "font/woff2",

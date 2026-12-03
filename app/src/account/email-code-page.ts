@@ -29,7 +29,7 @@ export function emailCodePage(input: EmailCode): string {
   return columnPage({
     title: "Check your email | Ambaron",
     picture: "mail",
-    ground: "d-02",
+    ground: "dawn-code",
     sky: "g-02",
     examples: true,
     column: `<h1 class="kt-signin__h1">Check your email.</h1>
