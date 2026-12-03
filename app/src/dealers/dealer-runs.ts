@@ -7,7 +7,6 @@
 
 import { and, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import type { Db, Tx } from "../db/client.js";
-import { lockCustomer } from "../db/queries.js";
 import {
   type DealerEmailClass,
   type DealerReply,
@@ -16,7 +15,7 @@ import {
   dealerThreads,
   passes as passRows,
 } from "../db/schema/pass.js";
-import { type Claim, renewClaim, systemRun } from "../db/scope.js";
+import { type Claim, renewClaimForBuyer, systemRun } from "../db/scope.js";
 import {
   applyOptOutPhrase,
   futureQuestionDue,
@@ -215,8 +214,7 @@ export class DealerRuns {
    */
   gate(input: { customerId: string; claim: Claim; now: Date }): Promise<DealerRunGate> {
     return systemRun(this.deps.db, async (tx): Promise<DealerRunGate> => {
-      await lockCustomer(tx, input.customerId);
-      await renewClaim(tx, input.claim);
+      await renewClaimForBuyer(tx, input.customerId, input.claim);
       const found = await runEmail(tx, input.customerId, input.claim.eventId);
       if (!found) {
         return { start: false, reason: DEALER_RUN_NOT_STARTED.noEmail };
@@ -279,8 +277,7 @@ export class DealerRuns {
    */
   recordClass(input: { customerId: string; claim: Claim; kind: RunClass }): Promise<ClassAnswer> {
     return systemRun(this.deps.db, async (tx): Promise<ClassAnswer> => {
-      await lockCustomer(tx, input.customerId);
-      await renewClaim(tx, input.claim);
+      await renewClaimForBuyer(tx, input.customerId, input.claim);
       const found = await runEmail(tx, input.customerId, input.claim.eventId);
       if (!found) {
         return { status: "no_email" };
@@ -337,8 +334,7 @@ export class DealerRuns {
     };
   }): Promise<DealerEmailRecord> {
     return systemRun(this.deps.db, async (tx) => {
-      await lockCustomer(tx, input.customerId);
-      await renewClaim(tx, input.claim);
+      await renewClaimForBuyer(tx, input.customerId, input.claim);
       const { reply } = input;
       // Asked only of a reply that may go: one that does not fit its email is refused below.
       const asksFuture =
@@ -380,8 +376,7 @@ export class DealerRuns {
     // One transaction: the claim's renewal, the checks and the write, so a run that was replaced
     // records nothing, and no agreed address can be confirmed between the check and the write.
     return systemRun(this.deps.db, async (tx) => {
-      await lockCustomer(tx, input.customerId);
-      await renewClaim(tx, input.claim);
+      await renewClaimForBuyer(tx, input.customerId, input.claim);
       const found = await runEmail(tx, input.customerId, input.claim.eventId);
       if (found?.email.id !== input.emailId || found.thread.dealerId === null) {
         return "not_recorded";
@@ -417,8 +412,7 @@ export class DealerRuns {
     emailId: string;
   }): Promise<DealerEmailClass | null> {
     return systemRun(this.deps.db, async (tx) => {
-      await lockCustomer(tx, input.customerId);
-      await renewClaim(tx, input.claim);
+      await renewClaimForBuyer(tx, input.customerId, input.claim);
       await tx
         .update(dealerEmails)
         .set({ replyClass: "other" })

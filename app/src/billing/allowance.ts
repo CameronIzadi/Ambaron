@@ -183,8 +183,8 @@ export function managePlanKey(eventId: string): string {
 
 /**
  * Registers the plan's commands. "plus" and "upgrade": past the grace, either as a whole
- * message does what upgrade_to_plus does. A Plus buyer, a buyer whose stored subscription's
- * payment is overdue, or a buyer for whom no link can be made, gets the past-the-grace line
+ * message does what upgrade_to_plus does. A Plus buyer (one whose payment Stripe is retrying
+ * included), a buyer whose stored subscription Stripe stopped retrying (unpaid), or a buyer for whom no link can be made, gets the past-the-grace line
  * instead. "manage plan" and the rest of
  * MANAGE_PLAN_WORDS: at any point in the month, and whatever the stored plan, they text a
  * buyer with a provider customer on record a sign-in link to their account page, where Plus is
@@ -257,7 +257,7 @@ export function registerPlanCommands(
       return "not_for_this_buyer";
     }
     if (await deps.plans.overdue(input.scope.customerId)) {
-      // Stored Free while the provider still tries to collect a subscription for Plus: no
+      // Stored Free while a subscription for Plus Stripe stopped retrying may still be collected: no
       // second one is sold beside it (docs/billing.md, rule 11). The buyer gets the
       // past-the-grace line, and "manage plan" reaches the page that changes the card.
       return "not_for_this_buyer";
@@ -470,7 +470,7 @@ async function lookFor(
 
 /**
  * A sealed checkout link for the buyer, or undefined when none can be made: payments are off,
- * the buyer's stored subscription's payment is overdue (no second one is sold beside it), the
+ * the buyer's stored subscription is unpaid (no second one is sold beside it), the
  * thread has no text of ours yet (a link is never a thread's first text), the stored status
  * could not be read, or the provider failed. A failure is logged in fixed words and the buyer's
  * text is still dealt with.

@@ -14,6 +14,7 @@ import { systemRun } from "../db/scope.js";
 import { isClosing, notClosing } from "../deletion/closing.js";
 import type { PlanSettings } from "./entitlements.js";
 import { PaymentsError, type PresentState } from "./payments.js";
+import { readStoredStatus, type StoredStatus } from "./status.js";
 import type { BillingBuyer, ProviderChange } from "./types.js";
 import { backToFreeText, nowPlusText } from "./wording.js";
 
@@ -464,7 +465,7 @@ export async function buyerOfProviderCustomer(
 /** What the account page shows of a buyer's billing, as stored (src/billing/plan-management.ts). */
 export interface StoredPlanBilling {
   hasProviderCustomer: boolean;
-  status: string;
+  status: StoredStatus;
   endsAtPeriodEnd: boolean;
   periodEndsAt: Date | undefined;
   /** An ask of the provider is owed (`reconcile_due_at` is set), so what is stored may be behind. */
@@ -503,9 +504,18 @@ export async function storedPlanBilling(
       checking: false,
     };
   }
+  // Only an applied answer writes the column, so it holds one of the states the code knows. A word
+  // that is not one (a development database written by older code) is its own named case, read by
+  // `storedStatusMeaning` as nothing the provider said, and logged.
+  const status = readStoredStatus(row.status);
+  if (status === "unrecognised") {
+    console.warn(
+      `billing: a stored subscription state is not one this code knows, so it is read as unrecognised until the provider is asked (customer ${input.customerId})`,
+    );
+  }
   return {
     hasProviderCustomer: true,
-    status: row.status,
+    status,
     endsAtPeriodEnd: row.endsAtPeriodEnd,
     periodEndsAt: row.periodEndsAt ?? undefined,
     checking: row.reconcileDueAt !== null,

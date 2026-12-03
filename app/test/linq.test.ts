@@ -10,6 +10,7 @@ import {
   decodeLinqSecret,
   LINQ_FAILED_REASON,
   LINQ_MEDIA_ONLY_BODY,
+  LINQ_RECONCILED_OLDEST_DAYS,
   LINQ_TOO_LONG_BODY,
   LINQ_UNREADABLE_PART_BODY,
   LinqMessaging,
@@ -1257,13 +1258,12 @@ describe("the Linq webhook", () => {
     expect(reached).not.toHaveBeenCalled();
   });
 
-  it("acknowledges what is not a live text from a customer, and stores nothing", async () => {
+  it("acknowledges what is not a text from a customer, and stores nothing", async () => {
     const { fn, calls } = fakeFetch(() => acceptedResponse());
     const app = linqApp(fn);
     const reached = vi.spyOn(app.ambaron.router, "ingestExternal");
     const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
     const { clock } = app;
-    const longAgo = new Date(clock.now().getTime() - 16 * 60_000).toISOString();
     const ours = { handle: OUR_NUMBER, is_me: true };
 
     const notForUs: Payload[] = [
@@ -1278,9 +1278,6 @@ describe("the Linq webhook", () => {
       }),
       received(clock, { sender_handle: { handle: "her@example.com", is_me: false } }),
       received(clock, { sender_handle: { handle: "12345", is_me: false } }),
-      received(clock, { reconciled_at: clock.now().toISOString(), sent_at: longAgo }),
-      received(clock, { reconciled_at: clock.now().toISOString(), sent_at: null }),
-      received(clock, { reconciled_at: clock.now().toISOString(), sent_at: "yesterday" }),
       received(clock, { parts: [] }),
       received(clock, { parts: [{ type: "text", value: "" }] }),
       // Known to be a group, or known to be another line, whatever else is missing.
@@ -1326,7 +1323,7 @@ describe("the Linq webhook", () => {
     expect(calls).toHaveLength(0);
   });
 
-  it("acts on a late-recovered message that is still fresh", async () => {
+  it("reads a late-recovered message sent inside the 15 minutes as a live one", async () => {
     const { fn } = fakeFetch(() => acceptedResponse());
     const app = linqApp(fn);
     const recent = new Date(app.clock.now().getTime() - 14 * 60_000).toISOString();
@@ -1335,6 +1332,118 @@ describe("the Linq webhook", () => {
       sent_at: recent,
     });
     expect(await (await deliver(app, payload)).json()).toEqual({ status: "accepted" });
+    const [row] = await stored(app.ambaron, messageId(payload));
+    expect(row?.payload).not.toHaveProperty("late");
+    expect(row?.payload).not.toHaveProperty("sentAt");
+  });
+
+  it("keeps a message recovered late, of any age, and marks it late with the time it was sent", async () => {
+    const { fn, calls } = fakeFetch(() => acceptedResponse());
+    const app = linqApp(fn);
+    const { clock } = app;
+    const options = { ourNumber: OUR_NUMBER, now: clock.now() };
+    const reconciled = clock.now().toISOString();
+    const minutesAgo = (minutes: number) => new Date(clock.now().getTime() - minutes * 60_000);
+
+    const anHourAgo = minutesAgo(60);
+    const hour = readLinqEvent(
+      received(clock, { reconciled_at: reconciled, sent_at: anHourAgo.toISOString() }),
+      options,
+    );
+    expect(hour.kind).toBe("message");
+    expect(hour.kind === "message" && hour.event).toMatchObject({
+      late: true,
+      sentAt: anHourAgo.toISOString(),
+    });
+    // Linq's time with an offset is carried as the same instant in UTC.
+    const twoHoursAgo = minutesAgo(120);
+    const withOffset = new Date(twoHoursAgo.getTime() - 5 * 3_600_000)
+      .toISOString()
+      .replace("Z", "-05:00");
+    const offset = readLinqEvent(
+      received(clock, { reconciled_at: reconciled, sent_at: withOffset }),
+      options,
+    );
+    expect(offset.kind === "message" && offset.event).toMatchObject({
+      late: true,
+      sentAt: twoHoursAgo.toISOString(),
+    });
+    // A time that cannot be read or cannot be true is no time: the text is late, never live, and
+    // is kept with no sending time. None, words, a number, a time with no offset, a day that does
+    // not exist (Date.parse alone would make it a day in March), year zero (PostgreSQL has none),
+    // a time out of every range, one longer ago than LINQ_RECONCILED_OLDEST_DAYS, and one in the
+    // future, which would otherwise read as sent inside the 15 minutes.
+    const february = `${clock.now().getUTCFullYear()}-02-30T10:00:00Z`;
+    for (const sentAt of [
+      null,
+      undefined,
+      "yesterday",
+      1_764_000_000,
+      minutesAgo(60).toISOString().replace("Z", ""),
+      february,
+      "0000-01-01T00:00:00.000Z",
+      "-271821-04-20T00:00:00.000Z",
+      minutesAgo((LINQ_RECONCILED_OLDEST_DAYS + 1) * 24 * 60).toISOString(),
+      minutesAgo(-10).toISOString(),
+      "2099-01-01T00:00:00Z",
+    ]) {
+      const read = readLinqEvent(
+        received(clock, { reconciled_at: reconciled, sent_at: sentAt }),
+        options,
+      );
+      expect(read.kind, String(sentAt)).toBe("message");
+      if (read.kind === "message") {
+        expect(read.event.late, String(sentAt)).toBe(true);
+        expect(read.event, String(sentAt)).not.toHaveProperty("sentAt");
+      }
+    }
+    // The oldest time believed, and a clock a little ahead of ours.
+    const oldest = minutesAgo(LINQ_RECONCILED_OLDEST_DAYS * 24 * 60 - 1);
+    const old = readLinqEvent(
+      received(clock, { reconciled_at: reconciled, sent_at: oldest.toISOString() }),
+      options,
+    );
+    expect(old.kind === "message" && old.event).toMatchObject({
+      late: true,
+      sentAt: oldest.toISOString(),
+    });
+    const ahead = readLinqEvent(
+      received(clock, { reconciled_at: reconciled, sent_at: minutesAgo(-2).toISOString() }),
+      options,
+    );
+    expect(ahead.kind === "message" && ahead.event).not.toHaveProperty("late");
+    // Five minutes ago is live, and so is a text Linq did not recover.
+    const fresh = readLinqEvent(
+      received(clock, { reconciled_at: reconciled, sent_at: minutesAgo(5).toISOString() }),
+      options,
+    );
+    const live = readLinqEvent(received(clock, { sent_at: anHourAgo.toISOString() }), options);
+    for (const read of [fresh, live]) {
+      expect(read.kind).toBe("message");
+      expect(read.kind === "message" && read.event).not.toHaveProperty("late");
+      expect(read.kind === "message" && read.event).not.toHaveProperty("sentAt");
+    }
+
+    // Through the route, from a buyer who has texted before: stored, with the mark, and answered
+    // by nothing (test/late-text.test.ts holds the rest of what the runner does with it).
+    const first = received(clock);
+    expect(await (await deliver(app, first)).json()).toEqual({ status: "accepted" });
+    const answered = calls.length;
+    // Three hours on, a text sent an hour before: after the buyer's first, so it is theirs.
+    clock.advanceMinutes(180);
+    const sent = minutesAgo(60);
+    const payload = received(clock, {
+      sender_handle: first.data.sender_handle,
+      reconciled_at: clock.now().toISOString(),
+      sent_at: sent.toISOString(),
+    });
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    expect(await (await deliver(app, payload)).json()).toEqual({ status: "accepted" });
+    info.mockRestore();
+    const [row] = await stored(app.ambaron, messageId(payload));
+    expect(row?.payload).toMatchObject({ late: true, sentAt: sent.toISOString() });
+    expect(row?.status).toBe("done");
+    expect(calls).toHaveLength(answered);
   });
 
   it("answers 500 to a message it cannot read, so Linq retries, and logs no content", async () => {
@@ -1402,8 +1511,6 @@ describe("the Linq webhook", () => {
     const { clock } = app;
     const ours = { handle: OUR_NUMBER, is_me: true };
     const email = { handle: "her@example.com", is_me: false };
-    const longAgo = new Date(clock.now().getTime() - 16 * 60_000).toISOString();
-    const stale = { reconciled_at: clock.now().toISOString(), sent_at: longAgo };
 
     const never: Payload[] = [
       received(clock, {
@@ -1414,7 +1521,6 @@ describe("the Linq webhook", () => {
       received(clock, { sender_handle: email, chat: { id: "c" } }),
       received(clock, { parts: [], chat: { id: "c" } }),
       received(clock, { parts: [{ type: "text", value: "" }], chat: { id: "c", is_group: null } }),
-      received(clock, { ...stale, chat: { id: "c", is_group: null, owner_handle: null } }),
       received(clock, { direction: "outbound", sender_handle: ours, chat: { id: "c" } }),
     ];
     for (const payload of never) {
@@ -1435,9 +1541,16 @@ describe("the Linq webhook", () => {
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
     const { clock } = app;
     const ours = { handle: OUR_NUMBER, is_me: true };
+    const longAgo = new Date(clock.now().getTime() - 16 * 60_000).toISOString();
+    const late = { reconciled_at: clock.now().toISOString(), sent_at: longAgo };
 
     const unknown: [Payload, string][] = [
       [received(clock, { chat: { id: "c", is_group: false, owner_handle: null } }), "which line"],
+      // A text recovered late is a text like any other, and is asked the same.
+      [
+        received(clock, { ...late, chat: { id: "c", is_group: null, owner_handle: null } }),
+        "is a group",
+      ],
       [received(clock, { chat: { id: "c", is_group: null, owner_handle: ours } }), "is a group"],
       [received(clock, { chat: { id: "c", is_group: null, owner_handle: null } }), "is a group"],
       [received(clock, { chat: { id: "c", is_group: false } }), "which line"],

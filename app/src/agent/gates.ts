@@ -27,6 +27,11 @@ export interface GateInput {
   /** The event's id. A gate that records a text keys it from this, so a re-run does not send twice. */
   eventId: string;
   message: StoredMessage;
+  /**
+   * True when the texting provider recovered the text late (MessageReceived.late). Unless it is
+   * the buyer's first text, it is history, and only a gate that says `readsLateTexts` is asked.
+   */
+  late?: boolean;
 }
 
 /**
@@ -49,6 +54,11 @@ export type GateAnswer = "go_on" | "handled";
 export interface MessageGate {
   /** A short name, for the run's record and for tests. */
   readonly name: string;
+  /**
+   * True for the one gate asked about a text recovered late, the opt-out gate, so that a stop is
+   * always honoured. Every other gate is skipped for such a text, which nothing else answers.
+   */
+  readonly readsLateTexts?: true;
   check(input: GateInput): Promise<GateAnswer>;
 }
 

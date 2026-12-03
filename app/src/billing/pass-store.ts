@@ -47,7 +47,7 @@ import {
   events,
   OUR_FAILURE_CODES,
 } from "../db/schema.js";
-import { type Claim, renewClaim, systemRun } from "../db/scope.js";
+import { type Claim, renewClaimForBuyer, systemRun } from "../db/scope.js";
 import { newsWaitsOnPacing } from "../dealers/news.js";
 import type { PassChanged } from "../events/types.js";
 import { tellOwner } from "../owner/tell.js";
@@ -1076,7 +1076,7 @@ export async function answerEndQuestion(
   return systemRun(db, async (tx): Promise<EndAnswer> => {
     await lockCustomer(tx, input.customerId);
     if (input.claim) {
-      await renewClaim(tx, input.claim);
+      await renewClaimForBuyer(tx, input.customerId, input.claim);
     }
     const key = passEndAnswerKey(input.eventId);
     const answered = await outbox.findByKey(tx, key);
@@ -1551,7 +1551,7 @@ export async function tellHeldNotices(
   return systemRun(db, async (tx): Promise<HeldNotices> => {
     await lockCustomer(tx, input.customerId);
     if (input.claim) {
-      await renewClaim(tx, input.claim);
+      await renewClaimForBuyer(tx, input.customerId, input.claim);
     }
     const key = heldNoticesKey(input.eventId);
     const earlier = await outbox.findByKey(tx, key);
@@ -2623,7 +2623,8 @@ export type OfferRefused = "has_live_pass" | "has_open_checkout" | "reach_below_
  * handed back and nothing is refused, so the caller expires nothing. `stored` on a refusal says
  * whether a stored pass names the session, so the caller expires only a checkout none names.
  *
- * With `claim`, the event's claim is renewed first, so a run that was replaced writes nothing.
+ * With `claim`, the event's claim is renewed right after the buyer's lock, before anything is
+ * read, so a run that was replaced writes nothing.
  * `body` may be worked out inside the transaction, under the buyer's lock (the reach counted
  * again, src/billing/pass-decide.ts): undefined refuses with "reach_below_minimum". `alongside`
  * writes what goes with the offer (the buyer's ask) in the same transaction.
@@ -2647,10 +2648,11 @@ export async function storeOffer(
   },
 ): Promise<{ action: ActionRow } | { refused: OfferRefused; stored: boolean }> {
   return systemRun(db, async (tx) => {
-    if (input.claim) {
-      await renewClaim(tx, input.claim);
-    }
+    // The buyer's lock before the event's row, the one order with the deletion's door.
     await lockCustomer(tx, input.customerId);
+    if (input.claim) {
+      await renewClaimForBuyer(tx, input.customerId, input.claim);
+    }
     const [named] = await tx
       .select({ status: passes.status })
       .from(passes)

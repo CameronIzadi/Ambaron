@@ -423,7 +423,8 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
     ),
   );
 
-  // The overdue state's own form: a renewing plan's cancel never becomes a cancel at once, and this
+  // The form of a subscription whose payment failed (past_due or unpaid): a renewing plan's cancel
+  // never becomes a cancel at once, and this
   // one never a cancel at the period's end (PlanManagement.cancelNow).
   app.post(
     "/account/plan/cancel-now",
@@ -454,8 +455,9 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
           return c.html(checkoutPage(checkout.url, view.plan.plusPriceDollars));
         case "has_subscription":
         case "off":
-          // A subscription the provider can still collect (one that gives Plus, or one whose
-          // payment is overdue) is never sold a second time: the plan block shows it.
+          // A subscription the provider can still collect (one that gives Plus, a payment being
+          // retried included, or one Stripe stopped retrying) is never sold a second time: the
+          // plan block shows it.
           return c.redirect(PLAN_DONE, 303);
         case "failed":
           return c.html(checkoutFailedPage(), 502);

@@ -12,6 +12,7 @@
 // the card page. The <details> that opens "Cancel Plus" needs no script.
 
 import type { PlanBilling } from "../billing/plan-management.js";
+import { storedStatusMeaning } from "../billing/status.js";
 import { escapeHtml } from "../site/html.js";
 import { sitePage } from "../site/layout.js";
 import { PAGE_PATHS } from "../site/parts.js";
@@ -37,18 +38,20 @@ export const BILLING_OFF: PlanBilling = {
 };
 
 /**
- * The provider's words for a subscription whose payment is overdue and which it may still collect.
- * Such a subscription gives no Plus, and is cancelled at once by its own form, which posts to
- * /account/plan/cancel-now (PlanManagement.cancelNow).
+ * Said under Plus's line while Stripe retries a failed payment (past_due). The plan stays Plus; the
+ * stored period is the unpaid one, so no renewal date is given. With the card form the line ends
+ * by saying what fixes it.
  */
-const OVERDUE = new Set(["past_due", "unpaid"]);
+export const RETRYING_LINE =
+  "Your last payment for Plus failed. Plus stays on while Stripe retries the card, and ends if the retries fail.";
+export const RETRYING_LINE_WITH_CARD = `${RETRYING_LINE} To fix it, change the card.`;
 
 /**
- * Said under the plan's line while the provider reports a payment for Plus as overdue. It says why
- * the plan above reads Free while "Cancel Plus" is offered under it.
+ * Said under the plan's line once Stripe has stopped retrying a payment for Plus (unpaid). It says
+ * why the plan above reads Free while "Cancel Plus" is offered under it.
  */
 export const PAST_DUE_LINE =
-  "Stripe reports that a payment for Plus is overdue, so your account is on Free until it goes through.";
+  "A payment for Plus failed and Stripe has stopped retrying it, so your account is on Free.";
 
 /**
  * The sentence over "Cancel Plus" for a subscription whose payment is overdue. Stripe's page on
@@ -213,14 +216,28 @@ ${inside}
 </div>
 </div>`;
 
-  // An overdue payment comes first whatever plan is stored: the provider may still collect it, so
-  // the buyer can change the card or cancel, and is offered neither Get Plus nor Keep Plus.
-  if (live && OVERDUE.has(billing.status)) {
-    return {
-      pill: "",
-      lines: [{ words: PAST_DUE_LINE, ink: true }],
-      below: cancelBlock(changeCard, CANCEL_AT_ONCE_SENTENCE, token, "/account/plan/cancel-now"),
-    };
+  // What the stored state means comes first whatever plan is stored (src/billing/status.ts): a
+  // payment the provider may still collect is changed by card or cancelled at once, and is offered
+  // neither Get Plus nor Keep Plus.
+  const block = live ? storedStatusMeaning(billing.status).block : "by_plan";
+  switch (block) {
+    case "retrying":
+      // Plus while Stripe retries the card: no "Renews on" (the stored period is the unpaid one).
+      return {
+        pill: "",
+        lines: [{ words: changeCard === "" ? RETRYING_LINE : RETRYING_LINE_WITH_CARD, ink: true }],
+        below: cancelBlock(changeCard, CANCEL_AT_ONCE_SENTENCE, token, "/account/plan/cancel-now"),
+      };
+    case "stopped_retrying":
+      return {
+        pill: "",
+        lines: [{ words: PAST_DUE_LINE, ink: true }],
+        below: cancelBlock(changeCard, CANCEL_AT_ONCE_SENTENCE, token, "/account/plan/cancel-now"),
+      };
+    case "by_plan":
+      break;
+    default:
+      return unhandledBlock(block);
   }
   if (plan.plan !== "plus") {
     return {
@@ -248,6 +265,10 @@ ${inside}
     lines: date === undefined ? [] : [{ words: renewsLine(date) }],
     below: cancelBlock(changeCard, cancelSentence(date), token, "/account/plan/cancel"),
   };
+}
+
+function unhandledBlock(block: never): never {
+  throw new Error(`the account page draws no plan block for ${String(block)}`);
 }
 
 /**

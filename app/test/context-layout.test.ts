@@ -539,6 +539,47 @@ describe("the buyer's plan in the note", () => {
     });
   });
 
+  it("holds Plus while Stripe retries a failed payment, and Free once it stops retrying", async () => {
+    const h = harness(database, { script: replyOnce("Hello.") });
+    const phone = newPhone();
+    await h.text(phone, "hi");
+    const scope = await h.scopeFor(phone);
+    const conversationId = await scope.run((tx) =>
+      ensureCustomerConversation(tx, scope.customerId),
+    );
+    const planOf = async () =>
+      knownOf(
+        stateNoteOf(
+          await buildContext(scope, {
+            trust: "customer",
+            clock: h.clock,
+            conversationId,
+            planSettings: h.ambaron.config,
+          }),
+        ),
+      ).buyer_plan;
+    const payments = h.ambaron.fakePayments;
+    if (!payments) {
+      throw new Error("the harness should have the stand-in payment provider");
+    }
+    const cus = await h.ambaron.billing.providerCustomerFor(scope.customerId);
+    const sub = { providerSubscriptionId: "sub_note_retry1" };
+    for (const [status, plan] of [
+      ["active", "plus"],
+      ["past_due", "plus"],
+      ["unpaid", "free"],
+    ] as const) {
+      payments.present.set(cus, { ...sub, plan, status });
+      expect(await h.ambaron.billing.refresh(scope.customerId)).toBe(true);
+      expect((await h.ambaron.billing.planBilling(scope.customerId)).status).toBe(status);
+      expect(await planOf(), status).toMatchObject({
+        plan,
+        searches_allowed: plan === "plus" ? 5 : 1,
+        texts_a_month: plan === "plus" ? 150 : 30,
+      });
+    }
+  });
+
   it("ends with the buyer's Buying Pass in a run of the buyer's own, as the runner hands it on, and in no other run", async () => {
     const h = harness(database, { script: replyOnce("Hello.") });
     const phone = newPhone();

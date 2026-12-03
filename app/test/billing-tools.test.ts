@@ -144,7 +144,38 @@ describe("upgrade_to_plus", () => {
     expect(fake(h).checkouts).toEqual([]);
   });
 
-  it("sells no Plus beside a subscription whose payment is overdue, makes no checkout, and points the model to manage_plan, which still texts the page", async () => {
+  it("sells no Plus to a buyer whose payment Stripe is retrying: they are on Plus, and no checkout is made", async () => {
+    const h = harness(database, { script: planScript });
+    const phone = newPhone();
+    await h.text(phone, "hello");
+    const { customerId } = await h.scopeFor(phone);
+    const cus = await h.ambaron.billing.providerCustomerFor(customerId);
+    fake(h).present.set(cus, {
+      plan: "plus",
+      providerSubscriptionId: "sub_retry1",
+      status: "active",
+    });
+    expect(await h.ambaron.billing.refresh(customerId)).toBe(true);
+    fake(h).present.set(cus, {
+      plan: "plus",
+      providerSubscriptionId: "sub_retry1",
+      status: "past_due",
+    });
+    expect(await h.ambaron.billing.refresh(customerId)).toBe(true);
+    const texts = h.messaging.bodies(phone).length;
+    const sealed = vi.spyOn(h.ambaron.plans, "sealedCheckout");
+
+    await h.text(phone, "I want Plus");
+    expect(planOutputs(h)).toContainEqual({
+      ok: false,
+      error: "the buyer is already on Plus. To change the card or cancel, use manage_plan.",
+    });
+    expect(sealed).not.toHaveBeenCalled();
+    expect(fake(h).checkouts).toEqual([]);
+    expect(h.messaging.bodies(phone)).toHaveLength(texts);
+  });
+
+  it("sells no Plus beside a subscription Stripe stopped retrying, makes no checkout, and points the model to manage_plan, which still texts the page", async () => {
     const h = harness(database, { script: planScript });
     const phone = newPhone();
     await h.text(phone, "hello");
@@ -153,7 +184,7 @@ describe("upgrade_to_plus", () => {
     fake(h).present.set(cus, {
       plan: "free",
       providerSubscriptionId: "sub_due1",
-      status: "past_due",
+      status: "unpaid",
     });
     expect(await h.ambaron.billing.refresh(customerId)).toBe(true);
     const sealed = vi.spyOn(h.ambaron.plans, "sealedCheckout");

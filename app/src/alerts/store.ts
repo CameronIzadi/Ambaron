@@ -14,7 +14,7 @@ import { idempotencyKey } from "../core/ids.js";
 import type { Db } from "../db/client.js";
 import { lockCustomer } from "../db/queries.js";
 import { conversations, customers, type ProviderHealth, searches } from "../db/schema.js";
-import { type Claim, renewClaim, systemRun } from "../db/scope.js";
+import { type Claim, renewClaimForBuyer, systemRun } from "../db/scope.js";
 import { storedPacing } from "../timers/pacing.js";
 import type { UnaskedTextsSwitch } from "./types.js";
 import { ALERTS_OFF_TEXT, ALERTS_ON_TEXT, CANCEL_PLUS_LINE } from "./wording.js";
@@ -128,17 +128,19 @@ export async function setUnaskedTexts(
     now: Date;
     /**
      * The run's hold on the event, when the gate runs under one (the runner's scope). Renewed
-     * first in this owner-role transaction, so a run that was replaced writes nothing
-     * (AGENTS.md, rule 7): a stale STOP could otherwise turn alerts off after a later START.
+     * in this owner-role transaction before anything is read, so a run that was replaced writes
+     * nothing (AGENTS.md, rule 7): a stale STOP could otherwise turn alerts off after a later START.
      */
     claim?: Claim | undefined;
   },
 ): Promise<ActionRow | undefined> {
   return systemRun(db, async (tx) => {
-    if (input.claim) {
-      await renewClaim(tx, input.claim);
-    }
+    // The buyer's lock before the event's row, the one order with the deletion's door, which
+    // holds the buyer's lock while it ends the buyer's events (docs/deletion.md, "The door").
     await lockCustomer(tx, input.customerId);
+    if (input.claim) {
+      await renewClaimForBuyer(tx, input.customerId, input.claim);
+    }
     const key = optOutTextKey(input.eventId);
     const done = await outbox.findByKey(tx, key);
     if (done) {

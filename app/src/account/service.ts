@@ -32,7 +32,7 @@ import {
   signups,
   webSessions,
 } from "../db/schema.js";
-import { type Claim, customerScope, renewClaim, systemRun } from "../db/scope.js";
+import { type Claim, customerScope, renewClaimForBuyer, systemRun } from "../db/scope.js";
 import { isClosing } from "../deletion/closing.js";
 import type { Vault } from "../secrets/vault.js";
 import { secretPlaceholder } from "../secrets/vault.js";
@@ -364,7 +364,7 @@ export class Account {
     return systemRun(this.deps.db, async (tx): Promise<AccountLinkAnswer> => {
       await lockCustomer(tx, input.customerId);
       if (input.claim) {
-        await renewClaim(tx, input.claim);
+        await renewClaimForBuyer(tx, input.customerId, input.claim);
       }
       const earlier = await this.deps.outbox.findByKey(tx, input.key);
       if (earlier) {

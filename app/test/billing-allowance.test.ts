@@ -529,7 +529,50 @@ describe("the allowance, its grace and past it", () => {
     );
   });
 
-  it("sells no Plus beside a subscription whose payment is overdue: the notice waits, plus is any other text, and no checkout is made", async () => {
+  it("treats a buyer whose payment Stripe is retrying as Plus: no free notice, the Plus line past the grace, and no checkout by plus or upgrade", async () => {
+    const h = harness(database, {
+      script: replyOnce("ok"),
+      settings: { TEXTS_PER_MONTH_PLUS: "2", TEXTS_GRACE_PLUS: "1" },
+    });
+    const phone = newPhone();
+    await texts(h, phone, ["hello"]);
+    const { customerId } = await h.scopeFor(phone);
+    const cus = await h.ambaron.billing.providerCustomerFor(customerId);
+    fake(h).present.set(cus, {
+      plan: "plus",
+      providerSubscriptionId: "sub_retry1",
+      status: "active",
+    });
+    expect(await h.ambaron.billing.refresh(customerId)).toBe(true);
+    fake(h).present.set(cus, {
+      plan: "plus",
+      providerSubscriptionId: "sub_retry1",
+      status: "past_due",
+    });
+    expect(await h.ambaron.billing.refresh(customerId)).toBe(true);
+    expect(await h.ambaron.plans.overdue(customerId)).toBe(false);
+    const sent = h.messaging.bodies(phone).length;
+    const sealed = vi.spyOn(h.ambaron.plans, "sealedCheckout");
+
+    // Inside the allowance and its grace "plus" and "upgrade" reach the model, as any Plus buyer's.
+    await texts(h, phone, ["plus", "upgrade"]);
+    expect(h.messaging.bodies(phone).slice(sent)).toEqual(["ok", "ok"]);
+    // Past the grace: Plus's own line, which names "manage plan", and no free notice anywhere.
+    await texts(h, phone, ["text 4"]);
+    expect(h.messaging.bodies(phone).at(-1)).toBe(PAST_GRACE_PLUS);
+    const asked = h.model.requests.length;
+    await texts(h, phone, ["plus", "upgrade"]);
+    expect(h.messaging.bodies(phone).slice(sent)).toEqual(["ok", "ok", PAST_GRACE_PLUS]);
+    expect(h.model.requests).toHaveLength(asked);
+    for (const body of h.messaging.bodies(phone)) {
+      expect(body).not.toBe(allowanceNoticeFree(h.ambaron.config));
+      expect(body).not.toContain(fake(h).host);
+    }
+    expect(sealed).not.toHaveBeenCalled();
+    expect(fake(h).checkouts).toEqual([]);
+  });
+
+  it("sells no Plus beside a subscription Stripe stopped retrying: the notice waits, plus is any other text, and no checkout is made", async () => {
     const h = harness(database, { script: replyOnce("ok"), settings: SMALL });
     const phone = newPhone();
     await texts(h, phone, ["text 1", "text 2"]);
@@ -538,7 +581,7 @@ describe("the allowance, its grace and past it", () => {
     fake(h).present.set(cus, {
       plan: "free",
       providerSubscriptionId: "sub_due1",
-      status: "past_due",
+      status: "unpaid",
     });
     expect(await h.ambaron.billing.refresh(customerId)).toBe(true);
     const sealed = vi.spyOn(h.ambaron.plans, "sealedCheckout");

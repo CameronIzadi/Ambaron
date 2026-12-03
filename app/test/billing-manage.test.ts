@@ -13,9 +13,11 @@ import {
   CHANGE_CLAIM_SECONDS,
   CHECKOUT_CLOCK_GRACE_MINUTES,
   OVERDUE_NO_CHECKOUT,
+  PLUS_NO_CHECKOUT,
   RECONCILE_FIRST_MINUTES,
   refusedByProvider,
 } from "../src/billing/service.js";
+import { statusMeaning } from "../src/billing/status.js";
 import { claimPlanChange, releasePlanChange, storeCardSetup } from "../src/billing/store.js";
 import { backToFreeText, nowPlusText } from "../src/billing/wording.js";
 import { loadConfig } from "../src/config.js";
@@ -531,21 +533,57 @@ describe("cancelling Plus at the period's end, and keeping it", () => {
   });
 });
 
-describe("a subscription whose payment is overdue", () => {
-  for (const status of ["past_due", "unpaid"]) {
+/**
+ * A Plus buyer whose renewal failed: the provider said active, then past_due, both applied. Their
+ * texts so far are the greeting and the one welcome to Plus.
+ */
+async function retryingBuyer(
+  h: Harness,
+  sub = "sub_due1",
+): Promise<{ phone: string; customerId: string; cus: string }> {
+  const bought = await plusBuyer(h, sub);
+  fake(h).present.set(bought.cus, plusState(sub, { status: "past_due" }));
+  expect(await h.ambaron.billing.refresh(bought.customerId)).toBe(true);
+  return bought;
+}
+
+describe("a subscription whose payment failed", () => {
+  for (const status of ["past_due", "unpaid"] as const) {
     it(`cancels a ${status} one at once, so the provider stops collecting it, and never keeps it`, async () => {
       const h = harness(database, { script: replyOnce("hi") });
-      const { phone, customerId, cus } = await boundBuyer(h);
+      const { phone, customerId, cus } =
+        status === "past_due" ? await retryingBuyer(h) : await boundBuyer(h);
       fake(h).present.set(cus, {
-        plan: "free",
+        plan: statusMeaning(status).plan,
         providerSubscriptionId: "sub_due1",
         status,
         periodEndsAt: PERIOD_END,
       });
+      const texts = h.messaging.bodies(phone).length;
+      // Keep Plus against one set to end, where only the state's own rule can refuse it.
+      fake(h).present.set(cus, {
+        plan: statusMeaning(status).plan,
+        providerSubscriptionId: "sub_due1",
+        status,
+        periodEndsAt: PERIOD_END,
+        endsAtPeriodEnd: true,
+      });
       expect(await h.ambaron.billing.resume(customerId)).toBe("nothing_to_change");
-      // The renewing plan's form, sent for it: nothing is deleted.
+      // The renewing plan's form, sent for one not set to end: nothing is deleted.
+      fake(h).present.set(cus, {
+        plan: statusMeaning(status).plan,
+        providerSubscriptionId: "sub_due1",
+        status,
+        periodEndsAt: PERIOD_END,
+      });
       expect(await h.ambaron.billing.cancelAtPeriodEnd(customerId)).toBe("nothing_to_change");
       expect(fake(h).cancelRequests).toEqual([]);
+      expect(fake(h).endRequests).toEqual([]);
+      expect(await stored(h, customerId)).toMatchObject({
+        plan: statusMeaning(status).plan,
+        row: { status },
+      });
+      expect(h.messaging.bodies(phone)).toHaveLength(texts);
       expect(await h.ambaron.billing.cancelNow(customerId)).toBe("done");
       expect(fake(h).cancelRequests).toEqual([
         { providerCustomerId: cus, providerSubscriptionId: "sub_due1" },
@@ -558,14 +596,17 @@ describe("a subscription whose payment is overdue", () => {
       // Pressed again: nothing left to cancel.
       expect(await h.ambaron.billing.cancelNow(customerId)).toBe("nothing_to_change");
       expect(fake(h).cancelRequests).toHaveLength(1);
-      expect(h.messaging.bodies(phone)).toEqual(["hi"]);
+      // From Plus while Stripe retried, the one text back to Free; from unpaid, already Free, none.
+      expect(h.messaging.bodies(phone)).toEqual(
+        status === "past_due" ? ["hi", NOW_PLUS_TEXT, BACK_TO_FREE_TEXT] : ["hi"],
+      );
     });
   }
 
   it("finds out a cancel at once whose answer was lost by asking, and refuses on a refusal", async () => {
     const h = harness(database, { script: replyOnce("hi") });
-    const { customerId, cus } = await boundBuyer(h);
-    const due = { plan: "free" as const, providerSubscriptionId: "sub_due1", status: "past_due" };
+    const { customerId, cus } = await retryingBuyer(h);
+    const due = plusState("sub_due1", { status: "past_due" });
     fake(h).present.set(cus, due);
     fake(h).loseNext = { call: "cancelNow", took: false };
     expect(await h.ambaron.billing.cancelNow(customerId)).toBe("not_confirmed");
@@ -583,28 +624,34 @@ describe("a subscription whose payment is overdue", () => {
     expect((await stored(h, customerId)).row).toMatchObject({ status: "canceled" });
   });
 
-  for (const status of ["past_due", "unpaid"]) {
+  for (const status of ["past_due", "unpaid"] as const) {
     it(`gives the chat no checkout beside a stored ${status} one, in fixed words, asking nothing of the provider`, async () => {
       const h = harness(database, { script: replyOnce("hi") });
-      const { phone, customerId, cus } = await boundBuyer(h);
-      expect(await h.ambaron.billing.overdue(customerId)).toBe(false);
-      fake(h).present.set(cus, { plan: "free", providerSubscriptionId: "sub_due1", status });
-      expect(await h.ambaron.billing.refresh(customerId)).toBe(true);
-      expect(await stored(h, customerId)).toMatchObject({ plan: "free", row: { status } });
-      expect(await h.ambaron.billing.overdue(customerId)).toBe(true);
+      const { phone, customerId, cus } =
+        status === "past_due" ? await retryingBuyer(h) : await boundBuyer(h);
+      if (status === "unpaid") {
+        expect(await h.ambaron.billing.overdue(customerId)).toBe(false);
+        fake(h).present.set(cus, { plan: "free", providerSubscriptionId: "sub_due1", status });
+        expect(await h.ambaron.billing.refresh(customerId)).toBe(true);
+      }
+      const plan = statusMeaning(status).plan;
+      expect(await stored(h, customerId)).toMatchObject({ plan, row: { status } });
+      // Overdue for the chat only when Stripe stopped retrying: a buyer it retries is on Plus.
+      expect(await h.ambaron.billing.overdue(customerId)).toBe(status === "unpaid");
+      const texts = h.messaging.bodies(phone).length;
 
       const asked = fake(h).presentAsked.length;
       const customersAsked = fake(h).customersAsked.length;
       await expect(h.ambaron.billing.sealedCheckout(customerId, "chat")).rejects.toThrow(
-        new PaymentsError(OVERDUE_NO_CHECKOUT),
+        new PaymentsError(status === "unpaid" ? OVERDUE_NO_CHECKOUT : PLUS_NO_CHECKOUT),
       );
       expect(fake(h).presentAsked).toHaveLength(asked);
       expect(fake(h).customersAsked).toHaveLength(customersAsked);
       expect(fake(h).checkoutsAsked).toEqual([]);
       expect(fake(h).checkouts).toEqual([]);
-      expect(h.messaging.bodies(phone)).toEqual(["hi"]);
+      expect(h.messaging.bodies(phone)).toHaveLength(texts);
 
-      // Once it is cancelled, the stored status is no longer overdue, and Plus can be bought.
+      // Once it is cancelled, the stored status blocks nothing, and Plus can be bought.
       expect(await h.ambaron.billing.cancelNow(customerId)).toBe("done");
       expect(await h.ambaron.billing.overdue(customerId)).toBe(false);
       fake(h).present.set(cus, { plan: "free", providerSubscriptionId: null, status: "none" });
@@ -614,11 +661,25 @@ describe("a subscription whose payment is overdue", () => {
     });
   }
 
-  it("is never overdue with payments off, or for a Plus or a cancelled subscription", async () => {
+  it("gives the chat no checkout beside a stored subscription that gives Plus, in fixed words", async () => {
+    const h = harness(database, { script: replyOnce("hi") });
+    for (const status of ["active", "trialing"] as const) {
+      const { customerId, cus } = await plusBuyer(h, `sub_${status}1`);
+      fake(h).present.set(cus, plusState(`sub_${status}1`, { status }));
+      expect(await h.ambaron.billing.refresh(customerId)).toBe(true);
+      await expect(h.ambaron.billing.sealedCheckout(customerId, "chat")).rejects.toThrow(
+        new PaymentsError(PLUS_NO_CHECKOUT),
+      );
+    }
+    expect(fake(h).checkoutsAsked).toEqual([]);
+  });
+
+  it("is never overdue with payments off, or for a Plus, a retried or a cancelled subscription", async () => {
     const h = harness(database, { script: replyOnce("hi") });
     const { customerId, cus } = await boundBuyer(h);
     for (const state of [
       plusState("sub_live1"),
+      plusState("sub_live1", { status: "past_due" }),
       { plan: "free" as const, providerSubscriptionId: "sub_gone1", status: "canceled" },
     ]) {
       fake(h).present.set(cus, state);
@@ -628,10 +689,47 @@ describe("a subscription whose payment is overdue", () => {
     fake(h).present.set(cus, {
       plan: "free",
       providerSubscriptionId: "sub_due1",
-      status: "past_due",
+      status: "unpaid",
     });
     expect(await h.ambaron.billing.refresh(customerId)).toBe(true);
     expect(await billingWith(h, { payments: undefined }).overdue(customerId)).toBe(false);
+  });
+
+  it("reads a stored state that is none of the provider's words as unrecognised, owing nothing, until the next answer writes one", async () => {
+    const h = harness(database, { script: replyOnce("hi") });
+    const { customerId, cus } = await boundBuyer(h);
+    // As a development database written by older code could hold.
+    await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .update(billingAccounts)
+        .set({ status: "suspended" })
+        .where(eq(billingAccounts.customerId, customerId)),
+    );
+    expect(await h.ambaron.billing.planBilling(customerId)).toMatchObject({
+      hasProviderCustomer: true,
+      status: "unrecognised",
+    });
+    expect(await h.ambaron.billing.overdue(customerId)).toBe(false);
+    fake(h).present.set(cus, {
+      plan: "free",
+      providerSubscriptionId: "sub_gone1",
+      status: "canceled",
+    });
+    expect(await h.ambaron.billing.refresh(customerId)).toBe(true);
+    expect((await h.ambaron.billing.planBilling(customerId)).status).toBe("canceled");
+  });
+
+  it("changes nothing on an answer with a state none of the provider's words, and leaves the ask owed", async () => {
+    const h = harness(database, { script: replyOnce("hi") });
+    const { customerId, cus } = await boundBuyer(h);
+    fake(h).present.set(cus, plusState("sub_live1"));
+    expect(await h.ambaron.billing.refresh(customerId)).toBe(true);
+    fake(h).present.set(cus, { plan: "free", providerSubscriptionId: "sub_live1", status: "odd" });
+    expect(await h.ambaron.billing.refresh(customerId)).toBe(false);
+    expect(await stored(h, customerId)).toMatchObject({
+      plan: "plus",
+      row: { status: "active", reconcileDueAt: inMinutes(h, RECONCILE_FIRST_MINUTES) },
+    });
   });
 });
 
@@ -852,15 +950,24 @@ describe("one checkout for Plus, from the page and the chat alike", () => {
     expect(await h.ambaron.billing.plusCheckout(customerId)).toEqual({ kind: "has_subscription" });
     expect((await stored(h, customerId)).plan).toBe("plus");
     expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PLUS_TEXT]);
-    // Its payment failed: Free, and still collectable, so no second subscription is sold.
-    for (const status of ["past_due", "unpaid"]) {
-      fake(h).present.set(cus, plusState("sub_paid1", { plan: "free", status }));
+    // Its payment failed: Plus while Stripe retries it, then Free once it stopped retrying, and
+    // still collectable either way, so no second subscription is sold.
+    for (const status of ["past_due", "unpaid"] as const) {
+      fake(h).present.set(
+        cus,
+        plusState("sub_paid1", { plan: statusMeaning(status).plan, status }),
+      );
       expect(await h.ambaron.billing.plusCheckout(customerId), status).toEqual({
         kind: "has_subscription",
       });
-      expect((await stored(h, customerId)).row?.status).toBe(status);
+      expect(await stored(h, customerId), status).toMatchObject({
+        plan: statusMeaning(status).plan,
+        row: { status },
+      });
     }
     expect(fake(h).checkouts).toEqual([]);
+    // Moving into the retry sent nothing; Stripe stopping its retries sent the one back-to-free text.
+    expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PLUS_TEXT, BACK_TO_FREE_TEXT]);
   });
 
   it("answers off with payments off, and failed with the provider down, making nothing", async () => {
@@ -923,8 +1030,11 @@ describe("the card set-up and its card", () => {
       });
     }
     expect(fake(h).cardSetups.size).toBe(0);
-    for (const status of ["active", "trialing", "past_due", "unpaid"]) {
-      fake(h).present.set(cus, plusState("sub_live1", { status }));
+    for (const status of ["active", "trialing", "past_due", "unpaid"] as const) {
+      fake(h).present.set(
+        cus,
+        plusState("sub_live1", { status, plan: statusMeaning(status).plan }),
+      );
       const ready = await billing.cardSetup(customerId);
       expect(ready, status).toMatchObject({ kind: "ready", publishableKey: KEY });
       if (ready.kind !== "ready") {
@@ -1382,29 +1492,32 @@ describe("rights", () => {
 describe("each cancel acts only on the kind of subscription its form was shown for", () => {
   it("deletes nothing for a renewing plan's form sent after the payment failed", async () => {
     const h = harness(database, { script: replyOnce("hi") });
-    const { customerId, cus } = await plusBuyer(h);
+    const { phone, customerId, cus } = await plusBuyer(h);
     // The page showed Plus renewing; before the form came back, the payment failed.
-    fake(h).present.set(cus, plusState("sub_live1", { plan: "free", status: "past_due" }));
-    expect(await h.ambaron.billing.cancelAtPeriodEnd(customerId)).toBe("nothing_to_change");
-    expect(fake(h).cancelRequests).toEqual([]);
-    expect(fake(h).endRequests).toEqual([]);
-    // The page the buyer goes back to shows the overdue state, with its own button.
-    expect((await stored(h, customerId)).row).toMatchObject({
-      status: "past_due",
-      changePendingUntil: null,
-    });
+    for (const status of ["past_due", "unpaid"] as const) {
+      fake(h).present.set(
+        cus,
+        plusState("sub_live1", { plan: statusMeaning(status).plan, status }),
+      );
+      expect(await h.ambaron.billing.cancelAtPeriodEnd(customerId), status).toBe(
+        "nothing_to_change",
+      );
+      expect(await h.ambaron.billing.resume(customerId), status).toBe("nothing_to_change");
+      expect(fake(h).cancelRequests).toEqual([]);
+      expect(fake(h).endRequests).toEqual([]);
+      // The page the buyer goes back to shows the failed payment's state, with its own button.
+      expect(await stored(h, customerId)).toMatchObject({
+        plan: statusMeaning(status).plan,
+        row: { status, changePendingUntil: null },
+      });
+    }
+    expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PLUS_TEXT, BACK_TO_FREE_TEXT]);
   });
 
-  it("cancels nothing for an overdue form sent after the payment went through", async () => {
+  it("cancels nothing for a failed payment's form sent after the payment went through", async () => {
     const h = harness(database, { script: replyOnce("hi") });
-    const { customerId, cus } = await boundBuyer(h);
-    fake(h).present.set(cus, {
-      plan: "free",
-      providerSubscriptionId: "sub_due1",
-      status: "past_due",
-    });
-    expect(await h.ambaron.billing.refresh(customerId)).toBe(true);
-    // The payment went through before the overdue state's form came back.
+    const { phone, customerId, cus } = await retryingBuyer(h);
+    // The payment went through before the form came back.
     fake(h).present.set(cus, plusState("sub_due1"));
     expect(await h.ambaron.billing.cancelNow(customerId)).toBe("nothing_to_change");
     expect(fake(h).cancelRequests).toEqual([]);
@@ -1413,6 +1526,8 @@ describe("each cancel acts only on the kind of subscription its form was shown f
       plan: "plus",
       row: { status: "active", changePendingUntil: null },
     });
+    // Plus all along: no second welcome.
+    expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PLUS_TEXT]);
   });
 });
 
@@ -1522,17 +1637,8 @@ describe("a change whose outcome is not known", () => {
 });
 
 describe("a cancel at once is confirmed by reading that subscription", () => {
-  /** A bound buyer whose subscription's payment is overdue, as stored. */
-  async function overdueBuyer(h: Harness) {
-    const bought = await boundBuyer(h);
-    fake(h).present.set(bought.cus, {
-      plan: "free",
-      providerSubscriptionId: "sub_due1",
-      status: "past_due",
-    });
-    expect(await h.ambaron.billing.refresh(bought.customerId)).toBe(true);
-    return bought;
-  }
+  /** A Plus buyer whose payment Stripe is retrying, as stored. */
+  const overdueBuyer = (h: Harness) => retryingBuyer(h);
 
   it("is done when that subscription reads cancelled, even when the plan's lookup now names another", async () => {
     const h = harness(database, { script: replyOnce("hi") });

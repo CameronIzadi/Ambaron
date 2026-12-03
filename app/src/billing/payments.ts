@@ -7,6 +7,12 @@
 
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import type { Plan } from "../db/schema.js";
+import {
+  type BillingStatus,
+  readSubscriptionStatus,
+  type SubscriptionStatus,
+  statusMeaning,
+} from "./status.js";
 
 export interface PaymentsAdapter {
   /** Such as "stripe". Stored with the buyer's billing ids. */
@@ -41,11 +47,12 @@ export interface PaymentsAdapter {
    */
   readCheckout(input: { providerCustomerId: string; sessionId: string }): Promise<CheckoutPresent>;
   /**
-   * What the provider says of this customer now: Plus if any of their subscriptions is in a
-   * state that gives it. Deliveries arrive in no promised order and are retried for days, so
-   * a change of plan follows this answer, not the delivery that prompted it. With none that
-   * gives Plus, it names the newest whose payment is overdue and may still be collected
-   * (`past_due` or `unpaid`) ahead of ended ones, so the account page can cancel it.
+   * What the provider says of this customer now: which subscription is named, and the plan it
+   * gives, are what its state means (`statusMeaning` in src/billing/status.ts), so a subscription
+   * whose payment may still be collected is named ahead of ended ones and the account page can
+   * cancel it. Deliveries arrive in no promised order and are retried for days, so a change of
+   * plan follows this answer, not the delivery that prompted it. A state that is none of the
+   * provider's eight is refused, never answered.
    */
   presentState(input: { providerCustomerId: string }): Promise<PresentState>;
   /**
@@ -62,8 +69,8 @@ export interface PaymentsAdapter {
   }): Promise<{ endsAtPeriodEnd: boolean }>;
   /**
    * Cancels one subscription of this customer's at once (docs/billing.md, "Managing Plus on the
-   * account page"): used only for one whose payment is overdue, so the provider stops trying to
-   * collect it. One request, with no idempotency key: cancelling a cancelled subscription is
+   * account page"): used only for one whose payment failed (past_due or unpaid), so the provider
+   * stops trying to collect it. One request, with no idempotency key: cancelling a cancelled subscription is
    * refused and changes nothing. Refused in fixed words when the answer does not name that
    * subscription and that customer, or does not say it is cancelled.
    */
@@ -77,7 +84,7 @@ export interface PaymentsAdapter {
   readSubscription(input: {
     providerCustomerId: string;
     providerSubscriptionId: string;
-  }): Promise<{ paymentMethodId: string | null; status: string | null }>;
+  }): Promise<{ paymentMethodId: string | null; status: SubscriptionStatus | null }>;
   /**
    * Starts a set-up of a card, by card only, for this customer at the provider, tagged as ours
    * for Plus's card (`readCardSetup`'s `ours`). The client secret is what the provider's own
@@ -247,12 +254,16 @@ export type CheckoutPresent =
 export interface PresentState {
   plan: Plan;
   /**
-   * The subscription that gives Plus; or else the newest whose payment is overdue; or else the
-   * newest of the rest; null when they have none.
+   * The newest paid one (active or trialing); or else the newest past_due; or else the newest
+   * unpaid; or else the newest of the rest; null when they have none (`rank` in
+   * src/billing/status.ts).
    */
   providerSubscriptionId: string | null;
-  /** The provider's word for that subscription's state, or "none". */
-  status: string;
+  /**
+   * The provider's word for that subscription's state, or "none": always one this code gives a
+   * meaning (src/billing/status.ts). An adapter refuses an answer with any other.
+   */
+  status: BillingStatus;
   /** That subscription ends at the end of its paid period. False when there is none. */
   endsAtPeriodEnd: boolean;
   /** When that subscription's paid period ends, or null when there is none or it cannot be read. */
@@ -262,9 +273,31 @@ export interface PresentState {
 /** The stand-in's requests whose answer a test can make it lose (`FakePayments.loseNext`). */
 export type LosableCall = "setEndAtPeriodEnd" | "setSubscriptionCard" | "cancelNow";
 
-/** What a test tells the stand-in of a customer: the period's two facts may be left out. */
-export type StandInPresent = Omit<PresentState, "endsAtPeriodEnd" | "periodEndsAt"> &
-  Partial<Pick<PresentState, "endsAtPeriodEnd" | "periodEndsAt">>;
+/**
+ * What a test tells the stand-in of a customer: the period's two facts may be left out. The state
+ * is any word, so that a test can tell it one this code does not know: the stand-in then refuses
+ * to answer, as the Stripe adapter does. Its plan must be the one its state gives
+ * (`statusMeaning`), or the stand-in refuses too: a test cannot make it answer what Stripe never
+ * would be read as.
+ */
+export type StandInPresent = Omit<PresentState, "endsAtPeriodEnd" | "periodEndsAt" | "status"> &
+  Partial<Pick<PresentState, "endsAtPeriodEnd" | "periodEndsAt">> & { status: string };
+
+/**
+ * The state a test told the stand-in, held to the list the Stripe adapter keeps: a word that is
+ * none of the eight is refused in the adapter's own fixed words, so the ask fails and nothing
+ * changes. A plan that is not the one the state gives is a test's own mistake, refused too.
+ */
+function knownState(state: StandInPresent): BillingStatus {
+  const status = state.status === "none" ? "none" : readSubscriptionStatus(state.status);
+  if (!status) {
+    throw new PaymentsError("Stripe's list of subscriptions named a state this code does not know");
+  }
+  if (statusMeaning(status).plan !== state.plan) {
+    throw new Error(`the stand-in was told plan ${state.plan} for a ${status} subscription`);
+  }
+  return status;
+}
 
 /** Where a checkout sends the buyer back to: two paths on our own site. */
 export interface CheckoutReturn {
@@ -615,7 +648,7 @@ export class FakePayments implements PaymentsAdapter {
     if (!state) {
       throw new PaymentsError("the stand-in payment provider cannot say", { status: 503 });
     }
-    return { endsAtPeriodEnd: false, periodEndsAt: null, ...state };
+    return { endsAtPeriodEnd: false, periodEndsAt: null, ...state, status: knownState(state) };
   }
 
   async setEndAtPeriodEnd(input: {
@@ -683,21 +716,35 @@ export class FakePayments implements PaymentsAdapter {
   async readSubscription(input: {
     providerCustomerId: string;
     providerSubscriptionId: string;
-  }): Promise<{ paymentMethodId: string | null; status: string | null }> {
+  }): Promise<{ paymentMethodId: string | null; status: SubscriptionStatus | null }> {
     const state = this.present.get(input.providerCustomerId);
     if (this.failing || !state) {
       throw new PaymentsError("the stand-in payment provider cannot say", { status: 503 });
     }
     const paymentMethodId = this.subscriptionCards.get(input.providerSubscriptionId) ?? null;
-    if (state.providerSubscriptionId === input.providerSubscriptionId) {
-      return { paymentMethodId, status: state.status };
+    const word =
+      state.providerSubscriptionId === input.providerSubscriptionId
+        ? state.status
+        : this.otherSubscription(input).status;
+    // As the Stripe adapter: a state that is none of the eight is refused, never acted on.
+    const status = readSubscriptionStatus(word);
+    if (!status) {
+      throw new PaymentsError("Stripe's subscription answer named a state this code does not know");
     }
+    return { paymentMethodId, status };
+  }
+
+  /** A subscription that is not the customer's present one, as `subscriptionStates` holds it. */
+  private otherSubscription(input: {
+    providerCustomerId: string;
+    providerSubscriptionId: string;
+  }): { status: string } {
     const other = this.subscriptionStates.get(input.providerSubscriptionId);
     // As Stripe: a subscription the stand-in does not know, or another customer's, is not found.
     if (!other || other.providerCustomerId !== input.providerCustomerId) {
       throw new PaymentsError("Stripe refused the request", { status: 404, code: 4 });
     }
-    return { paymentMethodId, status: other.status };
+    return other;
   }
 
   async createCardSetup(input: {
