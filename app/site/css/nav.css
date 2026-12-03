@@ -308,15 +308,16 @@
   }
 }
 /* The desktop bar, after Harvey's (harvey.ai, read 3 December 2026): the serif name alone at the
-   left, the links following it at 500 in the page's ink with hit areas as tall as the bar, a hairline
-   at the bar's foot under the link the pointer is on while the others dim, and two squarish buttons
-   at the right, one outlined and one filled. Product opens a panel as wide as the window on the
-   page's own ground: groups of a title with a grey line under it, hairlines between the groups, and
-   the page behind dimmed and blurred. Harvey's own figures, from its code: the panel fades over
-   0.3s both ways on cubic-bezier(0.3, 0.3, 0.3, 1) with no delay, the hairline and the dim over
-   0.2s, and the arrow beside a title the pointer is on over 0.4s. Harvey opens its panel by script;
-   ours opens in styles alone (the pointer over it, or the focus inside it), so it works on the
-   pages that have no script; a tap or a click on Product gives it the focus. */
+   left, the links following it at 500 in the page's ink with hit areas as tall as the bar, a
+   hairline at the bar's foot under the link the pointer is on while the others dim, and two buttons
+   at the right, one outlined and one filled (Harvey's are squarish; ours are the site's pills).
+   Product opens a panel as wide as the window on the page's own ground: groups of a title with a
+   grey line under it, hairlines between the groups, and the page behind dimmed and blurred.
+   Harvey's own figures, from its code: the panel fades over 0.3s both ways on cubic-bezier(0.3,
+   0.3, 0.3, 1) with no delay, the hairline and the dim over 0.2s, and the arrow beside a title the
+   pointer is on over 0.4s. Harvey opens its panel by script; ours opens in styles alone (the
+   pointer over it, or the focus inside it), so it works on the pages that have no script; a tap or
+   a click on Product gives it the focus. */
 @media (min-width: 960px) {
   .kt-nav > .wrap {
     position: static;
@@ -562,7 +563,8 @@
     border-radius: 6px;
   }
 
-  /* The two buttons: squarish boxes 38 tall, one outlined and one filled */
+  /* The two buttons: pills 38 tall, one outlined and one filled, rounded as every form's button and
+     the opening's email field's button on this site are (Harvey's are squarish) */
   .kt-nav__cta {
     gap: 10px;
   }
@@ -570,8 +572,8 @@
   .kt-nav__cta > .btn {
     height: 38px;
     min-height: 0;
-    padding: 0 16px;
-    border-radius: 8px;
+    padding: 0 18px;
+    border-radius: 999px;
     font: 500 15px / 1 var(--sans);
     letter-spacing: -0.008em;
   }
