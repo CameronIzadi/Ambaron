@@ -518,6 +518,27 @@ body:has(.kt-hero) .kt-nav__in {
   font-family: var(--sans);
 }
 
+/* The same for Newsreader, on the sign-up and sign-in pages only. Their headings are set close to the
+   width of a phone's column, and Georgia draws them wider than Newsreader does, so a heading that fits
+   on one line took two until the web font arrived and everything under it moved (measured with delayed
+   fonts: "Google did not sign you in" on phones 360 to 430 wide). Newsreader's width changes with its
+   optical size: beside Georgia it is 0.93 of the width at 28px, 0.96 at 44px and the same at 64px. So one
+   figure cannot be exact at every size. 94% is the measure at the sizes these headings have on a phone,
+   and at larger sizes it leaves the fallback a little narrower than the web font, never wider: a heading
+   that fits in Newsreader fits in the fallback too. Where there is no Georgia (Android) the next family
+   in the stack is used, as before. */
+@font-face {
+  font-family: "Newsreader Fallback";
+  src: local("Georgia");
+  size-adjust: 94%;
+  ascent-override: 78.19%;
+  descent-override: 28.19%;
+  line-gap-override: 0%;
+}
+.kt-signin {
+  --serif: "Newsreader", "Newsreader Fallback", "Iowan Old Style", Georgia, serif;
+}
+
 /* A Dawn card: the hero's colour world on any rounded card (the Buying Pass, the picture card beside the
    sign-in form). Put <span class="kt-dawn__wash" aria-hidden="true"></span> first inside it for the two corner
    tints, and <span class="kt-dawn__sun" aria-hidden="true"></span> for the warm glow, placed with --sun-x and
