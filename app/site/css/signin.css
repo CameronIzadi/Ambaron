@@ -463,6 +463,12 @@
   .kt-signin__state--start {
     width: min(468px, 100%);
   }
+  /* One line, whichever font is drawing it. "Check your email." is as wide as the column to within
+     a few pixels at some widths, and wrapped in the fallback font and not in the page's own: the
+     heading may run past the column into the room beside it, and never wraps. */
+  .kt-signin__h1 {
+    white-space: nowrap;
+  }
   .kt-foot__examples {
     display: inline;
   }
@@ -943,28 +949,85 @@
   }
 }
 /* Signing up: the example thread arrives once, a message at a time, as a new thread would. It is the
-   one panel that moves. The sign-in pages' phone and the first text on "One step left" never do, so
+   one panel that moves, as the panel of Lovable's sign-up page is the one thing there that does. That
+   page's box types at 30ms a letter and holds each line 1.54s (measured); a page with no script cannot
+   type, so what is taken is its beat: a new part of the thread every 1.54s, each arriving the way the
+   home page's messages do, with the three dots of a reply being written in between. It plays once
+   and does not loop. The sign-in pages' phone and the first text on "One step left" never move, so
    nothing there can read as proof that a text was sent (the design's NOTES, items 14 and 16). */
+.kt-signin .im__typing {
+  display: none;
+}
 .kt-signin--play .ip__thread > * {
   animation: kt-in-pop 0.38s var(--ease) both;
 }
 .kt-signin--play .ip__thread > :nth-child(1) {
-  animation-delay: 0.7s;
+  animation-delay: 0.8s;
 }
 .kt-signin--play .ip__thread > :nth-child(2) {
-  animation-delay: 1s;
+  animation-delay: 0.9s;
 }
-.kt-signin--play .ip__thread > :nth-child(3) {
-  animation-delay: 2.2s;
+.kt-signin--play .ip__thread > .im__typing {
+  align-self: flex-start;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  overflow: hidden;
+  border-radius: 20px;
+  background: var(--gray);
+  animation: kt-in-typing 1.1s linear 1.34s both;
+}
+.kt-signin .im__typing i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #8e8e93;
+  animation: kt-in-blink 1.2s ease-in-out infinite;
+}
+.kt-signin .im__typing i:nth-child(2) {
+  animation-delay: 0.2s;
+}
+.kt-signin .im__typing i:nth-child(3) {
+  animation-delay: 0.4s;
+}
+@keyframes kt-in-typing {
+  0%,
+  100% {
+    height: 0;
+    margin-top: 0;
+    padding: 0 15px;
+    opacity: 0;
+  }
+  8%,
+  99.9% {
+    height: 38px;
+    margin-top: 6px;
+    padding: 0 15px;
+    opacity: 1;
+  }
+}
+@keyframes kt-in-blink {
+  0%,
+  60%,
+  100% {
+    opacity: 0.35;
+  }
+  30% {
+    opacity: 1;
+  }
 }
 .kt-signin--play .ip__thread > :nth-child(4) {
-  animation-delay: 3.5s;
+  animation-delay: 2.44s;
 }
 .kt-signin--play .ip__thread > :nth-child(5) {
-  animation-delay: 3.8s;
+  animation-delay: 3.9s;
 }
 .kt-signin--play .ip__thread > :nth-child(6) {
-  animation-delay: 4.7s;
+  animation-delay: 3.98s;
+}
+.kt-signin--play .ip__thread > :nth-child(7) {
+  animation-delay: 4.5s;
 }
 
 /* ---------- The notice: one card, one message, one or two actions ---------- */
@@ -1005,13 +1068,9 @@
     0 40px 90px -36px var(--in-shadow),
     0 14px 30px -18px rgba(58, 70, 92, 0.26);
   text-align: center;
-  animation: kt-in-rise 0.3s ease both;
-}
-@keyframes kt-in-rise {
-  from {
-    opacity: 0;
-    transform: translateY(10px);
-  }
+  /* How the card arrives is Abridge's sign-in card, measured: a fade of 0.3s on the plain ease
+     curve, and nothing slides. */
+  animation: kt-in-fade 0.3s ease both;
 }
 .kt-signin__card .ip__avatar {
   width: 52px;
@@ -1025,7 +1084,7 @@
 }
 .kt-signin__cardh1 {
   margin-top: 22px;
-  font: 400 clamp(34px, 3.1vw, 44px) / 1.06 var(--serif);
+  font: 400 clamp(30px, 8.4vw, 36px) / 1.06 var(--serif);
   letter-spacing: -0.02em;
   color: var(--ink);
   text-wrap: balance;
@@ -1072,6 +1131,9 @@
     width: min(560px, 100%);
     padding: 48px 44px 40px;
   }
+  .kt-signin__cardh1 {
+    font-size: clamp(36px, 3.1vw, 44px);
+  }
   .kt-signin__n--link {
     grid-template-rows: none;
     align-content: start;
@@ -1107,9 +1169,14 @@
   .kt-signin__side,
   .kt-signin .ip,
   .kt-signin--play .ip__thread > *,
+  .kt-signin--play .ip__thread > .im__typing,
+  .kt-signin .im__typing i,
   .kt-signin__ground,
   .kt-signin__card {
     animation: none;
+  }
+  .kt-signin--play .ip__thread > .im__typing {
+    display: none;
   }
 }
 

@@ -123,6 +123,7 @@ function joinPhone(): string {
     "Example of a text thread with Ambaron in Messages. You: 2022 or newer compact SUV under $28,000, not white, near 33130. Ambaron: Watching for: 2022 or newer compact SUVs. Under $28,000. Any colour but white. Within 50 miles of 33130. Then a photo card of a 2022 Honda CR-V EX, and: Listed today, and under your budget.",
     `<p class="im im--time"><b>Tuesday</b> 9:14 PM</p>
 <p class="im im--me im--tail">2022 or newer compact SUV under $28,000, not white, near 33130</p>
+<span class="im__typing"><i></i><i></i><i></i></span>
 <p class="im im--ag im--tail">Watching for: 2022 or newer compact SUVs. Under $28,000. Any colour but white. Within 50 miles of 33130.</p>
 ${exampleCard()}`,
     EMPTY_BAR,
