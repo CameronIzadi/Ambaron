@@ -10,7 +10,7 @@ import type { LongDistanceSettings } from "../config.js";
 import type { Clock } from "../core/clock.js";
 import { idempotencyKey } from "../core/ids.js";
 import type { Db, Tx } from "../db/client.js";
-import { ensureCustomerConversation, lockCustomer } from "../db/queries.js";
+import { ensureCustomerConversation } from "../db/queries.js";
 import {
   type ActionStatus,
   actions,
@@ -23,7 +23,13 @@ import {
   type TokenCounts,
   type Trust,
 } from "../db/schema.js";
-import { ClaimLost, customerScope, renewClaim, type Scope, systemRun } from "../db/scope.js";
+import {
+  ClaimLost,
+  customerScope,
+  renewClaimForBuyer,
+  type Scope,
+  systemRun,
+} from "../db/scope.js";
 import type { DealerRuns } from "../dealers/dealer-runs.js";
 import { storeInboundEmail } from "../dealers/inbound.js";
 import type { DealerNewsDesk } from "../dealers/news.js";
@@ -659,8 +665,7 @@ export class Runner {
       throw new Error("a try is settled only under the run's own claim");
     }
     return systemRun(this.deps.db, async (tx) => {
-      await lockCustomer(tx, scope.customerId);
-      await renewClaim(tx, claim);
+      await renewClaimForBuyer(tx, scope.customerId, claim);
       return fn(tx);
     });
   }

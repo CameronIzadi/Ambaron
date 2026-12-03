@@ -32,7 +32,7 @@ import {
   type ReachMember,
 } from "../db/schema/pass.js";
 import { actions, approvals, customers, listings } from "../db/schema.js";
-import { type Claim, customerScope, renewClaim, systemRun } from "../db/scope.js";
+import { type Claim, customerScope, renewClaimForBuyer, systemRun } from "../db/scope.js";
 import { lockDealerKeys } from "../dealers/locks.js";
 import { newsWaitsOnPacing } from "../dealers/news.js";
 import { passAllowingOutreach } from "../dealers/open-thread.js";
@@ -547,7 +547,7 @@ export class PassPlans {
       // lockDealerKeys below takes the buyer's lock again, at no cost, before the dealers'.
       await lockCustomer(tx, customerId);
       if (options.claim) {
-        await renewClaim(tx, options.claim);
+        await renewClaimForBuyer(tx, customerId, options.claim);
       }
       await lockDealerKeys(tx, {
         customerId,
@@ -694,7 +694,7 @@ export class PassPlans {
       await lockCustomer(tx, customerId);
       // A run that was replaced records no text: its claim is renewed inside the write.
       if (options.claim) {
-        await renewClaim(tx, options.claim);
+        await renewClaimForBuyer(tx, customerId, options.claim);
       }
       const passId = await passAllowingOutreach(tx, customerId, this.deps.settings);
       const [plan] = await tx

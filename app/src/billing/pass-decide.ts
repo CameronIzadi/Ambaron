@@ -14,7 +14,7 @@ import { idempotencyKey } from "../core/ids.js";
 import type { Db } from "../db/client.js";
 import { lockCustomer } from "../db/queries.js";
 import type { PassAskOutcome } from "../db/schema/pass.js";
-import { type Claim, renewClaim, systemRun } from "../db/scope.js";
+import { type Claim, renewClaimForBuyer, systemRun } from "../db/scope.js";
 import { eventArrival, recordPassAskIn, type StoredReach } from "./pass-asks.js";
 
 /** What code decided about one ask, as the text that says it carries (MessagePayload). */
@@ -72,7 +72,7 @@ export async function recordPassDecision(
   return systemRun(db, async (tx) => {
     await lockCustomer(tx, input.customerId);
     if (input.claim) {
-      await renewClaim(tx, input.claim);
+      await renewClaimForBuyer(tx, input.customerId, input.claim);
     }
     const earlier = await outbox.findByKey(tx, key);
     if (earlier) {

@@ -14,7 +14,7 @@ import { idempotencyKey } from "../core/ids.js";
 import type { Db } from "../db/client.js";
 import { lockCustomer } from "../db/queries.js";
 import { conversations, customers, type ProviderHealth, searches } from "../db/schema.js";
-import { type Claim, renewClaim, systemRun } from "../db/scope.js";
+import { type Claim, renewClaimForBuyer, systemRun } from "../db/scope.js";
 import { storedPacing } from "../timers/pacing.js";
 import type { UnaskedTextsSwitch } from "./types.js";
 import { ALERTS_OFF_TEXT, ALERTS_ON_TEXT, CANCEL_PLUS_LINE } from "./wording.js";
@@ -139,7 +139,7 @@ export async function setUnaskedTexts(
     // holds the buyer's lock while it ends the buyer's events (docs/deletion.md, "The door").
     await lockCustomer(tx, input.customerId);
     if (input.claim) {
-      await renewClaim(tx, input.claim);
+      await renewClaimForBuyer(tx, input.customerId, input.claim);
     }
     const key = optOutTextKey(input.eventId);
     const done = await outbox.findByKey(tx, key);

@@ -48,13 +48,9 @@ export function customerScope(db: Db, customerId: string, claim?: Claim): Scope 
         await tx.execute(sql`set local role ambaron_app`);
         await tx.execute(sql`select set_config('app.customer_id', ${customerId}, true)`);
         if (claim) {
-          // The buyer's lock before the event's row, the one order every transaction that takes
-          // both keeps. The deletion's door takes the buyer's lock and then ends the buyer's
-          // events; a run that renewed its row first and then waited for the buyer's lock in a
-          // tool would wait on the door while the door waited on it. The lock is held to the
-          // transaction's end, so a tool's own lockCustomer takes it again at no cost.
-          await lockCustomer(tx, customerId);
-          await renewClaim(tx, claim);
+          // The buyer's lock is held to the transaction's end, so a tool's own lockCustomer
+          // takes it again at no cost.
+          await renewClaimForBuyer(tx, customerId, claim);
         }
         return fn(tx);
       }),
@@ -66,12 +62,23 @@ export function customerScope(db: Db, customerId: string, claim?: Claim): Scope 
  * longer has it. A run that went quiet for too long may have been replaced; then a second run
  * owns the event, and this one must not write another thing. Renewing the hold also keeps a
  * run that is still working from being replaced. Every scoped transaction with a claim does
- * this first after the buyer's lock; an owner-role write made for a run (the written quote's,
- * src/dealers/quote-store.ts, the runner's settleTry) does it too, and takes lockCustomer
- * before it in the same way: the buyer's lock first, then the event's row, everywhere
- * (test/architecture.test.ts holds every call to it).
+ * this first; an owner-role write made for a run (the written quote's, the runner's settleTry)
+ * does it too.
+ *
+ * It is the only way to renew a claim, and it takes the buyer's lock first: the buyer's lock,
+ * then the event's row, the one order every transaction that takes both keeps. The deletion's
+ * door takes the buyer's lock and then ends the buyer's events (src/deletion/door.ts); a writer
+ * that renewed its event's row and then waited for the buyer's lock would wait on the door while
+ * the door waited on it. The renewal alone is not exported, so no file can take the two in the
+ * other order by calling it (test/architecture.test.ts holds that as well).
  */
-export async function renewClaim(tx: Tx, claim: Claim): Promise<void> {
+export async function renewClaimForBuyer(tx: Tx, customerId: string, claim: Claim): Promise<void> {
+  await lockCustomer(tx, customerId);
+  await renewClaim(tx, claim);
+}
+
+/** The renewal itself. Never exported: renewClaimForBuyer is the one way in. */
+async function renewClaim(tx: Tx, claim: Claim): Promise<void> {
   const held = await tx
     .update(events)
     .set({ claimedAt: claim.now() })

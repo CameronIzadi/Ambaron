@@ -167,34 +167,29 @@ describe("boundaries in the code", () => {
     expect(closing?.text).not.toMatch(/\.(insert|update|delete)\(/);
   });
 
-  it("takes the buyer's lock before it renews a run's claim on the event's row, in every transaction", () => {
+  it("renews a run's claim only through the one function that takes the buyer's lock first", () => {
     // One order for the two (AGENTS.md, "Deciding for a customer"; docs/deletion.md, "The door"):
     // the door takes the buyer's lock and then ends the buyer's events, so a writer that renewed
     // its event's row and then waited for the buyer's lock would wait on the door as it waits on
-    // the writer. Each call of renewClaim must have lockCustomer between it and the start of its
-    // transaction, a few lines above.
-    const opens = /\bsystemRun\(|\.transaction\(|\.run\(/;
-    const wrong: string[] = [];
-    for (const file of files) {
-      const lines = file.text.split("\n");
-      lines.forEach((line, index) => {
-        if (!/\brenewClaim\(/.test(line) || /function renewClaim\(/.test(line)) {
-          return;
-        }
-        let start = -1;
-        for (let back = index - 1; back >= Math.max(0, index - 15); back -= 1) {
-          if (opens.test(lines[back] ?? "")) {
-            start = back;
-            break;
-          }
-        }
-        const between = start < 0 ? [] : lines.slice(start, index);
-        if (!between.some((above) => /\blockCustomer\(/.test(above))) {
-          wrong.push(`${file.name}:${index + 1}`);
-        }
-      });
-    }
-    expect(wrong).toEqual([]);
+    // the writer. The renewal alone is private to src/db/scope.ts, where exactly one call of it
+    // follows lockCustomer for the same buyer; every other file can only call renewClaimForBuyer.
+    const elsewhere = files
+      .filter((file) => file.name !== "src/db/scope.ts")
+      .filter((file) => /\brenewClaim\b/.test(file.text))
+      .map((file) => file.name);
+    expect(elsewhere).toEqual([]);
+    const scope = files.find((file) => file.name === "src/db/scope.ts")?.text ?? "";
+    expect(scope).not.toMatch(/export\s+(async\s+)?function\s+renewClaim\b/);
+    expect(scope).not.toMatch(/export\s*\{[^}]*\brenewClaim\b/);
+    expect(scope.match(/\brenewClaim\(/g)).toHaveLength(2);
+    expect(scope).toContain(
+      [
+        "export async function renewClaimForBuyer(tx: Tx, customerId: string, claim: Claim): Promise<void> {",
+        "  await lockCustomer(tx, customerId);",
+        "  await renewClaim(tx, claim);",
+        "}",
+      ].join("\n"),
+    );
   });
 
   it("keeps tools and the context builder inside the customer's scope", () => {

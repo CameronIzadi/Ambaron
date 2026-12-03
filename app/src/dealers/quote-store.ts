@@ -16,7 +16,7 @@ import type { Db, Tx } from "../db/client.js";
 import { lockCustomer } from "../db/queries.js";
 import { dealerEmails, dealerQuoteLines, dealerQuotes, dealerThreads } from "../db/schema/pass.js";
 import { listings, searches } from "../db/schema.js";
-import { type Claim, renewClaim, systemRun } from "../db/scope.js";
+import { type Claim, renewClaimForBuyer, systemRun } from "../db/scope.js";
 import { parseQuoteAmount } from "./quote-amount.js";
 import {
   currentQuote,
@@ -321,7 +321,7 @@ export class QuoteStore implements QuoteRecorder {
       // one order every transaction that takes both keeps, the run's own scoped ones included
       // (src/db/scope.ts), so this write and the successor's never wait on each other.
       await lockCustomer(tx, customerId);
-      await renewClaim(tx, input.claim);
+      await renewClaimForBuyer(tx, input.customerId, input.claim);
       const [own] = await tx
         .select({ threadId: dealerEmails.threadId })
         .from(dealerEmails)
