@@ -1,5 +1,6 @@
 import { and, eq, sql } from "drizzle-orm";
 import type { Db, Tx } from "./client.js";
+import { lockCustomer } from "./queries.js";
 import { events } from "./schema.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -19,8 +20,9 @@ export interface Scope {
 }
 
 /**
- * A run's hold on the event it is handling. A scope made with one renews the hold at the
- * start of every transaction, and refuses to go on if the hold is gone.
+ * A run's hold on the event it is handling. A scope made with one takes the buyer's lock and
+ * then renews the hold at the start of every transaction, and refuses to go on if the hold is
+ * gone.
  */
 export interface Claim {
   eventId: string;
@@ -46,7 +48,9 @@ export function customerScope(db: Db, customerId: string, claim?: Claim): Scope 
         await tx.execute(sql`set local role ambaron_app`);
         await tx.execute(sql`select set_config('app.customer_id', ${customerId}, true)`);
         if (claim) {
-          await renewClaim(tx, claim);
+          // The buyer's lock is held to the transaction's end, so a tool's own lockCustomer
+          // takes it again at no cost.
+          await renewClaimForBuyer(tx, customerId, claim);
         }
         return fn(tx);
       }),
@@ -57,10 +61,24 @@ export function customerScope(db: Db, customerId: string, claim?: Claim): Scope 
  * Renews a run's hold on its event inside a transaction, or throws ClaimLost when the run no
  * longer has it. A run that went quiet for too long may have been replaced; then a second run
  * owns the event, and this one must not write another thing. Renewing the hold also keeps a
- * run that is still working from being replaced. Every scoped transaction does this first; an
- * owner-role write made for a run (the written quote's, src/dealers/quote-store.ts) does it too.
+ * run that is still working from being replaced. Every scoped transaction with a claim does
+ * this first; an owner-role write made for a run (the written quote's, the runner's settleTry)
+ * does it too.
+ *
+ * It is the only way to renew a claim, and it takes the buyer's lock first: the buyer's lock,
+ * then the event's row, the one order every transaction that takes both keeps. The deletion's
+ * door takes the buyer's lock and then ends the buyer's events (src/deletion/door.ts); a writer
+ * that renewed its event's row and then waited for the buyer's lock would wait on the door while
+ * the door waited on it. The renewal alone is not exported, so no file can take the two in the
+ * other order by calling it (test/architecture.test.ts holds that as well).
  */
-export async function renewClaim(tx: Tx, claim: Claim): Promise<void> {
+export async function renewClaimForBuyer(tx: Tx, customerId: string, claim: Claim): Promise<void> {
+  await lockCustomer(tx, customerId);
+  await renewClaim(tx, claim);
+}
+
+/** The renewal itself. Never exported: renewClaimForBuyer is the one way in. */
+async function renewClaim(tx: Tx, claim: Claim): Promise<void> {
   const held = await tx
     .update(events)
     .set({ claimedAt: claim.now() })

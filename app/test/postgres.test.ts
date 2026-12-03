@@ -1,6 +1,8 @@
+import { randomUUID } from "node:crypto";
 import { asc, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { call } from "../src/agent/models/scripted.js";
+import { optOutTextKey, setUnaskedTexts } from "../src/alerts/store.js";
 import { answerEndQuestion } from "../src/billing/pass-store.js";
 import { idempotencyKey } from "../src/core/ids.js";
 import type { Database } from "../src/db/client.js";
@@ -14,11 +16,21 @@ import {
   observations,
   runs,
 } from "../src/db/schema.js";
-import { ClaimLost, systemRun } from "../src/db/scope.js";
+import { type Claim, ClaimLost, customerScope, systemRun } from "../src/db/scope.js";
 import { recordDealerEmail } from "../src/dealers/outgoing.js";
 import { QuoteStore } from "../src/dealers/quote-store.js";
 import { openThread } from "../src/dealers/threads.js";
-import { byBuyerText, freshDatabase, harness, newPhone, replyOnce } from "./helpers.js";
+import { CLOSING_NOT_RUN } from "../src/deletion/closing.js";
+import { closeDoor } from "../src/deletion/door.js";
+import { MAX_ATTEMPTS } from "../src/events/router.js";
+import {
+  byBuyerText,
+  freshDatabase,
+  type Harness,
+  harness,
+  newPhone,
+  replyOnce,
+} from "./helpers.js";
 import { bought, fake, passRow, passThread } from "./pass-helpers.js";
 import { NOW, newBuyer, PRINTED, PRINTED_TOTAL, takeOver } from "./quote-fixtures.js";
 
@@ -77,6 +89,149 @@ async function until(condition: () => Promise<boolean>, what: string): Promise<v
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
   throw new Error(`timed out waiting until ${what}`);
+}
+
+/** How many sessions in this database are waiting for a lock of any kind right now. */
+async function waitingForAny(): Promise<number> {
+  const [row] = await rows<{ waiting: number }>(sql`
+    select count(distinct l.pid)::int as waiting
+      from pg_locks l join pg_stat_activity a on a.pid = l.pid
+     where not l.granted and a.datname = current_database()`);
+  return row?.waiting ?? 0;
+}
+
+/** A promise's outcome as a value, so one that ends early is never an unhandled rejection. */
+function settled<T>(running: Promise<T>): Promise<PromiseSettledResult<T>> {
+  return running.then(
+    (value) => ({ status: "fulfilled", value }),
+    (reason: unknown) => ({ status: "rejected", reason }),
+  );
+}
+
+/**
+ * The server's own error inside what the code threw (the query's error, or its cause), as the
+ * postgres driver makes it: its SQLSTATE and its message.
+ */
+function serverError(error: unknown): { code: string; message: string } | undefined {
+  let at: unknown = error;
+  for (let depth = 0; depth < 5 && at && typeof at === "object"; depth += 1) {
+    const { code, message } = at as { code?: unknown; message?: unknown };
+    if (typeof code === "string" && /^[0-9A-Z]{5}$/.test(code)) {
+      return { code, message: typeof message === "string" ? message : "" };
+    }
+    at = (at as { cause?: unknown }).cause;
+  }
+  return undefined;
+}
+
+/** Each that the server ended as one side of a deadlock (SQLSTATE 40P01), with the query it was in. */
+function deadlocked(ended: Record<string, PromiseSettledResult<unknown>>): string[] {
+  return Object.entries(ended).flatMap(([name, outcome]) => {
+    if (outcome.status !== "rejected") {
+      return [];
+    }
+    const found = serverError(outcome.reason);
+    if (found?.code !== "40P01") {
+      return [];
+    }
+    const query = String(outcome.reason).split("\n")[0] ?? "";
+    return [`${name} ended by the server: ${found.code} ${found.message}, in ${query}`];
+  });
+}
+
+/**
+ * Two transactions queued for the buyer's lock in a known order, with no sleep on a guess: a
+ * holder takes the lock on a third connection, `first` starts and the server is asked until it
+ * shows `first` waiting for an advisory lock, then `second` the same, and then the holder lets go.
+ * Whatever each takes before the buyer's lock, it holds while it waits.
+ */
+async function queuedForTheBuyersLock<A, B>(
+  customerId: string,
+  first: () => Promise<A>,
+  second: () => Promise<B>,
+): Promise<[PromiseSettledResult<A>, PromiseSettledResult<B>]> {
+  const held = gate();
+  const letGo = gate();
+  const holder = systemRun(database.db, async (tx) => {
+    await lockCustomer(tx, customerId);
+    held.open();
+    await letGo.opened;
+  });
+  let started: [Promise<PromiseSettledResult<A>>, Promise<PromiseSettledResult<B>>] | undefined;
+  try {
+    await held.opened;
+    const one = settled(first());
+    await until(async () => (await waitingForLock()) === 1, "the first waits for the buyer's lock");
+    const two = settled(second());
+    await until(async () => (await waitingForLock()) === 2, "both wait for the buyer's lock");
+    started = [one, two];
+  } finally {
+    letGo.open();
+    await holder;
+  }
+  return Promise.all(started);
+}
+
+/**
+ * A buyer who texted once and was answered, and a later text of theirs stored as the router
+ * stores it, by default being processed by a run on its first attempt.
+ */
+async function buyerWithEvent(
+  h: Harness,
+  over: { status?: "processing" | "received"; attempts?: number } = {},
+): Promise<{ customerId: string; conversationId: string; eventId: string; claim: Claim }> {
+  const phone = newPhone();
+  await h.text(phone, "hello");
+  const scope = await h.scopeFor(phone);
+  const conversationId = await scope.run((tx) => ensureCustomerConversation(tx, scope.customerId));
+  const status = over.status ?? "processing";
+  const attempts = over.attempts ?? 1;
+  const [event] = await systemRun(h.ambaron.db, (tx) =>
+    tx
+      .insert(events)
+      .values({
+        customerId: scope.customerId,
+        type: "message.received",
+        source: "test",
+        dedupeKey: `held-${randomUUID()}`,
+        trust: "customer",
+        payload: {},
+        status,
+        attempts,
+        claimedAt: status === "processing" ? h.clock.now() : null,
+        receivedAt: h.clock.now(),
+      })
+      .returning({ id: events.id }),
+  );
+  const eventId = event?.id ?? "";
+  return {
+    customerId: scope.customerId,
+    conversationId,
+    eventId,
+    claim: { eventId, attempt: attempts, now: () => h.clock.now() },
+  };
+}
+
+/** The buyer's deletion's door, closed in an owner transaction of its own. */
+function doorOf(h: Harness, customerId: string) {
+  return systemRun(h.ambaron.db, (tx) =>
+    closeDoor(tx, { customerId, now: h.clock.now(), vault: h.ambaron.vault }),
+  );
+}
+
+/** The buyer's row and one event's, as the owner reads them. */
+async function afterwards(h: Harness, customerId: string, eventId: string) {
+  return systemRun(h.ambaron.db, async (tx) => {
+    const [buyer] = await tx
+      .select({ closingAt: customers.closingAt, unaskedOffAt: customers.unaskedOffAt })
+      .from(customers)
+      .where(eq(customers.id, customerId));
+    const [event] = await tx
+      .select({ status: events.status, error: events.error })
+      .from(events)
+      .where(eq(events.id, eventId));
+    return { buyer, event };
+  });
 }
 
 describe.skipIf(!onServer)("on a real Postgres server", () => {
@@ -168,6 +323,182 @@ describe.skipIf(!onServer)("on a real Postgres server", () => {
     expect(none[0]?.count).toBe(0);
     // The run that holds the claim now stores the first reading.
     expect((await store.record(draft(2))).status).toBe("recorded");
+  });
+
+  // One order for the buyer's lock and an event's row, the buyer's lock first: the door has to hold
+  // the buyer before it can know which events to end, so everything else that takes both takes the
+  // buyer's lock before the event's row. Each test queues two writers in a known order, behind a
+  // holder on a third connection, and asserts that neither is ended as one side of a deadlock.
+
+  it("never lets the opt-out's write and the deletion's door wait on each other", async () => {
+    const h = harness(database, { script: replyOnce("Hi.") });
+    const buyer = await buyerWithEvent(h);
+    const [door, optOut] = await queuedForTheBuyersLock(
+      buyer.customerId,
+      () => doorOf(h, buyer.customerId),
+      () =>
+        setUnaskedTexts(h.ambaron.db, h.ambaron.outbox, {
+          customerId: buyer.customerId,
+          eventId: buyer.eventId,
+          conversationId: buyer.conversationId,
+          on: false,
+          overrideProviderBlock: true,
+          now: h.clock.now(),
+          claim: buyer.claim,
+        }),
+    );
+    expect(deadlocked({ door, optOut })).toEqual([]);
+    // The door commits; the opt-out's write then finds its claim gone and writes nothing.
+    expect(door).toMatchObject({ status: "fulfilled", value: { kind: "closed" } });
+    expect(optOut.status).toBe("rejected");
+    expect(optOut.status === "rejected" && optOut.reason).toBeInstanceOf(ClaimLost);
+    const after = await afterwards(h, buyer.customerId, buyer.eventId);
+    expect(after.buyer?.closingAt).not.toBeNull();
+    expect(after.buyer?.unaskedOffAt).toBeNull();
+    expect(after.event?.status).toBe("dropped");
+    const confirmation = await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .select({ id: actions.id })
+        .from(actions)
+        .where(eq(actions.idempotencyKey, optOutTextKey(buyer.eventId))),
+    );
+    expect(confirmation).toEqual([]);
+  });
+
+  it("never lets a run's scoped write and the deletion's door wait on each other", async () => {
+    const h = harness(database, { script: replyOnce("Hi.") });
+    const buyer = await buyerWithEvent(h);
+    const content = `written under the claim ${randomUUID()}`;
+    const [door, run] = await queuedForTheBuyersLock(
+      buyer.customerId,
+      () => doorOf(h, buyer.customerId),
+      // A tool's shape: the run's scope, with its claim, takes the buyer's lock and writes.
+      () =>
+        customerScope(h.ambaron.db, buyer.customerId, buyer.claim).run(async (tx) => {
+          await lockCustomer(tx, buyer.customerId);
+          await tx
+            .insert(observations)
+            .values({ customerId: buyer.customerId, source: "customer", content });
+        }),
+    );
+    expect(deadlocked({ door, run })).toEqual([]);
+    expect(door).toMatchObject({ status: "fulfilled", value: { kind: "closed" } });
+    expect(run.status === "rejected" && run.reason).toBeInstanceOf(ClaimLost);
+    const written = await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .select({ id: observations.id })
+        .from(observations)
+        .where(eq(observations.content, content)),
+    );
+    expect(written).toEqual([]);
+    expect((await afterwards(h, buyer.customerId, buyer.eventId)).event?.status).toBe("dropped");
+  });
+
+  it("lets a replaced run's written quote and its successor's scoped write take turns at the buyer's lock", async () => {
+    // The pair the README once listed as a possible deadlock: QuoteStore.record takes the buyer's
+    // lock and then renews the replaced run's claim, while the successor's scoped transaction
+    // (recordDealerEmail's lockCustomer, here as a plain scoped write of the same shape) renewed its
+    // own claim on the same event's row before it took the buyer's lock. It passed before the buyer's
+    // lock came first too: the replaced run's renewal names an attempt the row's committed version no
+    // longer carries, so the server skips the row without waiting for the successor's lock on it.
+    const buyer = await newBuyer(database);
+    const store = new QuoteStore({
+      db: database.db,
+      clock: { now: () => NOW },
+      toleranceCents: 500,
+    });
+    await takeOver(database, buyer.eventId);
+    const content = `the successor's write ${randomUUID()}`;
+    const [replaced, successor] = await queuedForTheBuyersLock(
+      buyer.scope.customerId,
+      () =>
+        store.record({
+          customerId: buyer.scope.customerId,
+          claim: buyer.claim,
+          emailId: buyer.emailId,
+          attachmentNumber: null,
+          vinHint: null,
+          statedTotalCents: PRINTED_TOTAL,
+          lines: PRINTED,
+        }),
+      () =>
+        customerScope(database.db, buyer.scope.customerId, { ...buyer.claim, attempt: 2 }).run(
+          async (tx) => {
+            await lockCustomer(tx, buyer.scope.customerId);
+            await tx
+              .insert(observations)
+              .values({ customerId: buyer.scope.customerId, source: "customer", content });
+          },
+        ),
+    );
+    expect(deadlocked({ replaced, successor })).toEqual([]);
+    expect(replaced.status === "rejected" && replaced.reason).toBeInstanceOf(ClaimLost);
+    expect(successor.status).toBe("fulfilled");
+    const quotes = await rows<{ count: number }>(
+      sql`select count(*)::int as count from dealer_quotes where customer_id = ${buyer.scope.customerId}`,
+    );
+    expect(quotes[0]?.count).toBe(0);
+    const written = await systemRun(database.db, (tx) =>
+      tx
+        .select({ id: observations.id })
+        .from(observations)
+        .where(eq(observations.content, content)),
+    );
+    expect(written).toHaveLength(1);
+  });
+
+  it("never lets a run's give-up and the deletion's door wait on each other", async () => {
+    // The give-up is an owner transaction fenced by the run's claim (settleTry): it renews the claim
+    // and then updates the same event's row again to drop it. Updating a row this transaction has
+    // already updated makes the server check the row's foreign key, which reads the customer's row
+    // with a share lock; the door holds that row FOR UPDATE before it ends the buyer's events. A
+    // holder keeps the customer's row FOR UPDATE on a third connection, so the door (first) and then
+    // the give-up queue for it with whatever each took before it.
+    const h = harness(database, { queueMode: "manual", script: replyOnce("Hi.") });
+    const buyer = await buyerWithEvent(h, { status: "received", attempts: MAX_ATTEMPTS });
+    const held = gate();
+    const letGo = gate();
+    const holder = systemRun(h.ambaron.db, async (tx) => {
+      await tx
+        .select({ id: customers.id })
+        .from(customers)
+        .where(eq(customers.id, buyer.customerId))
+        .for("update");
+      held.open();
+      await letGo.opened;
+    });
+    let started: [Promise<PromiseSettledResult<unknown>>, Promise<PromiseSettledResult<unknown>>];
+    try {
+      await held.opened;
+      const closing = settled(doorOf(h, buyer.customerId));
+      await until(async () => (await waitingForAny()) === 1, "the door waits for the holder");
+      // Claimed in a transaction of its own, then given up on at once: its tries are spent.
+      const giving = settled(h.ambaron.runner.processEvent(buyer.eventId));
+      await until(async () => (await waitingForAny()) === 2, "the give-up waits too");
+      started = [closing, giving];
+    } finally {
+      letGo.open();
+      await holder;
+    }
+    const [door, giveUp] = await Promise.all(started);
+    expect(deadlocked({ door, giveUp })).toEqual([]);
+    // The door ends the event first; the give-up then finds its claim gone and writes nothing: no
+    // apology, and no fault for the owner.
+    expect(door).toMatchObject({ status: "fulfilled", value: { kind: "closed" } });
+    expect(giveUp).toMatchObject({ status: "fulfilled", value: { status: "skipped" } });
+    const after = await afterwards(h, buyer.customerId, buyer.eventId);
+    expect(after.event).toEqual({ status: "dropped", error: CLOSING_NOT_RUN });
+    const apology = await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .select({ id: actions.id })
+        .from(actions)
+        .where(eq(actions.idempotencyKey, idempotencyKey("apology", buyer.eventId))),
+    );
+    expect(apology).toEqual([]);
+    const fault = await rows<{ count: number }>(
+      sql`select count(*)::int as count from owner_faults where fault = 'event_given_up' and about = ${buyer.eventId}`,
+    );
+    expect(fault[0]?.count).toBe(0);
   });
 
   it("does not make transactions for different customers wait for each other", async () => {

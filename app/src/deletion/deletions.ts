@@ -490,8 +490,9 @@ export class Deletions {
 
 /**
  * Whether the buyer's own texts that the door ended unrun said STOP, read by the opt-out reader's own
- * function: the last of them that turns unasked texts off or on decides. A STOP still waiting for
- * its run when the door closed is the buyer's STOP, and they are sent no last text.
+ * function: the last of them that turns unasked texts off or on decides, and a START recovered late
+ * decides nothing. A STOP still waiting for its run when the door closed is the buyer's STOP, and
+ * they are sent no last text.
  */
 async function stopEndedAtDoor(tx: Tx, customerId: string): Promise<boolean> {
   const ended = await tx
@@ -509,7 +510,9 @@ async function stopEndedAtDoor(tx: Tx, customerId: string): Promise<boolean> {
   let said: "off" | "on" | undefined;
   for (const { payload } of ended) {
     const word = typeof payload.body === "string" ? readOptOut(payload.body) : undefined;
-    said = word ?? said;
+    // A text the provider recovered late (MessageReceived.late) may be older than a STOP the buyer
+    // sent since: it can turn texts off and never on, as in the opt-out gate.
+    said = (payload.late === true && word === "on" ? undefined : word) ?? said;
   }
   return said === "off";
 }

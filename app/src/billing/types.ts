@@ -72,9 +72,11 @@ export interface PlanLinks {
   hasProviderCustomer(customerId: string): Promise<boolean>;
   /**
    * Whether the buyer's stored subscription, of the connected provider, is one whose payment is
-   * overdue (`OVERDUE_STATES` in src/billing/service.ts). Such a buyer is stored Free while the
-   * provider still tries to collect, so the chat makes no checkout for them: a second
-   * subscription would be sold beside the first. Reaches no provider. False when payments are off.
+   * overdue and gives no Plus (`owedWithoutPlus` in src/billing/status.ts: unpaid only). Such a
+   * buyer is stored Free while the payment may still be collected, so the chat makes no checkout
+   * for them: a second subscription would be sold beside the first. A buyer whose payment Stripe
+   * is retrying (past_due) is stored Plus and answers false: the chat treats them as any Plus
+   * buyer. Reaches no provider. False when payments are off.
    */
   overdue(customerId: string): Promise<boolean>;
   /**

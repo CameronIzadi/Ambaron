@@ -157,7 +157,13 @@ async function eventCount(h: Harness): Promise<number> {
 const plus = (sub: string) => ({
   plan: "plus" as const,
   providerSubscriptionId: sub,
-  status: "active",
+  status: "active" as const,
+});
+/** A renewal whose payment failed while Stripe retries it: Plus stays on. */
+const retrying = (sub: string) => ({
+  plan: "plus" as const,
+  providerSubscriptionId: sub,
+  status: "past_due" as const,
 });
 const free = (sub: string, status: string) => ({
   plan: "free" as const,
@@ -243,24 +249,90 @@ describe("a verified delivery that changes a plan", () => {
     expect(await (await deliver(h, settled)).json()).toEqual({ status: "received" });
     expect((await account(h, customerId)).plan).toBe("plus");
     // An invoice paid, and one that failed, are prompts as well; the provider's answer decides.
-    present.set(ids.cus, free(ids.sub, "past_due"));
+    // A renewal that failed while Stripe retries it keeps Plus, and texts nothing.
+    present.set(ids.cus, retrying(ids.sub));
     const invoice = (type: string) => ({
       id: eventId(),
       type,
       data: { object: { id: "in_test1", customer: ids.cus, subscription: ids.sub } },
     });
     await deliver(h, invoice("invoice.payment_failed"));
-    expect((await account(h, customerId)).plan).toBe("free");
+    expect(await account(h, customerId)).toMatchObject({
+      plan: "plus",
+      ids: { status: "past_due" },
+    });
     present.set(ids.cus, plus(ids.sub));
     await deliver(h, invoice("invoice.paid"));
-    expect((await account(h, customerId)).plan).toBe("plus");
-    expect(h.messaging.bodies(phone)).toEqual([
-      "hi",
-      NOW_PLUS_TEXT,
-      BACK_TO_FREE_TEXT,
-      NOW_PLUS_TEXT,
-    ]);
+    expect(await account(h, customerId)).toMatchObject({ plan: "plus", ids: { status: "active" } });
+    expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PLUS_TEXT]);
   });
+
+  it("keeps Plus with no text while Stripe retries a failed payment, and texts nothing when it goes through", async () => {
+    const h = harness(database, { script: replyOnce("hi") });
+    const { phone, customerId } = await buyer(h);
+    const ids = await boundIds(h, customerId);
+    const present = fake(h).present;
+    present.set(ids.cus, plus(ids.sub));
+    await deliver(h, paidCheckout(customerId, ids));
+    const changedAt = (await account(h, customerId)).planChangedAt;
+    h.clock.advanceMinutes(1);
+    // active to past_due: still Plus, the stored state says the payment is being retried.
+    present.set(ids.cus, retrying(ids.sub));
+    await deliver(
+      h,
+      subscriptionEvent(customerId, "customer.subscription.updated", "past_due", ids),
+    );
+    expect(await account(h, customerId)).toMatchObject({
+      plan: "plus",
+      planChangedAt: changedAt,
+      ids: { status: "past_due" },
+    });
+    expect((await h.ambaron.billing.planBilling(customerId)).status).toBe("past_due");
+    expect(await h.ambaron.billing.overdue(customerId)).toBe(false);
+    // past_due to active (a retry or a new card went through): nothing changes, and no second
+    // welcome.
+    present.set(ids.cus, plus(ids.sub));
+    await deliver(h, subscriptionEvent(customerId, "customer.subscription.updated", "active", ids));
+    expect(await account(h, customerId)).toMatchObject({
+      plan: "plus",
+      planChangedAt: changedAt,
+      ids: { status: "active" },
+    });
+    expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PLUS_TEXT]);
+  });
+
+  for (const [status, type] of [
+    ["canceled", "customer.subscription.deleted"],
+    ["unpaid", "customer.subscription.updated"],
+    // Stripe sends an update with a pause too; the route reads no event of its own for it.
+    ["paused", "customer.subscription.updated"],
+  ] as const) {
+    it(`moves a buyer whose payment Stripe was retrying to free when it becomes ${status}, with the one back-to-free text`, async () => {
+      const h = harness(database, { script: replyOnce("hi") });
+      const { phone, customerId } = await buyer(h);
+      const ids = await boundIds(h, customerId);
+      const present = fake(h).present;
+      present.set(ids.cus, plus(ids.sub));
+      await deliver(h, paidCheckout(customerId, ids));
+      present.set(ids.cus, retrying(ids.sub));
+      await deliver(
+        h,
+        subscriptionEvent(customerId, "customer.subscription.updated", "past_due", ids),
+      );
+      expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PLUS_TEXT]);
+      // Stripe gave up, by the dashboard's setting.
+      present.set(ids.cus, free(ids.sub, status));
+      const event = subscriptionEvent(customerId, type, status, ids);
+      await deliver(h, event);
+      expect(await account(h, customerId)).toMatchObject({ plan: "free", ids: { status } });
+      expect(await h.ambaron.billing.overdue(customerId)).toBe(status === "unpaid");
+      // Once, however often it is said.
+      h.clock.advanceMinutes(1);
+      await deliver(h, event);
+      await deliver(h, subscriptionEvent(customerId, type, status, ids));
+      expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PLUS_TEXT, BACK_TO_FREE_TEXT]);
+    });
+  }
 
   it("moves a Plus buyer back to free when the subscription ends or stops being paid, and texts each change once", async () => {
     const h = harness(database, { script: replyOnce("hi") });
@@ -269,14 +341,11 @@ describe("a verified delivery that changes a plan", () => {
     const present = fake(h).present;
     present.set(ids.cus, plus(ids.sub));
     await deliver(h, paidCheckout(customerId, ids));
-    present.set(ids.cus, free(ids.sub, "past_due"));
-    await deliver(
-      h,
-      subscriptionEvent(customerId, "customer.subscription.updated", "past_due", ids),
-    );
+    present.set(ids.cus, free(ids.sub, "unpaid"));
+    await deliver(h, subscriptionEvent(customerId, "customer.subscription.updated", "unpaid", ids));
     expect(await account(h, customerId)).toMatchObject({
       plan: "free",
-      ids: { status: "past_due" },
+      ids: { status: "unpaid" },
     });
     expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PLUS_TEXT, BACK_TO_FREE_TEXT]);
     present.set(ids.cus, plus(ids.sub));
@@ -343,31 +412,25 @@ describe("the plan follows what the provider says now, not the order deliveries 
     expect(fake(h).presentAsked).toHaveLength(5);
   });
 
-  it("keeps a buyer on free when a late active comes after a newer past due, and moves them when the provider says so", async () => {
+  it("keeps a buyer on free when a late active comes after a newer unpaid, and moves them when the provider says so", async () => {
     const h = harness(database, { script: replyOnce("hi") });
     const { phone, customerId } = await buyer(h);
     const ids = await boundIds(h, customerId);
     const present = fake(h).present;
     present.set(ids.cus, plus(ids.sub));
     await deliver(h, paidCheckout(customerId, ids));
-    present.set(ids.cus, free(ids.sub, "past_due"));
-    await deliver(
-      h,
-      subscriptionEvent(customerId, "customer.subscription.updated", "past_due", ids),
-    );
+    present.set(ids.cus, free(ids.sub, "unpaid"));
+    await deliver(h, subscriptionEvent(customerId, "customer.subscription.updated", "unpaid", ids));
     expect((await account(h, customerId)).plan).toBe("free");
-    // Sent before the past due, delivered after it.
+    // Sent before the unpaid, delivered after it.
     await deliver(h, subscriptionEvent(customerId, "customer.subscription.updated", "active", ids));
     expect(await account(h, customerId)).toMatchObject({
       plan: "free",
-      ids: { status: "past_due" },
+      ids: { status: "unpaid" },
     });
     // The card is fixed: whichever event comes next, the provider's answer is what counts.
     present.set(ids.cus, plus(ids.sub));
-    await deliver(
-      h,
-      subscriptionEvent(customerId, "customer.subscription.updated", "past_due", ids),
-    );
+    await deliver(h, subscriptionEvent(customerId, "customer.subscription.updated", "unpaid", ids));
     expect((await account(h, customerId)).plan).toBe("plus");
     expect(h.messaging.bodies(phone)).toEqual([
       "hi",

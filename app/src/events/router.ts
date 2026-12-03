@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, lt, lte, min, or, sql } from "drizzle-orm";
 import {
   type ClaimedGoogleCode,
   claimGoogleCode,
@@ -34,12 +34,12 @@ export type IngestResult =
   | { status: "dropped"; reason: string }
   /**
    * A text from a number that has not signed up. Nothing of it was kept. "answered" says
-   * what became of the fixed answer, or "not_again" when the number was answered already
-   * within the day.
+   * what became of the fixed answer, "not_again" when the number was answered already
+   * within the day, or "late" when the text was recovered late and is owed no answer.
    */
   | {
       status: "turned_away";
-      answered: TurnedAwayStatus | "not_again";
+      answered: TurnedAwayStatus | "not_again" | "late";
       /**
        * Present when the text held a live code but every place under SIGNUP_CAP was taken: the
        * code was used up and its address put on the waitlist (docs/waitlist.md).
@@ -180,6 +180,8 @@ export const NO_THREAD_REASON = "no thread has this address";
  * closing (docs/deletion.md): the same words for both, and nothing of it is stored.
  */
 export const NO_CUSTOMER_REASON = "no customer matched this event";
+/** Why a text recovered late was not kept: it was sent before this account's first event. */
+export const LATE_BEFORE_ACCOUNT_REASON = "a text recovered late, sent before this account began";
 
 /**
  * The front door for every event. It stores the event once, works out which customer it
@@ -311,6 +313,21 @@ export class Router {
           return input.type === "message.received"
             ? this.turnAway(tx, input, now, false)
             : { status: "dropped", reason: NO_CUSTOMER_REASON };
+        }
+      }
+      if (input.type === "message.received" && input.late && input.sentAt && texter) {
+        // A text recovered late that was sent before anything of this account existed is not this
+        // account's: the number signed up after it was sent, perhaps after deleting an earlier
+        // account whose text it was (docs/deletion.md). It is treated as the stranger's text it
+        // was when sent, of which nothing is kept, and a late text is owed no answer. Read under
+        // the arrival lock, so the account's first event is committed or is this one (none yet,
+        // and then the text is kept: it is the buyer's first).
+        const [first] = await tx
+          .select({ at: min(events.receivedAt) })
+          .from(events)
+          .where(eq(events.customerId, texter));
+        if (first?.at && new Date(input.sentAt).getTime() < first.at.getTime()) {
+          return { status: "dropped", reason: LATE_BEFORE_ACCOUNT_REASON };
         }
       }
       const [stored] = await tx
@@ -589,6 +606,13 @@ export class Router {
     now: Date,
     waitlisted: boolean,
   ): Promise<Stored> {
+    if (message.late) {
+      // A text the provider recovered late is history, and its provider says to suppress
+      // auto-replies to it (src/channels/linq.ts): no fixed answer, and nothing of it is kept.
+      return waitlisted
+        ? { status: "turned_away", answered: "late", waitlisted: true }
+        : { status: "turned_away", answered: "late" };
+    }
     const [seen] = await tx
       .select({ lastAnsweredAt: turnedAway.lastAnsweredAt })
       .from(turnedAway)

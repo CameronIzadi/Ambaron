@@ -379,6 +379,33 @@ describe("Get Plus", () => {
     expect(plans.changes()).toEqual([]);
   });
 
+  it("sends a buyer whose payment Stripe is retrying back to the plan block, which offers no Get Plus, and makes no checkout", async () => {
+    // The app's own billing and the stand-in provider, not the hand-made plans.
+    const app = h.ambaron.http;
+    const payments = h.ambaron.fakePayments;
+    if (!payments) {
+      throw new Error("the harness should have the stand-in payment provider");
+    }
+    const { cookie, token, customerId } = await buyer(app);
+    const cus = await h.ambaron.billing.providerCustomerFor(customerId);
+    // The buyer is still stored Free: only the provider knows of the subscription, so the stored
+    // plan cannot answer for the route, which has to ask, apply the answer and make no checkout.
+    payments.present.set(cus, {
+      plan: "plus",
+      providerSubscriptionId: "sub_retry9",
+      status: "past_due",
+    });
+    const made = payments.checkoutsAsked.length;
+    const response = await app.request("/account/plus", form({ form: token }, { cookie }));
+    expect(response.status).toBe(303);
+    expect(response.headers.get("location")).toBe("/account");
+    expect(payments.checkoutsAsked).toHaveLength(made);
+    const page = await (await app.request("/account", { headers: { cookie } })).text();
+    expect(page).toContain('<h3 class="kt-account__planname">Ambaron Plus</h3>');
+    expect(page).toContain("Your last payment for Plus failed.");
+    expect(page).not.toMatch(/Get Plus|action="\/account\/plus"/);
+  });
+
   it("answers a subscription already held and payments off with the account page, and a failure with its panel", async () => {
     const plans = new FakePlans();
     const app = site(plans);

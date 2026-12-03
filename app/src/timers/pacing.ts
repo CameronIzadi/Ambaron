@@ -151,7 +151,15 @@ export async function lastTextReceived(tx: Tx, customerId: string): Promise<Date
   const [latest] = await tx
     .select({ at: max(events.receivedAt) })
     .from(events)
-    .where(and(eq(events.customerId, customerId), eq(events.type, "message.received")));
+    .where(
+      and(
+        eq(events.customerId, customerId),
+        eq(events.type, "message.received"),
+        // A text the provider recovered late (MessageReceived.late) is history: it may have been
+        // sent before the stretch began, so it is never the buyer's text that ends one.
+        sql`${events.payload} ->> 'late' is distinct from 'true'`,
+      ),
+    );
   return latest?.at ?? null;
 }
 

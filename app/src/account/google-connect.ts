@@ -27,7 +27,7 @@ import { idempotencyKey } from "../core/ids.js";
 import type { Db, Tx } from "../db/client.js";
 import { lockCustomer } from "../db/queries.js";
 import { events, googleAccounts, webSessions } from "../db/schema.js";
-import { type Claim, renewClaim, systemRun } from "../db/scope.js";
+import { type Claim, renewClaimForBuyer, systemRun } from "../db/scope.js";
 import { GOOGLE_QUESTION_LIFE_MS, lockGoogleAccounts } from "./google-store.js";
 import { claimSignUpWithTime, expireGoogleCodes } from "./signups.js";
 import { isSignUpTextOnly, welcomeKey } from "./welcome.js";
@@ -248,12 +248,15 @@ async function askFor(
     ) {
       return undefined;
     }
-    if (input.claim) {
-      await renewClaim(tx, input.claim);
-    }
-    // The tie's order, so the answer reads what a tie would.
+    // The tie's order, so the answer reads what a tie would: every Google account, then the
+    // buyer. The claim is renewed after the buyer's lock and never before it, the one order
+    // the deletion's door keeps (renewClaimForBuyer takes the buyer's lock itself).
     await lockGoogleAccounts(tx);
-    await lockCustomer(tx, input.customerId);
+    if (input.claim) {
+      await renewClaimForBuyer(tx, input.customerId, input.claim);
+    } else {
+      await lockCustomer(tx, input.customerId);
+    }
     const now = deps.clock.now();
     const question = await deps.outbox.findByKey(tx, googleQuestionKey(eventId));
     if (question) {
@@ -377,11 +380,12 @@ async function answerYes(
     ) {
       return undefined;
     }
-    if (input.claim) {
-      await renewClaim(tx, input.claim);
-    }
     await lockGoogleAccounts(tx);
-    await lockCustomer(tx, input.customerId);
+    if (input.claim) {
+      await renewClaimForBuyer(tx, input.customerId, input.claim);
+    } else {
+      await lockCustomer(tx, input.customerId);
+    }
     // A second try of the YES finds the line its first try recorded with the tie.
     const done =
       (await deps.outbox.findByKey(tx, googleConnectedKey(eventId))) ??

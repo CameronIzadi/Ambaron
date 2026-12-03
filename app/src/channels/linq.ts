@@ -63,6 +63,13 @@
  * reply, how soon the status moves after a reply, and whether a send's answer or its message.sent
  * already counts that send.
  *
+ * NEVER RUN: a text Linq recovered late (`reconciled_at` on message.received). Written from the
+ * field's description in Linq's published API contract, read on 2026-12-01 and 2026-12-03, not
+ * from a delivery: none carrying the field has ever been seen. One sent more than
+ * LINQ_RECONCILED_MAX_AGE_MINUTES before it arrives is marked late on its event, with its sending
+ * time when that can be read, and the runner keeps it as history and answers it only when it is a
+ * stop or the buyer's first text.
+ *
  * NEVER RUN: shareContactCard, written on 2026-11-15 from Linq's contact-card guide and the
  * reference page of the share call. No card was set up and no share was sent. The page
  * documents no answer for a share that worked, so any 2xx is taken as one.
@@ -90,10 +97,30 @@ export const LINQ_DEFAULT_BASE_URL = "https://api.linqapp.com/api/partner";
 /** How far a webhook's timestamp may be from our clock, either way. */
 export const LINQ_TIMESTAMP_TOLERANCE_SECONDS = 300;
 /**
- * A message Linq recovered late is acted on only if it was sent this recently. Our own number:
- * Linq's API contract says to treat such a message as history and gives no age (readLinqEvent).
+ * A message Linq recovered late is live only if it was sent this recently; an older one is kept as
+ * history and marked late. Our own number: Linq's API contract says to treat such a message as
+ * history and gives no age (readLinqEvent).
  */
 export const LINQ_RECONCILED_MAX_AGE_MINUTES = 15;
+/**
+ * The oldest sending time a recovered message's `sent_at` is believed at. Our own number, as the
+ * 15 minutes is: an older one is taken for a mistake, and the text is kept with no sending time.
+ */
+export const LINQ_RECONCILED_OLDEST_DAYS = 365;
+
+const WHOLE_DATE_TIME = z.iso.datetime({ offset: true });
+
+/**
+ * A recovered message's `sent_at` in milliseconds, or undefined when it is not a whole ISO
+ * date-time of a day that exists. Date.parse alone would turn 30 February into a day in March.
+ */
+function readSentAt(value: unknown): number | undefined {
+  if (typeof value !== "string" || !WHOLE_DATE_TIME.safeParse(value).success) {
+    return undefined;
+  }
+  const at = Date.parse(value);
+  return Number.isFinite(at) ? at : undefined;
+}
 /** What stands in for the words of a message that had only attachments. */
 export const LINQ_MEDIA_ONLY_BODY = "[attachment, no text]";
 /** What stands in for words that were too long to keep whole. A cut text is never acted on. */
@@ -908,7 +935,9 @@ const ReceivedData = z.object({
     is_group: z.boolean().nullish(),
     owner_handle: Handle.nullish(),
   }),
-  sent_at: z.string().nullish(),
+  // Read only for a message recovered late, by readSentAt, which takes any value: a sending time
+  // that is not text must not make the whole delivery unreadable and the buyer's words with it.
+  sent_at: z.unknown().optional(),
   reconciled_at: z.unknown().optional(),
 });
 
@@ -1010,18 +1039,35 @@ function read(raw: unknown, options: { ourNumber: string; now: Date }): LinqEven
     // iMessage can come from an email address, and a customer is known by their phone number.
     return ignored("the sender is not a phone number");
   }
+  // Whether the text came late, and when it was sent: marked on the event, never a reason to drop it.
+  let late: { late: true; sentAt?: string } | undefined;
   if (data.reconciled_at !== undefined && data.reconciled_at !== null) {
     // Linq's published API contract (linq-api-v3.yaml, linked from docs.linqapp.com/llms.txt),
-    // in its description of `reconciled_at` on the received-message webhook, read 2026-12-01:
-    // such a message "is genuine but is arriving late and out of real-time order, so treat it as
-    // history rather than as a live inbound (for example, suppress auto-replies)". Linq's guides
-    // do not mention the field. Acting on a stale request could do something the buyer no longer
-    // wants. The 15 minutes (LINQ_RECONCILED_MAX_AGE_MINUTES) is our own number: no Linq page
-    // gives one. A message older than that is not stored at all (README, "Known limits").
-    const sentAt = typeof data.sent_at === "string" ? Date.parse(data.sent_at) : Number.NaN;
-    const oldest = options.now.getTime() - LINQ_RECONCILED_MAX_AGE_MINUTES * 60_000;
-    if (!(sentAt >= oldest)) {
-      return ignored("a message recovered late, too old to act on");
+    // in its description of `reconciled_at` on the received-message webhook, read 2026-12-01 and
+    // by the build's lead again on 2026-12-03: such a message "is genuine but is arriving late and
+    // out of real-time order, so treat it as history rather than as a live inbound (for example,
+    // suppress auto-replies)". Linq's guides do not mention the field. Acting on a stale request
+    // could undo something the buyer said since. So a text sent more than
+    // LINQ_RECONCILED_MAX_AGE_MINUTES ago, or whose sending time cannot be read, is kept and marked
+    // late (rule 7: nothing of the buyer's is dropped), and the runner keeps it as history and
+    // answers it only when it is a stop or the buyer's first text. The 15 minutes is our own
+    // number: no Linq page gives one. One sent inside it is live, as any text.
+    //
+    // The sending time is the provider's word and is held to what can be true before it is used:
+    // a whole date-time with its offset, a real calendar day, not after now (but for the clocks'
+    // tolerance) and not more than LINQ_RECONCILED_OLDEST_DAYS ago. Anything else (no time, a
+    // number, a date that does not exist, a time in the future or absurdly long ago) is a late
+    // text with no sending time: it is never live, and its time reaches no row and no model.
+    const sentAt = readSentAt(data.sent_at);
+    const now = options.now.getTime();
+    const usable =
+      sentAt !== undefined &&
+      sentAt <= now + LINQ_TIMESTAMP_TOLERANCE_SECONDS * 1000 &&
+      sentAt >= now - LINQ_RECONCILED_OLDEST_DAYS * 86_400_000;
+    if (!usable) {
+      late = { late: true };
+    } else if (sentAt < now - LINQ_RECONCILED_MAX_AGE_MINUTES * 60_000) {
+      late = { late: true, sentAt: new Date(sentAt).toISOString() };
     }
   }
 
@@ -1101,6 +1147,7 @@ function read(raw: unknown, options: { ourNumber: string; now: Date }): LinqEven
     ...(typeof data.chat.id === "string" && UUID.test(data.chat.id)
       ? { chatId: data.chat.id.toLowerCase() }
       : {}),
+    ...late,
   });
   if (!event.success) {
     // Checked here so the router never drops, in silence, an event this file built.

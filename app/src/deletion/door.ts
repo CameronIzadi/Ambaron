@@ -54,10 +54,15 @@ export type DoorAnswer =
   | { kind: "not_found" };
 
 /**
- * Closes the door, in the caller's owner transaction. The buyer's lock comes first and the row
- * lock after, in the order every other writer of a customer takes them, so the door waits on
- * nobody who waits on it. A buyer whose door is already closed is answered with their deletion:
- * a second request carries the same job on.
+ * Closes the door, in the caller's owner transaction. The buyer's lock comes first, then the
+ * customer's row FOR UPDATE, then the rows of the buyer's unfinished events. The buyer's lock has
+ * to come first: the door must hold the buyer before it can know which events to end, while new
+ * ones can still be claimed. Every other transaction that takes the buyer's lock and an event's
+ * row takes them in the same order: a scoped transaction with a run's claim takes the buyer's lock
+ * before it renews the claim (src/db/scope.ts), and so does every owner-role write that renews one
+ * (the runner's settleTry among them; test/architecture.test.ts holds each call). So the door
+ * waits on nobody who waits on it. A buyer whose door is already closed is answered with their
+ * deletion: a second request carries the same job on.
  */
 export async function closeDoor(
   tx: Tx,

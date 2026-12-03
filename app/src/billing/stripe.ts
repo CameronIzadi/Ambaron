@@ -32,6 +32,19 @@
  * payment, a repeat of the same delivery, and anything in live mode. Keep this notice true as
  * more is run.
  *
+ * THE API VERSION HEADER HAS MET NO LIVE SERVICE: every request now sends `Stripe-Version:
+ * 2026-11-18.endive` (`STRIPE_API_VERSION`, added on 2026-12-03, the version current on the day
+ * the pages were read). The test-mode run of 2026-11-29 above sent no version, so it ran at the
+ * account's default; nothing has been sent to Stripe with this header. A delivery takes the
+ * version of its webhook endpoint, which is to be made with this same one. With this version an
+ * invoice carries its subscription under `parent.subscription_details.subscription` and not at
+ * its top level, so `readStripeEvent` finds no subscription id on an invoice delivery; that id is
+ * kept for the record only, and the buyer is found by the customer, so nothing reads it.
+ *
+ * THE PLUS CHECKOUT'S `allowed_payment_method_types[0]=card` HAS MET NO LIVE SERVICE: added to
+ * `createCheckout` on 2026-12-03. The test-mode run of 2026-11-29 paid with a card on a checkout
+ * that did not send it.
+ *
  * THE BUYING PASS'S CALLS HAVE MET NO LIVE SERVICE: `createPassCheckout`, `expireCheckout`,
  * `presentPass` (with its lookup of a promotion code) and `readPassPrompt` were written on
  * 2026-11-29 from Stripe's API reference as read that day on docs.stripe.com: "Create a
@@ -97,9 +110,20 @@ import {
   type PresentState,
   type ProviderRefundRecord,
 } from "./payments.js";
+import { readSubscriptionStatus, type SubscriptionStatus, statusMeaning } from "./status.js";
 import type { ProviderChange } from "./types.js";
 
 export const STRIPE_DEFAULT_BASE_URL = "https://api.stripe.com";
+/**
+ * The API version every request is sent with, as its `Stripe-Version` header (by `exchange`, the
+ * one function every request goes through), so the shape of each answer is fixed here and not by
+ * the account's default. The version current on 2026-12-03, the day the pages this adapter was
+ * last checked against were read on docs.stripe.com. Nothing has met Stripe with this header: the
+ * test-mode run of 2026-11-29 sent no version. A delivery to the webhook takes the version of
+ * its endpoint, not of a request, so the live endpoint is made with this same version
+ * (docs/deploy.md, step 10).
+ */
+export const STRIPE_API_VERSION = "2026-11-18.endive";
 /** How far a delivery's timestamp may be from our clock, either way (docs/billing.md, rule 6). */
 export const STRIPE_TIMESTAMP_TOLERANCE_SECONDS = 300;
 /** The largest delivery that is read at all. */
@@ -209,6 +233,12 @@ export class StripePayments implements PaymentsAdapter {
       [`subscription_data[metadata][${CUSTOMER_METADATA_KEY}]`]: input.customerRef,
       success_url: successUrl,
       cancel_url: cancelUrl,
+      // Cards only (wallets that pay by card among them), as the pass's checkout. Stripe's page
+      // on Smart Retries (read 2026-12-03) says it does not retry a failed payment by Cash App Pay
+      // or Amazon Pay: it makes one attempt and the subscription moves at once to the outcome set
+      // for when all retries fail, so a renewal by either would skip the retry period in which
+      // Plus stays on (docs/billing.md, rule 12).
+      "allowed_payment_method_types[0]": "card",
     });
     const answer = await this.post("/v1/checkout/sessions", form, input.idempotencyKey);
     const read = z
@@ -294,8 +324,8 @@ export class StripePayments implements PaymentsAdapter {
   }
 
   /**
-   * Cancels one subscription at once (`DELETE /v1/subscriptions/{id}`), for one whose payment is
-   * overdue. Stripe's guide to cancelling says its open invoices then stop being collected
+   * Cancels one subscription at once (`DELETE /v1/subscriptions/{id}`), for one whose payment
+   * failed (past_due or unpaid). Stripe's guide to cancelling says its open invoices then stop being collected
    * automatically. No idempotency key, for the reason `setEndAtPeriodEnd` gives: Stripe refuses
    * to cancel a cancelled subscription. The answer must name the same subscription and customer
    * and say `canceled`, or it is refused in fixed words.
@@ -330,12 +360,13 @@ export class StripePayments implements PaymentsAdapter {
    * One subscription as Stripe says it is now (`GET /v1/subscriptions/{id}`): the card it charges,
    * its own `default_payment_method` (an id or an expanded object with one, or null when it has
    * none of its own), and its `status`, or null when the answer has none. The answer must be that
-   * subscription, of that customer.
+   * subscription, of that customer, and a state that is none of Stripe's eight is refused, as in
+   * `presentState`: a cancel at once is confirmed by this state.
    */
   async readSubscription(input: {
     providerCustomerId: string;
     providerSubscriptionId: string;
-  }): Promise<{ paymentMethodId: string | null; status: string | null }> {
+  }): Promise<{ paymentMethodId: string | null; status: SubscriptionStatus | null }> {
     checkSubscriptionIds(input);
     const answer = await this.request("GET", `/v1/subscriptions/${input.providerSubscriptionId}`);
     const read = UpdatedSubscription.safeParse(answer);
@@ -350,10 +381,11 @@ export class StripePayments implements PaymentsAdapter {
         "Stripe's subscription answer named another subscription or customer",
       );
     }
-    return {
-      paymentMethodId: read.data.default_payment_method,
-      status: read.data.status ?? null,
-    };
+    const status = read.data.status === undefined ? null : readSubscriptionStatus(read.data.status);
+    if (status === undefined) {
+      throw new PaymentsError("Stripe's subscription answer named a state this code does not know");
+    }
+    return { paymentMethodId: read.data.default_payment_method, status };
   }
 
   /**
@@ -452,21 +484,21 @@ export class StripePayments implements PaymentsAdapter {
   /**
    * Lists this customer's subscriptions to the Plus price (`GET /v1/subscriptions` with
    * `customer`, `price` set to `STRIPE_PRICE_PLUS`, and `status=all`, which Stripe needs to
-   * include the ended ones), so a subscription to anything else is never in the answer. Plus
-   * when any is `active` or `trialing`. When none on a page is and there are more, the next page
-   * is asked for (`starting_after` the last one's id), up to SUBSCRIPTION_PAGES pages; a
-   * customer with more than that is refused rather than answered Free on half a list, so the ask
-   * fails and is made again later. With none that gives Plus, the newest whose payment is
-   * overdue (`past_due` or `unpaid`) is named ahead of ended ones, so that the buyer can cancel
-   * it while Stripe can still collect it; then the newest of the rest. Of the subscription
-   * named, whether it ends at its period's end and when that period ends are read too
-   * (`periodFacts`).
+   * include the ended ones), so a subscription to anything else is never in the answer. Which
+   * one is named, and the plan it gives, is what its state means (`statusMeaning` in
+   * src/billing/status.ts): the newest paid one (`active` or `trialing`) at once; otherwise, once
+   * every page is read, the newest of the next rank. When none on a page is paid and there are
+   * more, the next page is asked for (`starting_after` the last one's id), up to
+   * SUBSCRIPTION_PAGES pages; a customer with more than that is refused rather than answered Free
+   * on half a list, so the ask fails and is made again later. A state that is none of Stripe's
+   * eight is refused the same way, never read as Free or as Plus. Of the subscription named,
+   * whether it ends at its period's end and when that period ends are read too (`periodFacts`).
    */
   async presentState(input: { providerCustomerId: string }): Promise<PresentState> {
     if (!STRIPE_ID.test(input.providerCustomerId)) {
       throw new PaymentsError("the Stripe customer id is not in Stripe's shape");
     }
-    const seen: z.infer<typeof SubscriptionList>["data"] = [];
+    const seen: ListedSubscription[] = [];
     let after: string | undefined;
     for (let page = 0; page < SUBSCRIPTION_PAGES; page += 1) {
       const query = new URLSearchParams({
@@ -481,31 +513,39 @@ export class StripePayments implements PaymentsAdapter {
       if (!read.success) {
         throw new PaymentsError("Stripe's list of subscriptions could not be read");
       }
-      seen.push(...read.data.data);
-      // The newest first, so that of two that give Plus, the latest is the one named.
-      const giving = [...seen]
-        .sort((a, b) => b.created - a.created)
-        .find((subscription) => PLUS_STATES.has(subscription.status));
-      if (giving) {
-        return {
-          plan: "plus",
-          providerSubscriptionId: giving.id,
-          status: giving.status,
-          ...this.periodFacts(giving),
-        };
+      for (const subscription of read.data.data) {
+        const status = readSubscriptionStatus(subscription.status);
+        if (!status) {
+          // A state this code gives no meaning (src/billing/status.ts) is never read as Free or as
+          // Plus: the whole answer is refused, so the ask fails, nothing changes, and it stays owed.
+          throw new PaymentsError(
+            "Stripe's list of subscriptions named a state this code does not know",
+          );
+        }
+        seen.push({ ...subscription, status });
+      }
+      // The lowest rank, and the newest within it: a paid one first, then one being retried, then
+      // one Stripe stopped retrying, then the newest of the rest (`statusMeaning`).
+      const named = [...seen].sort(
+        (a, b) =>
+          statusMeaning(a.status).rank - statusMeaning(b.status).rank || b.created - a.created,
+      )[0];
+      // A paid one is named at once: nothing on a later page can come before it.
+      if (named && statusMeaning(named.status).rank === 0) {
+        return this.present(named);
       }
       const last = read.data.data.at(-1);
       if (!read.data.has_more) {
-        const newestFirst = [...seen].sort((a, b) => b.created - a.created);
-        const named =
-          newestFirst.find((subscription) => OVERDUE_STATES.has(subscription.status)) ??
-          newestFirst[0];
-        return {
-          plan: "free",
-          providerSubscriptionId: named?.id ?? null,
-          status: named?.status ?? "none",
-          ...(named ? this.periodFacts(named) : { endsAtPeriodEnd: false, periodEndsAt: null }),
-        };
+        return named
+          ? this.present(named)
+          : {
+              // No subscription at all: the plan the table gives "none", not a word of its own.
+              plan: statusMeaning("none").plan,
+              providerSubscriptionId: null,
+              status: "none",
+              endsAtPeriodEnd: false,
+              periodEndsAt: null,
+            };
       }
       if (!last) {
         // More pages and nothing to start the next one after: an answer that cannot be followed.
@@ -642,11 +682,22 @@ export class StripePayments implements PaymentsAdapter {
     return read.success ? { ...state, promotionCode: read.data.code } : state;
   }
 
+  /** The present state that names one listed subscription, its plan from what its state means. */
+  private present(named: ListedSubscription): PresentState {
+    return {
+      plan: statusMeaning(named.status).plan,
+      providerSubscriptionId: named.id,
+      status: named.status,
+      ...this.periodFacts(named),
+    };
+  }
+
   /**
    * Whether a subscription ends at its period's end, and when that period ends. The period's end
    * is on each item from API version `2025-03-31.basil` on, and on the subscription itself
-   * before that; our requests send no `Stripe-Version`, so the account's default decides which
-   * shape comes back, and both are read: the end of the item whose price is `STRIPE_PRICE_PLUS`
+   * before that. Our requests send `STRIPE_API_VERSION`, a version after basil, so the item's is
+   * the shape that comes back; both are still read, since nothing has met Stripe with that header
+   * yet (the test-mode run of 2026-11-29 sent none): the end of the item whose price is `STRIPE_PRICE_PLUS`
    * (never simply the first item, which on a subscription with another product beside Plus may
    * be that product's), then the subscription's own. A missing `cancel_at_period_end` is false.
    */
@@ -875,6 +926,8 @@ export class StripePayments implements PaymentsAdapter {
         method,
         headers: {
           Authorization: `Bearer ${this.options.secretKey}`,
+          // Every answer in one shape, whatever the account's default version is.
+          "Stripe-Version": STRIPE_API_VERSION,
           ...(form ? { "Content-Type": "application/x-www-form-urlencoded" } : {}),
           // Stripe answers a repeat of the same key with the first answer, so a retry of the
           // same event never makes a second checkout.
@@ -1094,12 +1147,14 @@ const PROMPTS: Record<string, "names_customer" | "subscription"> = {
   "customer.subscription.created": "subscription",
   "customer.subscription.updated": "subscription",
   "customer.subscription.deleted": "subscription",
+  // A move into or out of `paused` has events of its own (Stripe's event types, read 2026-12-03:
+  // "Only applies when subscriptions enter status=paused"); the page does not say `updated` is
+  // sent too, so each is a prompt to ask. Asking twice changes nothing.
+  "customer.subscription.paused": "subscription",
+  "customer.subscription.resumed": "subscription",
   "invoice.paid": "names_customer",
   "invoice.payment_failed": "names_customer",
 };
-
-/** The subscription states in which the buyer has Plus. Any other state is the free plan. */
-const PLUS_STATES = new Set(["active", "trialing"]);
 
 /** How many subscriptions one page of the list asks for: the most Stripe gives in one. */
 const SUBSCRIPTION_PAGE_SIZE = 100;
@@ -1129,6 +1184,11 @@ const SubscriptionList = z.object({
   has_more: z.boolean(),
 });
 
+/** A subscription read from the list, its state one of the eight this code knows. */
+type ListedSubscription = Omit<z.infer<typeof SubscriptionList>["data"][number], "status"> & {
+  status: SubscriptionStatus;
+};
+
 /** A subscription's items, as far as each one's price and period's end go. */
 const ItemPeriods = z.object({
   data: z
@@ -1153,12 +1213,6 @@ function priceIdOf(value: unknown): string | null {
         : undefined;
   return typeof id === "string" && STRIPE_ID.test(id) ? id : null;
 }
-
-/**
- * The states of a subscription whose payment is overdue and that Stripe may still collect: named
- * ahead of ended ones when none gives Plus, so the account page can cancel it.
- */
-const OVERDUE_STATES = new Set(["past_due", "unpaid"]);
 
 /** The latest instant a period's end is taken to be: the last second of the year 9999. */
 const LATEST_EPOCH_SECONDS = 253_402_300_799;

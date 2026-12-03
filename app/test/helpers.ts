@@ -176,6 +176,8 @@ export interface Harness {
       channel?: "imessage" | "sms";
       chatId?: string;
       health?: ChatHealth;
+      /** Marks the text as recovered late by the provider, sent at `sentAt` when given. */
+      late?: { sentAt?: Date };
     },
   ): Promise<IngestResult>;
   /** The scope of the customer who owns this phone number. */
@@ -284,6 +286,12 @@ export function harness(
         from,
         body,
         ...(textOptions.chatId ? { chatId: textOptions.chatId } : {}),
+        ...(textOptions.late
+          ? {
+              late: true,
+              ...(textOptions.late.sentAt ? { sentAt: textOptions.late.sentAt.toISOString() } : {}),
+            }
+          : {}),
       });
       if (textOptions.health && textOptions.chatId) {
         await ambaron.recordChatHealth({ chatId: textOptions.chatId, ...textOptions.health });

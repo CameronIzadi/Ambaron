@@ -36,7 +36,7 @@ import {
   passPlanDealers,
 } from "../db/schema/pass.js";
 import { actions, customers, listings, messages } from "../db/schema.js";
-import { type Claim, customerScope, renewClaim, systemRun } from "../db/scope.js";
+import { type Claim, customerScope, renewClaimForBuyer, systemRun } from "../db/scope.js";
 import { carName } from "../listings/wording.js";
 import { DEFAULT_PACING, type PacingSettings, pacingNow, storedPacing } from "../timers/pacing.js";
 import { DEFAULT_TIMEZONE, mustWait, type TimerSettings } from "../timers/settings.js";
@@ -493,8 +493,7 @@ export class DealerNewsDesk {
     topic?: DealerNewsTopic | undefined;
   }): Promise<NewsAnswer> {
     return systemRun(this.deps.db, async (tx): Promise<NewsAnswer> => {
-      await lockCustomer(tx, input.customerId);
-      await renewClaim(tx, input.claim);
+      await renewClaimForBuyer(tx, input.customerId, input.claim);
       const email = await runEmailOf(tx, input.customerId, input.claim.eventId);
       if (!email) {
         return { status: "no_email" };
@@ -536,8 +535,7 @@ export class DealerNewsDesk {
     conversationId: string;
   }): Promise<ActionRow[]> {
     return systemRun(this.deps.db, async (tx) => {
-      await lockCustomer(tx, input.customerId);
-      await renewClaim(tx, input.claim);
+      await renewClaimForBuyer(tx, input.customerId, input.claim);
       const email = await runEmailOf(tx, input.customerId, input.claim.eventId);
       if (!email || email.replyClass === "opt_out") {
         return [];

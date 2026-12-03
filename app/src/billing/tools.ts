@@ -83,9 +83,10 @@ function whyNoPlanText(ctx: ToolContext, kit: ToolKit): ToolOutput | undefined {
 /**
  * Why no checkout link can be texted in this run, if there is a reason: upgrade_to_plus asks it,
  * and compare_cars before it texts a free buyer the Plus offer. Never asked by manage_plan, which
- * is how a buyer whose payment is overdue reaches the page that changes the card or cancels.
- * Such a buyer is stored Free while the provider still tries to collect, so no second
- * subscription is sold beside the first (docs/billing.md, rule 11).
+ * is how a buyer whose payment failed reaches the page that changes the card or cancels. One
+ * whose subscription Stripe stopped retrying (unpaid) is stored Free while it may still be
+ * collected, so no second subscription is sold beside the first (docs/billing.md, rule 11); one
+ * whose payment Stripe is retrying (past_due) is stored Plus, and is refused as Plus.
  */
 export async function whyNoLink(ctx: ToolContext, kit: ToolKit): Promise<ToolOutput | undefined> {
   const refused = whyNoPlanText(ctx, kit);

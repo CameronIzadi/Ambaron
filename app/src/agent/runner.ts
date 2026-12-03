@@ -23,7 +23,13 @@ import {
   type TokenCounts,
   type Trust,
 } from "../db/schema.js";
-import { ClaimLost, customerScope, renewClaim, type Scope, systemRun } from "../db/scope.js";
+import {
+  ClaimLost,
+  customerScope,
+  renewClaimForBuyer,
+  type Scope,
+  systemRun,
+} from "../db/scope.js";
 import type { DealerRuns } from "../dealers/dealer-runs.js";
 import { storeInboundEmail } from "../dealers/inbound.js";
 import type { DealerNewsDesk } from "../dealers/news.js";
@@ -196,6 +202,13 @@ export interface RunSummary {
 type EventRow = typeof events.$inferSelect;
 
 const NOTHING: RunSummary = { status: "skipped", steps: 0, toolsUsed: [], replied: false };
+
+/**
+ * Logged when a text the provider recovered late is kept and not answered (handle). Fixed words,
+ * with no id, no number and none of the buyer's words.
+ */
+export const LATE_TEXT_KEPT_LOG =
+  "linq: a text recovered late was kept as history and not answered";
 
 /**
  * What the buyer is told when an event is given up on. Events of other types are dropped
@@ -640,6 +653,11 @@ export class Runner {
    * renewal is (the event's id, its attempt number and `processing`, renewing `claimed_at`): when
    * the fence matches no row the run was replaced, ClaimLost is thrown and nothing is written. For
    * the writes that settle a try and touch what the run role may not write (rule 7).
+   *
+   * The buyer's lock comes first, as in the scope. The write then updates the event's row a second
+   * time in the transaction, and the server checks that row's foreign key again, with a share lock
+   * on the customer's row, which the deletion's door holds FOR UPDATE while it ends the buyer's
+   * events: without the buyer's lock first the two would wait on each other.
    */
   private settleTry<T>(scope: Scope, fn: (tx: Tx) => Promise<T>): Promise<T> {
     const claim = scope.claim;
@@ -647,7 +665,7 @@ export class Runner {
       throw new Error("a try is settled only under the run's own claim");
     }
     return systemRun(this.deps.db, async (tx) => {
-      await renewClaim(tx, claim);
+      await renewClaimForBuyer(tx, scope.customerId, claim);
       return fn(tx);
     });
   }
@@ -723,7 +741,13 @@ export class Runner {
     reason: string,
     failure: TryFailure = NO_CAUSE,
   ): Promise<void> {
-    const body = GIVE_UP_TEXT[event.type];
+    // A text the provider recovered late is history and is owed no automatic answer, the apology
+    // included (src/channels/linq.ts). Nothing is lost in silence by that: the event's row keeps
+    // the buyer's words, and the owner is told below, as of every give-up.
+    const body =
+      event.type === "message.received" && event.payload.late === true
+        ? undefined
+        : GIVE_UP_TEXT[event.type];
     // One step: drop the event, tell the owner, and write down the text that tells the buyer,
     // all or none. A crash cannot leave the event dropped with nothing on record to send, nor
     // with the owner never told. The fault's table is closed to the run role, so the step is
@@ -792,7 +816,10 @@ export class Runner {
               senderKind: "customer",
               body: message.body,
               externalId,
-              createdAt: this.deps.clock.now(),
+              // A text the provider recovered late is dated when the buyer sent it, so the model's
+              // view shows that time above it (sentLine); it is still stored last, by seq.
+              createdAt:
+                message.late && message.sentAt ? new Date(message.sentAt) : this.deps.clock.now(),
             })
             .onConflictDoNothing({ target: [messages.customerId, messages.externalId] });
           // Read back, so that a gate is handed the message as it was stored, by this run or
@@ -836,11 +863,29 @@ export class Runner {
         // welcome, which the welcome gate sends to every first text), or a buyer past their
         // plan's texts. The first gate that does ends the event here, with no model asked, no
         // fixed line and no contact card from here: the gate wrote whatever text was owed.
-        for (const gate of this.deps.gates ?? []) {
-          const answer = await gate.check({ scope, eventId: event.id, message: thread.stored });
+        // A text the provider recovered late is history (src/channels/linq.ts): it may be older
+        // than something the buyer said since, and an answer to it hours on can be worse than
+        // none. Only the gate that honours a stop is asked, and nothing else answers it. The
+        // buyer's first text is the exception: they have never heard from Ambaron, and the
+        // welcome, late, is better than none. A retry finds the same, from the stored messages.
+        const late = message.late === true && !thread.first;
+        const gates = (this.deps.gates ?? []).filter((gate) => !late || gate.readsLateTexts);
+        for (const gate of gates) {
+          const answer = await gate.check({
+            scope,
+            eventId: event.id,
+            message: thread.stored,
+            // Said of the buyer's first text too, which every gate is asked about: a start
+            // recovered late turns nothing on, first or not (src/alerts/opt-out.ts).
+            ...(message.late === true ? { late: true } : {}),
+          });
           if (answer === "handled") {
             return { status: "done", steps: 0, toolsUsed: [], replied: false };
           }
+        }
+        if (late) {
+          console.info(LATE_TEXT_KEPT_LOG);
+          return { status: "done", steps: 0, toolsUsed: [], replied: false };
         }
         // This event's own welcome, if code sent one: the first-message note says the model was
         // already introduced only when that welcome may have reached the buyer.

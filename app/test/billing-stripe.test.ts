@@ -10,6 +10,7 @@ import {
   CUSTOMER_METADATA_KEY,
   readCardSetupPrompt,
   readStripeEvent,
+  STRIPE_API_VERSION,
   StripePayments,
   verifyStripeSignature,
 } from "../src/billing/stripe.js";
@@ -170,6 +171,8 @@ describe("what a Stripe event means for a plan", () => {
       "customer.subscription.created",
       "customer.subscription.updated",
       "customer.subscription.deleted",
+      "customer.subscription.paused",
+      "customer.subscription.resumed",
     ]) {
       for (const status of ["active", "trialing", "past_due", "canceled", "incomplete"]) {
         expect(readStripeEvent(event(type, subscription(status))), type).toEqual(prompt);
@@ -237,7 +240,7 @@ describe("what a Stripe event means for a plan", () => {
       "charge.refunded",
       "invoice.created",
       "checkout.session.expired",
-      "customer.subscription.paused",
+      "customer.subscription.trial_will_end",
     ]) {
       expect(readStripeEvent(event(type, {})).kind, type).toBe("ignored");
     }
@@ -376,6 +379,65 @@ describe("the Stripe adapter", () => {
     expect((refused as PaymentsError).details).toEqual({ status: 402, code: 2, readable: true });
   });
 
+  it("sends the one fixed API version with every call the adapter makes, GET, POST and DELETE alike", async () => {
+    expect(STRIPE_API_VERSION).toBe("2026-11-18.endive");
+    const sent: Sent[] = [];
+    const stripe = new StripePayments({
+      secretKey: "sk_test_123",
+      pricePlus: "price_Plus1",
+      pricePass: "price_Pass1",
+      returnUrl: "https://ambaron.test",
+      // Every answer is empty, so most calls refuse it after sending: only what was sent is read.
+      fetch: answering(200, {}, sent),
+    });
+    const ids = { providerCustomerId: "cus_1", providerSubscriptionId: "sub_1" };
+    const calls: Record<string, () => Promise<unknown>> = {
+      ensureCustomer: () => stripe.ensureCustomer({ customerRef: CUSTOMER }),
+      createCheckout: () =>
+        stripe.createCheckout({ customerRef: CUSTOMER, idempotencyKey: "k", ...ids }),
+      readCheckout: () => stripe.readCheckout({ ...ids, sessionId: "cs_1" }),
+      setEndAtPeriodEnd: () => stripe.setEndAtPeriodEnd({ ...ids, end: true }),
+      cancelNow: () => stripe.cancelNow(ids),
+      readSubscription: () => stripe.readSubscription(ids),
+      createCardSetup: () => stripe.createCardSetup({ ...ids, customerRef: CUSTOMER }),
+      readCardSetup: () => stripe.readCardSetup({ setupId: "seti_1" }),
+      setSubscriptionCard: () => stripe.setSubscriptionCard({ ...ids, paymentMethodId: "pm_1" }),
+      presentState: () => stripe.presentState(ids),
+      createPassCheckout: () =>
+        stripe.createPassCheckout({ customerRef: CUSTOMER, idempotencyKey: "k", ...ids }),
+      expireCheckout: () => stripe.expireCheckout({ ...ids, sessionId: "cs_1" }),
+      presentPass: () => stripe.presentPass({ ...ids, sessionId: "cs_1" }),
+      refundPass: () =>
+        stripe.refundPass({
+          providerPaymentId: "pi_1",
+          idempotencyKey: "k",
+          passId: CUSTOMER,
+          amountCents: 19_900,
+        }),
+      listRefunds: () => stripe.listRefunds({ providerPaymentId: "pi_1" }),
+      deleteCustomer: () => stripe.deleteCustomer(ids),
+      customerPresence: () => stripe.customerPresence(ids),
+    };
+    // Every call of the adapter's that can send is here: a new one is added to the list or fails.
+    const sending = Object.getOwnPropertyNames(StripePayments.prototype).filter(
+      (name) =>
+        !["constructor", "post", "request", "exchange", "present", "periodFacts"].includes(name),
+    );
+    expect(Object.keys(calls).sort()).toEqual(sending.sort());
+    const methods = new Set<string>();
+    for (const [name, call] of Object.entries(calls)) {
+      const before = sent.length;
+      await call().catch(() => undefined);
+      expect(sent.length, name).toBeGreaterThan(before);
+      for (const request of sent.slice(before)) {
+        const headers = request.init.headers as Record<string, string>;
+        expect(headers["Stripe-Version"], name).toBe(STRIPE_API_VERSION);
+        methods.add(String(request.init.method));
+      }
+    }
+    expect([...methods].sort()).toEqual(["DELETE", "GET", "POST"]);
+  });
+
   it("makes a subscription checkout for the buyer's own customer, carrying our id, with the price and an idempotency key", async () => {
     const sent: Sent[] = [];
     const stripe = adapter(
@@ -414,6 +476,12 @@ describe("the Stripe adapter", () => {
     expect(form.get("client_reference_id")).toBe(CUSTOMER);
     expect(form.get(`subscription_data[metadata][${CUSTOMER_METADATA_KEY}]`)).toBe(CUSTOMER);
     expect(form.get("success_url")).toBe("https://ambaron.test");
+    // Cards only: Stripe retries no failed renewal by Cash App Pay or Amazon Pay.
+    expect(form.getAll("allowed_payment_method_types[0]")).toEqual(["card"]);
+    expect(
+      [...form.keys()].filter((key) => key.startsWith("allowed_payment_method_types")),
+    ).toEqual(["allowed_payment_method_types[0]"]);
+    expect(form.has("payment_method_types[0]")).toBe(false);
     expect(sent[0]?.init.signal).toBeInstanceOf(AbortSignal);
     // Always for the customer the buyer is bound to: Stripe makes no customer of its own.
     expect(form.get("customer")).toBe("cus_Bound1");
@@ -855,6 +923,10 @@ describe("the Stripe adapter", () => {
           "Stripe's subscription answer named another subscription or customer",
         );
       }
+      // A state none of Stripe's eight is refused: a cancel at once is confirmed by this read.
+      await expect(
+        adapter(answering(200, subscription({ status: "cancelled" }), [])).readSubscription(asked),
+      ).rejects.toThrow("Stripe's subscription answer named a state this code does not know");
     });
   });
 
@@ -917,8 +989,11 @@ describe("the Stripe adapter", () => {
 
     it("answers free, naming the newest, when none gives Plus, and none when there are none", async () => {
       expect(
-        await present([list([sub("sub_b", "past_due", 200), sub("sub_a", "canceled", 100)])]),
-      ).toEqual({ plan: "free", providerSubscriptionId: "sub_b", status: "past_due", ...RENEWS });
+        await present([list([sub("sub_b", "unpaid", 200), sub("sub_a", "canceled", 100)])]),
+      ).toEqual({ plan: "free", providerSubscriptionId: "sub_b", status: "unpaid", ...RENEWS });
+      expect(
+        await present([list([sub("sub_b", "paused", 200), sub("sub_a", "canceled", 100)])]),
+      ).toEqual({ plan: "free", providerSubscriptionId: "sub_b", status: "paused", ...RENEWS });
       expect(await present([list([])])).toEqual({
         plan: "free",
         providerSubscriptionId: null,
@@ -1001,13 +1076,13 @@ describe("the Stripe adapter", () => {
       expect(
         await present([
           list([
-            { ...sub("sub_due", "past_due", 300), cancel_at_period_end: true, items: item(end) },
+            { ...sub("sub_due", "unpaid", 300), cancel_at_period_end: true, items: item(end) },
           ]),
         ]),
       ).toEqual({
         plan: "free",
         providerSubscriptionId: "sub_due",
-        status: "past_due",
+        status: "unpaid",
         endsAtPeriodEnd: true,
         periodEndsAt: new Date(end * 1000),
       });
@@ -1050,33 +1125,74 @@ describe("the Stripe adapter", () => {
       ).toBeNull();
     });
 
-    it("names the newest overdue subscription ahead of newer ended ones when none gives Plus", async () => {
-      for (const status of ["past_due", "unpaid"]) {
-        expect(
-          await present([
-            list([
-              sub("sub_ended2", "canceled", 400),
-              sub("sub_due", status, 300),
-              sub("sub_ended1", "incomplete_expired", 200),
-              sub("sub_due_old", "past_due", 100),
-            ]),
+    it("answers Plus for a subscription Stripe is retrying (past_due), with no period's end of its own read as a renewal", async () => {
+      const end = Date.UTC(2026, 11, 28, 15) / 1000;
+      expect(
+        await present([
+          list([
+            sub("sub_ended", "canceled", 400),
+            { ...sub("sub_due", "past_due", 300), current_period_end: end },
           ]),
-        ).toEqual({ plan: "free", providerSubscriptionId: "sub_due", status, ...RENEWS });
-      }
-      // Across pages too: an overdue one on the first page is named after the last is read.
+        ]),
+      ).toEqual({
+        plan: "plus",
+        providerSubscriptionId: "sub_due",
+        status: "past_due",
+        endsAtPeriodEnd: false,
+        periodEndsAt: new Date(end * 1000),
+      });
+    });
+
+    it("names the newest active or trialing, else the newest past_due, else the newest unpaid, else the newest of the rest", async () => {
+      // A past_due one ahead of newer unpaid and ended ones, and the newest of two past_due.
+      expect(
+        await present([
+          list([
+            sub("sub_ended2", "canceled", 500),
+            sub("sub_unpaid", "unpaid", 400),
+            sub("sub_due", "past_due", 300),
+            sub("sub_ended1", "incomplete_expired", 200),
+            sub("sub_due_old", "past_due", 100),
+          ]),
+        ]),
+      ).toEqual({ plan: "plus", providerSubscriptionId: "sub_due", status: "past_due", ...RENEWS });
+      // An unpaid one ahead of newer ended and paused ones, and the newest of two unpaid.
+      expect(
+        await present([
+          list([
+            sub("sub_ended2", "canceled", 500),
+            sub("sub_paused", "paused", 450),
+            sub("sub_unpaid", "unpaid", 300),
+            sub("sub_ended1", "incomplete_expired", 200),
+            sub("sub_unpaid_old", "unpaid", 100),
+          ]),
+        ]),
+      ).toEqual({
+        plan: "free",
+        providerSubscriptionId: "sub_unpaid",
+        status: "unpaid",
+        ...RENEWS,
+      });
+      // Across pages too: a past_due one on the first page is named after the last is read.
       const ended = Array.from({ length: 99 }, (_, at) =>
         sub(`sub_end${at}`, "canceled", 1000 - at),
       );
       expect(
         await present([
           list([...ended, sub("sub_due", "past_due", 1)], true),
-          list([sub("sub_newer_end", "canceled", 5000)], false),
+          list([sub("sub_newer_unpaid", "unpaid", 5000)], false),
         ]),
-      ).toMatchObject({ plan: "free", providerSubscriptionId: "sub_due", status: "past_due" });
-      // And Plus still wins over both.
+      ).toMatchObject({ plan: "plus", providerSubscriptionId: "sub_due", status: "past_due" });
+      // And an active or trialing one wins over a newer past_due, on a later page too.
       expect(
         await present([list([sub("sub_due", "past_due", 300), sub("sub_live", "active", 100)])]),
-      ).toMatchObject({ plan: "plus", providerSubscriptionId: "sub_live" });
+      ).toMatchObject({ plan: "plus", providerSubscriptionId: "sub_live", status: "active" });
+      expect(
+        await present([
+          list([sub("sub_due", "past_due", 300)], true),
+          list([sub("sub_trial", "trialing", 100)], false),
+        ]),
+      ).toMatchObject({ plan: "plus", providerSubscriptionId: "sub_trial", status: "trialing" });
     });
 
     it("follows the pages after one with none that gives Plus, and stops at the first that does", async () => {
@@ -1139,6 +1255,19 @@ describe("the Stripe adapter", () => {
       ).rejects.toThrow("the Stripe customer id is not in Stripe's shape");
       expect(sent).toHaveLength(0);
     });
+
+    it("refuses a list that names a state none of Stripe's eight, never reading it as Free or as Plus", async () => {
+      for (const odd of ["suspended", "active_until", "none", "past_due_soon"]) {
+        await expect(present([list([sub("sub_odd", odd, 300)])]), odd).rejects.toThrow(
+          "Stripe's list of subscriptions named a state this code does not know",
+        );
+        // Beside one that gives Plus too: an answer with a word this code cannot mean is not read.
+        await expect(
+          present([list([sub("sub_live", "active", 400), sub("sub_odd", odd, 300)])]),
+          odd,
+        ).rejects.toThrow("Stripe's list of subscriptions named a state this code does not know");
+      }
+    });
   });
 
   describe("deleting the customer and reading whether it is gone", () => {
@@ -1161,7 +1290,10 @@ describe("the Stripe adapter", () => {
       expect(sent[0]?.url).toBe(`https://api.stripe.com/v1/customers/${CUS}`);
       expect(sent[0]?.init.method).toBe(method);
       expect(sent[0]?.init.body).toBeUndefined();
-      expect(sent[0]?.init.headers).toEqual({ Authorization: "Bearer sk_test_123" });
+      expect(sent[0]?.init.headers).toEqual({
+        Authorization: "Bearer sk_test_123",
+        "Stripe-Version": STRIPE_API_VERSION,
+      });
       expect(sent[0]?.init.signal).toBeInstanceOf(AbortSignal);
     };
 
