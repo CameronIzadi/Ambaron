@@ -81,6 +81,31 @@ const PRIVATE_POSTS = [
   "/account/google/disconnect",
 ];
 
+/** What each form on a fixed path answers an empty form with no session with; any other, 404. */
+const NO_SESSION_STATUS: Record<string, number> = {
+  "/signup": 400,
+  "/signin": 200,
+  "/account/improve": 303,
+  "/signout": 303,
+  "/waitlist/state": 400,
+  "/calculator": 400,
+  "/account/plan/cancel": 303,
+  "/account/plan/cancel-now": 303,
+  "/account/plan/resume": 303,
+  "/account/plus": 303,
+  "/account/card/done": 303,
+};
+/** Where the ones that answer 303 send the browser: the sign-in form, or home after a sign-out. */
+const NO_SESSION_GOES: Record<string, string> = {
+  "/account/improve": "/signin",
+  "/signout": "/",
+  "/account/plan/cancel": "/signin",
+  "/account/plan/cancel-now": "/signin",
+  "/account/plan/resume": "/signin",
+  "/account/plus": "/signin",
+  "/account/card/done": "/signin",
+};
+
 function form(fields: Record<string, string>): RequestInit {
   return {
     method: "POST",
@@ -426,6 +451,11 @@ describe("a private page as served", () => {
     for (const path of PRIVATE_POSTS) {
       const response = await h.ambaron.http.request(path, form({}));
       expect(response.status, path).toBeLessThan(500);
+      // A path whose handler went missing would answer 404 with these same headers. The forms on
+      // fixed paths each have an answer of their own for an empty form with no session; a path
+      // with a token answers 404 for one it does not know, and Disconnect for Google being off.
+      expect(response.status, path).toBe(NO_SESSION_STATUS[path] ?? 404);
+      expect(response.headers.get("location"), path).toBe(NO_SESSION_GOES[path] ?? null);
       expect(response.headers.get("content-security-policy"), path).toBe(PRIVATE_CSP);
       expect(response.headers.get("content-security-policy"), path).not.toContain("script-src");
       expect(response.headers.get("x-content-type-options"), path).toBe("nosniff");
