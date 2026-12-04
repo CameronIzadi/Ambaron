@@ -568,6 +568,15 @@ describe("the footer's line about examples", () => {
     };
     expect(carsOf(signUp, "watch")).toEqual(["p-11"]);
     expect(carsOf(signIn, "back")).toEqual(["p-11", "p-12", "p-13"]);
+    // A phone draws no picture, and a lazy image that is not displayed is never fetched: so every
+    // photograph of a picture is lazy, or a phone downloads them all for nothing.
+    for (const html of [signUp, signIn]) {
+      const photos = html.match(/<img [^>]*\/assets\/p-1[123]\.[^>]*>/g) ?? [];
+      expect(photos.length).toBeGreaterThan(0);
+      for (const tag of photos) {
+        expect(tag).toContain('loading="lazy"');
+      }
+    }
     for (const html of [signUp, signIn]) {
       expect(html).not.toMatch(/every listing|\b9 ?m(?:in)? ago\b/i);
     }
