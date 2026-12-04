@@ -879,6 +879,21 @@ describe("the one script", () => {
     expect(script).toContain('nav.classList.add("is-live");');
   });
 
+  it("keeps the account's floating tabs under the bar, so the open menu covers them", () => {
+    // The menu is a fixed sheet inside the bar, so it is stacked at the bar's level. The account's
+    // tabs come later in the page: at the same level they lay over the open menu, and on a phone
+    // held sideways they covered its "Account" row.
+    const level = (sheet: string, rule: RegExp) => {
+      const css = new TextDecoder().decode(siteAssets().get(sheet)?.body);
+      return Number(/z-index: (\d+);/.exec(rule.exec(css)?.[1] ?? "")?.[1]);
+    };
+    const bar = level("css/nav.css", /\.kt-nav \{([^}]*)\}/);
+    const tabs = level("css/account.css", /\.kt-account__nav \{\s*position: fixed;([^}]*)\}/);
+    expect(bar).toBeGreaterThan(0);
+    expect(tabs).toBeGreaterThan(0);
+    expect(tabs).toBeLessThan(bar);
+  });
+
   it("cannot send anything anywhere or run code it was not shipped with", () => {
     expect(script).not.toMatch(
       /\bfetch\b|XMLHttpRequest|sendBeacon|WebSocket|EventSource|\bimport\s*\(|\beval\b|new\s+Function/,
