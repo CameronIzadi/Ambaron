@@ -1,233 +1,313 @@
-/* The account page (src/account/account-page.ts), from the design's own styles
-   (prototypes/build-17/source/pages/account/10-account.html). One column of grouped cards, after
-   Granola's settings (a small group label above one white card whose rows are split by hairlines)
-   and, for the plan, Lovable's "Plans & credit usage" card (the plan's name with a small outline
-   button beside it, and an inner tinted panel with the usage bar and its rows).
-   What differs from the design: no picture on a car (a car's photo is on another host, and this
-   page loads nothing from another site), so each car is a small tinted tile of text; the bar's
-   width is a class in steps of five, since the page may carry no style attribute; the switch is a
-   submit button, on or off by a class; and each search carries its state beside its words. */
+/* The account's pages: the account page, the card page and the page before "Delete my data".
+   Each stands in one frame (src/account/account-frame.ts): a quiet side panel with who is signed in
+   and the page's sections, and the content in one column beside it. Plain paper, no picture: these
+   are pages a buyer works on, and what there is to look at is the plan, the month's use of it and
+   the searches themselves.
+
+   What each part is drawn after, each read on 2026-12-03:
+   - the frame: the two-panel page of Stripe's customer portal (its public demo);
+   - the identity at the head of the panel: Notion's settings list (the picture on its help page);
+   - the plan card and its usage tiles: Dub's billing page (its public code; the bar slides in over
+     0.4 s on the site's own easing, which is the curve Dub's code names);
+   - the band for a failed payment: the "Payment failed" banner of Vercel's design documentation;
+   - "Cancel Plus", which opens its confirmation in place: Clerk's account component (the section
+     grows in 250 ms, ease-in-out, and its card fades in over 375 ms);
+   - a search and its cars: the entity rows of Vercel's design documentation;
+   - the switch, which says its state in a word beside it: the toggle of GitHub's design system
+     (80 ms, cubic-bezier(0.5, 1, 0.89, 1));
+   - the rows of a name, a value and its tag: Clerk's account component;
+   - the ways in, a mark, a name, a quiet line and one button: WorkOS's account widgets (the
+     pictures in its documentation);
+   - the card page: the "Add payment method" page of Stripe's customer portal;
+   - the word to type over one wide red button: Supabase's confirmation dialog.
+   The pages carry no script, no <style> and no style attribute (but the card page's two scripts),
+   so every width that follows a number is a class. Nothing a buyer reads is under 16px. */
 
 .kt-account {
-  padding-block: clamp(56px, 5vw, 72px) clamp(80px, 8vw, 112px);
+  border-top: 1px solid var(--line);
+}
+.kt-account__frame {
+  display: block;
 }
 
-.kt-account__col {
-  max-width: 720px;
-  margin-inline: auto;
+/* ---------- the side panel ---------- */
+.kt-account__rail {
+  background: var(--bg-2);
+  border-bottom: 1px solid var(--line);
+  padding: 22px max(var(--gut), env(safe-area-inset-right, 0px)) 14px
+    max(var(--gut), env(safe-area-inset-left, 0px));
 }
-.kt-account__head {
+.kt-account__railin {
   display: grid;
   gap: 12px;
-  margin-bottom: 48px;
 }
-.kt-account__who {
-  font-size: 16.5px;
-  color: var(--ink-2);
+.kt-account__me {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+.kt-account__avatar {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: linear-gradient(140deg, var(--dawn-sun-3), var(--dawn-rose) 62%, var(--dawn-sky));
+  color: var(--ink);
+  font: 500 20px / 1 var(--sans);
+}
+.kt-account__meid {
+  min-width: 0;
+}
+.kt-account__mename {
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.012em;
+  color: var(--ink);
+}
+.kt-account__mesub {
+  margin-top: 2px;
+  font-size: 16px;
+  line-height: 1.35;
+  color: var(--ink-3);
+}
+.kt-account__email {
+  overflow-wrap: anywhere;
 }
 .kt-account__mono {
   font-family: var(--mono);
-  font-size: 0.94em;
+  font-size: 1em;
   letter-spacing: 0;
 }
-
-.kt-account__group + .kt-account__group {
-  margin-top: 40px;
+/* the panel's list: on a phone a row of words under the identity, each 44px tall to a thumb */
+.kt-account__nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 4px;
+  margin-inline: -12px;
 }
-.kt-account__label {
-  margin: 0 0 12px 4px;
-  font: 500 14px / 1.3 var(--sans);
-  letter-spacing: -0.004em;
-  color: var(--ink-3);
+.kt-account__nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 10px;
+  color: var(--ink-2);
+  font-size: 16.5px;
+  font-weight: 500;
+  text-decoration: none;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
+}
+.kt-account__nav a:hover {
+  background: rgba(20, 20, 18, 0.06);
+  color: var(--ink);
+}
+.kt-account__nav a:focus-visible,
+.kt-account__back:focus-visible,
+.kt-account__keep:focus-visible,
+.kt-account__alertact:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+/* ---------- the column ---------- */
+.kt-account__main {
+  min-width: 0;
+  padding: 36px max(var(--gut), env(safe-area-inset-right, 0px)) 88px
+    max(var(--gut), env(safe-area-inset-left, 0px));
+}
+.kt-account__title {
+  font: 400 clamp(38px, 3.4vw, 52px) / 1.05 var(--serif);
+  letter-spacing: -0.017em;
+  text-wrap: balance;
+}
+.kt-account__sec {
+  margin-top: 52px;
+  scroll-margin-top: 28px;
+}
+/* The bar does not follow the page here (these pages have no script), so a jump to a section
+   needs none of the room base.css keeps under a bar that does. */
+html {
+  scroll-padding-top: 0;
+}
+.kt-account__sec--tight {
+  margin-top: 36px;
+}
+.kt-account__h {
+  margin-bottom: 18px;
+  font: 400 clamp(27px, 2.1vw, 31px) / 1.15 var(--serif);
+  letter-spacing: -0.012em;
+}
+.kt-account__h3 {
+  margin: 30px 0 14px;
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.014em;
+}
+.kt-account__sec--tight > .kt-account__h3 {
+  margin-top: 0;
 }
 .kt-account__card {
   background: var(--card);
   border: 1px solid var(--line);
   border-radius: 16px;
-  box-shadow: 0 1px 2px rgba(20, 20, 18, 0.03);
-}
-.kt-account__card > * + * {
-  border-top: 1px solid var(--line);
-}
-
-/* A row: the name and its sentence on the left, the value or the control on the right */
-.kt-account__row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 8px 24px;
-  min-height: 56px;
-  padding: 16px 20px;
 }
 .kt-account__text {
   min-width: 0;
 }
 .kt-account__name {
-  font-size: 16px;
-  font-weight: 500;
+  font-size: 17px;
+  font-weight: 600;
   line-height: 1.35;
+  letter-spacing: -0.012em;
   color: var(--ink);
 }
 .kt-account__desc {
   margin-top: 4px;
-  max-width: 60ch;
-  font-size: 14.5px;
-  line-height: 1.45;
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--ink-3);
+  text-wrap: pretty;
+}
+.kt-account__foot {
+  margin-top: 16px;
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--ink-3);
+}
+.kt-account__none,
+.kt-account__empty {
+  padding: 22px 24px;
+  font-size: 17px;
+  line-height: 1.5;
   color: var(--ink-2);
   text-wrap: pretty;
 }
-.kt-account__value {
-  min-width: 0;
-  font-size: 15.5px;
-  color: var(--ink);
-  text-align: right;
-}
-.kt-account__value--mono {
-  font-family: var(--mono);
-  font-size: 15px;
-  letter-spacing: 0;
-}
-.kt-account__right {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px 12px;
-  min-width: 0;
-}
-/* An address, alone or in the Sign-in row's sentence: it wraps anywhere rather than push the row
-   wide, and the lines are balanced so the sentence never leaves one word ("phone") on a line */
-.kt-account__email {
-  overflow-wrap: anywhere;
-  text-wrap: balance;
-}
-/* A row's name beside a long value (an address) keeps its own line: the value wraps, never "Sign-in" */
-.kt-account__row--stack > .kt-account__name {
-  white-space: nowrap;
-}
-@media (min-width: 640px) {
-  /* The name takes what it needs and the value the rest, so a long address wraps inside the value
-     and the control beside it keeps its place at the right, as in every other row */
-  .kt-account__row--stack {
-    grid-template-columns: auto minmax(0, 1fr);
-  }
-  .kt-account__row--stack .kt-account__right > .kt-account__value {
-    flex: 1 1 0;
-  }
+.kt-account__empty {
+  border-top: 1px solid var(--line);
+  font-size: 16px;
+  color: var(--ink-3);
 }
 
-/* Plan. Its sides are the rows' 20px, so its contents line up with every other card's */
+/* ---------- the plan and the month's use of it ---------- */
 .kt-account__plan {
-  padding: 24px 20px;
+  overflow: hidden;
 }
 .kt-account__planhead {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px 24px;
+  padding: 26px 24px 24px;
+}
+.kt-account__plantext {
+  min-width: 0;
 }
 .kt-account__planname {
-  font: 500 20px / 1.25 var(--sans);
+  font: 400 clamp(32px, 2.6vw, 38px) / 1.08 var(--serif);
   letter-spacing: -0.016em;
-}
-.kt-account__pill {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  height: 34px;
-  padding: 0 14px;
-  border-radius: 999px;
-  box-shadow: inset 0 0 0 1px var(--line-2);
-  background: var(--card);
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--ink);
-  text-decoration: none;
-  white-space: nowrap;
-  transition: background-color 0.2s ease-in-out;
-}
-/* Get Plus is a form's button drawn as the pill: the one pill beside the plan's name */
-button.kt-account__pill {
-  border: 0;
-  font-family: var(--sans);
-  cursor: pointer;
-}
-.kt-account__pillform {
-  display: inline-flex;
-}
-/* the pill is drawn small, as Lovable's Manage is; its hit area is 44px tall */
-.kt-account__pill::after {
-  content: "";
-  position: absolute;
-  inset: -5px -2px;
-}
-.kt-account__pill:hover {
-  background: var(--bg-2);
 }
 .kt-account__plansub {
   margin-top: 8px;
-  font-size: 15.5px;
+  font-size: 17px;
   line-height: 1.45;
   color: var(--ink-2);
+  text-wrap: pretty;
 }
-/* An overdue payment's line, in the page's ordinary ink so it stands apart from the plan's grey */
-.kt-account__plansub--ink {
-  color: var(--ink);
+.kt-account__planline {
+  margin-top: 4px;
+  font-size: 16px;
+  line-height: 1.45;
+  color: var(--ink-3);
+  text-wrap: pretty;
 }
-
-.kt-account__panel {
-  margin-top: 20px;
-  background: var(--bg);
-  border: 1px solid var(--line);
-  border-radius: 12px;
+/* A variant shown beside the plain card: the plan's name stands on a cut of the painted dawn the
+   sign-in pages' pictures stand on, under a wash of the card's white so the words keep their
+   contrast. */
+.kt-account__plan--dawn .kt-account__planhead {
+  background:
+    linear-gradient(
+      90deg,
+      rgba(255, 255, 255, 0.92) 0%,
+      rgba(255, 255, 255, 0.78) 46%,
+      rgba(255, 255, 255, 0.1) 100%
+    ),
+    url("../img/dawn-in.jpg") 100% 38% / cover no-repeat;
 }
-.kt-account__panel > * + * {
+.kt-account__pill {
+  height: 48px;
+  padding: 0 24px;
+  font-size: 16px;
+}
+.kt-account__tiles {
+  display: grid;
   border-top: 1px solid var(--line);
 }
-.kt-account__usage {
-  padding: 16px 20px 20px;
+.kt-account__tile {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  padding: 20px 24px 22px;
 }
-.kt-account__usehead,
-.kt-account__prow {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
+.kt-account__tile + .kt-account__tile {
+  border-top: 1px solid var(--line);
 }
-.kt-account__usehead {
+.kt-account__tlabel {
+  font-size: 16px;
   font-weight: 500;
-}
-.kt-account__prow {
-  min-height: 52px;
-  padding: 12px 20px;
+  line-height: 1.3;
+  color: var(--ink-3);
 }
 .kt-account__fig {
-  font-variant-numeric: tabular-nums;
+  font-size: 17px;
+  line-height: 1.1;
   color: var(--ink-3);
-  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 .kt-account__fig b {
+  margin-right: 3px;
+  font-size: 30px;
   font-weight: 600;
+  letter-spacing: -0.025em;
   color: var(--ink);
 }
-.kt-account__fig--plain {
-  color: var(--ink);
-  font-weight: 500;
+.kt-account__fig--plain b {
+  font-size: 22px;
+  letter-spacing: -0.018em;
+  line-height: 30px;
 }
+/* The bar: 6px, and what is used slides in from the left over 0.4 s, once, as Dub's does. */
 .kt-account__bar {
-  height: 8px;
-  margin-top: 12px;
+  height: 6px;
+  margin-top: 6px;
   border-radius: 999px;
   background: var(--bg-3);
   overflow: hidden;
 }
-.kt-account__bar span {
+.kt-account__bar > span {
   display: block;
   height: 100%;
-  border-radius: 999px;
+  border-radius: inherit;
   background: var(--accent);
+  animation: kt-account-bar 0.4s var(--ease) both;
 }
-/* How full the bar is, in steps of five (barStep in src/account/account-page.ts) */
+/* at the allowance the texts' bar turns, as Dub's does near its limit; the limit is a soft one, so
+   it turns to the site's warm orange and not to red */
+.kt-account__bar--full > span {
+  background: #c2571b;
+}
+@keyframes kt-account-bar {
+  from {
+    transform: translateX(-100%);
+  }
+}
 .kt-account__w0 {
   width: 0;
 }
@@ -292,112 +372,352 @@ button.kt-account__pill {
   width: 100%;
 }
 .kt-account__note {
-  margin-top: 12px;
-  font-size: 14.5px;
-  line-height: 1.45;
-  color: var(--ink-2);
+  padding: 16px 24px 20px;
+  border-top: 1px solid var(--line);
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--ink-3);
+  text-wrap: pretty;
 }
 
-/* Cars you asked Ambaron to find */
-.kt-account__search {
-  padding: 20px;
+/* A failed payment: a band at the head of the plan card with its mark, its sentence and the one
+   thing that fixes it. Vercel's is 40px tall with 14px words; this one carries a longer sentence
+   at 16px, so it stands taller and its words run from the left. */
+.kt-account__alert {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 6px 12px;
+  padding: 16px 24px;
+  background: #fdf1ee;
+  border-bottom: 1px solid #f5d6cf;
+  color: #9f2d1c;
+  font-size: 16px;
+  line-height: 1.5;
+}
+.kt-account__alert svg {
+  margin-top: 2px;
+}
+.kt-account__alert p {
+  text-wrap: pretty;
+}
+.kt-account__alertact {
+  grid-column: 2;
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin-block: -6px;
+  color: var(--ink);
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: rgba(20, 20, 18, 0.35);
+  text-underline-offset: 4px;
+}
+.kt-account__alertact:hover {
+  text-decoration-color: var(--ink);
+}
+
+/* The row under the tiles: Change card, and "Cancel Plus", which opens its card in place. */
+.kt-account__manage {
+  padding: 16px 24px;
+  border-top: 1px solid var(--line);
+}
+.kt-account__acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 18px;
+}
+.kt-account__actform {
+  display: contents;
+}
+.kt-account__cancel {
+  margin-left: auto;
+}
+.kt-account__textact {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  list-style: none;
+  cursor: pointer;
+  color: var(--ink-2);
+  font-size: 16px;
+  font-weight: 500;
+  text-decoration: underline;
+  text-decoration-color: var(--line-2);
+  text-underline-offset: 4px;
+  transition: text-decoration-color 0.2s ease;
+}
+.kt-account__textact::-webkit-details-marker {
+  display: none;
+}
+.kt-account__textact:hover {
+  text-decoration-color: var(--ink);
+}
+.kt-account__textact:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.kt-account__when-open,
+.kt-account__cancel[open] .kt-account__when-closed {
+  display: none;
+}
+.kt-account__cancel[open] .kt-account__when-open {
+  display: inline;
+}
+.kt-account__confirmin {
+  min-height: 0;
+  overflow: hidden;
+}
+.kt-account__confirmbox {
+  display: grid;
+  gap: 4px;
+  margin-top: 12px;
+  padding: 20px 22px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg);
+}
+.kt-account__confirmacts {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 14px;
+}
+.kt-account__yes {
+  height: 46px;
+  font-size: 16px;
+}
+/* Closed until "Cancel Plus" is opened, where the browser can tell: the row grows over 250 ms and
+   the card fades in over 375 ms, Clerk's two figures. A browser that cannot read :has() shows the
+   card from the start. */
+@supports selector(:has(a)) {
+  .kt-account__confirm {
+    display: grid;
+    grid-template-rows: 0fr;
+    opacity: 0;
+    visibility: hidden;
+    transition:
+      grid-template-rows 0.25s ease-in-out,
+      opacity 0.375s ease,
+      visibility 0s linear 0.375s;
+  }
+  .kt-account__end:has(.kt-account__cancel[open]) .kt-account__confirm {
+    grid-template-rows: 1fr;
+    opacity: 1;
+    visibility: visible;
+    transition-delay: 0s;
+  }
+}
+
+/* ---------- the searches ---------- */
+.kt-account__searches {
+  display: grid;
+  gap: 16px;
 }
 .kt-account__searchhead {
   display: flex;
+  flex-direction: column;
   align-items: flex-start;
-  justify-content: space-between;
-  gap: 8px 16px;
-}
-.kt-account__searchhead > .tagc {
-  flex: none;
+  gap: 12px;
+  padding: 20px 24px;
 }
 .kt-account__ask {
-  min-width: 0;
-  font-size: 16.5px;
-  font-weight: 500;
-  line-height: 1.4;
-  color: var(--ink);
-  overflow-wrap: break-word;
-  text-wrap: pretty;
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.015em;
+}
+.kt-account .tagc {
+  flex: none;
+  margin-top: 2px;
+  padding: 5px 12px;
+  font-size: 16px;
 }
 .kt-account__cars {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 16px;
-  margin-top: 16px;
+  margin: 0;
   padding: 0;
   list-style: none;
 }
-/* With no photo, a car is a small tinted tile of its words, as the plan's panel is drawn */
 .kt-account__car {
-  min-width: 0;
-  padding: 12px 14px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--bg);
+  display: grid;
+  gap: 12px;
+  padding: 16px 24px 18px;
+  border-top: 1px solid var(--line);
 }
 .kt-account__carname {
-  font-size: 14px;
-  font-weight: 500;
-  line-height: 1.3;
-  color: var(--ink);
-  overflow-wrap: break-word;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.012em;
 }
 .kt-account__price {
-  margin-top: 4px;
-  font: 400 13px / 1.3 var(--mono);
-  letter-spacing: 0;
+  margin-top: 2px;
+  font-size: 17px;
+  line-height: 1.4;
   color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
 }
 .kt-account__town {
-  margin-top: 4px;
-  font-size: 13px;
-  line-height: 1.3;
+  font-size: 16px;
+  line-height: 1.4;
   color: var(--ink-3);
-  overflow-wrap: break-word;
 }
-.kt-account__empty {
-  margin-top: 16px;
-  padding: 20px;
-  border: 1px dashed var(--line-2);
-  border-radius: 10px;
-  background: var(--bg);
-  font-size: 14.5px;
-  line-height: 1.45;
-  color: var(--ink-2);
+.kt-account__carfacts {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
 }
-.kt-account__none,
-.kt-account__foot {
-  padding: 16px 20px;
-  font-size: 14.5px;
-  line-height: 1.45;
+.kt-account__carline {
+  font-size: 16px;
+  line-height: 1.4;
   color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+.kt-account__otd {
+  color: var(--ink-3);
+}
+/* The price against similar cars: a short scale, its middle marked, and one dot. */
+.kt-account__against {
+  display: grid;
+  gap: 10px;
+}
+.kt-account__scale {
+  position: relative;
+  display: block;
+  height: 6px;
+  max-width: 280px;
+  margin: 6px 7px 0;
+  border-radius: 999px;
+  background: var(--bg-3);
+}
+.kt-account__scale::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: -5px;
+  width: 2px;
+  height: 16px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: var(--line-2);
+}
+.kt-account__dot {
+  position: absolute;
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  margin: -7px 0 0 -7px;
+  border-radius: 50%;
+  background: var(--ink);
+  box-shadow: 0 0 0 3px var(--card);
+}
+.kt-account__dot--under {
+  background: var(--accent);
+}
+.kt-account__dot--over {
+  background: #c2571b;
+}
+.kt-account__p0 {
+  left: 0;
+}
+.kt-account__p5 {
+  left: 5%;
+}
+.kt-account__p10 {
+  left: 10%;
+}
+.kt-account__p15 {
+  left: 15%;
+}
+.kt-account__p20 {
+  left: 20%;
+}
+.kt-account__p25 {
+  left: 25%;
+}
+.kt-account__p30 {
+  left: 30%;
+}
+.kt-account__p35 {
+  left: 35%;
+}
+.kt-account__p40 {
+  left: 40%;
+}
+.kt-account__p45 {
+  left: 45%;
+}
+.kt-account__p50 {
+  left: 50%;
+}
+.kt-account__p55 {
+  left: 55%;
+}
+.kt-account__p60 {
+  left: 60%;
+}
+.kt-account__p65 {
+  left: 65%;
+}
+.kt-account__p70 {
+  left: 70%;
+}
+.kt-account__p75 {
+  left: 75%;
+}
+.kt-account__p80 {
+  left: 80%;
+}
+.kt-account__p85 {
+  left: 85%;
+}
+.kt-account__p90 {
+  left: 90%;
+}
+.kt-account__p95 {
+  left: 95%;
+}
+.kt-account__p100 {
+  left: 100%;
 }
 
-/* Privacy: a switch, 52 x 32 drawn inside a submit button 44px tall */
-.kt-account__switch {
+/* ---------- the switch ---------- */
+.kt-account__switchrow {
   display: grid;
-  place-items: center;
-  width: 52px;
-  height: 44px;
+  gap: 16px;
+  padding: 22px 24px;
+}
+/* the whole button is the control: a word that says the state, then the track. 64 by 32 is the
+   size of the toggle in GitHub's design system; the round ends are the site's own. */
+.kt-account__switch {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
   padding: 0;
   border: 0;
-  background: transparent;
+  background: none;
+  color: var(--ink);
+  font: 500 16px / 1 var(--sans);
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }
-.kt-account__switch:focus-visible {
-  outline: none;
+.kt-account__state {
+  min-width: 26px;
+  text-align: right;
 }
 .kt-account__track {
   position: relative;
-  display: block;
-  width: 52px;
+  flex: none;
+  width: 64px;
   height: 32px;
   border-radius: 999px;
-  /* off: a grey that stands 3:1 against the white card, so the switch can be seen when it is off */
-  background: #8e8a82;
-  transition: background-color 0.2s ease;
+  background: #b9b5ac;
+  transition: background-color 80ms cubic-bezier(0.5, 1, 0.89, 1);
 }
 .kt-account__thumb {
   position: absolute;
@@ -407,211 +727,409 @@ button.kt-account__pill {
   height: 26px;
   border-radius: 50%;
   background: #ffffff;
-  box-shadow: 0 1px 3px rgba(20, 20, 18, 0.22);
-  transition: transform 0.22s var(--ease);
+  box-shadow: 0 1px 2px rgba(20, 20, 18, 0.25);
+  transition: transform 80ms cubic-bezier(0.5, 1, 0.89, 1);
 }
 .kt-account__switch--on .kt-account__track {
   background: var(--accent);
 }
 .kt-account__switch--on .kt-account__thumb {
-  transform: translateX(20px);
+  transform: translateX(32px);
+}
+/* pressed, the thumb starts across: the page that comes back shows where it landed */
+.kt-account__switch:active .kt-account__thumb {
+  transform: translateX(10px);
+}
+.kt-account__switch--on:active .kt-account__thumb {
+  transform: translateX(22px);
+}
+.kt-account__switch:focus-visible {
+  outline: none;
 }
 .kt-account__switch:focus-visible .kt-account__track {
   outline: 2px solid var(--ink);
   outline-offset: 3px;
 }
-@media (forced-colors: active) {
-  .kt-account__track {
-    border: 1px solid ButtonText;
-  }
-  .kt-account__thumb {
-    background: ButtonText;
-  }
-  .kt-account__switch--on .kt-account__track {
-    background: Highlight;
-  }
-}
 
-/* The plan's controls under the panel: Keep Plus and Change card in one button style, and Cancel
-   Plus as the design's delete block. A <details> holds the first button, so it works with no
-   script: open, its words turn to "Not now" (it only closes the box) and the sentence and the
-   solid red button show under the row. Where :has() cannot be read, the sentence and the button
-   are always shown. */
-.kt-account__actform {
-  display: inline-flex;
-}
-.kt-account__manage {
+/* ---------- rows of a name, a value and its tag ---------- */
+.kt-account__row {
   display: grid;
-  gap: 16px;
-  margin-top: 20px;
+  gap: 4px 24px;
+  padding: 16px 24px;
 }
-.kt-account__acts {
+.kt-account__row + .kt-account__row {
+  border-top: 1px solid var(--line);
+}
+.kt-account__row .kt-account__name {
+  font-weight: 500;
+}
+.kt-account__value {
+  min-width: 0;
+  font-size: 17px;
+  line-height: 1.4;
+  color: var(--ink-2);
+}
+.kt-account__value--mono {
+  font-family: var(--mono);
+  font-size: 16px;
+  letter-spacing: 0;
+}
+.kt-account__right {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 6px 12px;
+  min-width: 0;
 }
-.kt-account__acts summary {
-  list-style: none;
+
+/* ---------- the ways in ---------- */
+.kt-account__way {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px 16px;
+  padding: 18px 24px;
 }
-.kt-account__acts summary::-webkit-details-marker {
-  display: none;
+.kt-account__way + .kt-account__way {
+  border-top: 1px solid var(--line);
+}
+.kt-account__way--plain {
+  grid-template-columns: minmax(0, 1fr);
+}
+.kt-account__mark {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg);
+  color: var(--ink-2);
+}
+.kt-account__way > .btn,
+.kt-account__way > .kt-account__actform > .btn {
+  grid-column: 1 / -1;
+  justify-self: start;
+}
+.kt-account .btn--sm {
+  height: 44px;
+  font-size: 16px;
 }
 .kt-account__danger {
-  color: #b3261e;
-  background: var(--card);
-  box-shadow: inset 0 0 0 1px rgba(179, 38, 30, 0.42);
+  color: #a3271a;
+  box-shadow: inset 0 0 0 1px #e3b8b0;
 }
 .kt-account__danger:hover {
-  background: rgba(179, 38, 30, 0.06);
-  color: #b3261e;
-}
-.kt-account__yes {
-  background: #b3261e;
-  color: #ffffff;
-}
-.kt-account__yes:hover {
-  background: #9a2019;
-  color: #ffffff;
-}
-.kt-account__when-open {
-  display: none;
-}
-.kt-account__cancel[open] .kt-account__when-open {
-  display: inline;
-}
-.kt-account__cancel[open] .kt-account__when-closed {
-  display: none;
-}
-.kt-account__cancel[open] summary,
-.kt-account__cancel[open] summary:hover {
-  background: var(--card);
-  color: var(--ink);
-  box-shadow: inset 0 0 0 1px var(--line-2);
-}
-/* tinted on hover only where a pointer hovers, so a tapped button does not stay tinted */
-@media (hover: hover) {
-  .kt-account__cancel[open] summary:hover {
-    background: var(--bg-2);
-  }
-}
-.kt-account__confirm {
-  display: grid;
-  justify-items: start;
-  gap: 12px;
-}
-.kt-account__confirm .kt-account__desc {
-  margin-top: 0;
-}
-@supports selector(:has(*)) {
-  .kt-account__confirm {
-    display: none;
-  }
-  .kt-account__end:has(details[open]) .kt-account__confirm {
-    display: grid;
-  }
+  background: #fdf1ee;
+  color: #a3271a;
 }
 
-/* The card page: Stripe's fields in the card's top box, the problem under them, the form's row.
-   The box's sides are the row's 20px, so the fields and "Back to your account" line up */
-.kt-account__fieldbox {
-  padding: 24px 20px;
+/* ---------- a page under the account page: the card page, the page before the button ---------- */
+.kt-account__sub {
+  max-width: 640px;
+}
+.kt-account__back {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  margin-bottom: 10px;
+  color: var(--ink-2);
+  font-size: 16px;
+  font-weight: 500;
+  text-decoration: none;
+}
+.kt-account__back:hover {
+  color: var(--ink);
+}
+.kt-account__back svg {
+  transition: transform 0.2s var(--ease);
+}
+.kt-account__back:hover svg {
+  transform: translateX(-3px);
+}
+.kt-account__lead {
+  margin-top: 14px;
+  font-size: clamp(18px, 1.36vw, 20px);
+  line-height: 1.45;
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+.kt-account__cardform {
+  display: grid;
+  gap: 20px;
+  margin-top: 32px;
 }
 .kt-account__fields {
-  min-height: 48px;
-}
-.kt-account__fields > .kt-account__desc {
-  margin-top: 0;
-}
-/* "Save card" waits, faded, until Stripe's fields are ready (card.js enables it) */
-.kt-account__card button:disabled {
-  opacity: 0.5;
-  cursor: default;
-  pointer-events: none;
+  min-height: 250px;
 }
 .kt-account__error {
-  font-size: 14.5px;
-  line-height: 1.45;
-  color: #b3261e;
+  font-size: 16px;
+  line-height: 1.5;
+  color: #a3271a;
+  text-wrap: pretty;
 }
-.kt-account__error:not(:empty) {
+.kt-account__error:empty {
+  display: none;
+}
+.kt-account__fieldbox .kt-account__error {
   margin-top: 12px;
 }
+.kt-account .btn--lg {
+  height: 56px;
+  font-size: 17px;
+}
+.kt-account .btn[disabled] {
+  background: var(--bg-3);
+  color: var(--ink-3);
+  cursor: default;
+  transform: none;
+}
 
-/* Phones: a row whose right side is longer than a short value stacks; the switch stays on the
-   right, and the cars are one under another */
-@media (max-width: 639px) {
-  .kt-account__head {
-    margin-bottom: 40px;
-  }
-  .kt-account__plan {
-    padding: 20px 16px;
-  }
-  .kt-account__row {
-    padding: 16px;
-  }
-  .kt-account__usage {
-    padding: 16px 16px 20px;
-  }
-  .kt-account__prow {
-    padding: 12px 16px;
-  }
-  .kt-account__search {
-    padding: 20px 16px;
-  }
-  .kt-account__fieldbox {
-    padding: 20px 16px;
-  }
-  .kt-account__none,
-  .kt-account__foot {
-    padding: 16px;
-  }
-  .kt-account__cars {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 8px;
-  }
-  .kt-account__row--stack {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .kt-account__row--stack .kt-account__right {
-    justify-content: flex-start;
-  }
-  .kt-account__row--stack .kt-account__value {
-    text-align: left;
-  }
-  /* the switch stays beside the name; the long sentence takes the card's full width under both */
-  .kt-account__row--switch {
-    grid-template-columns: minmax(0, 1fr) auto;
-    column-gap: 16px;
-    row-gap: 0;
-  }
-  .kt-account__row--switch .kt-account__text {
-    display: contents;
-  }
-  .kt-account__row--switch .kt-account__name {
-    grid-area: 1 / 1;
-    align-self: center;
-  }
-  .kt-account__row--switch .kt-account__switch {
-    grid-area: 1 / 2;
-    margin-block: -6px;
-  }
-  .kt-account__row--switch .kt-account__desc {
-    grid-area: 2 / 1 / 3 / 3;
-    margin-top: 8px;
+/* What happens, one sentence to a row. */
+.kt-account__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.kt-account__list li {
+  padding: 16px 24px;
+  font-size: 17px;
+  line-height: 1.5;
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+.kt-account__list li + li {
+  border-top: 1px solid var(--line);
+}
+.kt-account__stays {
+  padding: 18px 24px;
+  font-size: 16px;
+  line-height: 1.55;
+  color: var(--ink-3);
+  text-wrap: pretty;
+}
+.kt-account__stays .kt-link {
+  color: var(--ink);
+  font-weight: 500;
+}
+/* The step itself: a card with its name over a rule, the word to type, and one wide red button
+   that is never disabled; the word is checked when the form is sent. Supabase's dialog is 384
+   wide with 13px words; this one is a card of the page at the site's sizes. */
+.kt-account__confirmcard {
+  max-width: 520px;
+  overflow: hidden;
+}
+.kt-account__confirmhead {
+  padding: 18px 24px;
+  border-bottom: 1px solid var(--line);
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.014em;
+}
+.kt-account__delform {
+  display: grid;
+  gap: 16px;
+  padding: 22px 24px 20px;
+}
+.kt-account__delform .kt-field label {
+  font-size: 16px;
+}
+.kt-account__delform .kt-field input {
+  height: 58px;
+  font-size: 18px;
+}
+.kt-account__delform .kt-account__field--wrong input,
+.kt-account__delform .kt-account__field--wrong input:focus-visible {
+  box-shadow:
+    inset 0 0 0 2px #b42318,
+    0 0 0 4px #fbe1dc;
+}
+.kt-account .kt-account__del {
+  background: #b42318;
+}
+.kt-account .kt-account__del:hover {
+  background: #96190f;
+}
+.kt-account__keep {
+  justify-self: center;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--ink-2);
+  font-size: 16px;
+  font-weight: 500;
+  text-decoration: underline;
+  text-decoration-color: var(--line-2);
+  text-underline-offset: 4px;
+}
+.kt-account__keep:hover {
+  text-decoration-color: var(--ink);
+}
+
+/* ---------- from 640px: the tiles side by side, the rows in columns ---------- */
+/* The search's state stands beside its words once there is room for both on a line. */
+@media (min-width: 440px) {
+  .kt-account__searchhead {
+    flex-direction: row;
+    justify-content: space-between;
+    gap: 16px;
   }
 }
-@media (max-width: 379px) {
-  .kt-account__plan {
-    padding: 20px 12px;
+
+@media (min-width: 640px) {
+  .kt-account__tiles {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
-  .kt-account__usage {
-    padding: 16px 12px 20px;
+  .kt-account__tile + .kt-account__tile {
+    border-top: 0;
+    border-left: 1px solid var(--line);
   }
-  .kt-account__prow {
-    padding: 12px;
+  .kt-account__car {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: center;
+    gap: 8px 32px;
   }
-  .kt-account__panel {
-    font-size: 15.5px;
+  .kt-account__switchrow {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 16px 40px;
+  }
+  .kt-account__switch {
+    justify-self: end;
+  }
+  /* Clerk's rows keep a fixed column of names; 175px there at 13px words, 200 here at 17 */
+  .kt-account__row {
+    grid-template-columns: 200px minmax(0, 1fr);
+    align-items: center;
+    min-height: 64px;
+  }
+  .kt-account__way {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+  .kt-account__way--plain {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 12px 32px;
+  }
+  .kt-account__way > .btn,
+  .kt-account__way > .kt-account__actform > .btn {
+    grid-column: auto;
+    justify-self: end;
+  }
+}
+
+/* ---------- from 960px: the two panels ----------
+   The panel's ground runs to the window's left edge and its words start where the bar's do: the
+   outer columns are the site's own gutters, and the two inner ones add up to the bar's width. */
+@media (min-width: 960px) {
+  .kt-account__frame {
+    display: grid;
+    grid-template-columns:
+      minmax(var(--gut), 1fr) minmax(0, 250px) minmax(0, 864px)
+      minmax(var(--gut), 1fr);
+    min-height: calc(100dvh - 73px);
+  }
+  .kt-account__frame::before {
+    content: "";
+    grid-column: 1 / 3;
+    grid-row: 1;
+    background: var(--bg-2);
+    box-shadow: inset -1px 0 0 var(--line);
+  }
+  .kt-account__rail {
+    grid-column: 2;
+    grid-row: 1;
+    padding: 52px 28px 52px 0;
+    background: none;
+    border: 0;
+  }
+  .kt-account__railin {
+    position: sticky;
+    top: 36px;
+    gap: 30px;
+  }
+  /* in the panel the address has the panel's whole width: the initial stands over it */
+  .kt-account__me {
+    display: grid;
+    gap: 14px;
+  }
+  .kt-account__avatar {
+    width: 52px;
+    height: 52px;
+    font-size: 21px;
+  }
+  .kt-account__nav {
+    display: grid;
+    gap: 2px;
+    margin-inline: -14px;
+  }
+  .kt-account__nav a {
+    padding: 0 14px;
+    font-size: 17px;
+  }
+  .kt-account__main {
+    grid-column: 3;
+    grid-row: 1;
+    padding: 52px 0 120px clamp(36px, 4.4vw, 72px);
+  }
+  .kt-account__planhead,
+  .kt-account__tile,
+  .kt-account__note,
+  .kt-account__manage,
+  .kt-account__alert,
+  .kt-account__searchhead,
+  .kt-account__car,
+  .kt-account__switchrow,
+  .kt-account__row,
+  .kt-account__way,
+  .kt-account__none,
+  .kt-account__empty,
+  .kt-account__list li,
+  .kt-account__stays,
+  .kt-account__confirmhead,
+  .kt-account__delform {
+    padding-inline: 28px;
+  }
+  .kt-account__alert {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+  }
+  .kt-account__alert svg {
+    margin-top: 0;
+  }
+  .kt-account__alertact {
+    grid-column: auto;
+  }
+}
+@media (min-width: 1200px) {
+  .kt-account__frame {
+    grid-template-columns:
+      minmax(var(--gut), 1fr) minmax(0, 270px) minmax(0, 844px)
+      minmax(var(--gut), 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kt-account__bar > span {
+    animation: none;
+  }
+  .kt-account__confirm,
+  .kt-account__track,
+  .kt-account__thumb,
+  .kt-account__back svg {
+    transition: none;
+  }
+}
+@media (forced-colors: active) {
+  .kt-account__bar,
+  .kt-account__track,
+  .kt-account__scale {
+    border: 1px solid CanvasText;
+  }
+  .kt-account__bar > span,
+  .kt-account__thumb,
+  .kt-account__dot {
+    background: CanvasText;
   }
 }
