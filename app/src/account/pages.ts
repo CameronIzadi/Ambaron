@@ -219,18 +219,20 @@ ${picture("back")}
 /**
  * The notice: a card in the foreground with one message and its actions, in front of the product
  * dimmed. `inner` is what follows the heading: a lead, then `actions(...)`, then at most one small
- * line. `signedIn` is for a page answered behind a session: its nav shows Account.
+ * line. `signedIn` is for a page answered behind a session: its nav shows Account. `brandOnly` is
+ * for a page whose reader is not a buyer (a dealer's links): its nav is the brand alone.
  */
 export function noticePage(
   title: string,
   heading: string,
   inner: string,
-  options: { signedIn?: boolean } = {},
+  options: { signedIn?: boolean; brandOnly?: boolean } = {},
 ): string {
   return sitePage({
     title,
     kind: "private",
     ...(options.signedIn ? { current: "account" as const, signedIn: true } : {}),
+    ...(options.brandOnly ? { navLinks: false } : {}),
     styles: STYLES,
     body: `<section class="kt-signin kt-signin--notice">
 <div class="kt-signin__n">

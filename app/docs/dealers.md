@@ -339,7 +339,7 @@ None of these changed in the fix round of 2026-11-29: an address on our own mail
 
 ## The invite and confirmation pages
 
-The two pages behind a dealer's links (`src/http/dealer-pages.ts`, their words in `src/dealers/invite-pages.ts`, their stylesheet `site/css/dealer.css`). They call the three functions above through `Ambaron.dealerInvitePage`, which the app hands to its HTTP routes as `dealerPages`, so the page's door refuses an address on our own mail domain. Nothing on the site links to either page, and there is no public page about dealers.
+The two pages behind a dealer's links (`src/http/dealer-pages.ts`, their words in `src/dealers/invite-pages.ts`). The invite is a form beside what it is for (`askPage` in `src/site/ask-page.ts`, `site/css/ask.css`); every other page of the two is the site's notice card (`noticePage`), and all of them have the brand alone in the nav. They call the three functions above through `Ambaron.dealerInvitePage`, which the app hands to its HTTP routes as `dealerPages`, so the page's door refuses an address on our own mail domain. Nothing on the site links to either page, and there is no public page about dealers.
 
 **Routes.**
 

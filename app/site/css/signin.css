@@ -1164,6 +1164,12 @@
   max-width: 24em;
   font-size: 18.5px;
 }
+/* a name or an address inside the lead (a dealership's): the ink's own weight, broken anywhere */
+.kt-signin__card .kt-signin__lead strong {
+  font-weight: 600;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
 .kt-signin__acts {
   display: grid;
   gap: 12px;

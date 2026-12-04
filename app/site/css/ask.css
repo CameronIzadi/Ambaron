@@ -1,0 +1,212 @@
+/* A form beside what it is for: a dealer's invite, the Buying Pass's waitlist. The structure is
+   Synthesia's demo page (synthesia.io/book-demo, read 4 December 2026): the statement at the left
+   (its heading 44/46 over a short list), and at the right a coloured panel the height of the window
+   that holds one white form card, 528 wide with 24 of padding, its fields 48 high and 16 apart and
+   one button the fields' width; on a phone the statement, then the panel from edge to edge with the
+   card set in 20. Ours, from no reference: the panel's ground is a cut of the site's painted dawn
+   (the sign-in pages' own files, drawn here at another place in the picture), the type is the
+   site's (a serif heading, 18px text), and the fields carry their labels above them. */
+.kt-ask {
+  --sans:
+    "Inter", "Inter Fallback", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial,
+    sans-serif;
+  --stage: clamp(560px, calc(100svh - 104px), 820px);
+  font-family: var(--sans);
+  padding-block: 8px 56px;
+}
+.kt-ask__in {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  max-width: 1440px;
+  margin-inline: auto;
+}
+.kt-ask__say {
+  padding: clamp(28px, 6svh, 56px) max(var(--gut), env(safe-area-inset-right, 0px)) 36px
+    max(var(--gut), env(safe-area-inset-left, 0px));
+}
+.kt-ask__say > * {
+  max-width: 34rem;
+}
+.kt-ask__h1 {
+  font: 400 clamp(38px, 10vw, 60px) / 1.03 var(--serif);
+  letter-spacing: -0.022em;
+  color: var(--ink);
+  text-wrap: balance;
+}
+.kt-ask__for {
+  margin-top: 20px;
+  font: 500 19px / 1.4 var(--sans);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.kt-ask__text {
+  display: grid;
+  gap: 14px;
+  margin-top: 18px;
+  font-size: 18px;
+  line-height: 1.55;
+  color: var(--ink-2);
+}
+.kt-ask__text strong {
+  font-weight: 600;
+  color: var(--ink);
+}
+/* The panel: the painting's own mid sky first, for the moment before the painting is in. */
+.kt-ask__panel {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  align-items: center;
+  overflow: hidden;
+  padding: 28px max(16px, env(safe-area-inset-right, 0px)) 40px
+    max(16px, env(safe-area-inset-left, 0px));
+  background: #9fb6c7;
+}
+.kt-ask__sky {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: 50% 50% / cover no-repeat;
+}
+.kt-ask__panel--asked .kt-ask__sky {
+  background-image: url("../img/dawn-asked.jpg");
+  background-position: 0% 100%;
+}
+.kt-ask__panel--step .kt-ask__sky {
+  background-image: url("../img/dawn-step.jpg");
+  background-position: 0% 0%;
+}
+.kt-ask__panel--asked .kt-ask__sky {
+  background-image: image-set(
+    url("../img/dawn-asked.avif") type("image/avif") 1x,
+    url("../img/dawn-asked-l.avif") type("image/avif") 1.5x,
+    url("../img/dawn-asked.jpg") type("image/jpeg") 1x
+  );
+}
+.kt-ask__panel--step .kt-ask__sky {
+  background-image: image-set(
+    url("../img/dawn-step.avif") type("image/avif") 1x,
+    url("../img/dawn-step-l.avif") type("image/avif") 1.5x,
+    url("../img/dawn-step.jpg") type("image/jpeg") 1x
+  );
+}
+/* The card: the notice card's own surface and edge, so the two read as one family. */
+.kt-ask__card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  width: min(528px, 100%);
+  padding: 24px 20px 26px;
+  border-radius: 16px;
+  background: #fdfcfa;
+  box-shadow:
+    0 0 0 1px rgba(11, 10, 30, 0.1),
+    0 2px 4px rgba(11, 10, 30, 0.1),
+    0 24px 60px rgba(11, 10, 30, 0.34);
+  /* arrives as the notice card does: a fade of 0.3s, and nothing slides */
+  animation: kt-ask-in 0.3s ease both;
+}
+@keyframes kt-ask-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.kt-ask__form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+}
+.kt-ask .kt-field {
+  gap: 8px;
+}
+.kt-ask .kt-field label {
+  font-size: 16px;
+}
+.kt-ask .kt-field input,
+.kt-ask .kt-field select {
+  height: 56px;
+  padding-inline: 18px;
+  border-radius: 10px;
+  font-size: 18px;
+  box-shadow:
+    inset 0 0 0 1px #8e8a82,
+    0 1px 2px rgba(20, 20, 18, 0.04);
+}
+.kt-ask .kt-field select {
+  padding-right: 48px;
+}
+.kt-ask .kt-field input:focus-visible,
+.kt-ask .kt-field select:focus-visible {
+  border-radius: 10px;
+  box-shadow: inset 0 0 0 2px var(--ink);
+}
+.kt-ask__card .btn {
+  width: 100%;
+  height: 56px;
+  margin-top: 4px;
+  border-radius: 10px;
+  font-size: 17px;
+}
+.kt-ask__problem {
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #fbeeea;
+  color: #7c2a1f;
+  font-size: 16.5px;
+  line-height: 1.45;
+}
+.kt-ask__small {
+  margin-top: 16px;
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--ink-3);
+}
+@media (min-width: 640px) {
+  .kt-ask__panel {
+    margin-inline: 12px;
+    padding: 48px 32px 56px;
+    border-radius: 28px;
+  }
+  .kt-ask__card {
+    padding: 32px 32px 34px;
+  }
+}
+@media (min-width: 960px) {
+  .kt-ask__in {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: start;
+  }
+  .kt-ask__say {
+    display: grid;
+    align-content: center;
+    min-height: var(--stage);
+    padding-block: 40px;
+    padding-right: clamp(32px, 4vw, 64px);
+  }
+  .kt-ask__h1 {
+    font-size: clamp(44px, 4.2vw, 60px);
+  }
+  /* The panel keeps the window's height and stays in view while a longer statement scrolls. */
+  .kt-ask__panel {
+    position: sticky;
+    top: 86px;
+    min-height: var(--stage);
+    margin: 0 12px 0 0;
+  }
+}
+/* A window too short for the panel to stay: it scrolls with the page. */
+@media (min-width: 960px) and (max-height: 680px) {
+  .kt-ask__panel {
+    position: relative;
+    top: auto;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .kt-ask__card {
+    animation: none;
+  }
+}

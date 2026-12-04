@@ -113,7 +113,7 @@ describe("the invite page", () => {
       expect(html).toContain(`<strong>${escapeHtml(dealer.name)}</strong>`);
       expect(html.match(/<form\b/g)).toHaveLength(1);
       // Posts back to the address it was opened at: no action, and no field carries the token.
-      expect(html).toContain('<form class="kt-dealer__form" method="post">');
+      expect(html).toContain('<form class="kt-ask__form" method="post">');
       expect(html).toContain('name="address"');
       expect(html).toContain('name="name"');
       expect(html).toContain('name="role"');
@@ -223,7 +223,7 @@ describe("the confirmation page", () => {
     for (let i = 0; i < 10; i += 1) {
       const { status, html } = await ask(`${DEALER_CONFIRM_PATH}${confirmToken}`);
       expect(status).toBe(200);
-      expect(html).toContain('<form class="kt-dealer__form" method="post">');
+      expect(html).toContain('<form method="post">');
       expect(html).toContain(
         '<button class="btn btn--lg btn--block" type="submit">Confirm</button>',
       );
