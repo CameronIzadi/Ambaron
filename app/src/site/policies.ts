@@ -7,6 +7,7 @@
 
 import { viewPath } from "../account/account-frame.js";
 import { IMPROVE_SENTENCE } from "../account/account-page.js";
+import { NOTIFIED_KEEP_DAYS } from "../billing/pass-waitlist.js";
 import { FULL_NOT_A_QUOTE, TAX_ONLY_NOT_A_QUOTE } from "../estimate/wording.js";
 import { SiteFileError } from "./assets.js";
 import { escapeHtml } from "./html.js";
@@ -69,7 +70,14 @@ export function policyWords(settings: SiteSettings): Readonly<Record<string, str
     "quiet-start": hourText(settings.QUIET_HOURS_START),
     "quiet-end": hourText(settings.QUIET_HOURS_END),
     unasked: inWords(settings.UNASKED_TEXTS_PER_DAY),
+    "pass-waitlist-kept": keptFor(settings.PASS_WAITLIST_KEEP_DAYS),
+    "pass-waitlist-after-notice": counted(NOTIFIED_KEEP_DAYS, "day", "days"),
   };
+}
+
+/** A number of days as the page says it: whole years in years, anything else in days. */
+export function keptFor(days: number): string {
+  return days % 365 === 0 ? counted(days / 365, "year", "years") : counted(days, "day", "days");
 }
 
 /**

@@ -1,0 +1,128 @@
+/* The page behind an approval link: what is to be approved, read on a phone, and one button. The
+   email is set as Fyxer sets a drafted reply on its home page (fyxer.com, read 4 December 2026): a
+   white window with the subject in a tinted bar at its head, the text under it at the reading size,
+   a fine edge and a soft, deep shadow; theirs ends in a "Send" button inside the window. Ours, from
+   no reference: the button stands under the whole page and not inside the email, because the tap
+   approves the plan and not the one email; the dealers are a ruled list above the email; and the
+   type is the site's (a serif heading, 18px text). */
+.kt-approve {
+  --sans:
+    "Inter", "Inter Fallback", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial,
+    sans-serif;
+  font-family: var(--sans);
+  padding: clamp(24px, 5svh, 56px) max(var(--gut), env(safe-area-inset-right, 0px)) 72px
+    max(var(--gut), env(safe-area-inset-left, 0px));
+}
+.kt-approve__in {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  max-width: 680px;
+  margin-inline: auto;
+}
+.kt-approve__h1 {
+  font: 400 clamp(36px, 9.4vw, 56px) / 1.04 var(--serif);
+  letter-spacing: -0.022em;
+  color: var(--ink);
+  text-wrap: balance;
+}
+.kt-approve__head {
+  margin-top: 30px;
+  font: 500 18px / 1.45 var(--sans);
+  color: var(--ink);
+}
+.kt-approve__h1 + .kt-approve__head {
+  margin-top: 26px;
+}
+/* The dealers, or a payment's lines: one ruled list, a line to each. */
+.kt-approve__rows {
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--line);
+}
+.kt-approve__rows li {
+  padding: 13px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 18px;
+  line-height: 1.45;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+.kt-approve__amount {
+  margin-top: 18px;
+  font: 500 40px / 1.1 var(--sans);
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+/* The email, as a window */
+.kt-approve__mail {
+  margin-top: 16px;
+  overflow: hidden;
+  border-radius: 16px;
+  background: #ffffff;
+  box-shadow:
+    0 0 0 1px rgba(11, 10, 30, 0.1),
+    0 2px 4px rgba(11, 10, 30, 0.06),
+    0 22px 48px -18px rgba(11, 10, 30, 0.28);
+}
+.kt-approve__bar {
+  display: grid;
+  gap: 2px;
+  padding: 14px 20px 15px;
+  background: #eef1f6;
+  border-bottom: 1px solid rgba(11, 10, 30, 0.08);
+}
+.kt-approve__label {
+  font-size: 16px;
+  color: var(--ink-3);
+}
+.kt-approve__subject {
+  font: 500 18px / 1.35 var(--sans);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.kt-approve__text {
+  margin: 0;
+  padding: 20px 20px 24px;
+  font: 400 18px / 1.55 var(--sans);
+  color: var(--ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.kt-approve__after {
+  display: grid;
+  gap: 12px;
+  margin-top: 28px;
+  font-size: 18px;
+  line-height: 1.55;
+  color: var(--ink-2);
+}
+.kt-approve__state {
+  margin-top: 24px;
+  font-size: 18px;
+  line-height: 1.55;
+  color: var(--ink-2);
+}
+.kt-approve__act {
+  display: grid;
+  margin-top: 28px;
+}
+.kt-approve__act .btn {
+  height: 58px;
+  border-radius: 10px;
+  font-size: 18px;
+}
+.kt-approve__small {
+  margin-top: 16px;
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--ink-3);
+}
+@media (min-width: 640px) {
+  .kt-approve__bar {
+    padding: 16px 28px 17px;
+  }
+  .kt-approve__text {
+    padding: 24px 28px 30px;
+  }
+}

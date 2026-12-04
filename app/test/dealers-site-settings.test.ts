@@ -13,7 +13,6 @@ const AGENT = "AmbaronBot/1.0 (+https://example.org/bot)";
 const production = {
   AMBARON_ENV: "production",
   CLIENT_ADDRESS_HEADER: "true-client-ip",
-  SIGNUP_CAP: "20",
   DATABASE_URL: "postgres://unused",
   AMBARON_VAULT_KEY: Buffer.alloc(32, 7).toString("base64"),
   OPENAI_API_KEY: "unused",

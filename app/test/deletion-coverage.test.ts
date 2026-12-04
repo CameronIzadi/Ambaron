@@ -80,22 +80,26 @@ describe("the tables a buyer's deletion covers", () => {
       { table: "pass_asks", action: "c" },
     ]);
     expect(listed.has("pass_asks")).toBe(false);
-    // Six tables cascade from customers and no other: any other cascade would delete rows the
+    // Seven tables cascade from customers and no other: any other cascade would delete rows the
     // list does not name. pass_asks goes by its cascade. passes cascades and is refused at the door
     // all the same (REFUSED_NOT_DELETED above). dealer_news (the Buying Pass's news of a dealer's
     // run), pass_notices (the pass's notices kept for the catch-up), and pass_plans and
     // pass_plan_dealers (the plan of first emails to dealers and its rows) never decide a
     // deletion: each of their rows names a dealer thread or a pass, which is not null, so a buyer
     // who has one has a row in dealer_threads or passes and is refused at the door before anything
-    // changes.
+    // changes. pass_waitlist (the Buying Pass's waitlist from the website, docs/pass-waitlist.md) goes by its
+    // cascade too: a buyer's row there names nothing but the buyer and a state, so nothing of it
+    // decides a deletion, and the row goes with the buyer's customers row.
     expect([...cascading].sort()).toEqual([
       "dealer_news",
       "pass_asks",
       "pass_notices",
       "pass_plan_dealers",
       "pass_plans",
+      "pass_waitlist",
       "passes",
     ]);
+    expect(listed.has("pass_waitlist")).toBe(false);
     const newsThread = await ask<{ nullable: string }>(sql`
       select is_nullable as nullable from information_schema.columns
        where table_schema = 'public' and table_name = 'dealer_news' and column_name = 'thread_id'`);

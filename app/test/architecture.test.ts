@@ -134,6 +134,7 @@ describe("boundaries in the code", () => {
       "src/billing/pass-reach.ts", // the reach shown before paying: it puts dealers on the shared list, stores a site's reading once for every buyer and claims a reading, which no run may write
       "src/billing/pass-send.ts", // housekeeping's sending of the passes' first emails and follow-ups, and "no reply": a plan's rows and a thread's reply, which no run may write, found across buyers
       "src/billing/pass-store.ts", // writing a Buying Pass and reading the provider's ids for it: the run role cannot write the pass, nor read its provider ids
+      "src/billing/pass-waitlist.ts", // the Buying Pass's waitlist from the website: a visitor's row is nobody's, and the run role has no right on the table
       "src/billing/store.ts", // changing a buyer's plan and reading their provider ids: the run role can write neither the plan nor billing_accounts
       "src/db/scope.ts", // where it is defined
       "src/dealers/dealer-runs.ts", // whether a dealer's email starts a run, and an email's and a thread's class: the run role may change no email and no thread
@@ -283,7 +284,7 @@ describe("boundaries in the code", () => {
     // held to "no grant" as well, because that list is made from this one, so a table
     // cannot be closed here and still be handed to the run role.
     // waitlist is the same kind again: an address waiting for a place under the sign-up cap,
-    // nobody's, touched only by owner-role code (docs/waitlist.md).
+    // nobody's, touched only by owner-role code (docs/signup-cap.md).
     // dealer_invites (an invite link Cameron makes for one dealer, by its token's hash) and
     // dealer_pending_reports (a provider's report that matched no stored email yet) belong to
     // no customer, and only owner-role code in src/dealers/directory.ts reaches them.
@@ -303,6 +304,11 @@ describe("boundaries in the code", () => {
     // would hand a run its own buyer's deletion, so it has none; only owner-role code in
     // src/deletion/ reaches it.
     const closedNamingCustomer = ["deletions"];
+    // pass_waitlist (the Buying Pass's waitlist from the website, docs/pass-waitlist.md) is closed
+    // the same way and names a customer by a real foreign key that cascades, so a buyer's rows go
+    // with them: a visitor's row is nobody's, and no run needs a buyer's. Only owner-role code in
+    // src/billing/pass-waitlist.ts reaches it.
+    const closedCascading = ["pass_waitlist"];
     // listing_calls (what the listings provider cost) and billing_accounts (the payment
     // provider's ids for a buyer) hold a customer id too, and only owner-role code reads or
     // writes either. So do dealer_optins and dealer_suppression_sources (the evidence of a
@@ -315,6 +321,7 @@ describe("boundaries in the code", () => {
     const noGrant = [
       ...closed,
       ...closedNamingCustomer,
+      ...closedCascading,
       "signin_links",
       "web_sessions",
       "google_accounts",
@@ -348,6 +355,21 @@ describe("boundaries in the code", () => {
         expect(body, table).toContain('"customer_id" uuid,');
         expect(migrations, table).not.toMatch(
           new RegExp(`ALTER TABLE "${table}" ADD CONSTRAINT [^;]* FOREIGN KEY`),
+        );
+        expect(migrations, table).toContain(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY;`);
+        expect(migrations, table).toContain(`REVOKE ALL ON ${table} FROM ambaron_app;`);
+        expect(migrations, table).not.toMatch(
+          new RegExp(`CREATE POLICY [a-z_]+ ON ${table}(?!\\w)`),
+        );
+        continue;
+      }
+      if (table !== undefined && closedCascading.includes(table)) {
+        // A customer id that goes with the buyer's customers row, and no policy and no grant.
+        expect(body, table).toContain('"customer_id" uuid,');
+        expect(migrations, table).toMatch(
+          new RegExp(
+            `ALTER TABLE "${table}" ADD CONSTRAINT [^;]* FOREIGN KEY \\("customer_id"\\) REFERENCES "public"\\."customers"\\("id"\\) ON DELETE cascade`,
+          ),
         );
         expect(migrations, table).toContain(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY;`);
         expect(migrations, table).toContain(`REVOKE ALL ON ${table} FROM ambaron_app;`);

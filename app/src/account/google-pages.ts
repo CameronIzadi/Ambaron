@@ -7,8 +7,8 @@
 // with Google" links on the two forms, and the "One step left" a signed-in Google account is
 // shown, are in src/account/pages.ts.
 //
-// Each is the centred panel the texted link's pages use (panelPage in src/account/pages.ts), a
-// private page with no script and no link off the site.
+// Each is the site's notice card (noticePage in src/account/pages.ts), a private page with no
+// script and no link off the site.
 
 import { viewPath } from "./account-frame.js";
 import { actions, noticePage } from "./pages.js";

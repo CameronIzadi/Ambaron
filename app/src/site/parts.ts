@@ -26,6 +26,8 @@ export const PAGE_PATHS = {
   calculator: "/calculator",
   terms: "/terms",
   privacy: "/privacy",
+  // The Buying Pass's waitlist (docs/pass-waitlist.md), linked from the pricing page.
+  waitlist: "/waitlist",
 } as const;
 
 export type SitePageName = keyof typeof PAGE_PATHS;

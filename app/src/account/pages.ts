@@ -14,8 +14,7 @@
 // the column alone, with a pale sky behind its top. The notice: one message in one crisp card with
 // its one or two actions, in front of the product out of focus, for a dead link, the day's limit
 // and every page that only says one thing; the page a texted link opens sets its heading beside
-// the card. The older centred panel (panelPage) is kept for the waitlist's pages until their own
-// redesign.
+// the card.
 
 import { assetPath } from "../site/assets.js";
 import { escapeHtml } from "../site/html.js";
@@ -172,40 +171,6 @@ ${held}
 }
 
 /**
- * Layout B: one panel, centred, on a Dawn card. `inner` is what follows the heading: a lead, a
- * button or a form. The waitlist's pages are built with it too (src/account/waitlist-pages.ts),
- * and so are the account page's plan panels (src/account/plan-pages.ts). `signedIn` is for a page
- * answered behind a session: its nav shows Account, as the account page's does, and never "Log
- * in" or "Get started".
- */
-export function panelPage(
-  title: string,
-  heading: string,
-  inner: string,
-  options: { signedIn?: boolean } = {},
-): string {
-  return sitePage({
-    title,
-    kind: "private",
-    ...(options.signedIn ? { current: "account" as const, signedIn: true } : {}),
-    styles: STYLES,
-    body: `<section class="kt-signin">
-<div class="kt-signin__b">
-<div class="kt-dawn kt-signin__bcard">
-<span class="kt-dawn__wash" aria-hidden="true"></span>
-<span class="kt-dawn__sun" aria-hidden="true"></span>
-<div class="kt-signin__panel kt-signin__box">
-<span class="ip__avatar" aria-hidden="true">A</span>
-<h1 class="kt-signin__boxh1">${heading}</h1>
-${inner}
-</div>
-</div>
-</div>
-</section>`,
-  });
-}
-
-/**
  * What a notice stands in front of: the product (the saved search of the sign-in page's picture),
  * which the stylesheet draws out of focus under a veil. A drawing: hidden from screen readers.
  */
@@ -219,18 +184,20 @@ ${picture("back")}
 /**
  * The notice: a card in the foreground with one message and its actions, in front of the product
  * dimmed. `inner` is what follows the heading: a lead, then `actions(...)`, then at most one small
- * line. `signedIn` is for a page answered behind a session: its nav shows Account.
+ * line. `signedIn` is for a page answered behind a session: its nav shows Account. `brandOnly` is
+ * for a page whose reader is not a buyer (a dealer's links): its nav is the brand alone.
  */
 export function noticePage(
   title: string,
   heading: string,
   inner: string,
-  options: { signedIn?: boolean } = {},
+  options: { signedIn?: boolean; brandOnly?: boolean } = {},
 ): string {
   return sitePage({
     title,
     kind: "private",
     ...(options.signedIn ? { current: "account" as const, signedIn: true } : {}),
+    ...(options.brandOnly ? { navLinks: false } : {}),
     styles: STYLES,
     body: `<section class="kt-signin kt-signin--notice">
 <div class="kt-signin__n">

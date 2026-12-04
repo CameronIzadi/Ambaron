@@ -288,6 +288,20 @@
       "when": 1796313566070,
       "tag": "0040_google_accounts_rights",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1796419101346,
+      "tag": "0041_pass_waitlist",
+      "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1796419104963,
+      "tag": "0042_pass_waitlist_rights",
+      "breakpoints": true
     }
   ]
 }

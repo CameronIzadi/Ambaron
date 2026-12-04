@@ -1,4 +1,4 @@
-// The sign-up cap with several connections at once (docs/waitlist.md): customers plus held places
+// The sign-up cap with several connections at once (docs/signup-cap.md): customers plus held places
 // never pass the cap, the first to text gets a free place, nobody takes a place an invitation
 // holds, and the paths that take the cap's lock never deadlock. Only a real Postgres server can
 // show it: PGlite has one connection, so there every transaction already waits for the one before.

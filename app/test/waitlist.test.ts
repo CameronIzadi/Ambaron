@@ -1,4 +1,4 @@
-// The sign-up cap and the waitlist (docs/waitlist.md): the count, the form when every place is
+// The sign-up cap and the waitlist (docs/signup-cap.md): the count, the form when every place is
 // taken, the state form, the cap at the buyer's first text, moving people from the list, and the
 // cap's settings.
 // Each test has a database of its own, because the count is of every customer in it.
@@ -18,7 +18,7 @@ import {
   WAITLIST_STATE_PATH,
 } from "../src/account/waitlist.js";
 import { joinLink } from "../src/account/waitlist-pages.js";
-import { loadConfig, SettingsError, SIGNUP_CAP_MISSING } from "../src/config.js";
+import { loadConfig, SettingsError } from "../src/config.js";
 import type { Database } from "../src/db/client.js";
 import {
   customerCards,
@@ -206,17 +206,130 @@ describe("the count", () => {
   });
 });
 
+describe("with no cap set, the owner's decision of 2026-12-01", () => {
+  it("gives every sign-up from the form a code, many times over, and lists nobody", async () => {
+    const h = capped(await newDatabase(), undefined);
+    // Customers who can text, far past any cap the pilot ever had.
+    for (let i = 0; i < 25; i += 1) {
+      await customerWith(h, "phone");
+    }
+    for (let i = 0; i < 60; i += 1) {
+      const response = await h.ambaron.http.request(
+        "/signup",
+        form({ email: `many${i}@example.com` }),
+      );
+      expect(response.status, `sign-up ${i}`).toBe(200);
+      expect(await response.text()).toContain('<h1 class="kt-signin__h1">One step left.</h1>');
+    }
+    expect(await listRows(h)).toEqual([]);
+    expect(await systemRun(h.ambaron.db, (tx) => tx.$count(signups))).toBe(60);
+  });
+
+  it("keeps the form's own limits: the limit by network address still answers", async () => {
+    const h = capped(await newDatabase(), undefined);
+    const results = [];
+    for (let i = 0; i <= SIGNUPS_PER_ADDRESS; i += 1) {
+      results.push(await h.ambaron.account.signUp(`p${i}@example.com`, "203.0.113.7"));
+    }
+    expect(results.map((result) => (result.ok ? "ok" : result.reason))).toEqual([
+      ...Array(SIGNUPS_PER_ADDRESS).fill("ok"),
+      "limit",
+    ]);
+    expect(await listRows(h)).toEqual([]);
+  });
+
+  it("makes a customer of every first text with a live code, however many there are", async () => {
+    const h = capped(await newDatabase(), undefined);
+    for (let i = 0; i < 25; i += 1) {
+      await customerWith(h, "phone");
+    }
+    for (let i = 0; i < 5; i += 1) {
+      const code = await storedSignUp(h, `texter${i}@example.com`);
+      expect((await h.text(newPhone(), `Hi Ambaron! My sign-up code is ${code}`)).status).toBe(
+        "accepted",
+      );
+    }
+    expect(await listRows(h)).toEqual([]);
+    expect(h.messaging.bodies()).not.toContain(WAITLISTED_TEXT);
+  });
+
+  it("answers the state form's path and an invitation's path as a link that does not work", async () => {
+    const h = capped(await newDatabase(), undefined);
+    const token = "A".repeat(43);
+    // The state form: nothing to save, so its one refusal; it has no page of its own to open.
+    const posted = await h.ambaron.http.request(WAITLIST_STATE_PATH, form({ token, state: "FL" }));
+    expect(posted.status).toBe(400);
+    expect(await posted.text()).toContain('<h1 class="kt-signin__cardh1">Nothing was saved</h1>');
+    const opened = await h.ambaron.http.request(WAITLIST_STATE_PATH);
+    expect(opened.status).toBe(404);
+    // An invitation: the one page for a link that does not work, opened or tapped.
+    for (const init of [undefined, { method: "POST" }]) {
+      const answer = await h.ambaron.http.request(`${JOIN_PATH}/${token}`, init);
+      expect(answer.status).toBe(404);
+      expect(await answer.text()).toContain(
+        '<h1 class="kt-signin__cardh1">This link does not work.</h1>',
+      );
+    }
+    expect(await listRows(h)).toEqual([]);
+    expect(await systemRun(h.ambaron.db, (tx) => tx.$count(signups))).toBe(0);
+  });
+
+  it("answers both paths the same with rows and a live invitation left from a time a cap was set", async () => {
+    // A cap of one, one customer, and two addresses listed by the form; one is invited.
+    const database = await newDatabase();
+    const before = capped(database, 1);
+    await customerWith(before, "phone");
+    const kept = await fullAnswer(before, "kept@example.com");
+    const stateToken = stateTokenOf(kept.page);
+    // A minute apart, so the earlier is placed first whatever order the rows are read in.
+    before.clock.advanceMinutes(1);
+    await fullAnswer(before, "invited@example.com");
+    const [invite] = await inviteNext(database.db, settingsWith(2), {
+      count: 1,
+      now: before.clock.now(),
+    });
+    expect(invite?.email).toBe("kept@example.com");
+    const live = invite?.token ?? "";
+    expect(await invitationIsLive(database.db, live, before.clock.now())).toBe(true);
+    const rowsBefore = await listRows(before);
+    const signUpsBefore = await systemRun(database.db, (tx) => tx.$count(signups));
+
+    // The same database, after SIGNUP_CAP was deleted on the host.
+    const h = capped(database, undefined);
+    const posted = await h.ambaron.http.request(
+      WAITLIST_STATE_PATH,
+      form({ token: stateToken, state: "FL" }),
+    );
+    expect(posted.status).toBe(400);
+    expect(await posted.text()).toContain('<h1 class="kt-signin__cardh1">Nothing was saved</h1>');
+    for (const init of [undefined, { method: "POST" }]) {
+      const answer = await h.ambaron.http.request(`${JOIN_PATH}/${live}`, init);
+      expect(answer.status).toBe(404);
+      expect(await answer.text()).toContain(
+        '<h1 class="kt-signin__cardh1">This link does not work.</h1>',
+      );
+    }
+    // Nothing was saved, nothing was used, and no sign-up was made.
+    expect(await listRows(h)).toEqual(rowsBefore);
+    expect(await systemRun(database.db, (tx) => tx.$count(signups))).toBe(signUpsBefore);
+  });
+});
+
 describe("the form when every place is taken", () => {
-  it("puts the address on the list and answers with the waitlist page, which never shows it", async () => {
+  it("saves the address and answers that the pilot is full, on a page that never shows it", async () => {
     const h = capped(await newDatabase(), 1);
     await customerWith(h, "phone");
     const email = "Maya.Lee@Example.COM";
     const { status, page } = await fullAnswer(h, email);
     expect(status).toBe(200);
-    expect(page).toContain(`<h1 class="kt-signin__boxh1">You're on the list</h1>`);
+    expect(page).toContain("<title>The pilot is full | Ambaron</title>");
+    expect(page).toContain(`<h1 class="kt-signin__cardh1">The pilot is full</h1>`);
     expect(page).toContain(
-      "Every place is taken right now. Your email address is saved on the list, and when a place opens, an invitation may come to it by email.",
+      "Every place in the pilot is taken right now. Your email address is saved, and when a place opens, an invitation may come to it by email.",
     );
+    expect(page).toContain('<form method="post" action="/pilot/state">');
+    // The waitlist is the Buying Pass's list by state (the owner, 2026-12-01): never this.
+    expect(page.toLowerCase()).not.toMatch(/wait(ing )?list|the list/);
     expect(page).toContain('<label for="state">Which state do you live in?</label>');
     expect(page).toContain('<option value=""></option>');
     expect(page).toContain('<option value="DC">District of Columbia</option>');
@@ -355,11 +468,12 @@ describe("the state form", () => {
     const token = await onTheList(h);
     const saved = await post(h, { token, state: "TX" });
     expect(saved.status).toBe(200);
-    expect(saved.page).toContain(`<h1 class="kt-signin__boxh1">Thanks, that's saved</h1>`);
+    expect(saved.page).toContain(`<h1 class="kt-signin__cardh1">Thanks, that's saved</h1>`);
     expect(saved.page).toContain(
       `<p class="kt-signin__lead">When a place opens, an invitation may come to your email address.</p>`,
     );
     expect(saved.response.headers.get("cache-control")).toBe("no-store");
+    expect(saved.page.toLowerCase()).not.toMatch(/wait(ing )?list|the list/);
     expect((await listRows(h))[0]?.state).toBe("TX");
     h.clock.advanceMinutes(59);
     expect((await post(h, { token, state: "FL" })).status).toBe(200);
@@ -391,7 +505,12 @@ describe("the state form", () => {
     expect(stale.status).toBe(400);
     pages.add(stale.page);
     expect(pages.size).toBe(1);
-    expect([...pages][0]).toContain('<h1 class="kt-signin__boxh1">Nothing was saved</h1>');
+    const refusal = [...pages][0] ?? "";
+    expect(refusal).toContain('<h1 class="kt-signin__cardh1">Nothing was saved</h1>');
+    expect(refusal).toContain(
+      '<p class="kt-signin__lead">That form could not be used, so nothing was changed. Anything saved before is as it was.</p>',
+    );
+    expect(refusal.toLowerCase()).not.toMatch(/wait(ing )?list|the list/);
     expect((await listRows(h)).map((row) => row.state)).toEqual([null, null]);
     expect(other).not.toBe(token);
   });
@@ -445,6 +564,11 @@ describe("the buyer's first text at the cap", () => {
     expect(result).toEqual({ status: "turned_away", answered: "sent", waitlisted: true });
     expect(await counts(h)).toEqual(before);
     expect(h.messaging.bodies()).toEqual([WAITLISTED_TEXT]);
+    expect(WAITLISTED_TEXT).toBe(
+      "Hi, this is Ambaron. The pilot is full right now, so I've saved your email address. When a place opens, an invitation may come to it by email.",
+    );
+    // No web address (the provider refuses one in a first message), and never the waitlist.
+    expect(WAITLISTED_TEXT).not.toMatch(/\/|https?|\.ai|\.com|list/i);
     expect(atSend?.answerStatus).toBe("sending");
     const [row] = await systemRun(h.ambaron.db, (tx) =>
       tx.select().from(turnedAway).where(eq(turnedAway.phone, phone)),
@@ -622,7 +746,7 @@ describe("moving from the list", () => {
       expect(opened.headers.get("cache-control")).toBe("no-store");
       expect(opened.headers.get("referrer-policy")).toBe("no-referrer");
       const page = await opened.text();
-      expect(page).toContain(`<h1 class="kt-signin__boxh1">There's room for you</h1>`);
+      expect(page).toContain(`<h1 class="kt-signin__cardh1">There's room for you</h1>`);
       expect(page).toContain(
         "Tap the button to get your sign-up code and the first text to send Ambaron.",
       );
@@ -678,7 +802,7 @@ describe("moving from the list", () => {
     }
     expect(pages.size).toBe(1);
     const page = [...pages][0] ?? "";
-    expect(page).toContain('<h1 class="kt-signin__boxh1">This link does not work.</h1>');
+    expect(page).toContain('<h1 class="kt-signin__cardh1">This link does not work.</h1>');
     expect(page).toContain(
       'An invitation works once and for a limited time. You can put your email address in again on the <a class="kt-link" href="/">home page</a>.',
     );
@@ -754,12 +878,15 @@ describe("the cap's settings", () => {
   };
   const load = (values: Record<string, string>) => loadConfig(values as NodeJS.ProcessEnv);
 
-  it("refuses production without SIGNUP_CAP, in fixed words that name it, and starts with one", () => {
-    expect(() => load(production)).toThrow(new SettingsError(SIGNUP_CAP_MISSING));
-    expect(SIGNUP_CAP_MISSING).toContain("SIGNUP_CAP");
+  it("starts production without SIGNUP_CAP, which means no limit on sign-ups, and takes one when set", () => {
+    // The owner's decision of 2026-12-01: no limit unless one is set on purpose.
+    expect(load(production).SIGNUP_CAP).toBeUndefined();
     expect(load({ ...production, SIGNUP_CAP: "20" }).SIGNUP_CAP).toBe(20);
-    // No limit is a large number set on purpose.
     expect(load({ ...production, SIGNUP_CAP: "1000000" }).SIGNUP_CAP).toBe(1_000_000);
+    // A blank is still refused in production, never read as a cap of 0.
+    expect(() => load({ ...production, SIGNUP_CAP: "" })).toThrow(
+      new SettingsError("these settings are not valid: SIGNUP_CAP"),
+    );
   });
 
   it("means no cap when unset outside production, and refuses a blank, a sign or too large a number", () => {

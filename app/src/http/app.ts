@@ -1,4 +1,4 @@
-import { type Handler, Hono } from "hono";
+import { type Context, type Handler, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
 import { routePath } from "hono/route";
@@ -23,11 +23,13 @@ import { readSesNotice, type SendOutcome, type SesInboundOptions } from "../deal
 import { SNS_MAX_BODY_BYTES, type SnsVerifier } from "../dealers/sns.js";
 import type { Router } from "../events/router.js";
 import { InboundEvent, type PassChanged } from "../events/types.js";
-import { registerEveryAnswersHeaders } from "../site/policy.js";
+import { failedPage, notFoundPage } from "../site/lost-page.js";
+import { PRIVATE_CSP, registerEveryAnswersHeaders } from "../site/policy.js";
 import { type AccountHttpDeps, registerAccount } from "./account.js";
 import { type DealerPagesDeps, registerDealerPages } from "./dealer-pages.js";
 import { registerDevViewer } from "./dev-viewer.js";
 import type { HealthCheck } from "./health.js";
+import { type PassWaitlistHttpDeps, registerPassWaitlist } from "./pass-waitlist.js";
 import { registerSite, type SiteHttpDeps } from "./site.js";
 import { registerWaitlist, type WaitlistHttpDeps } from "./waitlist.js";
 
@@ -104,8 +106,13 @@ export interface HttpDeps {
     | undefined;
   /** The website: the home and pricing pages, signing up, signing in and the buyer's settings. */
   account?: AccountHttpDeps | undefined;
-  /** The waitlist's state form and invitation links (docs/waitlist.md). */
+  /** The waitlist's state form and invitation links (docs/signup-cap.md). */
   waitlist?: WaitlistHttpDeps | undefined;
+  /**
+   * The Buying Pass's waitlist from the website (docs/pass-waitlist.md). Served only with the
+   * account pages, whose session it reads.
+   */
+  passWaitlist?: PassWaitlistHttpDeps | undefined;
   /** The pages behind a dealer's invite and confirmation links (docs/dealers.md), bound to the app. */
   dealerPages?: DealerPagesDeps | undefined;
   /** The app's clock. Defaults to the system's. */
@@ -116,6 +123,11 @@ export interface HttpDeps {
   inngestHandler?: Handler | undefined;
   /** Whether this process can reach its database, for GET /health (src/http/health.ts). */
   health: HealthCheck;
+  /**
+   * The Strict-Transport-Security value every answer carries (strictTransportHeader in
+   * src/site/policy.ts): present only when the site's address is https. Left out, none is sent.
+   */
+  strictTransport?: string | undefined;
 }
 
 const LINQ_MAX_BODY_BYTES = 1024 * 1024;
@@ -137,29 +149,88 @@ const DevOutsideReport = z.object({
 /**
  * The headers of every answer under /a/, the approval page behind a buyer's token: a payment's
  * approval, and the plan of first emails to dealers (docs/pass.md, "The plan and the one
- * approval"). The page has an inline style, one form that posts to its own address, and no script.
+ * approval"). The page is a private page of the site: the site's own stylesheets, pictures and
+ * fonts, one form that posts to its own address, and no script. Its policy is the private class's
+ * own, and it adds the older frame header.
  */
 export const APPROVAL_PAGE_HEADERS = {
   "Cache-Control": "no-store",
   "Referrer-Policy": "no-referrer",
   "X-Content-Type-Options": "nosniff",
   "X-Frame-Options": "DENY",
-  "Content-Security-Policy":
-    "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+  "Content-Security-Policy": PRIVATE_CSP,
 } as const;
+
+/** Whether an Accept header names HTML with a weight above zero ("text/html;q=0" refuses it). */
+function acceptsHtml(accept: string | undefined): boolean {
+  return (accept ?? "").split(",").some((part) => {
+    const [type, ...params] = part.split(";").map((piece) => piece.trim().toLowerCase());
+    if (type !== "text/html") {
+      return false;
+    }
+    const weight = params.find((param) => param.startsWith("q="));
+    return weight === undefined || Number(weight.slice(2)) > 0;
+  });
+}
+
+/** Whether a request's body is a form as a browser posts one. */
+function postsForm(contentType: string | undefined): boolean {
+  const type = (contentType ?? "").split(";")[0]?.trim().toLowerCase();
+  return type === "application/x-www-form-urlencoded" || type === "multipart/form-data";
+}
+
+/**
+ * Whether a request that reached no page, or whose page failed, is a browser's for a page: one of
+ * `methods`, with an Accept header that names HTML and does not weigh it at zero, a POST only when
+ * its body is a form, and not for a path whose callers are machines (the host's check, a
+ * provider's webhook, the queue's endpoint). Those, a POST of anything but a form, and every
+ * caller that names no HTML, keep the plain answers they always had.
+ */
+function asksForPage(c: Context, methods: readonly string[]): boolean {
+  const path = c.req.path;
+  if (path === "/health" || path.startsWith("/webhooks/") || path.startsWith("/api/")) {
+    return false;
+  }
+  if (!methods.includes(c.req.method) || !acceptsHtml(c.req.header("accept"))) {
+    return false;
+  }
+  return c.req.method !== "POST" || postsForm(c.req.header("content-type"));
+}
+
+/**
+ * The private class's two headers, written on the answer to a failure or to an address that is not
+ * a page. A public path's own registration has by then prepared the public class's (a script
+ * allowed, and no word on caching), and the answer would leave with them.
+ */
+function asPrivateAnswer(c: Context): void {
+  const path = c.req.path;
+  if (path === "/health" || path.startsWith("/webhooks/") || path.startsWith("/api/")) {
+    return;
+  }
+  c.header("Content-Security-Policy", PRIVATE_CSP);
+  c.header("Cache-Control", "no-store");
+}
 
 export function createHttpApp(deps: HttpDeps): Hono {
   const app = new Hono();
 
   // First, so it runs around every route, and around the error and not-found answers too: every
   // answer but the webhooks' and the health check's leaves with the private class's headers
-  // unless its route set the public class's (src/site/policy.ts).
-  registerEveryAnswersHeaders(app);
+  // unless its route set the public class's (src/site/policy.ts). Every answer, those included,
+  // carries Strict-Transport-Security when the site is served at an https address.
+  registerEveryAnswersHeaders(app, { strictTransport: deps.strictTransport });
+
+  // The two pages a browser gets when its request reached no page or its page failed. Both are
+  // fixed words. Built here once, so a missing file of theirs stops the start and not a visitor's
+  // request.
+  const notFound = notFoundPage();
+  const failed = failedPage();
 
   // One place for every failure in a handler. An error from the database carries the row
   // it was writing, which can be the buyer's text and number, and a path can hold an approval
   // token. So the log gets the method, the route as it was registered and the error's
-  // class, and never the error's words, its cause, its stack or the path as requested.
+  // class, and never the error's words, its cause, its stack or the path as requested. The
+  // answer holds none of it either: the site's fixed page for a browser, fixed JSON for the rest.
   app.onError((error, c) => {
     if (error instanceof HTTPException) {
       // Hono's own refusals, such as a body over the limit, carry their fixed answer.
@@ -169,8 +240,17 @@ export function createHttpApp(deps: HttpDeps): Hono {
     console.error(
       `http: ${c.req.method} ${routePath(c, -1)} failed (${/^\w{1,60}$/.test(kind) ? kind : "Error"})`,
     );
-    return c.json({ error: "internal error" }, 500);
+    asPrivateAnswer(c);
+    return asksForPage(c, ["GET", "HEAD", "POST"])
+      ? c.html(failed, 500)
+      : c.json({ error: "internal error" }, 500);
   });
+
+  // An address nobody registered. A browser gets the site's page; anything else gets the plain
+  // words it always got. Either way the status is 404 and nothing of the request is in the answer.
+  app.notFound((c) =>
+    asksForPage(c, ["GET", "HEAD"]) ? c.html(notFound, 404) : c.text("404 Not Found", 404),
+  );
 
   // The host's check (src/http/health.ts). Never kept by anything between: a kept healthy
   // answer would hide a database that has gone.
@@ -181,10 +261,9 @@ export function createHttpApp(deps: HttpDeps): Hono {
   });
 
   // Every answer under /a/ is a page behind a buyer's own token, and the website's header layer
-  // leaves this path to itself (keepsItsOwnHeaders in src/site/policy.ts), because the page draws
-  // itself with an inline style. So its headers are set here, for the page, the tap's answer and
-  // every refusal alike: never kept, no referrer (the token is in the address), no script, no
-  // frame, and a form only to this site.
+  // leaves this path to itself (keepsItsOwnHeaders in src/site/policy.ts). So its headers are set
+  // here, for the page, the tap's answer and every refusal alike: never kept, no referrer (the
+  // token is in the address), no script, no frame, and a form only to this site.
   app.use("/a/*", async (c, next) => {
     await next();
     for (const [name, value] of Object.entries(APPROVAL_PAGE_HEADERS)) {
@@ -600,6 +679,10 @@ export function createHttpApp(deps: HttpDeps): Hono {
       settings: deps.siteSettings,
     });
     registerAccount(app, deps.account);
+    if (deps.passWaitlist) {
+      // Behind the same session as the account pages, read the same way.
+      registerPassWaitlist(app, { ...deps.passWaitlist, site: deps.account });
+    }
     if (deps.dealerPages) {
       registerDealerPages(app, { ...deps.dealerPages, baseUrl: deps.account.baseUrl });
     }

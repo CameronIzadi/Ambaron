@@ -52,6 +52,8 @@ const PRIVATE_GETS = ["/signup", "/signin", `/sign-in-link/${"x".repeat(43)}`, "
 PRIVATE_GETS.push("/account/details", "/account/privacy");
 PRIVATE_GETS.push(`/dealer-invite/${"x".repeat(43)}`, `/dealer-confirm/${"x".repeat(43)}`);
 PRIVATE_GETS.push(`/join/${"x".repeat(43)}`);
+// The Buying Pass's waitlist from the website (docs/pass-waitlist.md).
+PRIVATE_GETS.push("/waitlist", "/waitlist/leave");
 // The plan's two GETs. Without a session the card page is an ordinary private answer (a redirect
 // to sign in): only the card page itself, behind a session, carries the card class's header.
 PRIVATE_GETS.push("/account/plus/done", "/account/card");
@@ -68,7 +70,7 @@ const PRIVATE_POSTS = [
   `/sign-in-link/${"x".repeat(43)}`,
   "/account/improve",
   "/signout",
-  "/waitlist/state",
+  "/pilot/state",
   `/join/${"x".repeat(43)}`,
   `/dealer-invite/${"x".repeat(43)}`,
   `/dealer-confirm/${"x".repeat(43)}`,
@@ -84,6 +86,8 @@ const PRIVATE_POSTS = [
   // "Delete my data", under the Account view: the form with the word, and the fresh sign-in.
   "/account/delete",
   "/account/delete/sign-in",
+  "/waitlist",
+  "/waitlist/leave",
 ];
 
 /** What each form on a fixed path answers an empty form with no session with; any other, 404. */
@@ -92,7 +96,7 @@ const NO_SESSION_STATUS: Record<string, number> = {
   "/signin": 200,
   "/account/improve": 303,
   "/signout": 303,
-  "/waitlist/state": 400,
+  "/pilot/state": 400,
   "/calculator": 400,
   "/account/plan/cancel": 303,
   "/account/plan/cancel-now": 303,
@@ -101,6 +105,8 @@ const NO_SESSION_STATUS: Record<string, number> = {
   "/account/card/done": 303,
   "/account/delete": 303,
   "/account/delete/sign-in": 303,
+  "/waitlist": 400,
+  "/waitlist/leave": 400,
 };
 /** Where the ones that answer 303 send the browser: the sign-in form, or home after a sign-out. */
 const NO_SESSION_GOES: Record<string, string> = {
@@ -211,7 +217,7 @@ describe("the headers of each class of page", () => {
     for (const path of [
       "/no-such-page",
       "/calculator/",
-      "/waitlist/state/",
+      "/pilot/state/",
       "/pricing/",
       "/signup/",
       "/account/",
@@ -229,6 +235,113 @@ describe("the headers of each class of page", () => {
         expectPrivate(response, `${method} ${path}`);
       }
     }
+  });
+
+  it("answer a browser's request for an address that is not a page with the site's own page, and anyone else in plain words", async () => {
+    const browser = { headers: { accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8" } };
+    for (const path of ["/no-such-page", "/pricing/", "/account/nothing", "/a/"]) {
+      const response = await h.ambaron.http.request(path, browser);
+      expect(response.status, path).toBe(404);
+      expectPrivate(response, path);
+      const html = await response.text();
+      expect(html, path).toContain("<title>Page not found | Ambaron</title>");
+      expect(html, path).toContain("This page does not exist.");
+      expect(html, path).toContain('<a class="btn" href="/">Go to the home page</a>');
+      // Fixed words: nothing of the request is written back, and nothing runs.
+      expect(html, path).not.toContain(path.slice(1));
+      expect(html, path).not.toMatch(/<script|<style|\sstyle="/);
+    }
+    // A HEAD is the same answer with no body.
+    const head = await h.ambaron.http.request("/no-such-page", { ...browser, method: "HEAD" });
+    expect(head.status).toBe(404);
+    expectPrivate(head, "HEAD");
+    expect(await head.text()).toBe("");
+    // A form posted to nobody, and a caller that names no HTML, get the plain words they always got.
+    const posted = await h.ambaron.http.request("/no-such-page", { ...browser, method: "POST" });
+    expect(posted.status).toBe(404);
+    expect(await posted.text()).toBe("404 Not Found");
+    for (const accept of [undefined, "application/json", "*/*"]) {
+      const response = await h.ambaron.http.request(
+        "/no-such-page",
+        accept === undefined ? {} : { headers: { accept } },
+      );
+      expect(response.status, String(accept)).toBe(404);
+      expect(await response.text(), String(accept)).toBe("404 Not Found");
+    }
+    // A machine's path keeps its plain answer whatever it says it accepts.
+    for (const path of ["/webhooks/linq", "/webhooks/nothing", "/api/nothing"]) {
+      const response = await h.ambaron.http.request(path, browser);
+      expect(response.status, path).toBe(404);
+      expect(await response.text(), path).toBe("404 Not Found");
+    }
+  });
+
+  it("answer a browser whose page failed with the site's own page, and anyone else as before", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const signUp = vi
+      .spyOn(h.ambaron.account, "signUp")
+      .mockRejectedValue(new Error("the database is gone, with a@example.com in its words"));
+    const asked = form({ email: "a@example.com" });
+    const browser = await h.ambaron.http.request("/signup", {
+      ...asked,
+      headers: { ...(asked.headers as Record<string, string>), accept: "text/html" },
+    });
+    expect(browser.status).toBe(500);
+    expectPrivate(browser, "a browser's failed form");
+    const html = await browser.text();
+    expect(html).toContain("<title>Something went wrong | Ambaron</title>");
+    expect(html).toContain("Something went wrong.");
+    expect(html).toContain("Please try again in a moment.");
+    // Nothing of the error or of what was typed.
+    expect(html).not.toContain("database");
+    expect(html).not.toContain("a@example.com");
+    expect(html).not.toMatch(/<script|<style|\sstyle="/);
+    const other = await h.ambaron.http.request("/signup", asked);
+    expect(other.status).toBe(500);
+    expect(await other.json()).toEqual({ error: "internal error" });
+    signUp.mockRestore();
+    logged.mockRestore();
+  });
+
+  it("answer a failure on a public page's path with the private class's headers, and keep machines' answers plain", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    // The calculator's GET is a public page, built for each request from the clock.
+    const clock = vi.spyOn(h.clock, "now").mockImplementation(() => {
+      throw new Error("the clock is gone");
+    });
+    for (const method of ["GET", "HEAD"]) {
+      const response = await h.ambaron.http.request("/calculator", {
+        method,
+        headers: { accept: "text/html" },
+      });
+      expect(response.status, method).toBe(500);
+      // Not the public class's: no script may run on it, and nothing keeps it.
+      expectPrivate(response, `${method} /calculator, failed`);
+      expect(await response.text(), method).toContain(
+        method === "GET" ? "Something went wrong." : "",
+      );
+    }
+    // A caller that weighs HTML at zero has refused it, and gets the plain answers.
+    const refusesHtml = { headers: { accept: "application/json, text/html;q=0" } };
+    const failed = await h.ambaron.http.request("/calculator", refusesHtml);
+    expect(failed.status).toBe(500);
+    expectPrivate(failed, "a JSON caller's failure");
+    expect(await failed.json()).toEqual({ error: "internal error" });
+    clock.mockRestore();
+    const missing = await h.ambaron.http.request("/no-such-page", refusesHtml);
+    expect(missing.status).toBe(404);
+    expect(await missing.text()).toBe("404 Not Found");
+    // A POST that is not a form is a machine's, whatever it says it accepts.
+    const signUp = vi.spyOn(h.ambaron.account, "signUp").mockRejectedValue(new Error("gone"));
+    const posted = await h.ambaron.http.request("/signup", {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "text/html" },
+      body: "{}",
+    });
+    expect(posted.status).toBe(500);
+    expect(await posted.json()).toEqual({ error: "internal error" });
+    signUp.mockRestore();
+    logged.mockRestore();
   });
 
   it("go on a HEAD, of a public page with the public class's and of a private one with the private's", async () => {
@@ -260,7 +373,7 @@ describe("the headers of each class of page", () => {
       ["POST", "/account/details"],
       ["PUT", "/account/privacy"],
       ["POST", "/account/privacy"],
-      ["PUT", "/waitlist/state"],
+      ["PUT", "/pilot/state"],
     ] as const) {
       const response = await h.ambaron.http.request(path, { method });
       expect(response.status, `${method} ${path}`).toBe(404);
@@ -496,9 +609,11 @@ describe("a form refused as from another site", () => {
     "/account/google/disconnect": "/account/details",
     "/account/delete": "/account/details",
     "/account/delete/sign-in": "/account/details",
-    "/waitlist/state": "/",
+    "/pilot/state": "/",
     [`/join/${"x".repeat(43)}`]: "/",
     "/calculator": "/calculator",
+    "/waitlist": "/waitlist",
+    "/waitlist/leave": "/waitlist/leave",
   };
 
   it("offers the way back to its own page, and to no address the request names", async () => {
@@ -574,14 +689,14 @@ describe("the footer's line about examples", () => {
       /@media \(min-width: 960px\) \{[\s\S]*?\.kt-foot__examples \{\s*display: inline;\s*\}[\s\S]*?\.kt-signin__side \.pc \{\s*display: block;\s*\}/,
     );
     const without = [
-      // One step left, the calculator's answer, the dead link pages of signing in, the waitlist
+      // One step left, the calculator's answer, the dead link pages of signing in, the sign-up cap
       // and a dealer, and the refusal.
       (await page("/signup", form({ email: "footer-test@example.com" }))).html,
       (await page("/calculator", form({ price: "30000", zip: "33101" }))).html,
       (await page(`/sign-in-link/${"x".repeat(43)}`)).html,
       (await page(`/join/${"x".repeat(43)}`)).html,
       (await page(`/dealer-invite/${"x".repeat(43)}`)).html,
-      (await page("/waitlist/state", form({}))).html,
+      (await page("/pilot/state", form({}))).html,
     ];
     expect(without[0]).toContain("One step left");
     expect(without[1]).toContain('id="result"');
@@ -691,6 +806,16 @@ describe("the pricing page", () => {
     expect(html).toContain("Florida");
     expect(html).not.toContain("proxy number");
     expect(html).not.toMatch(/refund|trusted by|ambaron\.com/i);
+  });
+
+  it("links the answer on where to use Ambaron to the Buying Pass's waitlist, and no other page links to it", async () => {
+    const { html } = await page("/pricing");
+    expect(html).toContain(
+      'The Buying Pass is open to buyers in Florida, with Florida dealers, and more states follow. <a href="/waitlist">Hear when yours opens</a>.</p>',
+    );
+    expect(html.match(/href="\/waitlist"/g)).toHaveLength(1);
+    // The home page carries no link to it.
+    expect((await page("/")).html).not.toContain("/waitlist");
   });
 
   it("marks Pricing as the current page, and sends every button to the sign-up page", async () => {

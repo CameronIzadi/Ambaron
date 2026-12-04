@@ -1,44 +1,87 @@
+import { noticePage } from "../account/pages.js";
 import type { ActionKind } from "../db/schema.js";
 import { OUTREACH_APPROVAL_RESULT, OUTREACH_APPROVE_BUTTON } from "../dealers/outreach-wording.js";
+import { escapeHtml } from "../site/html.js";
+import { sitePage } from "../site/layout.js";
 import type { ApprovalView } from "./service.js";
 
-function escapeHtml(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
-}
+// The pages behind an approval link (rule 2). Each is a private page of the site: no script, the
+// site's own stylesheets and nothing from anywhere else, and one form that posts to the address the
+// page was opened at. A page with something to read and a button is the document below
+// (site/css/approve.css); a page of one sentence (a link used, expired or unknown, and the answer
+// to the tap) is the site's notice card.
 
 function dollars(cents: number): string {
   return `$${(cents / 100).toFixed(2)}`;
 }
 
-// No script on any of these pages: a form that posts is the only thing that acts.
-function shell(title: string, body: string): string {
-  return `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex">
-<title>${escapeHtml(title)}</title>
-<style>
-  body { margin: 0; background: #faf9f5; color: #141413; font: 17px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
-  main { max-width: 26rem; margin: 0 auto; padding: 2.5rem 1.25rem; }
-  h1 { font-size: 1.4rem; line-height: 1.2; margin: 0 0 1rem; }
-  p, li { color: #4c4b45; }
-  ul { padding-left: 1.1rem; }
-  ul.plain { list-style: none; padding-left: 0; }
-  pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: #fff; border: 1px solid #e6e4dc; border-radius: 10px; padding: 0.9rem 1rem; color: #141413; }
-  .amount { font-size: 1.6rem; font-weight: 600; color: #141413; margin: 0 0 1rem; }
-  button { width: 100%; padding: 0.9rem 1rem; border: 0; border-radius: 10px; background: #c15f3c; color: #fff; font: inherit; font-weight: 600; }
-  .small { font-size: 0.85rem; color: #6b6a64; }
-</style>
-</head>
-<body><main>${body}</main></body>
-</html>`;
+/** The document: a heading, what is to be approved, and the one button. `inner` is written as given. */
+function documentPage(title: string, inner: string): string {
+  return sitePage({
+    title: `${escapeHtml(title)} | Ambaron`,
+    kind: "private",
+    styles: ["css/approve.css"],
+    body: `<section class="kt-approve">
+<div class="kt-approve__in">
+${inner}
+</div>
+</section>`,
+  });
+}
+
+/** One sentence in the notice card, under its heading. */
+function notice(heading: string, words: string): string {
+  return noticePage(
+    `${escapeHtml(heading)} | Ambaron`,
+    escapeHtml(heading),
+    `<p class="kt-signin__lead">${escapeHtml(words)}</p>`,
+  );
+}
+
+/**
+ * The summary's lines as the page sets them: a line that ends with a colon is set as the head of
+ * the lines that follow it, and the others as rows of one list. Only how a line is drawn rests on
+ * this, never what it says: every word is still the stored approval's, in its order.
+ */
+function linesAsGroups(lines: readonly string[]): string {
+  const parts: string[] = [];
+  let rows: string[] = [];
+  const closeRows = () => {
+    if (rows.length > 0) {
+      parts.push(`<ul class="kt-approve__rows">${rows.join("")}</ul>`);
+      rows = [];
+    }
+  };
+  for (const line of lines) {
+    if (line.endsWith(":")) {
+      closeRows();
+      parts.push(`<p class="kt-approve__head">${escapeHtml(line)}</p>`);
+    } else {
+      rows.push(`<li>${escapeHtml(line)}</li>`);
+    }
+  }
+  closeRows();
+  return parts.join("\n");
+}
+
+const SUBJECT = "Subject: ";
+
+/**
+ * The email as a letter on the page: its subject in the bar and its text under it, with its line
+ * breaks. The stored text opens with "Subject: ", the subject, and an empty line
+ * (approvalSummary); a text that does not is shown whole, as it is.
+ */
+function emailCard(preformatted: string): string {
+  const cut = preformatted.indexOf("\n\n");
+  if (!preformatted.startsWith(SUBJECT) || cut < 0) {
+    return `<div class="kt-approve__mail"><pre class="kt-approve__text">${escapeHtml(preformatted)}</pre></div>`;
+  }
+  const subject = preformatted.slice(SUBJECT.length, cut);
+  const text = preformatted.slice(cut + 2);
+  return `<div class="kt-approve__mail">
+<p class="kt-approve__bar"><span class="kt-approve__label">Subject</span> <span class="kt-approve__subject">${escapeHtml(subject)}</span></p>
+<pre class="kt-approve__text">${escapeHtml(text)}</pre>
+</div>`;
 }
 
 /**
@@ -50,7 +93,6 @@ function shell(title: string, body: string): string {
  */
 function renderOutreachPage(view: ApprovalView): string {
   const { summary } = view;
-  const title = escapeHtml(summary.title);
   if (view.state !== "pending") {
     const words =
       view.state === "used"
@@ -58,14 +100,16 @@ function renderOutreachPage(view: ApprovalView): string {
         : view.state === "expired"
           ? OUTREACH_APPROVAL_RESULT.expired
           : OUTREACH_APPROVAL_RESULT.noLongerValid;
-    return shell(summary.title, `<h1>${title}</h1><p>${escapeHtml(words)}</p>`);
+    return notice(summary.title, words);
   }
-  const lines = summary.lines.map((line) => `<li>${escapeHtml(line)}</li>`).join("");
-  const email = summary.preformatted ? `<pre>${escapeHtml(summary.preformatted)}</pre>` : "";
   const after = (summary.linesAfter ?? []).map((line) => `<p>${escapeHtml(line)}</p>`).join("");
-  return shell(
+  return documentPage(
     summary.title,
-    `<h1>${title}</h1><ul class="plain">${lines}</ul>${email}${after}<form method="post"><button type="submit">${escapeHtml(OUTREACH_APPROVE_BUTTON)}</button></form>`,
+    `<h1 class="kt-approve__h1">${escapeHtml(summary.title)}</h1>
+${linesAsGroups(summary.lines)}
+${summary.preformatted ? emailCard(summary.preformatted) : ""}
+<div class="kt-approve__after">${after}</div>
+<form class="kt-approve__act" method="post"><button class="btn btn--lg btn--block" type="submit">${escapeHtml(OUTREACH_APPROVE_BUTTON)}</button></form>`,
   );
 }
 
@@ -78,24 +122,29 @@ export function renderApprovalPage(view: ApprovalView): string {
   const amount =
     view.summary.amountCents === undefined
       ? ""
-      : `<p class="amount">${dollars(view.summary.amountCents)}</p>`;
-  const details = `<h1>${escapeHtml(view.summary.title)}</h1>${amount}<ul>${lines}</ul>`;
+      : `<p class="kt-approve__amount">${dollars(view.summary.amountCents)}</p>`;
+  const details = `<h1 class="kt-approve__h1">${escapeHtml(view.summary.title)}</h1>
+${amount}
+<ul class="kt-approve__rows">${lines}</ul>`;
   if (view.state === "used") {
-    return shell(
+    return documentPage(
       "Already approved",
-      `${details}<p>This was already approved. Nothing more to do.</p>`,
+      `${details}
+<p class="kt-approve__state">This was already approved. Nothing more to do.</p>`,
     );
   }
   if (view.state === "expired" || view.state === "no_longer_valid") {
-    return shell(
+    return documentPage(
       "Link expired",
-      `${details}<p>This link has expired. Text Ambaron and it will send a new one.</p>`,
+      `${details}
+<p class="kt-approve__state">This link has expired. Text Ambaron and it will send a new one.</p>`,
     );
   }
-  return shell(
+  return documentPage(
     "Approve",
-    `${details}<form method="post"><button type="submit">Approve</button></form>
-<p class="small">The link works once. Anyone who has it can approve, so do not forward it.</p>`,
+    `${details}
+<form class="kt-approve__act" method="post"><button class="btn btn--lg btn--block" type="submit">Approve</button></form>
+<p class="kt-approve__small">The link works once. Anyone who has it can approve, so do not forward it.</p>`,
   );
 }
 
@@ -122,8 +171,10 @@ export function renderResultPage(outcome: ResultOutcome, kind?: ActionKind | und
           : outcome === "expired"
             ? OUTREACH_APPROVAL_RESULT.expired
             : OUTREACH_APPROVAL_RESULT.noLongerValid;
-    const heading = outcome === "approved" ? "Approved" : "Approve the first emails to dealers";
-    return shell(heading, `<h1>${escapeHtml(heading)}</h1><p>${escapeHtml(words)}</p>`);
+    return notice(
+      outcome === "approved" ? "Approved" : "Approve the first emails to dealers",
+      words,
+    );
   }
   const text: Record<ResultOutcome, [string, string]> = {
     approved: ["Approved", "Done. Ambaron will take it from here and text you what happens."],
@@ -137,5 +188,5 @@ export function renderResultPage(outcome: ResultOutcome, kind?: ActionKind | und
     ],
   };
   const [title, message] = text[outcome];
-  return shell(title, `<h1>${escapeHtml(title)}</h1><p>${escapeHtml(message)}</p>`);
+  return notice(title, message);
 }

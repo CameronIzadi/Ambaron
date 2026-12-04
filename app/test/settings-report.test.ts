@@ -25,7 +25,6 @@ const PRODUCTION: Record<string, string> = {
   LINQ_WEBHOOK_SECRET: `whsec_${Buffer.alloc(32, 9).toString("base64")}`,
   LINQ_FROM_NUMBER: "+13055550143",
   CLIENT_ADDRESS_HEADER: "true-client-ip",
-  SIGNUP_CAP: "20",
   QUEUE: "inline",
   STOP_GRACE_SECONDS: "50",
 };
@@ -102,6 +101,15 @@ describe("the settings report", () => {
     expect(report.lines.join("\n")).not.toMatch(/zqx|k9Wj|pLm/);
   });
 
+  it("names SUPPORT_EMAIL when it is set, and shows no part of the address", () => {
+    const withSupport = { ...PRODUCTION, SUPPORT_EMAIL: "zqx77help@zqx78mail.example" };
+    const report = settingsReport(env(withSupport));
+    expect(report.exitCode).toBe(0);
+    expect(listedAsSet(report.lines)).toContain("SUPPORT_EMAIL");
+    expectNoValue(report.lines, withSupport);
+    expect(report.lines.join("\n")).not.toMatch(/zqx77|zqx78|@/);
+  });
+
   it("shows no value of a set the loader accepts either", () => {
     const report = settingsReport(env(PRODUCTION));
     expect(report.exitCode).toBe(0);
@@ -125,7 +133,6 @@ describe("the settings report", () => {
       "  LINQ_WEBHOOK_SECRET",
       "  LINQ_FROM_NUMBER",
       "  STOP_GRACE_SECONDS",
-      "  SIGNUP_CAP",
       "Names that look like Ambaron's settings but are not ones it knows: none.",
       "The settings check passed for production. Nothing was connected to.",
     ]);

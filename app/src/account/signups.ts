@@ -159,7 +159,7 @@ export async function claimSignUp(
  * claimSignUp, also handing back when the sign-up was made, whether it holds a place, the Google
  * account whose code it was, if any, and the session whose page showed that code (null for a typed
  * sign-up, or once that session's row is gone). The router uses it under the cap's lock
- * (docs/waitlist.md): a sign-up from an invitation is let in on its own place, and a code that
+ * (docs/signup-cap.md): a sign-up from an invitation is let in on its own place, and a code that
  * finds no place puts its address on the waitlist from when the sign-up was made. The same rules
  * and the same one update.
  *

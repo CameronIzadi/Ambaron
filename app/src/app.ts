@@ -28,6 +28,7 @@ import { PassSending } from "./billing/pass-send.js";
 import { Passes } from "./billing/pass-service.js";
 import { useClosingNotes } from "./billing/pass-store.js";
 import { passTimerHandlers } from "./billing/pass-timers.js";
+import { sweepPassWaitlist } from "./billing/pass-waitlist.js";
 import { FakePayments, type PaymentsAdapter } from "./billing/payments.js";
 import { Billing, type ReconcilePass } from "./billing/service.js";
 import type { PassPrompt } from "./billing/stripe.js";
@@ -94,6 +95,7 @@ import type { RecallProvider } from "./recalls/types.js";
 import { type CheckPass, type PaceClock, RequestPace, SearchCheck } from "./searches/check.js";
 import { registerSearchCommands } from "./searches/commands.js";
 import { Vault } from "./secrets/vault.js";
+import { strictTransportHeader } from "./site/policy.js";
 import { TimerHandlers } from "./timers/handlers.js";
 import { pacingSettingsFrom } from "./timers/pacing.js";
 import { timerSettingsFrom } from "./timers/settings.js";
@@ -652,7 +654,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     // A plan of first emails is approved only while it can be released now (docs/pass.md).
     outreachMayRelease: (tx, input) => planMayBeReleased(tx, input, config),
   });
-  // With SIGNUP_CAP set, a full email field puts the address on the waitlist (docs/waitlist.md).
+  // With SIGNUP_CAP set, a full email field puts the address on the waitlist (docs/signup-cap.md).
   const account = new Account({
     db,
     clock,
@@ -993,6 +995,12 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     };
     // Old sign-ups, links and ended sessions are removed. Nothing waits on this.
     await account.sweep().finally(beat);
+    // And the Buying Pass's waitlist rows from the website that have been kept long enough
+    // (docs/pass-waitlist.md).
+    await sweepPassWaitlist(db, {
+      now: clock.now(),
+      keepDays: config.PASS_WAITLIST_KEEP_DAYS,
+    }).finally(beat);
     // So is what was kept about numbers that were turned away a month ago.
     await router?.sweepTurnedAway().finally(beat);
     // And the stored cars whose time is up (docs/listings.md, rule 4).
@@ -1306,6 +1314,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
         lineNumber: linq?.fromNumber ?? overrides.lineNumber,
       },
     },
+    // The Buying Pass's waitlist from the website (docs/pass-waitlist.md).
+    passWaitlist: { db, now: () => clock.now(), settings: config, vault },
     dealerPages: dealerInvitePage,
     onDeliveryFailed: (providerRef) => outbox.markUndelivered("linq", providerRef),
     onChatHealth: chatHealthFromWebhook,
@@ -1339,6 +1349,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       ),
       ...(background.now ? { now: background.now } : {}),
     }),
+    // Browsers go only to the secure address once they have seen it, when the site is https.
+    strictTransport: strictTransportHeader(config.PUBLIC_BASE_URL, config.HSTS_MAX_AGE_SECONDS),
   });
 
   return {

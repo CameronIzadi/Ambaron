@@ -1164,6 +1164,12 @@
   max-width: 24em;
   font-size: 18.5px;
 }
+/* a name or an address inside the lead (a dealership's): the ink's own weight, broken anywhere */
+.kt-signin__card .kt-signin__lead strong {
+  font-weight: 600;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
 .kt-signin__acts {
   display: grid;
   gap: 12px;
@@ -1255,93 +1261,14 @@
   }
 }
 
-/* ---------- Layout B: one message in one panel ---------- */
-.kt-signin__b {
-  max-width: 1240px;
-  margin-inline: auto;
-  padding-left: max(var(--gut), env(safe-area-inset-left, 0px));
-  padding-right: max(var(--gut), env(safe-area-inset-right, 0px));
-}
-.kt-signin__bcard {
-  /* the panel hangs from the top at a fixed distance, so it grows downward and does not move when the
-     web fonts arrive (centred, it jumped 12px on a phone) */
-  display: grid;
-  place-items: start center;
-  min-height: clamp(440px, calc(100svh - 112px), 560px);
-  padding: clamp(48px, 11.5svh, 104px) 16px 48px;
-  --sun-x: 50%;
-  --sun-y: 104%;
-  --sun-w: 96%;
-  --sun-h: 86%;
-}
-.kt-signin__box {
-  display: grid;
-  justify-items: center;
-  width: min(440px, 100%);
-  padding: 32px 28px;
-  text-align: center;
-}
-.kt-signin__box .ip__avatar {
-  width: 46px;
-  height: 46px;
-  border-radius: 50%;
-  background: #1e5b3c;
-  color: #ffffff;
-  display: grid;
-  place-items: center;
-  font: 500 23px / 1 var(--serif);
-}
-.kt-signin__boxh1 {
-  margin-top: 20px;
-  font: 400 clamp(32px, 2.6vw, 38px) / 1.08 var(--serif);
-  letter-spacing: -0.018em;
-  color: var(--ink);
-  text-wrap: balance;
-}
-.kt-signin__box .kt-signin__lead {
-  margin-top: 12px;
-  font-size: 17px;
-}
-.kt-signin__box .kt-signin__lead .kt-link {
-  padding-block: 14px;
-  font-weight: 500;
-}
-.kt-signin__box > .btn,
-.kt-signin__box > form {
-  margin-top: 28px;
-}
-.kt-signin__box > form {
-  display: grid;
-  gap: 16px;
-  width: 100%;
-  text-align: left;
-}
-.kt-signin__box .kt-signin__small {
-  margin-top: 16px;
-  font-size: 14.5px;
-}
-@media (max-width: 640px) {
-  .kt-signin__b {
-    padding-inline: max(6px, env(safe-area-inset-left, 0px))
-      max(6px, env(safe-area-inset-right, 0px));
-  }
-  .kt-signin__bcard {
-    padding: clamp(32px, 9svh, 80px) 16px 32px;
-  }
-  .kt-signin__box {
-    width: 100%;
-    padding: 28px 20px;
-  }
-}
-
-/* A list to choose from (the waitlist's states), drawn as the design's field. The arrow is two gradients,
+/* A list to choose from (the states), drawn as the page's own field. The arrow is two gradients,
    so nothing is loaded for it. */
 .kt-field select {
   width: 100%;
-  height: 56px;
-  padding: 0 48px 0 22px;
+  height: 58px;
+  padding: 0 48px 0 24px;
   border: 0;
-  border-radius: 999px;
+  border-radius: 10px;
   outline: none;
   -webkit-appearance: none;
   appearance: none;
@@ -1354,16 +1281,33 @@
     calc(100% - 22px) 50%;
   background-size: 6px 6px;
   background-repeat: no-repeat;
-  box-shadow: inset 0 0 0 1px #8e8a82;
+  box-shadow:
+    inset 0 0 0 1px #8e8a82,
+    0 1px 2px rgba(20, 20, 18, 0.04);
   font: inherit;
-  font-size: 17px;
+  font-size: 18px;
   color: var(--ink);
   cursor: pointer;
   transition: box-shadow 0.2s ease;
 }
 .kt-field select:focus-visible {
   box-shadow: inset 0 0 0 2px var(--ink);
-  border-radius: 999px;
+  border-radius: 10px;
+}
+/* A form inside a notice card (the way off the waitlist, a state to save): its label and what is
+   wrong stand at the left, and its field is squarish, as the card's buttons are. */
+.kt-signin__acts form {
+  gap: 14px;
+}
+.kt-signin__acts .kt-field,
+.kt-signin__acts .kt-signin__error {
+  text-align: left;
+}
+.kt-signin__card .kt-field input {
+  border-radius: 10px;
+}
+.kt-signin__card .kt-field input:focus-visible {
+  border-radius: 10px;
 }
 @media (forced-colors: active) {
   .kt-field select {

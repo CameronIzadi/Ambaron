@@ -1,11 +1,14 @@
-// The waitlist's pages (docs/waitlist.md): a title, a heading and what follows it. Every word is
-// fixed here, and every value that is not (a token) goes through escapeHtml. None of them writes
-// an email address back. There is no script.
+// The sign-up cap's pages (docs/signup-cap.md): a title, a heading and what follows it. Every word
+// is fixed here, and every value that is not (a token) goes through escapeHtml. None of them writes
+// an email address back. There is no script. Only a cap that is set ever shows the first of them.
 //
-// The design has no waitlist page, so these take the one-panel manner of its dead-link page, with
-// its field for the list of states and its button (panelPage in src/account/pages.ts).
+// "Waitlist" in the code's names is older than the owner's decision of 2026-12-01: the waitlist is
+// the Buying Pass's list by state. So no word a person reads here says waitlist or list.
+//
+// Each is the site's notice card (noticePage in src/account/pages.ts): one message and at most one
+// form, in front of the product dimmed.
 
-import { escapeHtml, panelPage } from "./pages.js";
+import { actions, escapeHtml, noticePage } from "./pages.js";
 import { JOIN_PATH, US_STATES, WAITLIST_STATE_PATH } from "./waitlist.js";
 
 export interface WaitlistPage {
@@ -22,10 +25,10 @@ export function waitlistFullPage(stateToken: string): WaitlistPage {
     ([code, name]) => `<option value="${escapeHtml(code)}">${escapeHtml(name)}</option>`,
   ).join("\n");
   return {
-    title: "You're on the list | Ambaron",
-    heading: "You're on the list",
-    body: `<p class="kt-signin__lead">Every place is taken right now. Your email address is saved on the list, and when a place opens, an invitation may come to it by email.</p>
-<form method="post" action="${WAITLIST_STATE_PATH}">
+    title: "The pilot is full | Ambaron",
+    heading: "The pilot is full",
+    body: `<p class="kt-signin__lead">Every place in the pilot is taken right now. Your email address is saved, and when a place opens, an invitation may come to it by email.</p>
+${actions(`<form method="post" action="${WAITLIST_STATE_PATH}">
 <input type="hidden" name="token" value="${escapeHtml(stateToken)}">
 <div class="kt-field">
 <label for="state">Which state do you live in?</label>
@@ -35,7 +38,7 @@ ${options}
 </select>
 </div>
 <button class="btn btn--lg btn--block" type="submit">Save</button>
-</form>
+</form>`)}
 <p class="kt-signin__small">Searches are not limited to one state. Your state tells us where people are waiting.</p>`,
   };
 }
@@ -57,7 +60,7 @@ export function stateNotSavedPage(): WaitlistPage {
   return {
     title: "Nothing was saved | Ambaron",
     heading: "Nothing was saved",
-    body: `<p class="kt-signin__lead">That form could not be used, so nothing was changed. Your place on the list is not affected.</p>`,
+    body: `<p class="kt-signin__lead">That form could not be used, so nothing was changed. Anything saved before is as it was.</p>`,
   };
 }
 
@@ -67,7 +70,7 @@ export function joinPage(): WaitlistPage {
     title: "There's room for you | Ambaron",
     heading: "There's room for you",
     body: `<p class="kt-signin__lead">Tap the button to get your sign-up code and the first text to send Ambaron.</p>
-<form method="post"><button class="btn btn--lg btn--block" type="submit">Continue</button></form>`,
+${actions('<form method="post"><button class="btn btn--lg btn--block" type="submit">Continue</button></form>')}`,
   };
 }
 
@@ -87,5 +90,5 @@ export function joinLink(baseUrl: string, token: string): string {
 
 /** A whole document for one of the pages above, in the site's layout. */
 export function waitlistDocument(page: WaitlistPage): string {
-  return panelPage(page.title, page.heading, page.body);
+  return noticePage(page.title, page.heading, page.body);
 }

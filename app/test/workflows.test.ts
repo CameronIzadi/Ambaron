@@ -13,7 +13,6 @@ const production = {
   AMBARON_VAULT_KEY: Buffer.alloc(32, 7).toString("base64"),
   OPENAI_API_KEY: "unused",
   CLIENT_ADDRESS_HEADER: "true-client-ip",
-  SIGNUP_CAP: "20",
   PUBLIC_BASE_URL: "https://ambaron.test",
 };
 const keys = { INNGEST_EVENT_KEY: "event-key-for-tests", INNGEST_SIGNING_KEY: "signkey-test-00ff" };

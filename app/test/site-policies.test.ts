@@ -11,6 +11,7 @@ import { GOOGLE_COOKIE_LIFE_MS } from "../src/account/google.js";
 import { CONSENT_LINE } from "../src/account/pages.js";
 import { LINK_LIFE_MINUTES, SESSION_IDLE_MS, SESSION_LIFE_MS } from "../src/account/service.js";
 import { SIGNUP_LIFE_MS } from "../src/account/signups.js";
+import { NOTIFIED_KEEP_DAYS } from "../src/billing/pass-waitlist.js";
 import { loadConfig } from "../src/config.js";
 import type { Database } from "../src/db/client.js";
 import { signinLinks } from "../src/db/schema.js";
@@ -20,7 +21,13 @@ import { TURNED_AWAY_KEPT_MS } from "../src/events/router.js";
 import { DELETE_FRESH_MS } from "../src/http/account.js";
 import { CONSIDERED_LIFE_MS, ENDED_SEARCH_LIFE_MS, SHOWN_LIFE_MS } from "../src/listings/store.js";
 import { escapeHtml } from "../src/site/html.js";
-import { fillWords, POLICIES_DRAFT, policyNotice } from "../src/site/policies.js";
+import {
+  fillWords,
+  keptFor,
+  POLICIES_DRAFT,
+  policyNotice,
+  policyWords,
+} from "../src/site/policies.js";
 import { PUBLIC_CSP } from "../src/site/policy.js";
 import { freshDatabase, type Harness, harness, replyOnce } from "./helpers.js";
 
@@ -297,5 +304,27 @@ describe("the periods the privacy page states", () => {
     own.clock.advanceMinutes(2);
     await own.ambaron.account.sweep();
     expect(await count()).toBe(0);
+  });
+});
+
+describe("what the two pages say of the Buying Pass's waitlist", () => {
+  it("states how long an entry is kept from the settings and the sweep's own constant", async () => {
+    const privacy = await page("/privacy");
+    expect(privacy).toContain("<strong>An entry on the Buying Pass waitlist</strong>");
+    // The harness runs with the loader's default, 730 days.
+    // Said as the other periods are: housekeeping deletes it at its next pass after that age.
+    expect(privacy).toContain("or two years after you joined.");
+    expect(privacy).not.toContain("two years at the latest");
+    expect(privacy).toContain(`It is deleted ${NOTIFIED_KEEP_DAYS} days after that email`);
+    expect(privacy).toContain('<a class="kt-link" href="/waitlist">waitlist page</a>');
+    expect(await page("/terms")).toContain('<a class="kt-link" href="/waitlist">waitlist</a>');
+  });
+
+  it("writes whole years as years and anything else as days", () => {
+    expect(keptFor(730)).toBe("two years");
+    expect(keptFor(365)).toBe("one year");
+    expect(keptFor(400)).toBe("400 days");
+    const words = policyWords({ ...loadConfig({}), PASS_WAITLIST_KEEP_DAYS: 90 });
+    expect(words["pass-waitlist-kept"]).toBe("90 days");
   });
 });

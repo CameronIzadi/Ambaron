@@ -797,7 +797,7 @@ describe("the confirmation email", () => {
         // The page a mail scanner opens: one button whose form posts to its own address, no script.
         expect(response.status, method).toBe(200);
         const html = await response.text();
-        expect(html).toContain('<form class="kt-dealer__form" method="post">');
+        expect(html).toContain('<form method="post">');
         expect(html).not.toMatch(/<script/i);
       } else {
         expect(response.status, method).toBeLessThan(500);
