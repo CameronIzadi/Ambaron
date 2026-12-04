@@ -210,25 +210,6 @@ html {
   color: var(--ink-3);
   text-wrap: pretty;
 }
-.kt-account__foot {
-  margin-top: 16px;
-  font-size: 16px;
-  line-height: 1.5;
-  color: var(--ink-3);
-}
-.kt-account__none,
-.kt-account__empty {
-  padding: 22px 24px;
-  font-size: 17px;
-  line-height: 1.5;
-  color: var(--ink-2);
-  text-wrap: pretty;
-}
-.kt-account__empty {
-  border-top: 1px solid var(--line);
-  font-size: 16px;
-  color: var(--ink-3);
-}
 
 /* ---------- the plan and the month's use of it ---------- */
 .kt-account__plan {
@@ -755,7 +736,6 @@ html {
   font-size: 17px;
   line-height: 1.5;
   color: var(--ink-2);
-  text-wrap: pretty;
 }
 .kt-account__list li + li {
   border-top: 1px solid var(--line);
@@ -969,8 +949,6 @@ html {
   .kt-account__switchrow,
   .kt-account__row,
   .kt-account__way,
-  .kt-account__none,
-  .kt-account__empty,
   .kt-account__list li,
   .kt-account__stays,
   .kt-account__confirmhead,
