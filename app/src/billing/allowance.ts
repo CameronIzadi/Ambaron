@@ -301,10 +301,10 @@ export async function refreshOrGoOn(plans: PlanLinks, customerId: string): Promi
  * first (a scoped transaction does that, and throws ClaimLost when the hold is gone, as before
  * Billing.apply's owner write), and again inside the account service's own transaction, which is
  * handed the claim, so a worker that lost its event makes no link and uses up no limit. The
- * manage_plan tool asks through here too.
+ * manage_plan tool asks through here too, and so does "delete my data" (src/account/delete-command.ts).
  */
 export async function accountLinkHeld(
-  plans: PlanLinks,
+  plans: Pick<PlanLinks, "accountLink">,
   scope: Scope,
   input: { conversationId: string; key: string; runId?: string | undefined },
 ): Promise<AccountLinkAnswer> {

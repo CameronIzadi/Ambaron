@@ -55,6 +55,8 @@ PRIVATE_GETS.push(`/join/${"x".repeat(43)}`);
 // The plan's two GETs. Without a session the card page is an ordinary private answer (a redirect
 // to sign in): only the card page itself, behind a session, carries the card class's header.
 PRIVATE_GETS.push("/account/plus/done", "/account/card");
+// "Delete my data": without a session, a redirect to sign in, with the private class's headers.
+PRIVATE_GETS.push("/account/delete");
 
 /**
  * Every path that answers a form, each with the class its answer leaves with: all private, the
@@ -79,6 +81,9 @@ const PRIVATE_POSTS = [
   // Google sign-in's one form of the account page, Disconnect: with Google off (as here), the
   // ordinary 404. Connect Google is a link to the start route, a GET.
   "/account/google/disconnect",
+  // "Delete my data", under the Account view: the form with the word, and the fresh sign-in.
+  "/account/delete",
+  "/account/delete/sign-in",
 ];
 
 /** What each form on a fixed path answers an empty form with no session with; any other, 404. */
@@ -94,6 +99,8 @@ const NO_SESSION_STATUS: Record<string, number> = {
   "/account/plan/resume": 303,
   "/account/plus": 303,
   "/account/card/done": 303,
+  "/account/delete": 303,
+  "/account/delete/sign-in": 303,
 };
 /** Where the ones that answer 303 send the browser: the sign-in form, or home after a sign-out. */
 const NO_SESSION_GOES: Record<string, string> = {
@@ -104,6 +111,8 @@ const NO_SESSION_GOES: Record<string, string> = {
   "/account/plan/resume": "/signin",
   "/account/plus": "/signin",
   "/account/card/done": "/signin",
+  "/account/delete": "/signin",
+  "/account/delete/sign-in": "/signin",
 };
 
 function form(fields: Record<string, string>): RequestInit {
@@ -485,6 +494,8 @@ describe("a form refused as from another site", () => {
     "/account/plus": "/account",
     "/account/card/done": "/account",
     "/account/google/disconnect": "/account/details",
+    "/account/delete": "/account/details",
+    "/account/delete/sign-in": "/account/details",
     "/waitlist/state": "/",
     [`/join/${"x".repeat(43)}`]: "/",
     "/calculator": "/calculator",

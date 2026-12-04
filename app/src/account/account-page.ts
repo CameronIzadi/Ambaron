@@ -51,8 +51,9 @@ export interface AccountView extends AccountFacts {
   signedInByGoogle: boolean;
   /**
    * Whether the Account view ends with "Your data" and its link to the page where the buyer
-   * deletes their account. Left out, the block is not drawn: no route serves that page yet
-   * (src/account/delete-pages.ts), and a page must not link to an address nothing answers.
+   * deletes their account (src/account/delete-pages.ts). The route sets it when the deletion was
+   * handed to it, as the app always does. Left out, the block is not drawn: a site built without
+   * the deletion serves no such page, and a page must not link to an address nothing answers.
    */
   deleteOffered?: boolean | undefined;
 }

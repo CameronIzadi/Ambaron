@@ -50,6 +50,7 @@ import {
   webSessions,
 } from "../src/db/schema.js";
 import { customerScope, systemRun } from "../src/db/scope.js";
+import { DELETE_FRESH_MS } from "../src/http/account.js";
 import { Vault } from "../src/secrets/vault.js";
 import { freshDatabase, type Harness, harness, newPhone, refusal, replyOnce } from "./helpers.js";
 
@@ -1689,12 +1690,17 @@ describe("the whole way through the HTTP app", () => {
       ["POST", "/account/improve"],
       ["POST", "/account/plus"],
       ["POST", "/account/plan/cancel"],
+      // "Delete my data" is a buyer's: a Google account with no phone has no buyer to delete, so
+      // the page, its button (with the word typed) and its sign-in link all send it back.
+      ["GET", "/account/delete"],
+      ["POST", "/account/delete"],
+      ["POST", "/account/delete/sign-in"],
       ["POST", "/account/google/disconnect"],
     ] as const) {
       const response =
         method === "GET"
           ? await browser.go(path)
-          : await browser.post(path, { form: token, use: "off" });
+          : await browser.post(path, { form: token, use: "off", confirm: "DELETE" });
       expect(response.status, path).toBe(303);
       expect(response.headers.get("location"), path).toBe(
         path === "/account/google/disconnect" ? "/signin" : "/account",
@@ -1702,6 +1708,8 @@ describe("the whole way through the HTTP app", () => {
     }
     // Being sent back from the two views made no code: only a load of /account itself makes one.
     expect((await codesOf(h, id)).length).toBe(codes);
+    // The delete routes deleted nothing of it.
+    expect((await accountsOfSub(h, sub)).map((account) => String(account.id))).toEqual([id]);
     // Connect needs a buyer's session.
     const connect = await browser.go("/auth/google/start?for=connect", {
       headers: { "sec-fetch-site": "same-origin" },
@@ -1718,6 +1726,54 @@ describe("the whole way through the HTTP app", () => {
     const out = await browser.post("/signout", { form: token });
     expect(out.status).toBe(303);
     expect((await browser.account()).status).toBe(303);
+  });
+
+  it("lets a buyer whose session Google started delete inside the fifteen minutes, and not after them", async () => {
+    const h = site();
+    const buyer = await typedBuyer(h, "google.delete@example.com", usPhone());
+    const sub = newSub();
+    const claims = { sub, email: "google.delete@gmail.com" };
+    const browser = new Browser(h);
+    await pressGoogle(browser, "signup", claims);
+    await tieByPhone(h, sub, buyer);
+    const stillThere = async () =>
+      (
+        await systemRun(h.ambaron.db, (tx) =>
+          tx.select({ id: customers.id }).from(customers).where(eq(customers.id, buyer)),
+        )
+      ).length;
+
+    // The session "Continue with Google" started is a sign-in like a texted link's: while it is
+    // younger than the fifteen minutes, the page before the button opens for the buyer.
+    const page = await browser.account("/account/delete");
+    expect(page.status).toBe(200);
+    expect(page.html).toContain('<label for="confirm-word">Type DELETE to confirm</label>');
+
+    // Past them, the same session opens only the panel, and its button deletes nothing.
+    h.clock.advanceMinutes(DELETE_FRESH_MS / 60_000 + 1);
+    const late = await browser.account("/account/delete");
+    expect(late.status).toBe(200);
+    expect(late.html).toContain("Sign in again to do this");
+    expect(late.html).not.toContain('name="confirm"');
+    const refused = await browser.post("/account/delete", { form: late.token, confirm: "DELETE" });
+    expect(refused.status).toBe(403);
+    expect(await refused.text()).toContain("Sign in again to do this");
+    expect(await stillThere()).toBe(1);
+    expect(browser.jar.has(SESSION)).toBe(true);
+
+    // Pressing "Continue with Google" again is a new sign-in, and with it DELETE deletes: the
+    // buyer is gone, and this browser is signed out.
+    await pressGoogle(browser, "signin", claims);
+    const again = await browser.account("/account/delete");
+    expect(again.html).toContain('<label for="confirm-word">Type DELETE to confirm</label>');
+    const gone = await browser.post("/account/delete", { form: again.token, confirm: "DELETE" });
+    expect(gone.status).toBe(200);
+    expect(await gone.text()).toContain("Your data is deleted");
+    expect(await stillThere()).toBe(0);
+    expect(browser.jar.has(SESSION)).toBe(false);
+    const after = await browser.go("/account");
+    expect(after.status).toBe(303);
+    expect(after.headers.get("location")).toBe("/signin");
   });
 
   it("opens the buyer's account page and plan routes once the phone has tied the account", async () => {

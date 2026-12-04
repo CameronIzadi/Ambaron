@@ -2133,20 +2133,24 @@ describe('the account\'s three views (docs/account.md, "The account page")', () 
     expect(billing).not.toHaveBeenCalled();
   });
 
-  it("draws no Your data block and no link to the page that deletes an account, which no route serves", async () => {
+  it("ends the Account view with Your data, whose link is to a page the app serves behind the session", async () => {
     const { h, phone } = await withCustomer();
     const cookie = await signIn(h, phone);
     const details = await accountHtml(h, cookie, DETAILS_VIEW);
-    expect(details).not.toContain("Your data");
-    expect(details).not.toContain("Delete my data");
-    expect(details).not.toContain("/account/delete");
-    expect(details).not.toContain('id="delete"');
-    for (const path of ["/account/delete", "/account/delete/sign-in"]) {
-      const response = await h.ambaron.http.request(path, { headers: { cookie } });
-      expect(response.status, path).toBe(404);
-      expect(response.headers.get("content-security-policy"), path).toBe(PRIVATE_CSP);
-      expect(response.headers.get("cache-control"), path).toBe("no-store");
-    }
+    expect(details).toContain('<section class="kt-account__sec" id="delete"');
+    expect(details).toContain('href="/account/delete">Delete my data</a>');
+    const page = await h.ambaron.http.request("/account/delete", { headers: { cookie } });
+    expect(page.status).toBe(200);
+    expect(page.headers.get("content-security-policy")).toBe(PRIVATE_CSP);
+    expect(page.headers.get("cache-control")).toBe("no-store");
+    const without = await h.ambaron.http.request("/account/delete");
+    expect(without.status).toBe(303);
+    expect(without.headers.get("location")).toBe("/signin");
+    // The fresh sign-in is a form's path only.
+    const signIn404 = await h.ambaron.http.request("/account/delete/sign-in", {
+      headers: { cookie },
+    });
+    expect(signIn404.status).toBe(404);
   });
 });
 

@@ -22,6 +22,20 @@ import {
   accountPrivacyPage,
   BILLING_OFF,
 } from "../account/account-page.js";
+import {
+  DELETE_FRESH_MINUTES,
+  DELETE_PATH,
+  DELETE_SIGN_IN_PATH,
+  deletedPage,
+  deleteFailedPage,
+  deletePage,
+  deleteRefusedPage,
+  freshSignInPage,
+  linkFailedPage,
+  linkLimitPage,
+  linkNotSentPage,
+  linkOnItsWayPage,
+} from "../account/delete-pages.js";
 import type { GoogleAccountView, GoogleDoor } from "../account/google-types.js";
 import {
   deadLinkPage,
@@ -96,7 +110,49 @@ export interface AccountHttpDeps {
    * not enabled, no button or Connect Google is drawn and the Google routes answer 404.
    */
   google?: GoogleDoor | undefined;
+  /**
+   * "Delete my data": the buyer's deletion (docs/deletion.md), handed in by src/app.ts, which is
+   * the one file that reaches src/deletion/. The app always gives it; a test of other pages may
+   * leave it out, and then the delete page's paths are not served and the Account view draws no
+   * "Your data".
+   */
+  deletions?: AccountDeletions | undefined;
 }
+
+/**
+ * What the delete page needs of the buyer's deletion: `ambaron.deletions`' own two calls, with their
+ * answers as docs/deletion.md gives them, and the function's sentence for a buyer it refuses
+ * (PASS_REFUSAL_TEXT). Always called with the session's customer id and nothing else.
+ */
+export interface AccountDeletions {
+  /** Read only: whether the button may be offered, and the buyer's plan for the page's words. */
+  check(
+    customerId: string,
+  ): Promise<
+    | { allowed: true; plan: "free" | "plus" }
+    | { allowed: false; reason: "has_pass_rows" | "not_found" }
+  >;
+  /** Deletes the buyer. Throws only when it failed at its first step, with nothing changed. */
+  deleteBuyer(
+    customerId: string,
+  ): Promise<
+    | { status: "deleted" }
+    | { status: "started" }
+    | { status: "refused"; reason: "has_pass_rows" }
+    | { status: "not_found" }
+  >;
+  /** The function's sentence for a refused buyer, shown as it is. */
+  refusedText: string;
+}
+
+/**
+ * How recently a session must have been made for the buyer to delete with it: a sign-in from the
+ * last fifteen minutes, asked at the page and again at the button. A constant, not a setting.
+ */
+export const DELETE_FRESH_MS = DELETE_FRESH_MINUTES * 60_000;
+
+/** The one word the delete form takes, compared trimmed and without regard to case. */
+export const DELETE_WORD = "delete";
 
 /**
  * The private pages' header, under the name it had before src/site/policy.ts held both classes.
@@ -137,6 +193,8 @@ const PATHS: readonly (readonly [path: string, back: string])[] = [
   [PLAN_DONE, PLAN_DONE],
   ["/account/improve", PRIVACY_PATH],
   [GOOGLE_DISCONNECT_PATH, DETAILS_PATH],
+  [DELETE_PATH, DETAILS_PATH],
+  [DELETE_SIGN_IN_PATH, DETAILS_PATH],
   ["/account/*", PLAN_DONE],
   [SIGNOUT_PATH, DETAILS_PATH],
 ];
@@ -271,8 +329,17 @@ function clientAddress(
 
 /** One named field of a posted form, when it is a plain string. */
 async function formField(c: Context, name: string): Promise<string | undefined> {
-  const body = await c.req.parseBody().catch(() => ({}) as Record<string, unknown>);
-  const value = body[name];
+  return fieldOf(await postedForm(c), name);
+}
+
+/** The whole posted form, read to its end. A body that cannot be read is an empty form. */
+function postedForm(c: Context): Promise<Record<string, unknown>> {
+  return c.req.parseBody().catch(() => ({}) as Record<string, unknown>);
+}
+
+/** One named field of a form already read, when it is a plain string. */
+function fieldOf(form: Record<string, unknown>, name: string): string | undefined {
+  const value = form[name];
   return typeof value === "string" ? value : undefined;
 }
 
@@ -498,6 +565,8 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
       google: googleAccount,
       // "This browser" names the Google account when Google signed this browser in.
       signedInByGoogle: !session.byTextedLink,
+      // "Your data", last on the Account view, only while the page it links to is served.
+      deleteOffered: deps.deletions !== undefined,
       formToken: session.formToken,
     };
   };
@@ -514,8 +583,8 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
   });
 
   // The Account view. A Google account with no phone yet is sent to its one page, as from every
-  // route under /account (buyerOr). "Your data" and its link to the page where a buyer deletes
-  // their account are not drawn: no route serves that page yet.
+  // route under /account (buyerOr). It ends with "Your data" and its link to the page where a buyer
+  // deletes their account, while that page is served (viewOf).
   app.get(DETAILS_PATH, async (c) => {
     const session = await buyerOr(c);
     if (session instanceof Response) {
@@ -772,6 +841,11 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
     return c.redirect(IMPROVE_DONE, 303);
   });
 
+  const deletions = deps.deletions;
+  if (deletions) {
+    registerDelete(app, deps, deletions, { buyerOr, cookieName, secure });
+  }
+
   app.post(SIGNOUT_PATH, async (c) => {
     // A buyer's session or a signed-in Google account's: both carry the form token of their own
     // session's secret, and signing out ends that one session.
@@ -802,5 +876,165 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
     secure,
     sessionOf,
     setSession,
+  });
+}
+
+/**
+ * What the delete routes take from registerAccount: its read of the buyer's session, with where a
+ * browser that has none goes instead (buyerOr), and its cookie.
+ */
+interface WebSession {
+  buyerOr: (c: Context) => Promise<Session | Response>;
+  cookieName: string;
+  secure: boolean;
+}
+
+/**
+ * "Delete my data" (docs/account.md, "Delete my data"; docs/deletion.md): the page before the button,
+ * its form and the fresh sign-in, under the Account view: every refusal and every way back goes to
+ * DETAILS_PATH. The customer is the session's and nobody else's. Deleting asks for
+ * a session made in the last DELETE_FRESH_MS, at the page and again at the button, and for the typed
+ * word. Every answer after the call is written from the function's answer alone: the function ends
+ * every session of the buyer's, so the session is not read again, and the cookie is cleared.
+ */
+function registerDelete(
+  app: Hono,
+  deps: AccountHttpDeps,
+  deletions: AccountDeletions,
+  web: WebSession,
+): void {
+  const fresh = (session: Session) => deps.account.signedInWithin(session, DELETE_FRESH_MS);
+  const signedOut = (c: Context) =>
+    deleteCookie(c, web.cookieName, { path: "/", secure: web.secure });
+
+  /**
+   * The page before the button, in the account's frame, with who is signed in at the panel's foot
+   * as every view has it: read in the buyer's own scope, for the session's customer. A wrong word
+   * answers with the same page and 400.
+   */
+  const page = async (
+    c: Context,
+    session: Session,
+    plan: "free" | "plus",
+    wrongWord: boolean,
+  ): Promise<Response> => {
+    const who = await deps.account.settings(session.customerId);
+    if (!who) {
+      return c.redirect("/signin", 303);
+    }
+    return c.html(
+      deletePage({
+        formToken: session.formToken,
+        plan,
+        wrongWord,
+        who: { email: who.email, maskedPhone: who.maskedPhone },
+      }),
+      wrongWord ? 400 : 200,
+    );
+  };
+
+  app.get(DELETE_PATH, async (c) => {
+    const session = await web.buyerOr(c);
+    if (session instanceof Response) {
+      return session;
+    }
+    const standing = await deletions.check(session.customerId);
+    if (!standing.allowed) {
+      return standing.reason === "has_pass_rows"
+        ? c.html(deleteRefusedPage(deletions.refusedText))
+        : c.redirect("/signin", 303);
+    }
+    if (!fresh(session)) {
+      return c.html(freshSignInPage(session.formToken));
+    }
+    return page(c, session, standing.plan, false);
+  });
+
+  // A new sign-in link for a session too old to delete with: counted with the buyer's own links in
+  // the chat, so the public form cannot use them up. It lands on /account, as every sign-in does.
+  app.post(DELETE_SIGN_IN_PATH, async (c) => {
+    // The whole form before the session, as for the delete form below: a sender that holds its
+    // body back cannot keep a session read before a sign-out alive past it.
+    const posted = await postedForm(c);
+    const session = await web.buyerOr(c);
+    if (session instanceof Response) {
+      return session;
+    }
+    if (!deps.account.formTokenMatches(session, fieldOf(posted, "form"))) {
+      return c.html(refusedPage(DETAILS_PATH), 403);
+    }
+    // Only the panel's own case asks for a link: a session too old to delete with, of a buyer the
+    // deletion allows. Any other is sent to the page, which answers as it would on a GET, so no
+    // link of the buyer's hour is spent where the page would not have offered one.
+    if (fresh(session) || !(await deletions.check(session.customerId)).allowed) {
+      return c.redirect(DELETE_PATH, 303);
+    }
+    let sent: Awaited<ReturnType<Account["deleteSignIn"]>>;
+    try {
+      sent = await deps.account.deleteSignIn(session.customerId);
+    } catch (error) {
+      console.error(planRouteFailedLine(`POST ${DELETE_SIGN_IN_PATH}`, error));
+      return c.html(linkFailedPage(), 503);
+    }
+    switch (sent) {
+      case "sent":
+        return c.html(linkOnItsWayPage());
+      case "not_sent":
+        return c.html(linkNotSentPage(), 502);
+      case "limit":
+        return c.html(linkLimitPage(), 429);
+      case "not_found":
+        return c.redirect("/signin", 303);
+    }
+  });
+
+  app.post(DELETE_PATH, async (c) => {
+    // The whole form is read first, and the session only after it. Reading the body waits on the
+    // sender, who can hold it back for as long as they like: a session read before that wait
+    // could be ended meanwhile (a sign-out in another tab) and still be used to delete. From the
+    // session's read to the call below, nothing waits on the sender.
+    const posted = await postedForm(c);
+    const session = await web.buyerOr(c);
+    if (session instanceof Response) {
+      return session;
+    }
+    if (!deps.account.formTokenMatches(session, fieldOf(posted, "form"))) {
+      return c.html(refusedPage(DETAILS_PATH), 403);
+    }
+    if (!fresh(session)) {
+      return c.html(freshSignInPage(session.formToken), 403);
+    }
+    // The one word, trimmed and in any case. Anything else deletes nothing and shows the page again.
+    if (fieldOf(posted, "confirm")?.trim().toLowerCase() !== DELETE_WORD) {
+      const standing = await deletions.check(session.customerId);
+      if (!standing.allowed) {
+        return standing.reason === "has_pass_rows"
+          ? c.html(deleteRefusedPage(deletions.refusedText), 409)
+          : c.redirect("/signin", 303);
+      }
+      return page(c, session, standing.plan, true);
+    }
+    // From here on the session is not read again: the function ends every one of the buyer's.
+    let answer: Awaited<ReturnType<AccountDeletions["deleteBuyer"]>>;
+    try {
+      answer = await deletions.deleteBuyer(session.customerId);
+    } catch (error) {
+      // A failure at the door: its transaction rolled back, so nothing changed and the buyer is
+      // still signed in.
+      console.error(planRouteFailedLine(`POST ${DELETE_PATH}`, error));
+      return c.html(deleteFailedPage(), 503);
+    }
+    switch (answer.status) {
+      case "deleted":
+      case "not_found":
+        // not_found: a second press in another tab, after the first deleted the buyer.
+        signedOut(c);
+        return c.html(deletedPage("deleted"));
+      case "started":
+        signedOut(c);
+        return c.html(deletedPage("under_way"));
+      case "refused":
+        return c.html(deleteRefusedPage(deletions.refusedText), 409);
+    }
   });
 }
