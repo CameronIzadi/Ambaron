@@ -94,14 +94,21 @@
 }
 @media (min-width: 1180px) {
   .kt-legal__docs {
-    position: sticky;
-    top: 104px;
     align-self: start;
     flex-direction: column;
     flex-wrap: nowrap;
     gap: 4px;
     /* the first word of the list stands on the title's line */
     margin: clamp(10px, 1.1vw, 16px) 0 0 -14px;
+  }
+}
+/* Both side lists stay in view while the text is read, in a window tall enough to show them: in a
+   very short one they scroll with the page, so that a list held under the bar is never left with
+   no room for its links. */
+@media (min-width: 1180px) and (min-height: 480px) {
+  .kt-legal__docs {
+    position: sticky;
+    top: 104px;
   }
 }
 
@@ -129,7 +136,8 @@
 }
 
 /* On this page: the sections as links. Under the head, in two columns where there is room; from
-   900 a ruled list at the right that stays in view and scrolls by itself when it is too tall. */
+   900 a ruled list at the right, which in a window tall enough stays in view and scrolls by itself
+   when it is too tall. */
 .kt-legal__toc {
   margin-top: clamp(32px, 4vw, 48px);
   padding: 22px 0 8px;
@@ -168,14 +176,18 @@
   text-decoration-color: var(--line-2);
   text-underline-offset: 3px;
 }
-@media (min-width: 900px) {
+@media (min-width: 900px) and (min-height: 480px) {
   .kt-legal__toc {
     position: sticky;
     top: 104px;
-    align-self: start;
     max-height: calc(100vh - 136px);
     overflow-y: auto;
     overscroll-behavior: contain;
+  }
+}
+@media (min-width: 900px) {
+  .kt-legal__toc {
+    align-self: start;
     margin-top: clamp(12px, 1.2vw, 18px);
     padding: 2px 0 2px 20px;
     border-top: 0;
@@ -204,8 +216,9 @@
   gap: 16px;
   padding-block: clamp(32px, 3.2vw, 44px);
   border-top: 1px solid var(--line);
-  /* a link from the list lands with the heading clear of the bar */
-  scroll-margin-top: 88px;
+  /* The site's root already stops every jump 112px down, clear of the bar (base.css). A link from
+     the list lands the section's rule 16px under the bar and its heading about 60px under it. */
+  scroll-margin-top: -24px;
 }
 .kt-legal__h {
   font: 400 clamp(27px, 2.4vw, 34px) / 1.14 var(--serif);

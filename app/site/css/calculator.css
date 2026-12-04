@@ -39,12 +39,18 @@
   max-width: 30em;
 }
 /* Beside a card taller than it, the question and the fields stay in view while the card is read
-   (Vapi keeps its shorter column, the estimate, in view the same way). */
+   (Vapi keeps its shorter column, the estimate, in view the same way). Only where the window is
+   tall enough to hold them whole, a refused field's sentence included: in a shorter one a column
+   that stayed put would keep its button out of reach until the card had scrolled past. */
 @media (min-width: 960px) {
+  .kt-calc__ask {
+    padding-top: clamp(8px, 2.4vw, 40px);
+  }
+}
+@media (min-width: 960px) and (min-height: 720px) {
   .kt-calc__ask {
     position: sticky;
     top: 96px;
-    padding-top: clamp(8px, 2.4vw, 40px);
   }
 }
 .kt-calc__form {
@@ -73,7 +79,7 @@
   box-shadow: inset 0 0 0 2px #9b2c1f;
 }
 .kt-calc__problem {
-  font-size: 15.5px;
+  font-size: 16px;
   line-height: 1.4;
   color: #9b2c1f;
   text-wrap: pretty;
@@ -89,7 +95,9 @@
   --sun-y: -4%;
   --sun-w: 100%;
   --sun-h: 56%;
-  /* a phone lands on the total; a wide window, where the card is already at the top, does not move */
+  /* A phone lands on the card with the button still in view above it: this is added to the 112px
+     the site's root stops every jump at (base.css). A wide window, where the card is already at
+     the top, does not move. */
   scroll-margin-top: 16px;
 }
 @media (min-width: 960px) {
@@ -148,7 +156,7 @@
   display: block;
   margin-top: 4px;
   max-width: 26em;
-  font-size: 15.5px;
+  font-size: 16px;
   line-height: 1.4;
   color: var(--ink-3);
   text-wrap: pretty;
@@ -161,7 +169,7 @@
   padding: 18px 0 0;
   border-top: 1px solid rgba(20, 20, 18, 0.14);
   list-style: none;
-  font-size: 15.5px;
+  font-size: 16px;
   line-height: 1.45;
   color: var(--ink-2);
 }
