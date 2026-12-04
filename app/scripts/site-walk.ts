@@ -57,6 +57,18 @@
 // pages (no cap is set here) and two answers of the Buying Pass waitlist (past its limits, and a
 // state where the pass is on sale). Those pictures show the page and not its route; the routes are
 // held by their tests. The waitlist's form, its answer and the way off it are the app's own routes.
+//
+// Signing in by email is off on that server, so its pages are byte for byte what a server with
+// BUYER_MAIL off sends. A second app, the same composition with BUYER_MAIL=stand-in, its own
+// in-memory database, its own stand-ins and Google stood in for in the same way, is served on the
+// next port (`mail` in the walk's file). Its states are made when asked (`GET /__walk/mail?as=`, on
+// the first port), since a code lives ten minutes: a code is asked for by the pages' own forms,
+// read from what the stand-in mail was given, and typed into the code page; a phone is tied to an
+// account by texting the step's code and YES through the development route. One step is not made
+// over HTTP, and says so where it is: a buyer whose address nothing has proved is signed up by the
+// service's own call, as one who signed up before mail was on. The notices a browser does not reach
+// in a walk's time (a spent code, an address another account has, a different address already
+// proved, a buyer being deleted) are `/__walk/shown` pages.
 
 import {
   createHash,
@@ -72,10 +84,20 @@ import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { serve } from "@hono/node-server";
 import { and, eq } from "drizzle-orm";
+import { viewPath } from "../src/account/account-frame.js";
+import { EMAIL_VERIFY_PATH } from "../src/account/account-page.js";
+import {
+  EMAIL_CODE_PATH,
+  emailClosedPage,
+  emailCodeOverPage,
+  emailHasOtherPage,
+  emailTakenPage,
+} from "../src/account/email-code-page.js";
 import { GOOGLE_CALLBACK_PATH, GOOGLE_METADATA, googleRedirectUri } from "../src/account/google.js";
+import { GOOGLE_CONNECTED_TEXT, googleQuestionText } from "../src/account/google-connect.js";
 import { normaliseUsPhone } from "../src/account/phone.js";
 import { SIGNIN_LINK_PATH } from "../src/account/service.js";
-import { SIGNUP_CODE_SHAPE, signUpText } from "../src/account/signups.js";
+import { cleanSignUpEmail, SIGNUP_CODE_SHAPE, signUpText } from "../src/account/signups.js";
 import {
   joinPage,
   stateSavedPage,
@@ -104,6 +126,7 @@ const FRESH_PATH = "/__walk/fresh";
 const DELETE_ASK_PATH = "/__walk/delete";
 const DEALER_INVITE_ASK_PATH = "/__walk/dealer-invite";
 const SHOWN_PATH = "/__walk/shown";
+const MAIL_ASK_PATH = "/__walk/mail";
 /** Made up, in the shape the settings loader takes. Google never sees it. */
 const CLIENT_ID = "123456789012-sitewalkstandin.apps.googleusercontent.com";
 const CLIENT_SECRET = "GOCSPX-site-walk-stand-in-secret";
@@ -126,8 +149,11 @@ const { values: args } = parseArgs({
   strict: true,
 });
 const port = Number(args.port);
-if (!Number.isInteger(port) || port < 1024 || port > 65535 || port === 3000) {
-  console.error("site-walk: --port must be a whole number from 1024 to 65535, and not 3000");
+// The app with signing in by email on is served on the next port, so neither may be 3000.
+if (!Number.isInteger(port) || port < 1024 || port > 65534 || port === 3000 || port === 2999) {
+  console.error(
+    "site-walk: --port must be a whole number from 1024 to 65534, and neither it nor the next one 3000",
+  );
   process.exit(2);
 }
 const outFile = resolve(args.out ?? join(tmpdir(), "ambaron-site-walk.json"));
@@ -150,6 +176,9 @@ if (proxied) {
   process.exit(2);
 }
 const base = `http://${HOST}:${port}`;
+/** The second app, with signing in by email on (BUYER_MAIL=stand-in), on the next port. */
+const mailPort = port + 1;
+const mailBase = `http://${HOST}:${mailPort}`;
 
 // --- Nothing leaves this machine ---
 
@@ -275,29 +304,43 @@ class StandInGoogle {
 /** The number the walk's pages ask a visitor to text: the one before the first made-up buyer's. */
 const LINE_NUMBER = "+13055550100";
 
+/**
+ * The walk's settings for an app at this address. `mail`: signing in by email on, with the
+ * stand-in mail, which sends nothing anywhere and keeps what it was given in memory.
+ */
+const settingsFor = (at: string, on: number, mail: boolean) =>
+  loadConfig({
+    AMBARON_ENV: "development",
+    PORT: String(on),
+    PUBLIC_BASE_URL: at,
+    // As production has it: a first text must carry a live sign-up code.
+    SIGNUP_REQUIRED: "on",
+    // Production's header, which a browser never sends: every sign-up then has no network address,
+    // and only the limit on all sign-ups in a day applies, not the ten from one address, so the
+    // walk can be repeated dozens of times against one server.
+    CLIENT_ADDRESS_HEADER: "true-client-ip",
+    LISTINGS: "stand-in",
+    RECALLS: "stand-in",
+    PAYMENTS: "stand-in",
+    DEALER_EMAIL: "off",
+    DEALER_SITE_READER: "off",
+    OWNER_ALERTS: "off",
+    QUEUE: "inline",
+    GOOGLE_CLIENT_ID: CLIENT_ID,
+    GOOGLE_CLIENT_SECRET: CLIENT_SECRET,
+    ...(mail ? { BUYER_MAIL: "stand-in" } : {}),
+  } as NodeJS.ProcessEnv);
 const google = new StandInGoogle(googleRedirectUri(base));
-const config = loadConfig({
-  AMBARON_ENV: "development",
-  PORT: String(port),
-  PUBLIC_BASE_URL: base,
-  // As production has it: a first text must carry a live sign-up code.
-  SIGNUP_REQUIRED: "on",
-  // Production's header, which a browser never sends: every sign-up then has no network address,
-  // and only the limit on all sign-ups in a day applies, not the ten from one address, so the
-  // walk can be repeated dozens of times against one server.
-  CLIENT_ADDRESS_HEADER: "true-client-ip",
-  LISTINGS: "stand-in",
-  RECALLS: "stand-in",
-  PAYMENTS: "stand-in",
-  DEALER_EMAIL: "off",
-  DEALER_SITE_READER: "off",
-  OWNER_ALERTS: "off",
-  QUEUE: "inline",
-  GOOGLE_CLIENT_ID: CLIENT_ID,
-  GOOGLE_CLIENT_SECRET: CLIENT_SECRET,
-} as NodeJS.ProcessEnv);
-if (config.OPENAI_API_KEY || config.LINQ_API_KEY || config.DATABASE_URL) {
-  throw new Error("site-walk: a live provider or database is named, and the walk uses none");
+const config = settingsFor(base, port, false);
+const mailGoogle = new StandInGoogle(googleRedirectUri(mailBase));
+const mailConfig = settingsFor(mailBase, mailPort, true);
+for (const settings of [config, mailConfig]) {
+  if (settings.OPENAI_API_KEY || settings.LINQ_API_KEY || settings.DATABASE_URL) {
+    throw new Error("site-walk: a live provider or database is named, and the walk uses none");
+  }
+}
+if (config.BUYER_MAIL !== "off" || mailConfig.BUYER_MAIL !== "stand-in") {
+  throw new Error("site-walk: signing in by email is not off and stood in for as the walk needs");
 }
 
 // As src/server.ts makes it: the worker pool and housekeeping in the background.
@@ -317,6 +360,22 @@ const messaging = ambaron.fakes.messaging;
 const payments = ambaron.fakePayments;
 await ambaron.migrate();
 ambaron.start();
+
+// The same app with signing in by email on, a database of its own and its own stand-ins: the
+// first app stays as a server with BUYER_MAIL off sends it, byte for byte, for its own pictures.
+const mailAmbaron = createAmbaron(mailConfig, {
+  background: true,
+  googleFetch: mailGoogle.fetch,
+  lineNumber: LINE_NUMBER,
+  standInPublishableKey: PUBLISHABLE_KEY,
+});
+if (!mailAmbaron.fakes || !mailAmbaron.fakeBuyerMail) {
+  throw new Error("site-walk: the second app's stand-in texting adapter or mail is not in use");
+}
+const mailMessaging = mailAmbaron.fakes.messaging;
+const mailBox = mailAmbaron.fakeBuyerMail;
+await mailAmbaron.migrate();
+mailAmbaron.start();
 
 // --- "Delete my data": what a browser cannot bring about ---
 
@@ -464,21 +523,58 @@ const SHOWN: Record<string, { page: () => string; headers: Record<string, string
     page: () => passWaitlistOpenPage({ kind: "visitor" }, "FL"),
     headers: PRIVATE_HEADERS,
   },
+  // Signing in by email's notices that a walk does not bring about in a browser's time: a code
+  // asked for over ten minutes ago or tried five times, for a sign-in and for Verify; an address
+  // another account already signs in with; an account that already has a different address; and
+  // a code whose buyer was being deleted. Each is the answer to typing a code (POST /signin/code).
+  "email-over": { page: () => emailCodeOverPage("signin"), headers: PRIVATE_HEADERS },
+  "email-over-verify": { page: () => emailCodeOverPage("verify"), headers: PRIVATE_HEADERS },
+  "email-taken": { page: () => emailTakenPage(), headers: PRIVATE_HEADERS },
+  "email-has-other": { page: () => emailHasOtherPage(), headers: PRIVATE_HEADERS },
+  "email-closed": { page: () => emailClosedPage(), headers: PRIVATE_HEADERS },
 };
 
 const authorizeOf = GOOGLE_METADATA.authorization_endpoint ?? "";
 
-/** The app's own answer, but for the two things this script adds or points elsewhere. */
-async function answer(request: Request, env: unknown): Promise<Response> {
+/**
+ * An app's own answer, but for the stand-in Google's page, which this script serves, and the
+ * start route's redirect to Google, which it points there.
+ */
+async function appAnswer(
+  app: typeof ambaron,
+  stoodIn: StandInGoogle,
+  request: Request,
+  env: unknown,
+): Promise<Response> {
   const url = new URL(request.url);
   if (url.pathname === AUTHORIZE_PATH && request.method === "GET") {
-    const back = google.consent(url.searchParams);
+    const back = stoodIn.consent(url.searchParams);
     return back
       ? new Response(null, {
           status: 303,
           headers: { location: `${GOOGLE_CALLBACK_PATH}?${back}` },
         })
       : new Response("The stand-in Google refused this request.", { status: 400 });
+  }
+  const response = await app.http.fetch(request, env);
+  const location = response.headers.get("location") ?? "";
+  if (authorizeOf && location.startsWith(`${authorizeOf}?`)) {
+    // The start route's redirect to Google, pointed at the stand-in's page with the same query.
+    const headers = new Headers(response.headers);
+    headers.set("location", `${AUTHORIZE_PATH}${location.slice(authorizeOf.length)}`);
+    return new Response(response.body, { status: response.status, headers });
+  }
+  return response;
+}
+
+/** The first app's answer, with the walk's own addresses. */
+async function answer(request: Request, env: unknown): Promise<Response> {
+  const url = new URL(request.url);
+  if (url.pathname === MAIL_ASK_PATH && request.method === "GET") {
+    const state = url.searchParams.get("as") ?? "";
+    return Object.hasOwn(MAIL_STATES, state)
+      ? Response.json(await inTurn(() => mailState(state)))
+      : new Response("The walk has no such state of signing in by email.", { status: 404 });
   }
   if (url.pathname === FRESH_PATH && request.method === "GET") {
     return Response.json(await inTurn(walkNow));
@@ -499,29 +595,34 @@ async function answer(request: Request, env: unknown): Promise<Response> {
       ? Response.json(await inTurn(() => deleteState(state)))
       : new Response("The walk has no such state of the delete page.", { status: 404 });
   }
-  const response = await ambaron.http.fetch(request, env);
-  const location = response.headers.get("location") ?? "";
-  if (authorizeOf && location.startsWith(`${authorizeOf}?`)) {
-    // The start route's redirect to Google, pointed at the stand-in's page with the same query.
-    const headers = new Headers(response.headers);
-    headers.set("location", `${AUTHORIZE_PATH}${location.slice(authorizeOf.length)}`);
-    return new Response(response.body, { status: response.status, headers });
-  }
-  return response;
+  return appAnswer(ambaron, google, request, env);
 }
 
-const server = await new Promise<ReturnType<typeof serve>>((resolveListening, reject) => {
-  const started = serve({ fetch: answer, port, hostname: HOST }, () => resolveListening(started));
-  started.on("error", reject);
-});
+/** Serves one answer on this machine at this port, once it is listening. */
+const listen = (fetchFor: typeof answer, on: number) =>
+  new Promise<ReturnType<typeof serve>>((resolveListening, reject) => {
+    const started = serve({ fetch: fetchFor, port: on, hostname: HOST }, () =>
+      resolveListening(started),
+    );
+    started.on("error", reject);
+  });
+const server = await listen(answer, port);
+const mailServer = await listen(
+  (request, env) => appAnswer(mailAmbaron, mailGoogle, request, env),
+  mailPort,
+);
 
 // --- Over HTTP, as a browser or the texting provider would ---
 
-/** One request to the server, redirects not followed. */
-function call(
-  path: string,
-  init: { method?: string; form?: Record<string, string>; cookie?: string } = {},
-): Promise<Response> {
+type CallInit = { method?: string; form?: Record<string, string>; cookie?: string };
+
+/** One request to the first app, redirects not followed. */
+function call(path: string, init: CallInit = {}): Promise<Response> {
+  return callAt(base, path, init);
+}
+
+/** One request to the app at this address, redirects not followed. */
+function callAt(origin: string, path: string, init: CallInit = {}): Promise<Response> {
   const headers: Record<string, string> = {};
   if (init.form) {
     headers["content-type"] = "application/x-www-form-urlencoded";
@@ -529,7 +630,7 @@ function call(
   if (init.cookie) {
     headers.cookie = init.cookie;
   }
-  return fetch(`${base}${path}`, {
+  return fetch(`${origin}${path}`, {
     method: init.method ?? (init.form ? "POST" : "GET"),
     headers,
     redirect: "manual",
@@ -570,11 +671,19 @@ interface Buyer {
 }
 const buyers: Buyer[] = [];
 
-/** Waits until the stand-in texting adapter has been asked to send this number something new. */
-async function textsTo(phone: string, after: number, within = 20_000): Promise<string[]> {
+/**
+ * Waits until a stand-in texting adapter (the first app's, unless another is named) has been asked
+ * to send this number something new.
+ */
+async function textsTo(
+  phone: string,
+  after: number,
+  within = 20_000,
+  box: typeof messaging = messaging,
+): Promise<string[]> {
   const until = Date.now() + within;
   for (;;) {
-    const bodies = messaging.bodies(phone);
+    const bodies = box.bodies(phone);
     if (bodies.length > after) {
       return bodies;
     }
@@ -694,6 +803,31 @@ interface Walk {
    * session is fresh enough to delete with for fifteen minutes.
    */
   delete: { ask: string; states: Record<string, string> };
+  /**
+   * Signing in by email, on the second app (`base`, the next port), which has it on. `pages` are
+   * opened with no cookie: the sign-in page with its email field, the texted link's own page (type
+   * `askedPhone` there for "Check your texts") and the sign-up page. `ask` (`<ask>?as=<state>`, on
+   * the first app's address) makes a state when it is asked, since a code lives ten minutes, and
+   * answers with a `MailState`: the cookies to give a fresh browser, the path to open on `base`,
+   * and for a wrong code what to type and press there. The cookies are for this host, and a
+   * browser does not keep cookies apart by port, so each state goes in a browser of its own.
+   */
+  mail: {
+    base: string;
+    pages: Record<string, string>;
+    ask: string;
+    states: Record<string, string>;
+  };
+}
+
+/** One state of signing in by email, made when it is asked. */
+interface MailState {
+  what: string;
+  /** The path to open on the second app. */
+  path: string;
+  cookies: Cookie[];
+  /** For a wrong code: type `value` into the field named `field` and press the form's button. */
+  press?: { field: string; value: string };
 }
 
 /** The session cookie a POST to a texted link sets, read from its Set-Cookie line. */
@@ -704,6 +838,11 @@ function cookieOf(response: Response): Walk["buyerCookie"] {
   if (response.status !== 303 || !line) {
     throw new Error(`site-walk: the texted link's button signed nobody in (${response.status})`);
   }
+  return cookieFromLine(line);
+}
+
+/** A cookie as a browser is given it, read from one Set-Cookie line. */
+function cookieFromLine(line: string): Walk["buyerCookie"] {
   const [pair = "", ...attributes] = line.split(";").map((part) => part.trim());
   const at = pair.indexOf("=");
   const attribute = (name: string) =>
@@ -1050,6 +1189,256 @@ async function deleteState(name: string): Promise<AccountState> {
   return { what: state.what, cookie, phone: buyer.phone, email: buyer.email };
 }
 
+// --- Signing in by email, on the second app ---
+
+/**
+ * A browser's cookies for the second app, kept from each answer's Set-Cookie lines as a browser
+ * keeps them: a cleared one (Max-Age=0, or empty) is dropped.
+ */
+class MailBrowser {
+  private readonly jar = new Map<string, string>();
+
+  async go(path: string, init: { form?: Record<string, string> } = {}): Promise<Response> {
+    const cookie = [...this.jar.values()]
+      .map((line) => (line.split(";")[0] ?? "").trim())
+      .join("; ");
+    const response = await callAt(mailBase, path, { ...init, ...(cookie ? { cookie } : {}) });
+    for (const line of response.headers.getSetCookie()) {
+      const pair = line.split(";")[0] ?? "";
+      const name = pair.slice(0, pair.indexOf("="));
+      if (/;\s*Max-Age=0(;|$)/i.test(line) || pair.slice(pair.indexOf("=") + 1) === "") {
+        this.jar.delete(name);
+      } else {
+        this.jar.set(name, line);
+      }
+    }
+    return response;
+  }
+
+  async page(path: string): Promise<string> {
+    const answered = await this.go(path);
+    const html = await answered.text();
+    if (answered.status !== 200) {
+      throw new Error(`site-walk: ${path} on the second app did not open (${answered.status})`);
+    }
+    return html;
+  }
+
+  cookies(): Cookie[] {
+    return [...this.jar.values()].map(cookieFromLine);
+  }
+}
+
+let mailMade = 0;
+
+/**
+ * A made-up address and number no earlier state of the second app has used. The numbers are the
+ * first app's range again: the two apps have a database and a texting stand-in each.
+ */
+function mailPerson(what: string): { email: string; phone: string; typed: string } {
+  mailMade += 1;
+  const { e164, typed } = phoneOf(mailMade);
+  return { email: `walk.${what}.${mailMade}@example.com`, phone: e164, typed };
+}
+
+/** The code the stand-in mail was last given for this typed address. */
+function mailedCode(email: string): string {
+  const code = mailBox.lastCode(String(cleanSignUpEmail(email)));
+  if (!code) {
+    throw new Error("site-walk: no code was mailed");
+  }
+  return code;
+}
+
+/** A browser that typed this address into the sign-in page's field: "Check your email". */
+async function askedForCode(email: string): Promise<MailBrowser> {
+  const browser = new MailBrowser();
+  const asked = await browser.go("/signin", { form: { email } });
+  await asked.text();
+  if (asked.status !== 303 || asked.headers.get("location") !== EMAIL_CODE_PATH) {
+    throw new Error(`site-walk: the sign-in page's field asked for no code (${asked.status})`);
+  }
+  return browser;
+}
+
+/** Texts the second app from a made-up number, through its development route. */
+async function mailText(phone: string, body: string): Promise<void> {
+  const texted = await fetch(`${mailBase}/dev/text`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ from: phone, body, channel: "imessage" }),
+  });
+  const result = (await texted.json()) as { status?: string };
+  if (result.status !== "accepted") {
+    throw new Error(`site-walk: the second app did not take a text (${String(result.status)})`);
+  }
+}
+
+/** A browser signed in by a mailed code to a new account with no phone: "One step left". */
+async function codeSignedIn(email: string): Promise<MailBrowser> {
+  const browser = await askedForCode(email);
+  const typed = await browser.go(EMAIL_CODE_PATH, { form: { code: mailedCode(email) } });
+  await typed.text();
+  if (typed.status !== 303 || typed.headers.get("location") !== "/account") {
+    throw new Error(`site-walk: the mailed code signed nobody in (${typed.status})`);
+  }
+  return browser;
+}
+
+/**
+ * A buyer whose account a mailed code opened, with a phone tied the one way there is: the step's
+ * code texted from the phone, then the phone's YES to the question that names the address.
+ */
+async function codeBuyer(): Promise<MailBrowser> {
+  const { email, phone } = mailPerson("code");
+  const browser = await codeSignedIn(email);
+  const step = await browser.page("/account");
+  const code = /My sign-up code is ([A-Z0-9]{4}-[A-Z0-9]{4})/.exec(step)?.[1];
+  if (!code) {
+    throw new Error('site-walk: "One step left" carries no code');
+  }
+  const question = googleQuestionText(String(cleanSignUpEmail(email)));
+  await mailText(phone, signUpText(code));
+  await waitForText(phone, question);
+  // A YES is taken only after the question is recorded as sent, which follows its delivery.
+  await new Promise((done) => setTimeout(done, 500));
+  await mailText(phone, "YES");
+  await waitForText(phone, GOOGLE_CONNECTED_TEXT);
+  return browser;
+}
+
+/** Waits until the second app's texting stand-in was asked to send this number these words. */
+async function waitForText(phone: string, words: string): Promise<void> {
+  const until = Date.now() + 60_000;
+  while (!mailMessaging.bodies(phone).includes(words)) {
+    if (Date.now() > until) {
+      throw new Error("site-walk: the second app did not send the text the walk waited for");
+    }
+    await new Promise((done) => setTimeout(done, 100));
+  }
+}
+
+/**
+ * A buyer made the ordinary way on the second app, signed in by a link texted from
+ * `/signin/phone`: their address is on their card and nothing has proved it, so the Account view
+ * offers Verify. The sign-up is the service's own call (`Account.signUp`), the one step not made
+ * over HTTP: with signing in by email on, the sign-up page's field mails a code instead, and a
+ * buyer like this one is a buyer who signed up before it was turned on.
+ */
+async function typedBuyer(): Promise<MailBrowser> {
+  const { email, phone, typed } = mailPerson("typed");
+  const signedUp = await mailAmbaron.account.signUp(email, undefined);
+  if (!signedUp.ok) {
+    throw new Error("site-walk: the second app refused a sign-up");
+  }
+  const before = mailMessaging.bodies(phone).length;
+  await mailText(phone, signUpText(signedUp.code));
+  await textsTo(phone, before, 20_000, mailMessaging);
+  const browser = new MailBrowser();
+  const sent = mailMessaging.bodies(phone).length;
+  const asked = await browser.go("/signin/phone", { form: { phone: typed } });
+  await asked.text();
+  await mailAmbaron.account.settled();
+  const bodies = await textsTo(phone, sent, 20_000, mailMessaging);
+  const token = bodies
+    .slice(sent)
+    .flatMap((body) => [...body.matchAll(new RegExp(`${SIGNIN_LINK_PATH}/([A-Za-z0-9_-]+)`, "g"))])
+    .map((match) => String(match[1]))
+    .at(-1);
+  if (!token) {
+    throw new Error("site-walk: /signin/phone texted no link");
+  }
+  const pressed = await browser.go(`${SIGNIN_LINK_PATH}/${token}`, { form: {} });
+  await pressed.text();
+  if (pressed.status !== 303) {
+    throw new Error(`site-walk: the texted link's button signed nobody in (${pressed.status})`);
+  }
+  return browser;
+}
+
+const DETAILS = viewPath("details");
+
+const MAIL_STATES: Record<
+  string,
+  {
+    what: string;
+    make: () => Promise<{ browser: MailBrowser; path: string; press?: MailState["press"] }>;
+  }
+> = {
+  "check-signin": {
+    what: '"Check your email" after an address was typed into the sign-in page',
+    make: async () => ({
+      browser: await askedForCode(mailPerson("signin").email),
+      path: EMAIL_CODE_PATH,
+    }),
+  },
+  "wrong-code": {
+    what: '"Check your email" with a wrong code typed: press Continue after typing it',
+    make: async () => {
+      const { email } = mailPerson("wrong");
+      const browser = await askedForCode(email);
+      const right = mailedCode(email);
+      return {
+        browser,
+        path: EMAIL_CODE_PATH,
+        press: { field: "code", value: right === "000000" ? "111111" : "000000" },
+      };
+    },
+  },
+  step: {
+    what: '"One step left" for an account a mailed code opened, with no phone yet',
+    make: async () => ({
+      browser: await codeSignedIn(mailPerson("step").email),
+      path: "/account",
+    }),
+  },
+  "account-verify": {
+    what: "The Account view of a buyer whose address nothing has proved, with Verify",
+    make: async () => ({ browser: await typedBuyer(), path: DETAILS }),
+  },
+  "check-verify": {
+    what: '"Check your email" after Verify was pressed on the Account view',
+    make: async () => {
+      const browser = await typedBuyer();
+      const details = await browser.page(DETAILS);
+      const token = /name="form" value="([^"]+)"/.exec(details)?.[1];
+      if (!token || !details.includes(`action="${EMAIL_VERIFY_PATH}"`)) {
+        throw new Error("site-walk: the Account view offers no Verify");
+      }
+      const asked = await browser.go(EMAIL_VERIFY_PATH, { form: { form: token } });
+      await asked.text();
+      if (asked.status !== 303 || asked.headers.get("location") !== EMAIL_CODE_PATH) {
+        throw new Error(`site-walk: Verify asked for no code (${asked.status})`);
+      }
+      return { browser, path: EMAIL_CODE_PATH };
+    },
+  },
+  "account-proved": {
+    what: "The Account view of a buyer who signed in by a mailed code, the address proved by it",
+    make: async () => ({ browser: await codeBuyer(), path: DETAILS }),
+  },
+};
+
+/** A new state of signing in by email, checked to open. */
+async function mailState(name: string): Promise<MailState> {
+  const state = MAIL_STATES[name];
+  if (!state) {
+    throw new Error("site-walk: no such state of signing in by email");
+  }
+  const made = await state.make();
+  // Opened once as the browser will open it: a page that does not open fails the walk here. The
+  // code page reads its request and changes nothing, and the Account view writes nothing.
+  if (made.path !== "/account") {
+    await made.browser.page(made.path);
+  }
+  return {
+    what: state.what,
+    path: made.path,
+    cookies: made.browser.cookies(),
+    ...(made.press ? { press: made.press } : {}),
+  };
+}
+
 let signedInCookie: Walk["buyerCookie"] | undefined;
 let firstBuyer: Buyer | undefined;
 let account: Walk["account"] | undefined;
@@ -1096,6 +1485,14 @@ function walkNow(): Promise<Walk> {
             Object.entries(DELETE_STATES).map(([name, state]) => [name, state.what]),
           ),
         },
+        mail: {
+          base: mailBase,
+          pages: { signin: "/signin", phone: "/signin/phone", signup: "/signup" },
+          ask: MAIL_ASK_PATH,
+          states: Object.fromEntries(
+            Object.entries(MAIL_STATES).map(([name, state]) => [name, state.what]),
+          ),
+        },
       };
       mkdirSync(dirname(outFile), { recursive: true });
       writeFileSync(outFile, `${JSON.stringify(walk, null, 2)}\n`);
@@ -1108,8 +1505,11 @@ function walkNow(): Promise<Walk> {
 
 const stop = async (code: number) => {
   server.close();
-  await ambaron.stop(1000).catch(() => undefined);
-  await ambaron.close().catch(() => undefined);
+  mailServer.close();
+  for (const app of [ambaron, mailAmbaron]) {
+    await app.stop(1000).catch(() => undefined);
+    await app.close().catch(() => undefined);
+  }
   process.exit(code);
 };
 process.on("SIGINT", () => void stop(0));
@@ -1136,9 +1536,16 @@ try {
   for (const name of Object.keys(DELETE_STATES)) {
     await inTurn(() => deleteState(name));
   }
+  // And each state of signing in by email, on the second app.
+  for (const name of Object.keys(MAIL_STATES)) {
+    await inTurn(() => mailState(name));
+  }
+  for (const path of ["/signin", "/signin/phone", "/signup"]) {
+    await new MailBrowser().page(path);
+  }
   const walk = await inTurn(walkNow);
   console.log(
-    `site-walk: ready at ${walk.base} (Google and texting stood in for; walk written to ${outFile})`,
+    `site-walk: ready at ${walk.base}, and with signing in by email at ${walk.mail.base} (Google, texting and mail stood in for; walk written to ${outFile})`,
   );
 } catch (error) {
   console.error(error instanceof Error ? error.message : "site-walk: the walk failed");
