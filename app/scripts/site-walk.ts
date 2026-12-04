@@ -46,6 +46,15 @@
 //   - the two answers to something of ours failing ("Nothing was deleted", "No link yet"): the
 //     app's own deletion, or its sign-in link for the delete page, is made to throw once for that
 //     buyer, at the door the route calls it through. Nothing else of the app is changed.
+//
+// Two more endpoints, for the pages reached from a link. `GET /__walk/dealer-invite` makes a
+// dealer on Ambaron's list and an invite for it, as the owner's command does, and sends the
+// browser to the invite's own address, so the invite page, its refusals and its answer are the
+// app's own routes. `GET /__walk/shown?page=<name>` answers with one page as its own builder
+// writes it from made-up values, under the headers its route gives it: the approval page of a plan
+// of first emails and its notices (a plan needs a paid Buying Pass, which nothing here sells) and
+// a dealer's "Address confirmed" (which needs the confirmation email's link). Those pictures show
+// the page and not its route; the routes are held by their tests.
 
 import {
   createHash,
@@ -66,17 +75,25 @@ import { normaliseUsPhone } from "../src/account/phone.js";
 import { SIGNIN_LINK_PATH } from "../src/account/service.js";
 import { SIGNUP_CODE_SHAPE, signUpText } from "../src/account/signups.js";
 import { createAmbaron } from "../src/app.js";
+import { renderApprovalPage, renderResultPage } from "../src/approvals/page.js";
 import { FakePayments, PaymentsError, type StandInPresent } from "../src/billing/payments.js";
 import { loadConfig } from "../src/config.js";
 import { passes } from "../src/db/schema/pass.js";
 import { customerIdentities, searches, webSessions } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
+import { ensureDealer, makeInvite } from "../src/dealers/directory.js";
+import { confirmedPage } from "../src/dealers/invite-pages.js";
+import { approvalSummary, firstEmail } from "../src/dealers/outreach-wording.js";
+import { APPROVAL_PAGE_HEADERS } from "../src/http/app.js";
+import { PRIVATE_CSP } from "../src/site/policy.js";
 
 const HOST = "127.0.0.1";
 const LOCAL_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
 const AUTHORIZE_PATH = "/__walk/google/authorize";
 const FRESH_PATH = "/__walk/fresh";
 const DELETE_ASK_PATH = "/__walk/delete";
+const DEALER_INVITE_ASK_PATH = "/__walk/dealer-invite";
+const SHOWN_PATH = "/__walk/shown";
 /** Made up, in the shape the settings loader takes. Google never sees it. */
 const CLIENT_ID = "123456789012-sitewalkstandin.apps.googleusercontent.com";
 const CLIENT_SECRET = "GOCSPX-site-walk-stand-in-secret";
@@ -324,6 +341,102 @@ ambaron.account.deleteSignIn = (customerId) =>
     ? Promise.reject(new Error("site-walk: this sign-in link was made to fail once"))
     : deleteSignIn(customerId);
 
+// --- A dealer's links, and the pages no browser can reach here ---
+
+let dealersMade = 0;
+
+/**
+ * A dealership put on the list as the owner's command puts one, and a live invite for it made by
+ * the directory's own function: the path of its link. A new one for each ask, since the form's
+ * yes uses an invite up. Every name is made up, on a .example address.
+ */
+async function dealerInvite(): Promise<string> {
+  dealersMade += 1;
+  const dealer = await ensureDealer(ambaron.db, {
+    provider: "stand-in",
+    providerRef: `walk-dealer-${dealersMade}`,
+    name: "Bayside Honda of Tampa",
+    website: `https://bayside-honda-${dealersMade}.example/`,
+  });
+  const made = await makeInvite(ambaron.db, {
+    dealerId: dealer.id,
+    invitedAddress: `internet.sales@bayside-honda-${dealersMade}.example`,
+    days: 45,
+    baseUrl: base,
+  });
+  if (made.status !== "made" && made.status !== "replaced") {
+    throw new Error("site-walk: the dealer's invite was not made");
+  }
+  return new URL(made.link).pathname;
+}
+
+const HTML = "text/html; charset=UTF-8";
+/** The private class's headers, as registerPagePath gives them to a dealer's pages. */
+const PRIVATE_HEADERS = {
+  "Content-Security-Policy": PRIVATE_CSP,
+  "Cache-Control": "no-store",
+  "Referrer-Policy": "no-referrer",
+  "X-Content-Type-Options": "nosniff",
+};
+
+/** A plan of first emails as the buyer is shown it: six made-up dealers in two waves. */
+const PLAN_CAR = "2023 Honda CR-V EX-L";
+const PLAN_SUMMARY = approvalSummary({
+  dealers: [
+    "Bayside Honda of Tampa",
+    "Gulf Coast Honda",
+    "Sunshine Honda of Orlando",
+    "Palm Honda",
+    "Coral Way Honda",
+    "Lakeland Honda",
+  ].map((name, index) => ({ name, car: PLAN_CAR, wave: index < 5 ? 1 : 2 })),
+  email: firstEmail({
+    car: PLAN_CAR,
+    stockNumber: "H48213",
+    vin: "7FARS4H79PE004417",
+    zip: "33130",
+  }),
+  amountPaidCents: 19900,
+  settings: config,
+});
+const planView = (state: "pending" | "used" | "expired" | "no_longer_valid") => ({
+  state,
+  summary: PLAN_SUMMARY,
+  expiresAt: new Date(Date.now() + DAY_MS),
+  kind: "outreach.start" as const,
+});
+
+/**
+ * The pages a browser cannot bring about in the walk: the approval pages (a plan of first emails
+ * needs a paid Buying Pass, stored cars and listed dealers, and no pass is sold here) and the
+ * answer to a dealer's confirmation (its link is only ever in an email, and no email is sent).
+ * Each is the page's own builder, given made-up values, and sent with the headers its own route
+ * sends. Their routes are held by the tests (test/pass-plan.test.ts, test/approvals.test.ts,
+ * test/dealer-pages.test.ts); this is for looking at the pages.
+ */
+const SHOWN: Record<string, { page: () => string; headers: Record<string, string> }> = {
+  "approval-plan": {
+    page: () => renderApprovalPage(planView("pending")),
+    headers: APPROVAL_PAGE_HEADERS,
+  },
+  "approval-used": {
+    page: () => renderApprovalPage(planView("used")),
+    headers: APPROVAL_PAGE_HEADERS,
+  },
+  "approval-approved": {
+    page: () => renderResultPage("approved", "outreach.start"),
+    headers: APPROVAL_PAGE_HEADERS,
+  },
+  "approval-expired": {
+    page: () => renderResultPage("expired", "outreach.start"),
+    headers: APPROVAL_PAGE_HEADERS,
+  },
+  "dealer-confirmed": {
+    page: () => confirmedPage("Bayside Honda of Tampa"),
+    headers: PRIVATE_HEADERS,
+  },
+};
+
 const authorizeOf = GOOGLE_METADATA.authorization_endpoint ?? "";
 
 /** The app's own answer, but for the two things this script adds or points elsewhere. */
@@ -340,6 +453,15 @@ async function answer(request: Request, env: unknown): Promise<Response> {
   }
   if (url.pathname === FRESH_PATH && request.method === "GET") {
     return Response.json(await inTurn(walkNow));
+  }
+  if (url.pathname === DEALER_INVITE_ASK_PATH && request.method === "GET") {
+    return new Response(null, { status: 303, headers: { location: await dealerInvite() } });
+  }
+  if (url.pathname === SHOWN_PATH && request.method === "GET") {
+    const shown = SHOWN[url.searchParams.get("page") ?? ""];
+    return shown
+      ? new Response(shown.page(), { headers: { ...shown.headers, "content-type": HTML } })
+      : new Response("The walk shows no such page.", { status: 404 });
   }
   if (url.pathname === DELETE_ASK_PATH && request.method === "GET") {
     const state = url.searchParams.get("as") ?? "";
