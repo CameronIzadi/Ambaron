@@ -198,6 +198,30 @@ export async function emailCodeIsLive(tx: Tx, input: { id: string; now: Date }):
   return row !== undefined;
 }
 
+/**
+ * Whether a request is still open for the code page: not used, not ended and not expired, with or
+ * without a code. A request whose mail a limit withheld is open exactly as one that was mailed, so
+ * the page that follows it says nothing of the limit: a code typed there is simply over.
+ */
+export async function emailRequestIsOpen(
+  tx: Tx,
+  input: { id: string; now: Date },
+): Promise<boolean> {
+  const [row] = await tx
+    .select({ id: emailCodes.id })
+    .from(emailCodes)
+    .where(
+      and(
+        eq(emailCodes.id, input.id),
+        isNull(emailCodes.usedAt),
+        isNull(emailCodes.endedAt),
+        gt(emailCodes.expiresAt, input.now),
+      ),
+    )
+    .limit(1);
+  return row !== undefined;
+}
+
 function liveCode(now: Date) {
   return [
     isNull(emailCodes.usedAt),

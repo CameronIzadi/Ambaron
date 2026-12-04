@@ -1,5 +1,9 @@
 import type { Handler, Hono } from "hono";
+import { FakeBuyerMail } from "./account/buyer-mail-fake.js";
+import { SesBuyerMail } from "./account/buyer-mail-ses.js";
 import { registerDeleteCommands } from "./account/delete-command.js";
+import { emailDoor } from "./account/email-door.js";
+import type { EmailDoor } from "./account/email-types.js";
 import { GoogleFlow, googleDoor } from "./account/google.js";
 import { googleConnectGate } from "./account/google-connect.js";
 import type { GoogleDoor } from "./account/google-types.js";
@@ -231,6 +235,12 @@ export interface Ambaron {
    */
   google: GoogleDoor;
   /**
+   * Signing in by email: a code mailed to an address, as the routes reach it
+   * (src/account/email-types.ts). Off, with no email way drawn and routes that answer 404, unless
+   * BUYER_MAIL is set.
+   */
+  email: EmailDoor;
+  /**
    * A buyer's deletion (docs/deletion.md): the one function behind "Delete my data", for the page
    * that takes the customer id from the signed-in session. Never reachable from a run.
    */
@@ -303,6 +313,8 @@ export interface Ambaron {
   fakeDealerEmail: FakeDealerEmail | undefined;
   /** The owner's alerts' stand-in, when OWNER_ALERTS is "stand-in". Never in production. */
   fakeOwnerMail: FakeOwnerMail | undefined;
+  /** Sign-in mail's stand-in, when BUYER_MAIL is "stand-in". Never in production. */
+  fakeBuyerMail: FakeBuyerMail | undefined;
   /**
    * The reader of a dealer's own site, when DEALER_SITE_READER names one (docs/dealers.md,
    * "Reading a dealer's own site"). The reach shown before paying reads dealers' sites with it.
@@ -680,6 +692,19 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       : undefined,
     account,
   );
+  // Signing in by email, only with BUYER_MAIL set (docs/account.md, "Signing in by email"): its own
+  // mail sender, never the dealer channel's or the owner's. Off, the door is off.
+  const fakeBuyerMail = config.BUYER_MAIL === "stand-in" ? new FakeBuyerMail() : undefined;
+  if (fakeBuyerMail && config.AMBARON_ENV === "production") {
+    throw new SettingsError("production needs BUYER_MAIL to be off or ses");
+  }
+  const email = emailDoor({
+    account,
+    vault,
+    clock,
+    mail: config.BUYER_MAIL === "ses" ? buyerSesFrom(config, overrides) : fakeBuyerMail,
+    dailyMax: config.BUYER_MAIL_DAILY_MAX,
+  });
   // What a search.found event does: code checks the event and the limits, and the alerts
   // model may send one alert or nothing.
   const alerts: AlertRunner = new Alerts({
@@ -1363,6 +1388,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     approvals,
     account,
     google,
+    email,
     deletions,
     vault,
     alerts,
@@ -1384,6 +1410,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     fakes,
     fakeDealerEmail,
     fakeOwnerMail,
+    fakeBuyerMail,
     siteReader,
     housekeeping,
     timerSweep,
@@ -1504,6 +1531,32 @@ function sesFrom(
  * settings and the two addresses. A file and an adapter of its own (src/owner/ses-mail.ts), never
  * the dealer channel's. Its request goes through the fetch a test passes.
  */
+/**
+ * Amazon SES for sign-in mail, from settings loadConfig has checked: the three sending settings and
+ * BUYER_MAIL_FROM. An adapter of its own (src/account/buyer-mail-ses.ts), neither the dealer
+ * channel's nor the owner's. Its request goes through the fetch a test passes.
+ */
+function buyerSesFrom(config: Config, overrides: Overrides): SesBuyerMail {
+  const {
+    SES_REGION: region,
+    SES_ACCESS_KEY_ID: accessKeyId,
+    SES_SECRET_ACCESS_KEY: secretAccessKey,
+    BUYER_MAIL_FROM: from,
+  } = config;
+  if (!region || !accessKeyId || !secretAccessKey || !from) {
+    throw new SettingsError(
+      "BUYER_MAIL=ses needs SES_REGION, SES_ACCESS_KEY_ID, SES_SECRET_ACCESS_KEY and BUYER_MAIL_FROM",
+    );
+  }
+  return new SesBuyerMail({
+    region,
+    accessKeyId,
+    secretAccessKey,
+    from,
+    ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
+  });
+}
+
 function ownerSesFrom(config: Config, overrides: Overrides): SesOwnerMail {
   const {
     SES_REGION: region,

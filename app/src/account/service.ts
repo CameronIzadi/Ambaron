@@ -62,6 +62,17 @@ import {
   type ProveAnswer,
 } from "./account-types.js";
 import { type AccountFacts, readAccountView } from "./account-view.js";
+import type { BuyerMailOutcome } from "./buyer-mail.js";
+import {
+  deleteEmailCodesFor,
+  emailRequestIsOpen,
+  recordEmailCodeMail,
+  type StoredEmailCode,
+  storeEmailCode,
+  sweepEmailCodes,
+  tryEmailCode,
+} from "./email-codes.js";
+import type { EmailIntent, EmailRedeemed } from "./email-types.js";
 import { GOOGLE_CODE_LIFE_MS, GOOGLE_CODES_PER_DAY, lockGoogleAccounts } from "./google-store.js";
 import type {
   GoogleAccountView,
@@ -290,7 +301,12 @@ export async function endEverySession(tx: Tx, customerId: string, now: Date): Pr
  * - every USED sign-up whose email is the one on their card, compared as signups stores it
  *   (cleaned when it was taken): a sign-up holds no customer id, so the address is how it is
  *   found. An unused one may be another person's who typed the same address, and its code still
- *   works for them: it is left to go by its own expiry within a day.
+ *   works for them: it is left to go by its own expiry within a day;
+ * - every code mailed to prove an address (email_codes) for the address their account proved, its
+ *   Google address and the address on their card, compared in lower case. A code holds no customer
+ *   id and no account: the address is how it is found, and each holds one. They go before the
+ *   account, whose addresses are read first, and with no lock of their own: a try at a code holds
+ *   its row only while its transaction runs, and this waits for it.
  */
 export async function removeAccountRows(
   tx: Tx,
@@ -298,12 +314,20 @@ export async function removeAccountRows(
 ): Promise<void> {
   await tx.delete(signinLinks).where(eq(signinLinks.customerId, input.customerId));
   await tx.delete(webSessions).where(eq(webSessions.customerId, input.customerId));
-  const own = (
-    await tx
-      .select({ id: webAccounts.id })
-      .from(webAccounts)
-      .where(eq(webAccounts.customerId, input.customerId))
-  ).map((row) => row.id);
+  const accounts = await tx
+    .select({
+      id: webAccounts.id,
+      provedEmail: webAccounts.provedEmail,
+      googleEmail: webAccounts.googleEmail,
+    })
+    .from(webAccounts)
+    .where(eq(webAccounts.customerId, input.customerId));
+  const own = accounts.map((row) => row.id);
+  const addresses = [
+    ...accounts.flatMap((row) => [row.provedEmail, row.googleEmail]),
+    input.email,
+  ].filter((email): email is string => typeof email === "string" && email.length > 0);
+  await deleteEmailCodesFor(tx, addresses);
   if (own.length > 0) {
     await tx.delete(signups).where(inArray(signups.accountId, own));
     await tx.delete(webAccounts).where(inArray(webAccounts.id, own));
@@ -1186,6 +1210,126 @@ export class Account {
   }
 
   /**
+   * Stores a request for a code mailed to an address that cleanSignUpEmail keeps, under the
+   * limits (storeEmailCode), and commits it before anything is sent: a code to mail, its row at
+   * "sending", or a row whose mail a limit withheld. The network address is kept only as its keyed
+   * hash, as a sign-up's is. Only src/account/email-door.ts calls it.
+   */
+  async askEmailCode(input: {
+    email: string;
+    intent: EmailIntent;
+    address: string | undefined;
+    dailyMax: number;
+  }): Promise<StoredEmailCode> {
+    const now = this.deps.clock.now();
+    const addressHash =
+      input.address === undefined ? undefined : signUpAddressHash(this.deps.vault, input.address);
+    return systemRun(this.deps.db, (tx) =>
+      storeEmailCode(tx, {
+        vault: this.deps.vault,
+        email: provedAddress(input.email),
+        intent: input.intent,
+        addressHash,
+        dailyMax: input.dailyMax,
+        now,
+      }),
+    );
+  }
+
+  /** Writes what became of a code's one mail, once, while its row still says "sending". */
+  async emailCodeMailed(id: string, outcome: BuyerMailOutcome): Promise<void> {
+    if (!UUID.test(id)) {
+      return;
+    }
+    await systemRun(this.deps.db, (tx) =>
+      recordEmailCodeMail(
+        tx,
+        outcome.status === "sent"
+          ? { id, status: "sent", ref: outcome.ref }
+          : { id, status: outcome.status },
+      ),
+    );
+  }
+
+  /** Whether a request for a code is still open for the code page (emailRequestIsOpen). */
+  async emailRequestOpen(id: string): Promise<boolean> {
+    if (!UUID.test(id)) {
+      return false;
+    }
+    const now = this.deps.clock.now();
+    return systemRun(this.deps.db, (tx) => emailRequestIsOpen(tx, { id, now }));
+  }
+
+  /**
+   * One try at a code, and what a right one proves, in one owner transaction, so that a code's use
+   * and what it does happen together or not at all. `id` and `intent` come from the browser's
+   * sealed cookie, and for verify `session` is the route's own live session, the one the cookie
+   * names.
+   *
+   * - "signin": the try (tryEmailCode); a right code for a sign-in request signs the browser in to
+   *   the account its address opens (signInByProvedAddress), or "closed".
+   * - "verify": the locks Connect Google takes, in its order (the cap's, the one lock of all
+   *   accounts, the buyer's), then the session must be the buyer's and live, or nothing is tried
+   *   ("over"); then the try, and a right code for a verify request proves its address on the
+   *   buyer's account (proveAddressForBuyer, which takes the same locks again: they are held).
+   *
+   * A right code whose row says another intent is "over"; it cannot be, since the cookie is sealed
+   * with the row's own intent.
+   */
+  async redeemEmailCode(
+    input:
+      | { intent: "signin"; id: string; typed: unknown }
+      | { intent: "verify"; id: string; typed: unknown; session: GoogleConnectSession },
+  ): Promise<EmailRedeemed> {
+    if (!UUID.test(input.id)) {
+      return { kind: "over" };
+    }
+    const now = this.deps.clock.now();
+    const { vault } = this.deps;
+    return systemRun(this.deps.db, async (tx): Promise<EmailRedeemed> => {
+      if (input.intent === "signin") {
+        const tried = await tryEmailCode(tx, { vault, id: input.id, typed: input.typed, now });
+        if (tried.kind !== "right") {
+          return tried;
+        }
+        if (tried.intent !== "signin") {
+          return { kind: "over" };
+        }
+        return signInByProvedAddress(tx, { email: tried.email, now });
+      }
+      const { session } = input;
+      if (!UUID.test(session.customerId) || !UUID.test(session.sessionId)) {
+        return { kind: "over" };
+      }
+      await lockCap(tx);
+      await lockGoogleAccounts(tx);
+      await lockCustomer(tx, session.customerId);
+      if (!(await isBuyersLiveSession(tx, session, now))) {
+        return { kind: "over" };
+      }
+      const tried = await tryEmailCode(tx, { vault, id: input.id, typed: input.typed, now });
+      if (tried.kind !== "right") {
+        return tried;
+      }
+      if (tried.intent !== "verify") {
+        return { kind: "over" };
+      }
+      const proved = await proveAddressForBuyer(tx, { session, email: tried.email, now });
+      switch (proved) {
+        case "proved":
+        case "already":
+          return { kind: "verified" };
+        case "taken":
+          return { kind: "taken" };
+        case "has_other":
+          return { kind: "has_other" };
+        case "no_session":
+          return { kind: "over" };
+      }
+    });
+  }
+
+  /**
    * Who the cookie's value names, if its session is still good: a buyer, or a signed-in account
    * with no buyer yet. One read of the session with its account and its buyer, who is the
    * session's own customer for a texted link's and the account's customer for one an account
@@ -1392,6 +1536,9 @@ export class Account {
           );
       }
     });
+    // The codes mailed to prove an address, a day after each was asked for. A transaction of its
+    // own: it takes none of the locks above, and a try at a code holds its row only briefly.
+    await systemRun(this.deps.db, (tx) => sweepEmailCodes(tx, now));
   }
 }
 

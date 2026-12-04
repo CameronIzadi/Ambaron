@@ -107,7 +107,8 @@ export async function deleteRows(
   for (const entry of DELETION_ORDER) {
     if (entry.byAccount) {
       if (!accountDone) {
-        // Their links, sessions and Google account, and every sign-up with the email on their card.
+        // Their links, sessions and account, every sign-up with the email on their card, and every
+        // code mailed to their account's or their card's address (email_codes, found by address).
         await removeAccountRows(tx, { customerId, email });
         accountDone = true;
       }

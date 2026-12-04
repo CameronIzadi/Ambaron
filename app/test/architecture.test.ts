@@ -231,6 +231,7 @@ describe("boundaries in the code", () => {
       .filter((file) => /\bvault\.open(Bytes)?\(|insertSecrets\(/.test(file.text))
       .map((file) => file.name);
     expect(openers.sort()).toEqual([
+      "src/account/email-door.ts", // the email cookie, opened where a typed code is matched to it
       "src/account/google.ts", // the Google sign-in cookie, opened where the return is matched to it
       "src/actions/outbox.ts", // at send time
       "src/secrets/vault.ts", // where it is defined
