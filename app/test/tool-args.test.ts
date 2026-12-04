@@ -1054,6 +1054,9 @@ describe("the buyer's email on their card", () => {
       '{"field":"email address","value":"someone.else@example.com"}',
       '{"field":"email_verified","value":"true"}',
       '{"field":"Email Verified","value":"false"}',
+      '{"field":"verified email","value":"yes"}',
+      '{"field":"is_email_verified","value":"true"}',
+      '{"field":"buyer e-mail","value":"someone.else@example.com"}',
     ]) {
       expect(await executeTool(ctx, "update_card", args), args).toEqual({
         ok: false,
