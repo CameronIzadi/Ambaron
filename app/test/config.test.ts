@@ -2145,6 +2145,130 @@ describe("the settings of the owner's alerts (docs/owner.md)", () => {
   });
 });
 
+describe("the settings of signing in by email (docs/account.md)", () => {
+  // Made up: they only look like an access key and a secret.
+  const SENDING = {
+    SES_REGION: "us-east-1",
+    SES_ACCESS_KEY_ID: "AKIAEXAMPLEEXAMPLE00",
+    SES_SECRET_ACCESS_KEY: "looks/like+a/secret/access/key/0000000000",
+  };
+  const RECEIVING = {
+    SES_INBOUND_BUCKET: "deals-inbound-example",
+    SES_INBOUND_TOPIC_ARN: "arn:aws:sns:us-east-1:123456789012:deals-inbound",
+  };
+  const mail = { BUYER_MAIL: "ses", BUYER_MAIL_FROM: "signin@mail.ambaron.ai", ...SENDING };
+  const owner = {
+    OWNER_ALERTS: "ses",
+    OWNER_ALERTS_TO: "owner@example.org",
+    OWNER_ALERTS_FROM: "owner@example.org",
+  };
+  const dealer = { DEALER_EMAIL: "ses", DEALER_EMAIL_DOMAIN: "deals.example.org" };
+  const production = {
+    AMBARON_ENV: "production",
+    CLIENT_ADDRESS_HEADER: "true-client-ip",
+    DATABASE_URL: "postgres://unused",
+    AMBARON_VAULT_KEY: Buffer.alloc(32, 7).toString("base64"),
+    OPENAI_API_KEY: "unused",
+    PUBLIC_BASE_URL: "https://ambaron.example",
+  };
+
+  it("is off by default with a day's ceiling of 1,000, and names each setting in .env.example", () => {
+    const config = loadConfig(env({}));
+    expect(config.BUYER_MAIL).toBe("off");
+    expect(config.BUYER_MAIL_FROM).toBeUndefined();
+    expect(config.BUYER_MAIL_DAILY_MAX).toBe(1000);
+    const example = readFileSync(new URL("../.env.example", import.meta.url), "utf8");
+    expect(example).toContain("# BUYER_MAIL=off");
+    expect(example).toContain("# BUYER_MAIL_DAILY_MAX=1000");
+    for (const name of ["BUYER_MAIL", "BUYER_MAIL_FROM", "BUYER_MAIL_DAILY_MAX"]) {
+      expect(SETTING_NAMES, name).toContain(name);
+      expect(example, name).toContain(`# ${name}=`);
+    }
+  });
+
+  it("takes a day's ceiling from 1 to 100,000 and refuses any other by name", () => {
+    expect(loadConfig(env({ BUYER_MAIL_DAILY_MAX: "1" })).BUYER_MAIL_DAILY_MAX).toBe(1);
+    expect(loadConfig(env({ BUYER_MAIL_DAILY_MAX: "100000" })).BUYER_MAIL_DAILY_MAX).toBe(100_000);
+    for (const value of ["0", "100001", "2.5", "many"]) {
+      expect(
+        whatItSays(() => loadConfig(env({ BUYER_MAIL_DAILY_MAX: value }))),
+        value,
+      ).toContain("these settings are not valid: BUYER_MAIL_DAILY_MAX");
+    }
+  });
+
+  it("sends through SES with the three sending settings alone while the dealer channel is off, in production too", () => {
+    expect(loadConfig(env(mail)).BUYER_MAIL).toBe("ses");
+    expect(loadConfig(env({ ...production, ...mail })).BUYER_MAIL).toBe("ses");
+    // With the owner's alerts on the same three settings, and with the dealer channel's five.
+    expect(loadConfig(env({ ...mail, ...owner })).OWNER_ALERTS).toBe("ses");
+    expect(loadConfig(env({ ...mail, ...dealer, ...RECEIVING })).DEALER_EMAIL).toBe("ses");
+  });
+
+  it("still refuses the receiving settings without DEALER_EMAIL=ses", () => {
+    for (const [name, value] of Object.entries({
+      ...RECEIVING,
+      SES_CONFIGURATION_SET: "deals",
+    })) {
+      const said = whatItSays(() => loadConfig(env({ ...mail, [name]: value })));
+      expect(said, name).toContain(
+        `these SES_ settings are for dealer mail and need DEALER_EMAIL=ses: ${name}`,
+      );
+      expect(said).not.toContain(SENDING.SES_SECRET_ACCESS_KEY);
+    }
+  });
+
+  it("leaves DEALER_EMAIL=ses needing all it needed with sign-in mail on", () => {
+    expect(() => loadConfig(env({ ...mail, ...dealer }))).toThrow(
+      new SettingsError(
+        "Amazon SES needs all of its settings together. Missing: SES_INBOUND_BUCKET, SES_INBOUND_TOPIC_ARN",
+      ),
+    );
+  });
+
+  it("needs every sending setting and the from address with ses, naming those missing and no value", () => {
+    for (const name of [...Object.keys(SENDING), "BUYER_MAIL_FROM"]) {
+      const partial: Record<string, string> = { ...mail };
+      delete partial[name];
+      const said = whatItSays(() => loadConfig(env(partial)));
+      expect(said, name).toContain(`BUYER_MAIL=ses needs these settings: ${name}`);
+      expect(said).not.toContain(SENDING.SES_SECRET_ACCESS_KEY);
+      expect(said).not.toContain("signin@mail.ambaron.ai");
+    }
+  });
+
+  it("takes a plain single from address only, and never one on ambaron.com", () => {
+    for (const value of [
+      "Ambaron <signin@example.org>",
+      "signin@example.org, other@example.org",
+      "signin@localhost",
+      `signin@example.org${String.fromCharCode(10)}Bcc: x@example.org`,
+    ]) {
+      const said = whatItSays(() => loadConfig(env({ ...mail, BUYER_MAIL_FROM: value })));
+      expect(said, value).toContain("these settings are not valid: BUYER_MAIL_FROM");
+      expect(said).not.toContain(value);
+    }
+    for (const from of ["signin@ambaron.com", "signin@mail.ambaron.com", "signin@AMBARON.COM"]) {
+      expect(() => loadConfig(env({ ...mail, BUYER_MAIL_FROM: from })), from).toThrow(
+        new SettingsError("BUYER_MAIL_FROM must not be on ambaron.com or a name under it"),
+      );
+    }
+  });
+
+  it("refuses a from address with mail off, and the stand-in in production", () => {
+    expect(() => loadConfig(env({ BUYER_MAIL_FROM: "signin@example.org" }))).toThrow(
+      new SettingsError("BUYER_MAIL_FROM is given, but BUYER_MAIL is off"),
+    );
+    expect(loadConfig(env({ BUYER_MAIL: "stand-in" })).BUYER_MAIL).toBe("stand-in");
+    expect(() => loadConfig(env({ ...production, BUYER_MAIL: "stand-in" }))).toThrow(
+      new SettingsError("production needs BUYER_MAIL to be off or ses"),
+    );
+    expect(whatItSays(() => loadConfig(env({ BUYER_MAIL: "smtp" })))).toContain(
+      "these settings are not valid: BUYER_MAIL",
+    );
+  });
+});
+
 describe("the days the trace of a run is kept", () => {
   it("is 30 by default, named in .env.example, and taken from 1 to 3650", () => {
     const example = readFileSync(new URL("../.env.example", import.meta.url), "utf8");
