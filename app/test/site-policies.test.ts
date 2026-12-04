@@ -178,6 +178,20 @@ describe("what the pages may not say", () => {
     }
   });
 
+  it("never says the Buying Pass is not on sale yet, planned or to come", async () => {
+    // The owner, 2 December 2026, for every page a visitor reads, and on 4 December for these two:
+    // the pass is written as a product, in the present tense.
+    for (const path of PATHS) {
+      const text = words(await page(path));
+      expect(text, path).not.toMatch(
+        /not on sale|on sale yet|when it is on sale|once the Buying Pass|opens first|as planned|is planned for|would then|It would be|contacts no dealer today/i,
+      );
+    }
+    const terms = words(await page("/terms"));
+    expect(terms).toContain("The Buying Pass is one payment of $199");
+    expect(terms).toContain("The Buying Pass is for buyers whose ZIP code is in Florida.");
+  });
+
   it("names none of the pass's put-off parts: a financing comparison, contract review, pickup or delivery", async () => {
     const PUT_OFF: Record<string, RegExp> = {
       "a financing comparison": /financ|\bloans?\b|lender|\bAPR\b/i,
