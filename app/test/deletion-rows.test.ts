@@ -14,7 +14,6 @@ import {
   billingAccounts,
   customers,
   events,
-  googleAccounts,
   listingCalls,
   listings,
   observations,
@@ -23,6 +22,7 @@ import {
   tasks,
   timers,
   turnedAway,
+  webAccounts,
 } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
 import { deletionApp, deletionRows, payments, rowsOf } from "./deletion-fixtures.js";
@@ -45,16 +45,16 @@ interface Made {
   email: string;
   customerId: string;
   cus: string;
-  googleAccountId: string;
+  accountId: string;
   /** Another person's Google account, whose question on a phone was asked of this buyer. */
   otherSub: string;
 }
 
 /** How many sessions name this Google account: such a session names no customer. */
-async function googleSessions(h: Harness, googleAccountId: string): Promise<number> {
+async function googleSessions(h: Harness, accountId: string): Promise<number> {
   const [row] = await ask<{ n: number }>(
     h,
-    sql`select count(*)::int as n from web_sessions where google_account_id = ${googleAccountId}::uuid`,
+    sql`select count(*)::int as n from web_sessions where google_account_id = ${accountId}::uuid`,
   );
   return row?.n ?? 0;
 }
@@ -109,9 +109,9 @@ async function everyKindOfRow(h: Harness, phone: string, email: string): Promise
   expect(signedIn).toMatchObject({ kind: "session" });
   const [account] = await systemRun(h.ambaron.db, (tx) =>
     tx
-      .select({ id: googleAccounts.id })
-      .from(googleAccounts)
-      .where(eq(googleAccounts.customerId, session.customerId)),
+      .select({ id: webAccounts.id })
+      .from(webAccounts)
+      .where(eq(webAccounts.customerId, session.customerId)),
   );
   // Another person's Google account, signed in with no phone yet, whose code this buyer's phone
   // texted: the question that names it was asked of this buyer (asked_customer_id). Written as the
@@ -127,13 +127,13 @@ async function everyKindOfRow(h: Harness, phone: string, email: string): Promise
   expect(other).toMatchObject({ kind: "session" });
   await systemRun(h.ambaron.db, (tx) =>
     tx
-      .update(googleAccounts)
+      .update(webAccounts)
       .set({
         askedCustomerId: session.customerId,
         askedUntil: new Date(h.clock.now().getTime() + 15 * 60_000),
         askedEventId: randomUUID(),
       })
-      .where(eq(googleAccounts.sub, otherSub)),
+      .where(eq(webAccounts.googleSub, otherSub)),
   );
   // An unused code of the buyer's own Google account, as "One step left" made one before the
   // account was connected: written as the owner, since the step makes none for a tied account.
@@ -141,7 +141,7 @@ async function everyKindOfRow(h: Harness, phone: string, email: string): Promise
     tx.insert(signups).values({
       codeHash: randomUUID().replaceAll("-", "").padEnd(64, "0"),
       email,
-      googleAccountId: account?.id ?? "",
+      accountId: account?.id ?? "",
       expiresAt: new Date(h.clock.now().getTime() + 15 * 60_000),
     }),
   );
@@ -267,7 +267,7 @@ async function everyKindOfRow(h: Harness, phone: string, email: string): Promise
       }),
     ).toBe("joined");
   }
-  return { phone, email, customerId, cus, googleAccountId: account?.id ?? "", otherSub };
+  return { phone, email, customerId, cus, accountId: account?.id ?? "", otherSub };
 }
 
 /** Every table with a customer_id, and how many rows each holds for this customer. */
@@ -361,8 +361,8 @@ describe("a buyer with every kind of row", () => {
 
     // The sessions their Google account started went with it, and the other person's Google
     // account stays, its question taken off.
-    expect(await googleSessions(h, gone.googleAccountId)).toBe(0);
-    expect(await googleSessions(h, kept.googleAccountId)).toBeGreaterThan(0);
+    expect(await googleSessions(h, gone.accountId)).toBe(0);
+    expect(await googleSessions(h, kept.accountId)).toBeGreaterThan(0);
     const askedOf = async (sub: string) =>
       (
         await ask<{ asked: string | null }>(

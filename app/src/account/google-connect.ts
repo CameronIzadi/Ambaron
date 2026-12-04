@@ -26,8 +26,9 @@ import { anotherTextBetween } from "../billing/pass-store.js";
 import { idempotencyKey } from "../core/ids.js";
 import type { Db, Tx } from "../db/client.js";
 import { lockCustomer } from "../db/queries.js";
-import { events, googleAccounts, webSessions } from "../db/schema.js";
+import { events, webAccounts, webSessions } from "../db/schema.js";
 import { type Claim, renewClaimForBuyer, systemRun } from "../db/scope.js";
+import { accountAddress } from "./account-types.js";
 import { GOOGLE_QUESTION_LIFE_MS, lockGoogleAccounts } from "./google-store.js";
 import { claimSignUpWithTime, expireGoogleCodes } from "./signups.js";
 import { lockCap } from "./waitlist.js";
@@ -98,8 +99,8 @@ export async function claimGoogleCode(
   now: Date,
 ): Promise<ClaimedGoogleCode | undefined> {
   const claimed = await claimSignUpWithTime(tx, codeAsWritten, now, { googleOnly: true });
-  return claimed?.googleAccountId
-    ? { accountId: claimed.googleAccountId, sessionId: claimed.webSessionId }
+  return claimed?.accountId
+    ? { accountId: claimed.accountId, sessionId: claimed.webSessionId }
     : undefined;
 }
 
@@ -127,26 +128,23 @@ export async function recordGoogleQuestion(
   },
 ): Promise<boolean> {
   const asked = await tx
-    .update(googleAccounts)
+    .update(webAccounts)
     .set({
       askedCustomerId: input.customerId,
       askedUntil: new Date(input.now.getTime() + GOOGLE_QUESTION_LIFE_MS),
       askedEventId: input.eventId,
       askedSessionId: input.sessionId,
     })
-    .where(and(eq(googleAccounts.id, input.accountId), isNull(googleAccounts.customerId)))
-    .returning({ id: googleAccounts.id });
+    .where(and(eq(webAccounts.id, input.accountId), isNull(webAccounts.customerId)))
+    .returning({ id: webAccounts.id });
   if (asked.length === 0) {
     return false;
   }
   await tx
-    .update(googleAccounts)
+    .update(webAccounts)
     .set(NO_QUESTION)
     .where(
-      and(
-        eq(googleAccounts.askedCustomerId, input.customerId),
-        ne(googleAccounts.id, input.accountId),
-      ),
+      and(eq(webAccounts.askedCustomerId, input.customerId), ne(webAccounts.id, input.accountId)),
     );
   return true;
 }
@@ -242,9 +240,9 @@ async function askFor(
     // line an earlier try keyed from it), so that the claim is renewed and the one lock of all
     // Google accounts is taken only for a text that did carry a code.
     const [recorded] = await tx
-      .select({ id: googleAccounts.id })
-      .from(googleAccounts)
-      .where(eq(googleAccounts.askedEventId, eventId))
+      .select({ id: webAccounts.id })
+      .from(webAccounts)
+      .where(eq(webAccounts.askedEventId, eventId))
       .limit(1);
     if (
       !recorded &&
@@ -272,14 +270,14 @@ async function askFor(
       // can still be answered: still this account's latest question to this buyer, in its time,
       // and the account still has no buyer. Otherwise it is left unsent here.
       const [live] = await tx
-        .select({ id: googleAccounts.id })
-        .from(googleAccounts)
+        .select({ id: webAccounts.id })
+        .from(webAccounts)
         .where(
           and(
-            eq(googleAccounts.askedEventId, eventId),
-            eq(googleAccounts.askedCustomerId, input.customerId),
-            isNull(googleAccounts.customerId),
-            gt(googleAccounts.askedUntil, now),
+            eq(webAccounts.askedEventId, eventId),
+            eq(webAccounts.askedCustomerId, input.customerId),
+            isNull(webAccounts.customerId),
+            gt(webAccounts.askedUntil, now),
           ),
         )
         .limit(1);
@@ -291,35 +289,40 @@ async function askFor(
     }
     const [account] = await tx
       .select({
-        id: googleAccounts.id,
-        email: googleAccounts.email,
-        until: googleAccounts.askedUntil,
+        id: webAccounts.id,
+        provedEmail: webAccounts.provedEmail,
+        googleEmail: webAccounts.googleEmail,
+        until: webAccounts.askedUntil,
       })
-      .from(googleAccounts)
+      .from(webAccounts)
       .where(
         and(
-          eq(googleAccounts.askedEventId, eventId),
-          eq(googleAccounts.askedCustomerId, input.customerId),
-          isNull(googleAccounts.customerId),
+          eq(webAccounts.askedEventId, eventId),
+          eq(webAccounts.askedCustomerId, input.customerId),
+          isNull(webAccounts.customerId),
         ),
       )
       .limit(1);
-    if (!account) {
+    // The account's address as every page names it (accountAddress). The question's words still
+    // say "the Google account": the email sign-in's next step rewords them for both kinds of
+    // account, and until then only a Google account is ever shown a code.
+    const email = account ? accountAddress(account) : undefined;
+    if (!account || email === undefined) {
       return undefined;
     }
     if (!account.until || account.until <= now) {
       // Run so late that the question could no longer be answered: nothing is asked.
       await tx
-        .update(googleAccounts)
+        .update(webAccounts)
         .set(NO_QUESTION)
-        .where(and(eq(googleAccounts.id, account.id), eq(googleAccounts.askedEventId, eventId)));
+        .where(and(eq(webAccounts.id, account.id), eq(webAccounts.askedEventId, eventId)));
       return undefined;
     }
     if (await hasGoogle(tx, input.customerId)) {
       await tx
-        .update(googleAccounts)
+        .update(webAccounts)
         .set(NO_QUESTION)
-        .where(and(eq(googleAccounts.id, account.id), eq(googleAccounts.askedEventId, eventId)));
+        .where(and(eq(webAccounts.id, account.id), eq(webAccounts.askedEventId, eventId)));
       return {
         action: await recordLine(deps, tx, {
           customerId: input.customerId,
@@ -336,7 +339,7 @@ async function askFor(
         customerId: input.customerId,
         conversationId: message.conversationId,
         key: googleQuestionKey(eventId),
-        body: googleQuestionText(account.email),
+        body: googleQuestionText(email),
         why: "the fixed question that names the Google account the buyer's text carried a code of",
       }),
       send: true,
@@ -374,9 +377,9 @@ async function answerYes(
     // the event's row, whether this customer is being asked anything here or this event already
     // has a line of this gate's, so that the claim is renewed and the locks are taken only then.
     const [asking] = await tx
-      .select({ id: googleAccounts.id })
-      .from(googleAccounts)
-      .where(eq(googleAccounts.askedCustomerId, input.customerId))
+      .select({ id: webAccounts.id })
+      .from(webAccounts)
+      .where(eq(webAccounts.askedCustomerId, input.customerId))
       .limit(1);
     if (
       !asking &&
@@ -406,17 +409,17 @@ async function answerYes(
     const now = deps.clock.now();
     const [account] = await tx
       .select({
-        id: googleAccounts.id,
-        askedEventId: googleAccounts.askedEventId,
-        askedUntil: googleAccounts.askedUntil,
-        askedSessionId: googleAccounts.askedSessionId,
+        id: webAccounts.id,
+        askedEventId: webAccounts.askedEventId,
+        askedUntil: webAccounts.askedUntil,
+        askedSessionId: webAccounts.askedSessionId,
       })
-      .from(googleAccounts)
+      .from(webAccounts)
       .where(
         and(
-          eq(googleAccounts.askedCustomerId, input.customerId),
-          isNotNull(googleAccounts.askedEventId),
-          isNull(googleAccounts.customerId),
+          eq(webAccounts.askedCustomerId, input.customerId),
+          isNotNull(webAccounts.askedEventId),
+          isNull(webAccounts.customerId),
         ),
       )
       .limit(1);
@@ -445,7 +448,7 @@ async function answerYes(
       return undefined;
     }
     if (await hasGoogle(tx, input.customerId)) {
-      await tx.update(googleAccounts).set(NO_QUESTION).where(eq(googleAccounts.id, account.id));
+      await tx.update(webAccounts).set(NO_QUESTION).where(eq(webAccounts.id, account.id));
       return recordLine(deps, tx, {
         customerId: input.customerId,
         conversationId: message.conversationId,
@@ -455,15 +458,15 @@ async function answerYes(
       });
     }
     const tied = await tx
-      .update(googleAccounts)
+      .update(webAccounts)
       .set({
         customerId: input.customerId,
         connectedAt: now,
         connectedEventId: eventId,
         ...NO_QUESTION,
       })
-      .where(and(eq(googleAccounts.id, account.id), isNull(googleAccounts.customerId)))
-      .returning({ id: googleAccounts.id });
+      .where(and(eq(webAccounts.id, account.id), isNull(webAccounts.customerId)))
+      .returning({ id: webAccounts.id });
     if (tied.length === 0) {
       return undefined;
     }
@@ -474,7 +477,7 @@ async function answerYes(
       .delete(webSessions)
       .where(
         and(
-          eq(webSessions.googleAccountId, account.id),
+          eq(webSessions.accountId, account.id),
           account.askedSessionId ? ne(webSessions.id, account.askedSessionId) : undefined,
         ),
       );
@@ -490,9 +493,9 @@ async function answerYes(
 
 async function hasGoogle(tx: Tx, customerId: string): Promise<boolean> {
   const [row] = await tx
-    .select({ id: googleAccounts.id })
-    .from(googleAccounts)
-    .where(eq(googleAccounts.customerId, customerId))
+    .select({ id: webAccounts.id })
+    .from(webAccounts)
+    .where(eq(webAccounts.customerId, customerId))
     .limit(1);
   return row !== undefined;
 }

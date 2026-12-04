@@ -590,7 +590,7 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
       billing,
       google: googleAccount,
       // "This browser" names the Google account when Google signed this browser in.
-      signedInByGoogle: !session.byTextedLink,
+      signedInByGoogle: session.via === "google",
       // "Your data", last on the Account view, only while the page it links to is served.
       deleteOffered: deps.deletions !== undefined,
       formToken: session.formToken,
@@ -600,7 +600,7 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
   // The Plan view, and the one page a signed-in Google account with no phone yet has.
   app.get(PLAN_DONE, async (c) => {
     const visitor = await visitorOf(c);
-    if (visitor?.kind === "google") {
+    if (visitor?.kind === "account") {
       return googleStep(c, visitor);
     }
     const session = visitor?.session;
@@ -639,7 +639,7 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
    */
   const googleStep = async (
     c: Context,
-    visitor: Extract<Visitor, { kind: "google" }>,
+    visitor: Extract<Visitor, { kind: "account" }>,
   ): Promise<Response> => {
     if (c.req.method === "HEAD") {
       return c.body(null, 200);
@@ -647,7 +647,7 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
     if (isPrefetch(c)) {
       return c.body(null, 204);
     }
-    const step = await deps.account.googlePhoneStep(visitor.accountId, visitor.sessionId);
+    const step = await deps.account.phoneStep(visitor.accountId, visitor.sessionId);
     if (step === undefined) {
       return c.redirect("/account", 303);
     }

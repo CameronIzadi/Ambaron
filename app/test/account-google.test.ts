@@ -44,9 +44,9 @@ import {
   customerCards,
   customerIdentities,
   customers,
-  googleAccounts,
   signups,
   waitlist,
+  webAccounts,
   webSessions,
 } from "../src/db/schema.js";
 import { customerScope, systemRun } from "../src/db/scope.js";
@@ -684,7 +684,7 @@ async function buyerWithNoEmail(h: Harness): Promise<string> {
  */
 async function sessionRow(
   h: Harness,
-  owner: { customerId: string } | { googleAccountId: string },
+  owner: { customerId: string } | { accountId: string },
   options: { ended?: boolean } = {},
 ): Promise<string> {
   const now = h.clock.now();
@@ -693,7 +693,7 @@ async function sessionRow(
       .insert(webSessions)
       .values({
         customerId: "customerId" in owner ? owner.customerId : null,
-        googleAccountId: "googleAccountId" in owner ? owner.googleAccountId : null,
+        accountId: "accountId" in owner ? owner.accountId : null,
         secretHash: randomBytes(32).toString("hex"),
         expiresAt: new Date(now.getTime() + 24 * 60 * 60_000),
         lastUsedAt: now,
@@ -717,14 +717,14 @@ async function cardOf(h: Harness, customerId: string): Promise<Record<string, un
 
 async function accountOf(h: Harness, customerId: string) {
   const [row] = await systemRun(h.ambaron.db, (tx) =>
-    tx.select().from(googleAccounts).where(eq(googleAccounts.customerId, customerId)),
+    tx.select().from(webAccounts).where(eq(webAccounts.customerId, customerId)),
   );
   return row;
 }
 
 async function accountsOfSub(h: Harness, sub: string) {
   return systemRun(h.ambaron.db, (tx) =>
-    tx.select().from(googleAccounts).where(eq(googleAccounts.sub, sub)),
+    tx.select().from(webAccounts).where(eq(webAccounts.googleSub, sub)),
   );
 }
 
@@ -752,9 +752,9 @@ async function connectFromText(h: Harness, customerId: string, proof: GoogleProo
 async function tieByPhone(h: Harness, sub: string, customerId: string): Promise<void> {
   await systemRun(h.ambaron.db, (tx) =>
     tx
-      .update(googleAccounts)
+      .update(webAccounts)
       .set({ customerId, connectedAt: h.clock.now() })
-      .where(eq(googleAccounts.sub, sub)),
+      .where(eq(webAccounts.googleSub, sub)),
   );
 }
 
@@ -764,7 +764,7 @@ async function codesOf(h: Harness, accountId: string) {
     tx
       .select()
       .from(signups)
-      .where(and(eq(signups.googleAccountId, accountId), isNull(signups.usedAt))),
+      .where(and(eq(signups.accountId, accountId), isNull(signups.usedAt))),
   );
 }
 
@@ -776,18 +776,19 @@ describe("signing in with Google", () => {
     const rows = await accountsOfSub(h, proof.sub);
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
-      email: "maya.first@gmail.com",
-      emailAuthoritative: true,
+      googleEmail: "maya.first@gmail.com",
+      googleAuthoritative: true,
       customerId: null,
       connectedAt: null,
     });
     // The session names the Google account and no customer: a web-only visitor.
     expect(await h.ambaron.account.visitor(first)).toEqual({
-      kind: "google",
+      kind: "account",
       sessionId: expect.any(String),
       accountId: rows[0]?.id,
       email: "maya.first@gmail.com",
       formToken: expect.stringMatching(/^[0-9a-f]{64}$/),
+      via: "google",
     });
     expect(await h.ambaron.account.session(first)).toBeUndefined();
     // A second press finds it, and makes a second session but no second row.
@@ -795,7 +796,7 @@ describe("signing in with Google", () => {
     expect(second).not.toBe(first);
     expect(await accountsOfSub(h, proof.sub)).toHaveLength(1);
     expect(await h.ambaron.account.visitor(second)).toMatchObject({
-      kind: "google",
+      kind: "account",
       accountId: rows[0]?.id,
     });
   });
@@ -817,7 +818,7 @@ describe("signing in with Google", () => {
     await signedIn(h, proof);
     await signedIn(h, { ...proof, email: "pat.new@outlook.example", authoritative: false });
     expect(await accountsOfSub(h, proof.sub)).toMatchObject([
-      { email: "pat.new@outlook.example", emailAuthoritative: false },
+      { googleEmail: "pat.new@outlook.example", googleAuthoritative: false },
     ]);
   });
 
@@ -835,7 +836,7 @@ describe("signing in with Google", () => {
     const proof = proofOf(email);
     const secret = await signedIn(h, proof);
     // A Google account of its own, with no buyer: not the card's buyer.
-    expect(await h.ambaron.account.visitor(secret)).toMatchObject({ kind: "google" });
+    expect(await h.ambaron.account.visitor(secret)).toMatchObject({ kind: "account" });
     expect(await accountsOfSub(h, proof.sub)).toMatchObject([{ customerId: null }]);
     expect(await cardOf(h, buyer)).toEqual({ email, email_verified: false });
     expect(await h.ambaron.account.googleAccountOf(buyer)).toEqual({ state: "none" });
@@ -883,14 +884,14 @@ describe("the step a Google account with no phone yet is shown", () => {
     const proof = proofOf(email);
     const secret = await signedIn(h, proof);
     const visitor = await h.ambaron.account.visitor(secret);
-    if (visitor?.kind !== "google") {
+    if (visitor?.kind !== "account") {
       throw new Error("expected a Google account with no phone yet");
     }
     return { proof, secret, id: visitor.accountId, sessionId: visitor.sessionId };
   }
 
   /** The code of a step that made one. */
-  function codeOf(step: Awaited<ReturnType<Account["googlePhoneStep"]>>): string {
+  function codeOf(step: Awaited<ReturnType<Account["phoneStep"]>>): string {
     if (!step || !("code" in step)) {
       throw new Error("expected a code");
     }
@@ -900,12 +901,12 @@ describe("the step a Google account with no phone yet is shown", () => {
   it("makes a new code at each load and leaves the earlier one working, each naming its session", async () => {
     const h = siteWith();
     const { id, sessionId } = await webOnly(h, "step@gmail.com");
-    const first = await h.ambaron.account.googlePhoneStep(id, sessionId);
+    const first = await h.ambaron.account.phoneStep(id, sessionId);
     expect(first).toEqual({
       email: "step@gmail.com",
       code: expect.stringMatching(/^\w{4}-\w{4}$/),
     });
-    const second = await h.ambaron.account.googlePhoneStep(id, sessionId);
+    const second = await h.ambaron.account.phoneStep(id, sessionId);
     expect(codeOf(second)).not.toBe(codeOf(first));
     // A load, even one another site's link caused, does not end the code on the page before it.
     const codes = await codesOf(h, id);
@@ -925,7 +926,7 @@ describe("the step a Google account with no phone yet is shown", () => {
     for (const code of [codeOf(first), codeOf(second)]) {
       expect(
         await systemRun(h.ambaron.db, (tx) => claimSignUpWithTime(tx, code, h.clock.now())),
-      ).toMatchObject({ email: "step@gmail.com", googleAccountId: id, webSessionId: sessionId });
+      ).toMatchObject({ email: "step@gmail.com", accountId: id, webSessionId: sessionId });
       expect(
         await systemRun(h.ambaron.db, (tx) => claimSignUpWithTime(tx, code, h.clock.now())),
       ).toBeUndefined();
@@ -935,7 +936,7 @@ describe("the step a Google account with no phone yet is shown", () => {
   it("works fifteen minutes, and its row is kept a day after it was made, so its words stay a code", async () => {
     const h = siteWith();
     const { id, sessionId } = await webOnly(h, "minutes@gmail.com");
-    const code = codeOf(await h.ambaron.account.googlePhoneStep(id, sessionId));
+    const code = codeOf(await h.ambaron.account.phoneStep(id, sessionId));
     const typed = await h.ambaron.account.signUp("typed.minutes@example.com", undefined);
     if (!typed.ok) {
       throw new Error("the sign-up was refused");
@@ -956,22 +957,22 @@ describe("the step a Google account with no phone yet is shown", () => {
   it("makes no more than the day's limit of codes for one account, used or not", async () => {
     const h = siteWith();
     const { id, sessionId } = await webOnly(h, "limit@gmail.com");
-    const first = codeOf(await h.ambaron.account.googlePhoneStep(id, sessionId));
+    const first = codeOf(await h.ambaron.account.phoneStep(id, sessionId));
     await systemRun(h.ambaron.db, (tx) => claimSignUpWithTime(tx, first, h.clock.now()));
     for (let i = 1; i < GOOGLE_CODES_PER_DAY; i += 1) {
-      codeOf(await h.ambaron.account.googlePhoneStep(id, sessionId));
+      codeOf(await h.ambaron.account.phoneStep(id, sessionId));
     }
-    expect(await h.ambaron.account.googlePhoneStep(id, sessionId)).toEqual({
+    expect(await h.ambaron.account.phoneStep(id, sessionId)).toEqual({
       email: "limit@gmail.com",
       limit: true,
     });
     const rows = await systemRun(h.ambaron.db, (tx) =>
-      tx.select({ id: signups.id }).from(signups).where(eq(signups.googleAccountId, id)),
+      tx.select({ id: signups.id }).from(signups).where(eq(signups.accountId, id)),
     );
     expect(rows).toHaveLength(GOOGLE_CODES_PER_DAY);
     // A day later, codes again.
     h.clock.advanceMinutes(24 * 60 + 1);
-    expect(codeOf(await h.ambaron.account.googlePhoneStep(id, sessionId))).toMatch(/-/);
+    expect(codeOf(await h.ambaron.account.phoneStep(id, sessionId))).toMatch(/-/);
   });
 
   it("is not counted against the form's limits", async () => {
@@ -979,7 +980,7 @@ describe("the step a Google account with no phone yet is shown", () => {
     const { id, sessionId } = await webOnly(h, "limits@gmail.com");
     // Far more loads than the form's limit for one network address allows sign-ups.
     for (let i = 0; i < SIGNUPS_PER_ADDRESS + 2; i += 1) {
-      codeOf(await h.ambaron.account.googlePhoneStep(id, sessionId));
+      codeOf(await h.ambaron.account.phoneStep(id, sessionId));
     }
     // The form still takes this address's sign-ups as it would have.
     for (let i = 0; i < SIGNUPS_PER_ADDRESS; i += 1) {
@@ -994,20 +995,20 @@ describe("the step a Google account with no phone yet is shown", () => {
     const buyer = await buyerWithNoEmail(h);
     const { proof, id, sessionId } = await webOnly(h, "tied@gmail.com");
     await tieByPhone(h, proof.sub, buyer);
-    expect(await h.ambaron.account.googlePhoneStep(id, sessionId)).toBeUndefined();
+    expect(await h.ambaron.account.phoneStep(id, sessionId)).toBeUndefined();
     expect(await codesOf(h, id)).toEqual([]);
-    expect(await h.ambaron.account.googlePhoneStep(randomUUID(), sessionId)).toBeUndefined();
-    expect(await h.ambaron.account.googlePhoneStep("not-an-id", sessionId)).toBeUndefined();
+    expect(await h.ambaron.account.phoneStep(randomUUID(), sessionId)).toBeUndefined();
+    expect(await h.ambaron.account.phoneStep("not-an-id", sessionId)).toBeUndefined();
   });
 
   it("ends an account's waiting codes with expireGoogleCodes, and keeps their rows", async () => {
     const h = siteWith();
     const { id, sessionId } = await webOnly(h, "expire@gmail.com");
-    const used = codeOf(await h.ambaron.account.googlePhoneStep(id, sessionId));
+    const used = codeOf(await h.ambaron.account.phoneStep(id, sessionId));
     await systemRun(h.ambaron.db, (tx) => claimSignUpWithTime(tx, used, h.clock.now()));
-    const waiting = codeOf(await h.ambaron.account.googlePhoneStep(id, sessionId));
+    const waiting = codeOf(await h.ambaron.account.phoneStep(id, sessionId));
     const other = await webOnly(h, "other.expire@gmail.com");
-    const others = codeOf(await h.ambaron.account.googlePhoneStep(other.id, other.sessionId));
+    const others = codeOf(await h.ambaron.account.phoneStep(other.id, other.sessionId));
     await systemRun(h.ambaron.db, (tx) => expireGoogleCodes(tx, id, h.clock.now()));
     expect(
       await systemRun(h.ambaron.db, (tx) => claimSignUpWithTime(tx, waiting, h.clock.now())),
@@ -1017,7 +1018,7 @@ describe("the step a Google account with no phone yet is shown", () => {
     // Another account's code is untouched.
     expect(
       await systemRun(h.ambaron.db, (tx) => claimSignUpWithTime(tx, others, h.clock.now())),
-    ).toMatchObject({ googleAccountId: other.id });
+    ).toMatchObject({ accountId: other.id });
   });
 });
 
@@ -1030,9 +1031,9 @@ describe("Connect Google from a buyer's session", () => {
     expect(await connectFromText(h, buyer, proof)).toBe("connected");
     const account = await accountOf(h, buyer);
     expect(account).toMatchObject({
-      sub: proof.sub,
-      email: "maya.connect@gmail.com",
-      emailAuthoritative: true,
+      googleSub: proof.sub,
+      googleEmail: "maya.connect@gmail.com",
+      googleAuthoritative: true,
       customerId: buyer,
       connectedAt: h.clock.now(),
     });
@@ -1100,7 +1101,7 @@ describe("Connect Google from a buyer's session", () => {
     const proof = proofOf("own.session@gmail.com");
     await connectFromText(h, buyer, proof);
     const account = await accountOf(h, buyer);
-    const own = await sessionRow(h, { googleAccountId: String(account?.id) });
+    const own = await sessionRow(h, { accountId: String(account?.id) });
     // It has one already, so the answer is has_google: the session counts as the buyer's.
     expect(
       await h.ambaron.account.googleConnect(
@@ -1117,21 +1118,21 @@ describe("Connect Google from a buyer's session", () => {
     const webOnly = await signedIn(h, proof);
     const [before] = await accountsOfSub(h, proof.sub);
     const visitor = await h.ambaron.account.visitor(webOnly);
-    if (visitor?.kind !== "google") {
+    if (visitor?.kind !== "account") {
       throw new Error("expected a Google account with no phone yet");
     }
-    const step = await h.ambaron.account.googlePhoneStep(visitor.accountId, visitor.sessionId);
+    const step = await h.ambaron.account.phoneStep(visitor.accountId, visitor.sessionId);
     const code = step && "code" in step ? step.code : "";
     await systemRun(h.ambaron.db, (tx) =>
       tx
-        .update(googleAccounts)
+        .update(webAccounts)
         .set({
           askedCustomerId: buyer,
           askedUntil: h.clock.now(),
           askedEventId: randomUUID(),
           askedSessionId: visitor.sessionId,
         })
-        .where(eq(googleAccounts.sub, proof.sub)),
+        .where(eq(webAccounts.googleSub, proof.sub)),
     );
     expect(await connectFromText(h, buyer, proof)).toBe("connected");
     const [after] = await accountsOfSub(h, proof.sub);
@@ -1152,7 +1153,7 @@ describe("Connect Google from a buyer's session", () => {
         tx
           .select()
           .from(webSessions)
-          .where(eq(webSessions.googleAccountId, String(before?.id))),
+          .where(eq(webSessions.accountId, String(before?.id))),
       ),
     ).toEqual([]);
     // Its code shown before the tie no longer works, and is still known as a code.
@@ -1252,12 +1253,12 @@ describe("the sweep", () => {
     await h.ambaron.account.visitor(await signedIn(h, live));
     await systemRun(h.ambaron.db, (tx) =>
       tx
-        .update(googleAccounts)
+        .update(webAccounts)
         .set({
           askedCustomerId: buyer,
           askedUntil: new Date(h.clock.now().getTime() + 10 * 60_000),
         })
-        .where(eq(googleAccounts.sub, asked.sub)),
+        .where(eq(webAccounts.googleSub, asked.sub)),
     );
     const youngSecret = await signedIn(h, young);
     await h.ambaron.account.signOut(youngSecret);
@@ -1285,7 +1286,7 @@ describe("a buyer's deletion", () => {
       tx.insert(signups).values({
         codeHash: randomBytes(32).toString("hex"),
         email: "deleted@gmail.com",
-        googleAccountId: String(account?.id),
+        accountId: String(account?.id),
         expiresAt: new Date(h.clock.now().getTime() + GOOGLE_CODE_LIFE_MS),
       }),
     );
@@ -1295,9 +1296,7 @@ describe("a buyer's deletion", () => {
       tx
         .select({ id: webSessions.id })
         .from(webSessions)
-        .where(
-          and(eq(webSessions.googleAccountId, String(account?.id)), isNull(webSessions.endedAt)),
-        ),
+        .where(and(eq(webSessions.accountId, String(account?.id)), isNull(webSessions.endedAt))),
     );
     expect(open).toEqual([]);
     await systemRun(h.ambaron.db, (tx) =>
@@ -1309,7 +1308,7 @@ describe("a buyer's deletion", () => {
         tx
           .select()
           .from(webSessions)
-          .where(eq(webSessions.googleAccountId, String(account?.id))),
+          .where(eq(webSessions.accountId, String(account?.id))),
       ),
     ).toEqual([]);
     expect(
@@ -1317,7 +1316,7 @@ describe("a buyer's deletion", () => {
         tx
           .select()
           .from(signups)
-          .where(eq(signups.googleAccountId, String(account?.id))),
+          .where(eq(signups.accountId, String(account?.id))),
       ),
     ).toEqual([]);
   });
@@ -1367,16 +1366,13 @@ describe("the tables behind it", () => {
     const buyer = await buyerWithNoEmail(h);
     await connectFromText(h, buyer, proofOf("rights@gmail.com"));
     const scope = customerScope(h.ambaron.db, buyer);
-    expect(await refusal(scope.run((tx) => tx.select().from(googleAccounts)))).toMatch(
+    expect(await refusal(scope.run((tx) => tx.select().from(webAccounts)))).toMatch(
       /permission denied/,
     );
     expect(
       await refusal(
         scope.run((tx) =>
-          tx
-            .update(googleAccounts)
-            .set({ customerId: null })
-            .where(eq(googleAccounts.customerId, buyer)),
+          tx.update(webAccounts).set({ customerId: null }).where(eq(webAccounts.customerId, buyer)),
         ),
       ),
     ).toMatch(/permission denied/);
@@ -1388,12 +1384,12 @@ describe("the tables behind it", () => {
     const row = (customerId: string | null, sub: string) => ({
       customerId,
       connectedAt: customerId === null ? null : new Date(),
-      sub,
-      email: "x@gmail.com",
-      emailAuthoritative: true,
+      googleSub: sub,
+      googleEmail: "x@gmail.com",
+      googleAuthoritative: true,
     });
     const insert = (value: ReturnType<typeof row>) =>
-      systemRun(h.ambaron.db, (tx) => tx.insert(googleAccounts).values(value));
+      systemRun(h.ambaron.db, (tx) => tx.insert(webAccounts).values(value));
     const one = newSub();
     await insert(row(first, one));
     expect(await refusal(insert(row(null, one)))).toMatch(/google_accounts_sub/);
@@ -1416,14 +1412,14 @@ describe("the tables behind it", () => {
     const buyer = await buyerWithNoEmail(h);
     await signedIn(h, proofOf("owner.check@gmail.com"));
     const [account] = await systemRun(h.ambaron.db, (tx) =>
-      tx.select({ id: googleAccounts.id }).from(googleAccounts).limit(1),
+      tx.select({ id: webAccounts.id }).from(webAccounts).limit(1),
     );
     const now = h.clock.now();
-    const session = (customerId: string | null, googleAccountId: string | null) =>
+    const session = (customerId: string | null, accountId: string | null) =>
       systemRun(h.ambaron.db, (tx) =>
         tx.insert(webSessions).values({
           customerId,
-          googleAccountId,
+          accountId,
           secretHash: randomBytes(32).toString("hex"),
           expiresAt: now,
           lastUsedAt: now,
@@ -1628,7 +1624,7 @@ describe("the whole way through the HTTP app", () => {
     for (const code of [first, second, crossSite]) {
       expect(
         await systemRun(h.ambaron.db, (tx) => claimSignUpWithTime(tx, code, h.clock.now())),
-      ).toMatchObject({ googleAccountId: id });
+      ).toMatchObject({ accountId: id });
     }
   });
 
@@ -1669,7 +1665,7 @@ describe("the whole way through the HTTP app", () => {
     const page = await early.account(DETAILS);
     expect(page.status).toBe(200);
     expect(page.html).toContain(connectedRow("before.connect@gmail.com"));
-    expect(await accountOf(h, customerId)).toMatchObject({ sub });
+    expect(await accountOf(h, customerId)).toMatchObject({ googleSub: sub });
   });
 
   it("sends a web-only account back to /account from every other route, and signs it out with its form token", async () => {
@@ -1811,7 +1807,7 @@ describe("the whole way through the HTTP app", () => {
     const back = await pressGoogle(browser, "connect", claims);
     expect(back.status).toBe(303);
     expect(back.headers.get("location")).toBe(SIGNIN_CARD);
-    expect(await accountOf(h, customerId)).toMatchObject({ sub, customerId });
+    expect(await accountOf(h, customerId)).toMatchObject({ googleSub: sub, customerId });
     const after = await browser.account(DETAILS);
     expect(after.html).toContain('<div class="kt-account__card" id="signin">');
     expect(after.html).toContain(connectedRow("maya.whole@gmail.com"));
@@ -1893,7 +1889,7 @@ describe("the whole way through the HTTP app", () => {
       expect(html, label).not.toMatch(/>Log in<|>Get started</);
       expect(html, label).not.toContain("elsewhere");
     }
-    expect(await accountOf(h, customerId)).toMatchObject({ sub, customerId });
+    expect(await accountOf(h, customerId)).toMatchObject({ googleSub: sub, customerId });
     expect((await browser.account(DETAILS)).html).toContain("refused.disconnect@gmail.com");
   });
 

@@ -457,8 +457,8 @@ export class Router {
     });
     return {
       customerId: customer.id,
-      google: signUp?.googleAccountId
-        ? { accountId: signUp.googleAccountId, sessionId: signUp.webSessionId }
+      google: signUp?.accountId
+        ? { accountId: signUp.accountId, sessionId: signUp.webSessionId }
         : undefined,
     };
   }
@@ -565,7 +565,7 @@ export class Router {
         email: string;
         createdAt: Date;
         holdsPlace: boolean;
-        googleAccountId: string | null;
+        accountId: string | null;
         webSessionId: string | null;
       }
     | undefined

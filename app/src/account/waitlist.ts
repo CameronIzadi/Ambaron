@@ -53,7 +53,7 @@ const DAY_MS = 24 * 60 * MINUTE_MS;
  *   arrival key, the new event and last the Google account's row;
  * - housekeeping's sweep (Account.sweep), inviteNext, taking an invitation and the state form:
  *   the cap's lock, then rows;
- * - the code a Google account is shown (Account.googlePhoneStep): the cap's lock, then rows;
+ * - the code a Google account is shown (Account.phoneStep): the cap's lock, then rows;
  * - the steps that tie or untie a Google account and change its codes (the phone's YES in
  *   src/account/google-connect.ts, Account.googleConnect, Account.googleDisconnect) and the sweep:
  *   the cap's lock, then the Google accounts' lock, then the buyer's lock, then rows.

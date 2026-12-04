@@ -257,8 +257,9 @@ describe("the run role after the migrations", () => {
   });
 
   it("has no right at all, in effect, on the website's tables and the Google accounts behind them", async () => {
-    // AGENTS.md, rule 13: only owner-role code reaches these. google_accounts holds a Google
-    // account that signed in, tied to a buyer or not yet, and its question on a phone.
+    // AGENTS.md, rule 13: only owner-role code reaches these. google_accounts holds an
+    // account on the website, opened by Google or a mailed code, tied to a buyer or not yet, and its
+    // question on a phone.
     const rights = await rightsOf("ambaron_app");
     for (const table of ["google_accounts", "web_sessions", "signups", "signin_links"]) {
       expect(

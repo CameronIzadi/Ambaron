@@ -45,7 +45,7 @@ export interface AccountView extends AccountFacts {
   google: GoogleAccountView;
   /**
    * True when the session the page is drawn for was opened by "Continue with Google" (the route's
-   * `!session.byTextedLink`). With a connected Google account the heading line then names the
+   * `session.via === "google"`). With a connected Google account the heading line then names the
    * Google address the browser is signed in with, not the phone.
    */
   signedInByGoogle: boolean;

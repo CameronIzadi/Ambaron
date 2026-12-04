@@ -454,7 +454,7 @@ function signOutForm(formToken: string): string {
 
 /**
  * "One step left" for a Google account that is signed in and has no phone yet: the page GET
- * /account answers it with. Its code is made for this load of the page (Account.googlePhoneStep),
+ * /account answers it with. Its code is made for this load of the page (Account.phoneStep),
  * and the phone that sends it is asked to reply YES before anything is tied (src/account/
  * google-connect.ts), so the page says so. "Continue to your account" only loads /account again,
  * which shows the account once the phone is tied and this step until then. The address is the one

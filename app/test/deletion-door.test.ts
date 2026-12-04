@@ -15,11 +15,11 @@ import {
   billingAccounts,
   customers,
   events,
-  googleAccounts,
   messages,
   signinLinks,
   signups,
   timers,
+  webAccounts,
   webSessions,
 } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
@@ -633,9 +633,9 @@ describe("after the door has closed", () => {
     ).toBe("connected");
     const [account] = await systemRun(h.ambaron.db, (tx) =>
       tx
-        .select({ id: googleAccounts.id })
-        .from(googleAccounts)
-        .where(eq(googleAccounts.customerId, buyer.customerId)),
+        .select({ id: webAccounts.id })
+        .from(webAccounts)
+        .where(eq(webAccounts.customerId, buyer.customerId)),
     );
     const before = await h.ambaron.account.googleSignIn(proof);
     if (before.kind !== "session") {
@@ -665,7 +665,7 @@ describe("after the door has closed", () => {
           and(
             or(
               eq(webSessions.customerId, buyer.customerId),
-              eq(webSessions.googleAccountId, account?.id ?? ""),
+              eq(webSessions.accountId, account?.id ?? ""),
             ),
             isNull(webSessions.endedAt),
           ),

@@ -52,12 +52,14 @@ export const DELETION_ORDER: readonly DeletionEntry[] = [
   { table: "billing_accounts", found: "customer_id", does: "delete" },
   { table: "signin_links", found: "customer_id", does: "delete", byAccount: true },
   // The sessions a texted link started, which name the customer. A session "Continue with
-  // Google" started names the Google account and no customer: it goes with the account below, by
-  // the foreign key's cascade.
+  // Google" or a mailed code started names the account and no customer: it goes with the account
+  // below, by the foreign key's cascade.
   { table: "web_sessions", found: "customer_id", does: "delete", byAccount: true },
-  // After web_sessions, whose google_account_id points at it. Its unused codes (signups, which
-  // cascade too) go first, and the question on the phone of any other Google account asked of this
-  // customer (asked_customer_id) is taken off that account, which stays (removeAccountRows).
+  // The buyer's account on the website (Google's or a mailed code's), with its Google side and the
+  // address a code proved on it, both of which are on this one row. After web_sessions, whose
+  // google_account_id points at it. Its unused codes (signups, which cascade too) go first, and the
+  // question on the phone of any other account asked of this customer (asked_customer_id) is taken
+  // off that account, which stays (removeAccountRows).
   { table: "google_accounts", found: "customer_id", does: "delete", byAccount: true },
   { table: "customers", found: "id", does: "delete" },
 ];

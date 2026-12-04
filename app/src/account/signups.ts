@@ -8,7 +8,7 @@
 // customer_identities, and two sign-ups or two customers may hold the same one.
 //
 // One other kind of row: the code a signed-in Google account with no phone yet is shown on "One
-// step left" (Account.googlePhoneStep, docs/account.md, "Signing in with Google"). It names the
+// step left" (Account.phoneStep, docs/account.md, "Signing in with Google"). It names the
 // Google account (`google_account_id`) and the session whose page showed it (`web_session_id`),
 // carries that account's address, works for GOOGLE_CODE_LIFE_MS and not a day (its row is kept
 // for a day, see sweepSignUps), holds no place and is not counted against the form's limits on
@@ -101,9 +101,9 @@ function hashOf(code: string): string {
 /**
  * Stores a sign-up and returns its code, which is kept nowhere. Owner role only. `holdsPlace` is
  * set only by taking an invitation from the waitlist (src/account/waitlist.ts), under the cap's
- * lock: an ordinary sign-up holds no place under SIGNUP_CAP. `googleAccountId`, `webSessionId`
+ * lock: an ordinary sign-up holds no place under SIGNUP_CAP. `accountId`, `webSessionId`
  * and `lifeMs` are given only for the code a signed-in Google account is shown
- * (Account.googlePhoneStep), which lives minutes and names its account and the session whose page
+ * (Account.phoneStep), which lives minutes and names its account and the session whose page
  * showed it.
  */
 export async function storeSignUp(
@@ -113,7 +113,7 @@ export async function storeSignUp(
     addressHash: string | undefined;
     now: Date;
     holdsPlace?: boolean;
-    googleAccountId?: string | undefined;
+    accountId?: string | undefined;
     webSessionId?: string | undefined;
     lifeMs?: number | undefined;
   },
@@ -124,7 +124,7 @@ export async function storeSignUp(
     email: input.email,
     addressHash: input.addressHash,
     holdsPlace: input.holdsPlace === true,
-    googleAccountId: input.googleAccountId ?? null,
+    accountId: input.accountId ?? null,
     webSessionId: input.webSessionId ?? null,
     expiresAt: new Date(input.now.getTime() + (input.lifeMs ?? SIGNUP_LIFE_MS)),
     createdAt: input.now,
@@ -177,7 +177,7 @@ export async function claimSignUpWithTime(
       email: string;
       createdAt: Date;
       holdsPlace: boolean;
-      googleAccountId: string | null;
+      accountId: string | null;
       webSessionId: string | null;
     }
   | undefined
@@ -192,14 +192,14 @@ export async function claimSignUpWithTime(
     .set({ usedAt: now })
     .where(
       options.googleOnly
-        ? and(liveCode(code, now), isNotNull(signups.googleAccountId))
+        ? and(liveCode(code, now), isNotNull(signups.accountId))
         : liveCode(code, now),
     )
     .returning({
       email: signups.email,
       createdAt: signups.createdAt,
       holdsPlace: signups.holdsPlace,
-      googleAccountId: signups.googleAccountId,
+      accountId: signups.accountId,
       webSessionId: signups.webSessionId,
     });
   return claimed;
@@ -234,11 +234,7 @@ export async function expireGoogleCodes(tx: Tx, accountId: string, now: Date): P
     .update(signups)
     .set({ expiresAt: now })
     .where(
-      and(
-        eq(signups.googleAccountId, accountId),
-        isNull(signups.usedAt),
-        gt(signups.expiresAt, now),
-      ),
+      and(eq(signups.accountId, accountId), isNull(signups.usedAt), gt(signups.expiresAt, now)),
     );
 }
 
@@ -254,9 +250,9 @@ export async function sweepSignUps(tx: Tx, now: Date): Promise<void> {
     .delete(signups)
     .where(
       or(
-        and(isNull(signups.googleAccountId), lt(signups.expiresAt, now)),
+        and(isNull(signups.accountId), lt(signups.expiresAt, now)),
         and(
-          isNotNull(signups.googleAccountId),
+          isNotNull(signups.accountId),
           lt(signups.createdAt, new Date(now.getTime() - SIGNUP_LIFE_MS)),
         ),
       ),
