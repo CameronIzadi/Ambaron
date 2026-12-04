@@ -2887,6 +2887,46 @@ describe("the owner's faults (docs/owner.md)", () => {
   });
 });
 
+describe("the Buying Pass's waitlist from the website (docs/pass-waitlist.md)", () => {
+  const RIGHTS = ["SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"];
+
+  it("is closed to the run role: no right on the table, row security on and no policy", async () => {
+    const rights = await rightsOf("ambaron_app");
+    expect(rights.filter((line) => line.includes("pass_waitlist"))).toEqual([]);
+    const [table] = await rowsOf<{ secured: boolean; policies: number }>(sql`
+      select c.relrowsecurity as secured,
+             (select count(*)::int from pg_policies p where p.tablename = 'pass_waitlist') as policies
+        from pg_class c join pg_namespace n on n.oid = c.relnamespace
+       where n.nspname = 'public' and c.relname = 'pass_waitlist'`);
+    expect(table).toEqual({ secured: true, policies: 0 });
+  });
+
+  it("gives the run role nothing on it even where the database's defaults grant every right to PUBLIC", async () => {
+    // A database whose default privileges grant every right on new tables to everyone, as the
+    // review set one up: the migration takes them back from PUBLIC as well as from the run role.
+    const local = createDatabase();
+    try {
+      await local.db.execute(sql.raw("alter default privileges grant all on tables to public"));
+      await local.migrate();
+      const result: unknown = await local.db.execute(
+        sql.raw(`
+        select r.right_name as right,
+               has_table_privilege('ambaron_app', 'pass_waitlist', r.right_name) as effective
+          from unnest(array['${RIGHTS.join("','")}']) as r(right_name)
+         order by 1`),
+      );
+      const rows = (Array.isArray(result) ? result : (result as { rows: unknown[] }).rows) as {
+        right: string;
+        effective: boolean;
+      }[];
+      expect(rows.filter((row) => row.effective)).toEqual([]);
+      expect(rows).toHaveLength(RIGHTS.length);
+    } finally {
+      await local.close();
+    }
+  });
+});
+
 describe("a buyer's deletion (docs/deletion.md)", () => {
   it("is closed to the run role: it can neither read nor write a deletion, its own buyer's included", async () => {
     const scope = await newScope();

@@ -60,12 +60,10 @@ services:
       # Render's staff and one public test, not from Render's documentation.
       - key: CLIENT_ADDRESS_HEADER
         value: true-client-ip
+      # No SIGNUP_CAP: sign-ups are not limited unless it is set (app/docs/signup-cap.md). It is
+      # added on the Environment page only on the day the texting provider's plan forces a limit.
       - key: SIGNUP_REQUIRED
         value: "on"
-      # The pilot: at most 20 buyers, the contacts of the texting provider's free tier
-      # (app/docs/waitlist.md). Past it the email field puts the address on the waitlist.
-      - key: SIGNUP_CAP
-        value: "20"
       # Asked for once, when the Blueprint is first created, and never stored in this file.
       # app/docs/deploy.md says where each comes from. A setting added later (listings,
       # payments, the dealer channel) is added by hand on the service's Environment page.

@@ -1,8 +1,11 @@
-// The waitlist's pages (docs/waitlist.md): a title, a heading and what follows it. Every word is
-// fixed here, and every value that is not (a token) goes through escapeHtml. None of them writes
-// an email address back. There is no script.
+// The sign-up cap's pages (docs/signup-cap.md): a title, a heading and what follows it. Every word
+// is fixed here, and every value that is not (a token) goes through escapeHtml. None of them writes
+// an email address back. There is no script. Only a cap that is set ever shows the first of them.
 //
-// The design has no waitlist page, so these take the one-panel manner of its dead-link page, with
+// "Waitlist" in the code's names is older than the owner's decision of 2026-12-01: the waitlist is
+// the Buying Pass's list by state. So no word a person reads here says waitlist or list.
+//
+// The design has no page for this, so these take the one-panel manner of its dead-link page, with
 // its field for the list of states and its button (panelPage in src/account/pages.ts).
 
 import { escapeHtml, panelPage } from "./pages.js";
@@ -22,9 +25,9 @@ export function waitlistFullPage(stateToken: string): WaitlistPage {
     ([code, name]) => `<option value="${escapeHtml(code)}">${escapeHtml(name)}</option>`,
   ).join("\n");
   return {
-    title: "You're on the list | Ambaron",
-    heading: "You're on the list",
-    body: `<p class="kt-signin__lead">Every place is taken right now. Your email address is saved on the list, and when a place opens, an invitation may come to it by email.</p>
+    title: "The pilot is full | Ambaron",
+    heading: "The pilot is full",
+    body: `<p class="kt-signin__lead">Every place in the pilot is taken right now. Your email address is saved, and when a place opens, an invitation may come to it by email.</p>
 <form method="post" action="${WAITLIST_STATE_PATH}">
 <input type="hidden" name="token" value="${escapeHtml(stateToken)}">
 <div class="kt-field">
@@ -57,7 +60,7 @@ export function stateNotSavedPage(): WaitlistPage {
   return {
     title: "Nothing was saved | Ambaron",
     heading: "Nothing was saved",
-    body: `<p class="kt-signin__lead">That form could not be used, so nothing was changed. Your place on the list is not affected.</p>`,
+    body: `<p class="kt-signin__lead">That form could not be used, so nothing was changed. Anything saved before is as it was.</p>`,
   };
 }
 

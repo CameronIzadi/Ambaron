@@ -1,11 +1,14 @@
-// The sign-up cap and the waitlist (docs/waitlist.md is the contract).
+// The sign-up cap and its list (docs/signup-cap.md is the contract). The name "waitlist" here is
+// older than the owner's decision of 2026-12-01: it names the cap's list, not the Buying Pass's
+// waitlist.
 //
-// The pilot is at most SIGNUP_CAP buyers, because the texting provider's free tier carries that
-// many contacts. So the one count that matters is the buyers who can actually text Ambaron, plus
-// the places that invitations from the list hold for people about to. An ordinary sign-up holds
-// nothing: the first to text gets a free place, and a visitor who never texts blocks nobody.
-// Everything that asks "is there room" asks placesTaken, and everything that changes the answer
-// takes the cap's lock.
+// There is no limit on sign-ups unless SIGNUP_CAP is set, which is kept for the day the texting
+// provider's plan forces a limit on how many people can text the line. With it unset nothing here
+// writes a row. With it set, the one count that matters is the buyers who can actually text
+// Ambaron, plus the places that invitations from the list hold for people about to. An ordinary
+// sign-up holds nothing: the first to text gets a free place, and a visitor who never texts blocks
+// nobody. Everything that asks "is there room" asks placesTaken, and everything that changes the
+// answer takes the cap's lock.
 //
 // Nothing here is reachable from a run: waitlist has no grant for the run role, so every function
 // below works in a transaction of the owner role. Nothing here sends anything to an address on the
@@ -25,8 +28,11 @@ export type CapSettings = Pick<Config, "SIGNUP_CAP" | "WAITLIST_INVITE_DAYS">;
 
 /** Where an invitation's link points. Its token follows, as /join/<token>. */
 export const JOIN_PATH = "/join";
-/** Where the waitlist page's state form posts. */
-export const WAITLIST_STATE_PATH = "/waitlist/state";
+/**
+ * Where the state form on the page for a full sign-up posts. Not under /waitlist, which is the
+ * Buying Pass's waitlist's (docs/signup-cap.md).
+ */
+export const WAITLIST_STATE_PATH = "/pilot/state";
 /** How long the state form's token works, and it works more than once inside it. */
 export const STATE_TOKEN_LIFE_MS = 60 * 60_000;
 
@@ -436,7 +442,7 @@ export async function joinFromInvitation(
 /**
  * Clears state tokens and invitations that have run out, in housekeeping. The caller holds the
  * cap's lock (Account.sweep), so this never takes rows in another order than inviteNext. A row
- * itself stays until its address takes an invitation or the owner removes it (docs/waitlist.md).
+ * itself stays until its address takes an invitation or the owner removes it (docs/signup-cap.md).
  */
 export async function sweepWaitlist(tx: Tx, now: Date): Promise<void> {
   await tx
