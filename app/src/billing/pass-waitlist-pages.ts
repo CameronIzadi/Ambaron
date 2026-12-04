@@ -117,7 +117,7 @@ export function passWaitlistForm(input: {
     viewer,
     "The Buying Pass waitlist | Ambaron",
     "Hear when the Buying Pass opens in your state",
-    `<p class="kt-signin__lead">The Buying Pass opens one state at a time. Join the waitlist, and Ambaron will email you when it opens in yours.</p>
+    `<p class="kt-signin__lead">The Buying Pass is for buyers in Florida, and more states follow. Join the waitlist, and Ambaron will email you when it opens in yours.</p>
 ${already}<form method="post" action="${PASS_WAITLIST_PATH}">
 ${tokenField(viewer)}${problem}<div class="kt-field">
 <label for="state">Your state</label>

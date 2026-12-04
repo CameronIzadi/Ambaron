@@ -128,6 +128,13 @@ describe("the form, for a visitor", () => {
     );
     expect(mainOf(html).match(/<button /g)).toHaveLength(1);
     expect(html).toContain(">Join the waitlist</button>");
+    // The pass is stated as a product, in the present tense, with where it is available.
+    expect(html).toContain(
+      '<p class="kt-signin__lead">The Buying Pass is for buyers in Florida, and more states follow. Join the waitlist, and Ambaron will email you when it opens in yours.</p>',
+    );
+    expect(mainOf(html)).not.toMatch(
+      /not on sale|as planned|opens first|one state at a time|would/i,
+    );
     expect(html).toContain(
       '<p class="kt-signin__small">Free and Plus are open in every state now. Your email address is used only to email you about the Buying Pass in your state. <a class="kt-link" href="/waitlist/leave">Leave the waitlist</a></p>',
     );

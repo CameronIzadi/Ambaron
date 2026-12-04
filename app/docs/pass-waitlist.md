@@ -87,7 +87,7 @@ An address typed on these pages is handed to the store and nowhere else: never l
 
 For the owner to approve, all in `src/billing/pass-waitlist-pages.ts` unless said:
 
-- The form's title: "The Buying Pass waitlist | Ambaron". Heading: "Hear when the Buying Pass opens in your state". Line under it: "The Buying Pass opens one state at a time. Join the waitlist, and Ambaron will email you when it opens in yours."
+- The form's title: "The Buying Pass waitlist | Ambaron". Heading: "Hear when the Buying Pass opens in your state". Line under it: "The Buying Pass is for buyers in Florida, and more states follow. Join the waitlist, and Ambaron will email you when it opens in yours."
 - For a signed-in buyer already on it: "You are on the waitlist for Georgia." ("Georgia and Ohio", "Georgia, Ohio and Texas").
 - Labels: "Your state", "Email address". Button: "Join the waitlist".
 - The quiet line, for a visitor: "Free and Plus are open in every state now. Your email address is used only to email you about the Buying Pass in your state. Leave the waitlist"; for a signed-in buyer: "Free and Plus are open in every state now. Ambaron will send that email to the address on your account. Leave the waitlist". While Plus cannot be paid for (`paymentsOn` in `src/site/settings.ts`, which the pricing page reads for the same reason: `PAYMENTS` unset in production), the first sentence is "Free is open in every state now." Changed on 2026-12-01 after the review: the buyer's second sentence was "The email address on your account is used only to email you about the Buying Pass in your state.", which was not so (the account's address is used for other things), and the first sentence named Plus whether or not it could be paid for.
