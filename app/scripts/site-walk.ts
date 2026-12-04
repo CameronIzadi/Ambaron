@@ -1241,9 +1241,9 @@ function mailPerson(what: string): { email: string; phone: string; typed: string
   return { email: `walk.${what}.${mailMade}@example.com`, phone: e164, typed };
 }
 
-/** The code the stand-in mail was last given for this typed address. */
+/** The code the stand-in mail was last given for this typed address, mailed to it in lower case. */
 function mailedCode(email: string): string {
-  const code = mailBox.lastCode(String(cleanSignUpEmail(email)));
+  const code = mailBox.lastCode(String(cleanSignUpEmail(email)).toLowerCase());
   if (!code) {
     throw new Error("site-walk: no code was mailed");
   }

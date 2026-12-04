@@ -142,7 +142,8 @@ async function signInByCode(h: Harness, browser: Browser, email: string, form = 
   expect(asked.status).toBe(303);
   expect(asked.headers.get("location")).toBe("/signin/code");
   const typed = await browser.post("/signin/code", {
-    code: codeFor(h, String(cleanSignUpEmail(email))),
+    // A code is mailed to the address folded to lower case.
+    code: codeFor(h, String(cleanSignUpEmail(email)).toLowerCase()),
   });
   expect(typed.status).toBe(303);
   expect(typed.headers.get("location")).toBe("/account");

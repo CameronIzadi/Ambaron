@@ -115,11 +115,18 @@ export function emailDoor(deps: EmailDoorDeps): EmailDoor {
     contents.customerId === session.customerId &&
     contents.sessionId === session.sessionId;
 
-  /** The one request for one code's mail, made after its row was committed, never again. */
-  const send = async (id: string, to: string, code: string): Promise<void> => {
+  /**
+   * The one request for one code's mail, made after its row was committed, never again. It goes to
+   * the address folded to lower case, the form the account is found by (`addressKey` in
+   * service.ts, `email_key` here), and never to the address as typed: on a mail host that tells
+   * `Smith@` from `smith@`, a code mailed to one would otherwise open the other's account. So the
+   * code proves the very key it opens. Supabase, Auth0 and Firebase lower-case every address too.
+   */
+  const send = async (id: string, typed: string, code: string): Promise<void> => {
     if (!mail) {
       return;
     }
+    const to = typed.toLowerCase();
     let outcome: BuyerMailOutcome;
     try {
       outcome = await mail.send({ to, ...signInCodeMail(code) });

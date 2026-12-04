@@ -193,8 +193,9 @@ describe("asking for a code and signing in with it", () => {
     const mail = mailOf(h);
     expect(mail.sent).toHaveLength(1);
     const [sent] = mail.sent;
-    const code = codeFor(h, clean);
-    expect(sent).toEqual({ to: clean, ...signInCodeMail(code) });
+    // Mailed to the address folded to lower case, the key the account is found by.
+    const code = codeFor(h, clean.toLowerCase());
+    expect(sent).toEqual({ to: clean.toLowerCase(), ...signInCodeMail(code) });
     expect(sent?.text.split(code)).toHaveLength(2);
     expect(await h.ambaron.email.pending(cookie)).toEqual({
       email: clean,
@@ -226,6 +227,32 @@ describe("asking for a code and signing in with it", () => {
     h.clock.advanceMinutes(2);
     const second = cookieOf(await askSignIn(h, email));
     const answer = await h.ambaron.email.redeem({ cookie: second, code: codeFor(h, email) });
+    expect(answer.kind).toBe("session");
+    const visitor = await h.ambaron.account.visitor(answer.kind === "session" ? answer.secret : "");
+    expect(visitor?.kind === "account" ? visitor.accountId : undefined).toBe(made?.id);
+  });
+
+  it("mails a code asked for with capitals to the folded address, and it opens that address's account", async () => {
+    const h = site();
+    const folded = fresh("smith");
+    // The lower-case address's own account, made by its own code.
+    const first = cookieOf(await askSignIn(h, folded));
+    await h.ambaron.email.redeem({ cookie: first, code: codeFor(h, folded) });
+    const made = await accountWithProved(h, folded);
+    expect(made).toBeDefined();
+    h.clock.advanceMinutes(2);
+
+    // Asked with the local part in capitals: the mail goes to the folded address and nowhere else.
+    const typed = `${folded.slice(0, folded.indexOf("@")).toUpperCase()}${folded.slice(folded.indexOf("@"))}`;
+    const before = mailOf(h).sent.length;
+    const cookie = cookieOf(await askSignIn(h, typed));
+    const sent = mailOf(h).sent.slice(before);
+    expect(sent.map((mail) => mail.to)).toEqual([folded]);
+    expect(mailOf(h).sent.some((mail) => mail.to === typed)).toBe(false);
+    // The page may show what was typed.
+    expect(await h.ambaron.email.pending(cookie)).toEqual({ email: typed, intent: "signin" });
+
+    const answer = await h.ambaron.email.redeem({ cookie, code: codeFor(h, folded) });
     expect(answer.kind).toBe("session");
     const visitor = await h.ambaron.account.visitor(answer.kind === "session" ? answer.secret : "");
     expect(visitor?.kind === "account" ? visitor.accountId : undefined).toBe(made?.id);
@@ -556,12 +583,13 @@ describe("Verify: proving the address on a signed-in buyer's card", () => {
     const cookie = cookieOf(
       await h.ambaron.email.ask({ intent: "verify", session, address: undefined }),
     );
-    expect(mailOf(h).sent.at(-1)?.to).toBe(clean);
+    // The card's address, folded to lower case: the key it is proved under.
+    expect(mailOf(h).sent.at(-1)?.to).toBe(clean.toLowerCase());
     expect(await h.ambaron.email.pending(cookie)).toEqual({
       email: clean,
       intent: "verify",
     });
-    const code = codeFor(h, clean);
+    const code = codeFor(h, clean.toLowerCase());
     // Without the session, or with another, nothing is tried.
     expect(await h.ambaron.email.redeem({ cookie, code })).toEqual({ kind: "over" });
     const otherSession = await linkSession(h, buyer);
