@@ -88,9 +88,12 @@
   font-size: 1em;
   letter-spacing: 0;
 }
+/* Under the site's bar (nav.css, z-index 40), whose menu covers the whole screen when it is open:
+   at the bar's own level these tabs, later in the page, lay over the open menu, and on a phone
+   held sideways they covered its "Account" row. */
 .kt-account__nav {
   position: fixed;
-  z-index: 40;
+  z-index: 30;
   left: max(16px, env(safe-area-inset-left, 0px));
   right: max(16px, env(safe-area-inset-right, 0px));
   bottom: max(16px, env(safe-area-inset-bottom, 0px));
