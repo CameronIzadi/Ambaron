@@ -222,10 +222,15 @@
   flex: none;
   padding: 20px 24px 30px;
 }
-/* in the narrowest frame the card cannot be 416 wide: its words start nearer its edge */
+/* in the narrowest frame the card cannot be 416 wide: its words start nearer its edge, and the tag,
+   which no longer has room beside the price, goes under it and does not stand out past the card */
 @container (max-width: 459px) {
   .pc-watch__body {
     padding-inline: 16px;
+  }
+  .pc-watch__price {
+    flex-wrap: wrap;
+    row-gap: 8px;
   }
 }
 .pc-watch__body .pc-t {
