@@ -329,7 +329,7 @@ describe("the line under the plan card", () => {
     expect(html).toContain(figureRow("Running searches", 0, 1));
   });
 
-  it("counts a search whose read-back is still on its way as running, and says there is no search until it has gone", async () => {
+  it("counts a search whose read-back is still on its way as running, and never says there is no search beside it", async () => {
     const h = buyerHarness();
     const { phone, scope } = await greeted(h);
     const cookie = await signIn(h, phone);
@@ -345,7 +345,7 @@ describe("the line under the plan card", () => {
     // the search tools count places, and the buyer had not yet been told of it.
     expect(during).toBeDefined();
     expect(during).toContain(figureRow("Running searches", 1, 1));
-    expect(underLines(String(during))).toEqual([NO_SEARCHES_LINE]);
+    expect(underLines(String(during))).toEqual([CHANGE_SEARCH_LINE]);
     const [search] = await searchesOf(h, scope);
     expect(search?.status).toBe("active");
     const after = await accountHtml(h, cookie);
@@ -405,9 +405,14 @@ describe("what readAccountView counts of the buyer's searches", () => {
     expect(await keptWith(["active", "paused", "paused"])).toBe(3);
   });
 
-  it("does not count an ended, a replaced or a pending search", async () => {
-    expect(await keptWith(["ended", "replaced", "pending"])).toBe(0);
-    expect(await keptWith(["ended", "active", "replaced", "pending"])).toBe(1);
+  it("counts a search still waiting for its read-back, as the places taken do", async () => {
+    expect(await keptWith(["pending"])).toBe(1);
+    expect(await keptWith(["pending", "active", "paused"])).toBe(3);
+  });
+
+  it("does not count an ended or a replaced search", async () => {
+    expect(await keptWith(["ended", "replaced"])).toBe(0);
+    expect(await keptWith(["ended", "active", "replaced", "pending"])).toBe(2);
   });
 
   it("never counts another buyer's searches", async () => {

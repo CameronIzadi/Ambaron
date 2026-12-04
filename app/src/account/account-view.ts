@@ -48,9 +48,9 @@ export interface AccountFacts {
   improvementOn: boolean;
   plan: PlanFacts;
   /**
-   * How many searches the buyer has that were read back and not ended or replaced, running or
-   * paused. A count and nothing of any search: the Plan view chooses one fixed line by whether it
-   * is zero, and no view shows a search's words or a car.
+   * How many searches the buyer has that are not ended or replaced: running, paused, or still
+   * waiting for their read-back to go out. A count and nothing of any search: the Plan view
+   * chooses one fixed line by whether it is zero, and no view shows a search's words or a car.
    */
   searchesKept: number;
   /** The buyer's clock, which the month's count is read on and the plan's dates are written on. */
@@ -98,11 +98,12 @@ export async function readAccountView(
   const allowed = entitlementsFor(buyer.plan, input.plans);
 
   // Counted in the buyer's own scope, so row security holds it to their searches. A search whose
-  // read-back has not gone out yet is pending and is not counted here; it does take a place.
+  // read-back has not gone out yet (pending) is counted, as it is among the places taken: the line
+  // under the plan card never says "No searches yet" beside a count of one running.
   const [kept] = await tx
     .select({ total: count() })
     .from(searchesTable)
-    .where(inArray(searchesTable.status, ["active", "paused"]));
+    .where(inArray(searchesTable.status, ["pending", "active", "paused"]));
 
   return {
     maskedPhone: phone === undefined ? undefined : maskPhone(phone),

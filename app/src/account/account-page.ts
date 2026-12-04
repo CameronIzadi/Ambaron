@@ -99,8 +99,8 @@ export const CHECKING_LINE =
 /**
  * The one line under the plan card, which says how a search is started or changed: no page of the
  * account lists a search or edits one, and only the buyer's own text does either. Chosen by a
- * count (AccountFacts.searchesKept): the first for a buyer with no search read back, the second
- * for a buyer with one or more, running or paused.
+ * count (AccountFacts.searchesKept): the first for a buyer with no search, the second for a buyer
+ * with one or more, running, paused or still on its way.
  */
 export const NO_SEARCHES_LINE =
   "No searches yet: text Ambaron the car you want, your budget and your ZIP code.";
