@@ -28,10 +28,23 @@
 // was asked to send. The account's states are reached the same way where a browser can reach them
 // (Plus through the page's own "Get Plus" form and the return from checkout, with the stand-in
 // payment provider told what the subscription is; Google through the Account view's own link).
-// A search is the one thing written straight into the database, as the owner: it is made by the
-// model in a text conversation, and the walk asks no model. A texted link lives ten minutes, so `GET /__walk/fresh` answers the walk
-// again with a link made in the last five minutes (and writes the file again): the picture-taker
-// asks it when the file names it.
+// A search is written straight into the database, as the owner: it is made by the model in a text
+// conversation, and the walk asks no model. A texted link lives ten minutes, so `GET /__walk/fresh`
+// answers the walk again with a link made in the last five minutes (and writes the file again):
+// the picture-taker asks it when the file names it.
+//
+// "Delete my data" needs a buyer for every press, since the press that deletes leaves none, and a
+// session made in the last fifteen minutes, which a walk outlasts. So `GET /__walk/delete?as=<state>`
+// makes a new buyer in that state when it is asked and answers with their cookie; the walk's file
+// names the states (`delete`). Where a browser cannot bring a state about, it is made in the
+// smallest way that leaves the route and its page the app's own, and each is said here:
+//   - a session older than fifteen minutes: the session's time is set back, as the owner;
+//   - a buyer with a Buying Pass: one row in `passes`, as the owner (no pass is sold);
+//   - a text the provider refuses, and a payment provider that does not answer a deletion: the
+//     stand-ins' own switches, for that buyer alone;
+//   - the two answers to something of ours failing ("Nothing was deleted", "No link yet"): the
+//     app's own deletion, or its sign-in link for the delete page, is made to throw once for that
+//     buyer, at the door the route calls it through. Nothing else of the app is changed.
 
 import {
   createHash,
@@ -54,13 +67,15 @@ import { SIGNUP_CODE_SHAPE, signUpText } from "../src/account/signups.js";
 import { createAmbaron } from "../src/app.js";
 import { FakePayments, type StandInPresent } from "../src/billing/payments.js";
 import { loadConfig } from "../src/config.js";
-import { customerIdentities, searches } from "../src/db/schema.js";
+import { passes } from "../src/db/schema/pass.js";
+import { customerIdentities, searches, webSessions } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
 
 const HOST = "127.0.0.1";
 const LOCAL_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
 const AUTHORIZE_PATH = "/__walk/google/authorize";
 const FRESH_PATH = "/__walk/fresh";
+const DELETE_ASK_PATH = "/__walk/delete";
 /** Made up, in the shape the settings loader takes. Google never sees it. */
 const CLIENT_ID = "123456789012-sitewalkstandin.apps.googleusercontent.com";
 const CLIENT_SECRET = "GOCSPX-site-walk-stand-in-secret";
@@ -275,6 +290,38 @@ const payments = ambaron.fakePayments;
 await ambaron.migrate();
 ambaron.start();
 
+// --- "Delete my data": what a browser cannot bring about ---
+
+/**
+ * The provider customers whose deletion the stand-in payment provider does not answer, as a
+ * provider that is down: the buyer's deletion then waits on it, and the page says the data is
+ * being deleted. Through the stand-in's own switches, set as each call arrives for the customer it
+ * names, so every other buyer's deletion is answered.
+ */
+const providerSilentFor = new Set<string>();
+payments.whileDeleting = async () => {
+  payments.deleteOutcome = providerSilentFor.has(payments.deletedAsked.at(-1) ?? "")
+    ? { kind: "unknown", tookEffect: false }
+    : undefined;
+};
+
+/**
+ * The buyers for whom the app's next deletion, or its next sign-in link from the delete page,
+ * throws once: the two answers to something of ours failing, which no stand-in brings about.
+ * Made at the door the route calls each through; the route and its page are the app's own.
+ */
+const failsOnce = { deletion: new Set<string>(), link: new Set<string>() };
+const deleteBuyer = ambaron.deletions.deleteBuyer.bind(ambaron.deletions);
+ambaron.deletions.deleteBuyer = (customerId) =>
+  failsOnce.deletion.delete(customerId)
+    ? Promise.reject(new Error("site-walk: this deletion was made to fail once"))
+    : deleteBuyer(customerId);
+const deleteSignIn = ambaron.account.deleteSignIn.bind(ambaron.account);
+ambaron.account.deleteSignIn = (customerId) =>
+  failsOnce.link.delete(customerId)
+    ? Promise.reject(new Error("site-walk: this sign-in link was made to fail once"))
+    : deleteSignIn(customerId);
+
 const authorizeOf = GOOGLE_METADATA.authorization_endpoint ?? "";
 
 /** The app's own answer, but for the two things this script adds or points elsewhere. */
@@ -290,7 +337,13 @@ async function answer(request: Request, env: unknown): Promise<Response> {
       : new Response("The stand-in Google refused this request.", { status: 400 });
   }
   if (url.pathname === FRESH_PATH && request.method === "GET") {
-    return Response.json(await walkNow());
+    return Response.json(await inTurn(walkNow));
+  }
+  if (url.pathname === DELETE_ASK_PATH && request.method === "GET") {
+    const state = url.searchParams.get("as") ?? "";
+    return Object.hasOwn(DELETE_STATES, state)
+      ? Response.json(await inTurn(() => deleteState(state)))
+      : new Response("The walk has no such state of the delete page.", { status: 404 });
   }
   const response = await ambaron.http.fetch(request, env);
   const location = response.headers.get("location") ?? "";
@@ -330,19 +383,28 @@ function call(
   });
 }
 
+/**
+ * The area codes the walk's made-up numbers are in. Each has 555-0101 to 555-0198 for buyers, in
+ * the range kept for fiction; the delete page's walk needs a buyer for every press, so one area
+ * code is not enough.
+ */
+const AREA_CODES = ["305", "786", "954", "561", "813", "407", "727", "941", "239", "904"];
+const BUYERS_PER_AREA = 98;
+
 /** The made-up number of the walk's buyer `n`: 305-555-0101 onwards, in the range kept for fiction. */
 function phoneOf(n: number): { e164: string; typed: string } {
-  const last = String(100 + n).padStart(4, "0");
-  const e164 = `+1305555${last}`;
-  if (normaliseUsPhone(e164) !== e164) {
+  const area = AREA_CODES[Math.floor((n - 1) / BUYERS_PER_AREA)];
+  const last = String(100 + ((n - 1) % BUYERS_PER_AREA) + 1).padStart(4, "0");
+  const e164 = `+1${area}555${last}`;
+  if (!area || normaliseUsPhone(e164) !== e164) {
     throw new Error("site-walk: the made-up number is not taken as a US number");
   }
-  return { e164, typed: `(305) 555-${last}` };
+  return { e164, typed: `(${area}) 555-${last}` };
 }
 
 /** The number typed into the sign-in form for the "Check your texts" picture: no buyer's. */
-const ASKED_PHONE = phoneOf(99);
-const BUYERS_MAX = 98;
+const ASKED_PHONE = { e164: "+13055550199", typed: "(305) 555-0199" };
+const BUYERS_MAX = AREA_CODES.length * BUYERS_PER_AREA;
 
 interface Buyer {
   n: number;
@@ -471,6 +533,13 @@ interface Walk {
    * Plus, the switch, Disconnect), so that the pictures of `plus` stay as they are.
    */
   account: Record<string, AccountState>;
+  /**
+   * "Delete my data": the address that makes a new buyer in a state when it is asked
+   * (`<ask>?as=<state>`, answered with that buyer as one of `account`'s is written), and what each
+   * state is. Made when asked and not once, because the press that deletes leaves no buyer and a
+   * session is fresh enough to delete with for fifteen minutes.
+   */
+  delete: { ask: string; states: Record<string, string> };
 }
 
 /** The session cookie a POST to a texted link sets, read from its Set-Cookie line. */
@@ -675,6 +744,157 @@ async function accountStates(first: AccountState): Promise<Walk["account"]> {
   return states;
 }
 
+// --- "Delete my data", a new buyer for each ask ---
+
+/** One thing after another: a buyer's number is the count of buyers made so far. */
+let turn: Promise<unknown> = Promise.resolve();
+function inTurn<T>(work: () => Promise<T>): Promise<T> {
+  const next = turn.catch(() => undefined).then(work);
+  turn = next;
+  return next;
+}
+
+/** How long ago the walk dates a session that is too old to delete with. */
+const STALE_SESSION_MS = 20 * 60_000;
+
+/**
+ * Dates this buyer's sessions twenty minutes back, as the owner: the one way to a session older
+ * than the fifteen minutes the delete page allows, short of waiting them out.
+ */
+async function ageSessions(buyer: Buyer): Promise<void> {
+  const customerId = await customerIdOf(buyer);
+  await systemRun(ambaron.db, (tx) =>
+    tx
+      .update(webSessions)
+      .set({ createdAt: new Date(Date.now() - STALE_SESSION_MS) })
+      .where(eq(webSessions.customerId, customerId)),
+  );
+}
+
+/** Presses the delete page's "Text me a sign-in link" for this buyer, and says how it answered. */
+async function askDeleteLink(cookie: Cookie): Promise<number> {
+  const sent = cookieHeader(cookie);
+  const panel = await (await call("/account/delete", { cookie: sent })).text();
+  const token = /name="form" value="([^"]+)"/.exec(panel)?.[1];
+  if (!token) {
+    throw new Error('site-walk: "Sign in again to do this" carries no form');
+  }
+  const asked = await call("/account/delete/sign-in", { form: { form: token }, cookie: sent });
+  await asked.text();
+  return asked.status;
+}
+
+/** What the delete page shows a buyer in a state before anything is pressed. */
+const BEFORE = {
+  page: "Type DELETE to confirm",
+  signInAgain: "Sign in again to do this",
+  refused: "Buying Pass",
+} as const;
+
+const DELETE_STATES: Record<
+  string,
+  {
+    what: string;
+    shows: (typeof BEFORE)[keyof typeof BEFORE];
+    prepare: (buyer: Buyer, cookie: Cookie) => Promise<void>;
+  }
+> = {
+  free: {
+    what: "Free, signed in a moment ago",
+    shows: BEFORE.page,
+    prepare: async () => {},
+  },
+  plus: {
+    what: "Plus, renewing, signed in a moment ago",
+    shows: BEFORE.page,
+    prepare: (buyer, cookie) => subscribe(buyer, cookie, { plan: "plus", status: "active" }),
+  },
+  retrying: {
+    what: "Plus, the last payment failed and is being retried, signed in a moment ago",
+    shows: BEFORE.page,
+    prepare: (buyer, cookie) => subscribe(buyer, cookie, { plan: "plus", status: "past_due" }),
+  },
+  slow: {
+    what: "Plus, signed in a moment ago, and the payment provider does not answer the deletion",
+    shows: BEFORE.page,
+    prepare: async (buyer, cookie) => {
+      await subscribe(buyer, cookie, { plan: "plus", status: "active" });
+      providerSilentFor.add(FakePayments.customerIdFor(await customerIdOf(buyer)));
+    },
+  },
+  fails: {
+    what: "Free, signed in a moment ago, and the deletion fails once with nothing changed",
+    shows: BEFORE.page,
+    prepare: async (buyer) => {
+      failsOnce.deletion.add(await customerIdOf(buyer));
+    },
+  },
+  pass: {
+    what: "Free, signed in a moment ago, with a Buying Pass",
+    shows: BEFORE.refused,
+    prepare: async (buyer) => {
+      const customerId = await customerIdOf(buyer);
+      await systemRun(ambaron.db, (tx) =>
+        tx.insert(passes).values({
+          customerId,
+          provider: "stand-in",
+          providerSessionId: `cs_test_walk_${buyer.n}`,
+          offeredAt: new Date(),
+        }),
+      );
+    },
+  },
+  stale: {
+    what: "Free, signed in twenty minutes ago",
+    shows: BEFORE.signInAgain,
+    prepare: (buyer) => ageSessions(buyer),
+  },
+  unsent: {
+    what: "Free, signed in twenty minutes ago, and the texting provider refuses every text to the number, as it does after STOP",
+    shows: BEFORE.signInAgain,
+    prepare: async (buyer) => {
+      await ageSessions(buyer);
+      messaging.optOutAtProvider(buyer.phone);
+    },
+  },
+  limit: {
+    what: "Free, signed in twenty minutes ago, with the hour's three sign-in links already asked for from the page",
+    shows: BEFORE.signInAgain,
+    prepare: async (buyer, cookie) => {
+      await ageSessions(buyer);
+      for (let asked = 0; asked < LINKS_PER_HOUR; asked += 1) {
+        const status = await askDeleteLink(cookie);
+        if (status !== 200) {
+          throw new Error(`site-walk: the delete page's link was not texted (${status})`);
+        }
+      }
+    },
+  },
+  nolink: {
+    what: "Free, signed in twenty minutes ago, and texting the sign-in link fails once",
+    shows: BEFORE.signInAgain,
+    prepare: async (buyer) => {
+      await ageSessions(buyer);
+      failsOnce.link.add(await customerIdOf(buyer));
+    },
+  },
+};
+
+/** A new buyer in one state of the delete page, checked to be in it. */
+async function deleteState(name: string): Promise<AccountState> {
+  const state = DELETE_STATES[name];
+  if (!state) {
+    throw new Error("site-walk: no such state of the delete page");
+  }
+  const { buyer, cookie } = await signedInBuyer();
+  await state.prepare(buyer, cookie);
+  const page = await call("/account/delete", { cookie: cookieHeader(cookie) });
+  if (page.status !== 200 || !(await page.text()).includes(state.shows)) {
+    throw new Error(`site-walk: the delete page is not in the state "${name}" (${page.status})`);
+  }
+  return { what: state.what, cookie, phone: buyer.phone, email: buyer.email };
+}
+
 let signedInCookie: Walk["buyerCookie"] | undefined;
 let firstBuyer: Buyer | undefined;
 let account: Walk["account"] | undefined;
@@ -715,6 +935,12 @@ function walkNow(): Promise<Walk> {
         buyer: { phone: firstBuyer.phone, email: firstBuyer.email },
         linkBuyer: { phone: link.buyer.phone, email: link.buyer.email },
         account,
+        delete: {
+          ask: DELETE_ASK_PATH,
+          states: Object.fromEntries(
+            Object.entries(DELETE_STATES).map(([name, state]) => [name, state.what]),
+          ),
+        },
       };
       mkdirSync(dirname(outFile), { recursive: true });
       writeFileSync(outFile, `${JSON.stringify(walk, null, 2)}\n`);
@@ -751,7 +977,11 @@ try {
     phone: firstBuyer.phone,
     email: firstBuyer.email,
   });
-  const walk = await walkNow();
+  // Each state of the delete page, made once before the walk is called ready.
+  for (const name of Object.keys(DELETE_STATES)) {
+    await inTurn(() => deleteState(name));
+  }
+  const walk = await inTurn(walkNow);
   console.log(
     `site-walk: ready at ${walk.base} (Google and texting stood in for; walk written to ${outFile})`,
   );
