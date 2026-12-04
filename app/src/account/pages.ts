@@ -14,13 +14,14 @@
 // the column alone, with a pale sky behind its top. The notice: one message in one crisp card with
 // its one or two actions, in front of the product out of focus, for a dead link, the day's limit
 // and every page that only says one thing; the page a texted link opens sets its heading beside
-// the card. The older centred panel (panelPage) is kept for the waitlist's pages and the account
-// page's plan panels until their own redesign.
+// the card. The older centred panel (panelPage) is kept for the waitlist's pages until their own
+// redesign.
 
 import { assetPath } from "../site/assets.js";
 import { escapeHtml } from "../site/html.js";
 import type { CurrentPage } from "../site/layout.js";
 import { sitePage } from "../site/layout.js";
+import { ACCOUNT_VIEWS } from "./account-frame.js";
 import { GOOGLE_CODE_LIFE_MS } from "./google-store.js";
 import { type Picture, picture } from "./pictures.js";
 import { qrSvg } from "./qr.js";
@@ -269,7 +270,7 @@ export const GOOGLE_START = {
  * Google's mark, as the design draws it (prototypes/build-17/source/pages/signin/10-signin.html):
  * markup only, its colours as presentation attributes, with no style attribute and nothing loaded.
  */
-const GOOGLE_MARK =
+export const GOOGLE_MARK =
   '<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path fill="#4285F4" d="M17.64 9.2045c0-.6381-.0573-1.2518-.1636-1.8409H9v3.4814h4.8436c-.2086 1.125-.8427 2.0782-1.7959 2.7164v2.2581h2.9087c1.7018-1.5668 2.6836-3.874 2.6836-6.615z"/><path fill="#34A853" d="M9 18c2.43 0 4.4673-.8059 5.9564-2.1805l-2.9087-2.2581c-.8059.54-1.8368.8591-3.0477.8591-2.3441 0-4.3282-1.5832-5.036-3.7105H.9574v2.3318C2.4382 15.9832 5.4818 18 9 18z"/><path fill="#FBBC05" d="M3.964 10.71c-.18-.54-.2823-1.1168-.2823-1.71s.1023-1.17.2823-1.71V4.9582H.9574C.3477 6.1732 0 7.5477 0 9s.3477 2.8268.9574 4.0418L3.964 10.71z"/><path fill="#EA4335" d="M9 3.5795c1.3214 0 2.5077.4541 3.4405 1.346l2.5813-2.5814C13.4632.8918 11.4259 0 9 0 5.4818 0 2.4382 2.0168.9574 4.9582L3.964 7.29C4.6718 5.1627 6.6559 3.5795 9 3.5795z"/></svg>';
 
 /**
@@ -617,7 +618,7 @@ ${actions('<a class="btn btn--lg btn--block" href="/signin">Ask for a new one</a
 /**
  * For a form that came without its token, or from another site. Nothing was changed. `back` is the
  * page the button returns to: the caller's own fixed path, never an address read from the request.
- * Sent back to the account page, the visitor is a signed-in buyer, and the nav says so.
+ * Sent back to a view of the account, the visitor is a signed-in buyer, and the nav says so.
  */
 export function refusedPage(back = "/"): string {
   return noticePage(
@@ -625,6 +626,6 @@ export function refusedPage(back = "/"): string {
     "Nothing was changed",
     `<p class="kt-signin__lead">That request could not be checked, so nothing was changed.</p>
 ${actions(`<a class="btn btn--lg btn--block" href="${escapeHtml(back)}">Go back and try again</a>`)}`,
-    { signedIn: back === "/account" },
+    { signedIn: ACCOUNT_VIEWS.some((view) => view.href === back) },
   );
 }

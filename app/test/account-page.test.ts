@@ -1,30 +1,39 @@
-// The buyer's account page as the design draws it (docs/account.md, "The account page"): the
-// plan and the month's use of it, the searches and the cars Ambaron has shown for each, the
-// switch, and the account's phone and email. Every buyer here is made by texting and signed in
-// through the texted link, and every search is saved, and paused, through the real tools.
+// The buyer's account as the design draws it (docs/account.md, "The account page"): three views,
+// each a page of its own in one frame with a list at the left. Plan at /account (the plan, the
+// month's use of it, and one line on how a search is started or changed), Account at
+// /account/details (the phone and email, the ways in and signing out) and Privacy at
+// /account/privacy (the switch). No view shows a search's words or a car: a buyer's searches are
+// counted and nothing more. Every buyer here is made by texting and signed in through the texted
+// link, and every search is saved, and paused, through the real tools.
 
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   type AccountView,
+  accountDetailsPage,
   accountPage,
+  accountPrivacyPage,
   BILLING_OFF,
   barStep,
-  googleConnectedLine,
-  moreSearchesSentence,
+  CHANGE_SEARCH_LINE,
+  CHECKING_LINE,
+  NO_SEARCHES_LINE,
+  PAST_DUE_LINE,
   planDate,
+  RETRYING_LINE,
+  RETRYING_LINE_WITH_CARD,
   SIGNIN_BY_LINK,
   verifiedByGoogle,
 } from "../src/account/account-page.js";
+import { readAccountView } from "../src/account/account-view.js";
 import type { GoogleAccountView } from "../src/account/google-types.js";
 import { GOOGLE_START } from "../src/account/pages.js";
 import { monthStartOnClock, textsRunSince } from "../src/billing/meter.js";
 import type { PlanBilling } from "../src/billing/plan-management.js";
 import type { Database } from "../src/db/client.js";
-import { customers, listings, searches } from "../src/db/schema.js";
+import { customers, listings, type SearchStatus, searches } from "../src/db/schema.js";
 import { type Scope, systemRun } from "../src/db/scope.js";
 import { placesTaken } from "../src/searches/store.js";
-import { escapeHtml } from "../src/site/html.js";
 import { PRIVATE_CSP } from "../src/site/policy.js";
 import { freshDatabase, type Harness, harness, setCard } from "./helpers.js";
 import {
@@ -49,6 +58,13 @@ afterAll(async () => {
 
 const COOKIE = "__Host-ambaron_session";
 const RAV4 = { postal_code: "33101", makes: ["Toyota"], models: ["RAV4"] };
+
+/** The three views, in the list's order: where each is, its word in the list, its tab title and its heading. */
+const VIEWS = [
+  { path: "/account", words: "Plan", title: "Your plan", heading: "Plan" },
+  { path: "/account/details", words: "Account", title: "Your account", heading: "Account" },
+  { path: "/account/privacy", words: "Privacy", title: "Privacy settings", heading: "Privacy" },
+] as const;
 
 /** The search the script's "pause the cr-v" pauses, set by the test before it says so. */
 let toPause = "";
@@ -97,12 +113,23 @@ async function signIn(h: Harness, phone: string): Promise<string> {
   return `${COOKIE}=${value}`;
 }
 
-async function accountHtml(h: Harness, cookie: string): Promise<string> {
-  const response = await h.ambaron.http.request("/account", { headers: { cookie } });
-  expect(response.status).toBe(200);
+/** One view as the buyer's browser is served it, held to the private pages' headers. */
+async function viewHtml(h: Harness, cookie: string, path: string): Promise<string> {
+  const response = await h.ambaron.http.request(path, { headers: { cookie } });
+  expect(response.status, path).toBe(200);
   expect(response.headers.get("cache-control")).toBe("no-store");
   expect(response.headers.get("content-security-policy")).toBe(PRIVATE_CSP);
   return response.text();
+}
+
+/** The Plan view. */
+function accountHtml(h: Harness, cookie: string): Promise<string> {
+  return viewHtml(h, cookie, "/account");
+}
+
+/** The three views, in the list's order. */
+function everyView(h: Harness, cookie: string): Promise<string[]> {
+  return Promise.all(VIEWS.map((view) => viewHtml(h, cookie, view.path)));
 }
 
 /** A buyer who has texted "hi" and been answered, and the scope of their customer. */
@@ -112,11 +139,9 @@ async function greeted(h: Harness): Promise<{ phone: string; scope: Scope }> {
   return { phone, scope: await h.scopeFor(phone) };
 }
 
-/** The cars shown for a search, in the order the buyer read them. */
+/** The cars shown for a search. */
 async function shownCars(h: Harness, searchId: string) {
-  return (await carsOf(h, searchId))
-    .filter((car) => car.status === "shown")
-    .sort((a, b) => Number(a.shownSeq) - Number(b.shownSeq));
+  return (await carsOf(h, searchId)).filter((car) => car.status === "shown");
 }
 
 /** The month's texts as the allowance gate counts them, read in the buyer's scope. */
@@ -129,17 +154,31 @@ function textsThisMonth(h: Harness, scope: Scope): Promise<number> {
   });
 }
 
-/** The page's row of figures for a label, as written. */
+/** A tile of the plan card for a label, as written. */
 function figureRow(label: string, used: number, of: number): string {
-  return `<span>${label}</span>\n<span class="kt-account__fig"><b>${used}</b> of ${of}</span>`;
+  return `<p class="kt-account__tlabel">${label}</p>\n<p class="kt-account__fig"><b>${used}</b> of ${of}</p>`;
 }
 
-/** The text of a search's block on the page, from its title to the end of its block. */
-function blockOf(html: string, title: string): string {
-  const start = html.indexOf(`<p class="kt-account__ask">${title}</p>`);
-  expect(start, title).toBeGreaterThan(-1);
-  const end = html.indexOf('<div class="kt-account__search">', start + 1);
-  return html.slice(start, end === -1 ? html.indexOf("</section>", start) : end);
+/** Every line under the plan card on a page, in its words. */
+function underLines(html: string): string[] {
+  return [...html.matchAll(/<p class="kt-account__under">([^<]*)<\/p>/g)].map((m) => String(m[1]));
+}
+
+/** The account's list of views: each link's address, whether it is marked open, and its word. */
+function listOf(html: string): { href: string; current: boolean; words: string }[] {
+  const start = html.indexOf('<nav class="kt-account__nav" aria-label="Your account">');
+  expect(start).toBeGreaterThan(-1);
+  const nav = html.slice(start, html.indexOf("</nav>", start));
+  return [
+    ...nav.matchAll(/<a href="([^"]*)"( aria-current="page")?>[\s\S]*?<span>([^<]*)<\/span><\/a>/g),
+  ].map((m) => ({ href: String(m[1]), current: m[2] !== undefined, words: String(m[3]) }));
+}
+
+/** Who is signed in, at the foot of the panel. */
+function identityIn(html: string): string {
+  const start = html.indexOf('<div class="kt-account__me">');
+  expect(start).toBeGreaterThan(-1);
+  return html.slice(start, html.indexOf("</aside>", start));
 }
 
 // The account's own part of the page: the bar's panel and the footer's columns of links are the
@@ -147,22 +186,22 @@ function blockOf(html: string, title: string): string {
 const aboveFooter = (html: string): string =>
   html.slice(html.indexOf("</header>"), html.indexOf("<footer"));
 
-describe("the account page of a buyer on Free", () => {
-  it("shows the plan, the month's texts, the search as it was read back and its three cars", async () => {
+describe("the Plan view of a buyer on Free", () => {
+  it("shows the plan, the month's texts and the running search's place, and one line on changing a search", async () => {
     const h = buyerHarness();
     const { phone, scope } = await greeted(h);
     await says(h, phone, "find me a cr-v");
     const [search] = await searchesOf(h, scope);
     expect(search?.status).toBe("active");
-    const cars = await shownCars(h, String(search?.id));
-    expect(cars).toHaveLength(3);
 
     const html = await accountHtml(h, await signIn(h, phone));
+    expect(html).toContain("<title>Your plan | Ambaron</title>");
+    expect(html).toContain('<h1 class="kt-account__title" id="account-title">Plan</h1>');
     // The plan, its one line and its one button: payments are connected (the stand-in), so the
     // pill is a form that asks for a checkout, and nothing else changes the plan.
-    expect(html).toContain('<h3 class="kt-account__planname">Ambaron Free</h3>');
+    expect(html).toContain('<h2 class="kt-account__planname">Ambaron Free</h2>');
     expect(html).toMatch(
-      /<form class="kt-account__pillform" method="post" action="\/account\/plus">\n<input type="hidden" name="form" value="[0-9a-f]{64}">\n<button class="kt-account__pill" type="submit">Get Plus<\/button>\n<\/form>/,
+      /<form class="kt-account__pillform" method="post" action="\/account\/plus">\n<input type="hidden" name="form" value="[0-9a-f]{64}">\n<button class="btn kt-account__pill" type="submit">Get Plus<\/button>\n<\/form>/,
     );
     expect(html).not.toContain("See Plus");
     expect(html).toContain(
@@ -176,38 +215,17 @@ describe("the account page of a buyer on Free", () => {
     );
     expect(html).toContain(figureRow("Running searches", 1, 1));
     expect(html).toContain(
-      '<span>Listing checks</span>\n<span class="kt-account__fig kt-account__fig--plain">Once a day</span>',
+      '<p class="kt-account__tlabel">Listing checks</p>\n<p class="kt-account__fig kt-account__fig--plain"><b>Once a day</b></p>',
     );
-
-    // The read-back's own words, as the buyer was texted them, without "Watching for:".
-    const readBack = h.messaging.bodies(phone).find((body) => body.startsWith("Watching for:"));
-    expect(readBack?.split("\n").slice(0, 2)).toEqual([
-      "Watching for: Honda CR-V.",
-      "Within 50 miles of 33101.",
-    ]);
-    const block = blockOf(html, "Honda CR-V");
-    expect(block).toContain('<span class="tagc">Watching</span>');
-    expect(block).toContain('<p class="kt-account__desc">Within 50 miles of 33101.</p>');
-    // The three cars in the order the buyer read them, each in the card's words, and no photo.
-    const at = cars.map((car) => {
-      const name = [car.year, car.make, car.model, car.trim].filter(Boolean).join(" ");
-      // The card's middle dot, written by its code so that this file stays plain ASCII.
-      const dot = ` ${String.fromCharCode(0xb7)} `;
-      const item = `<p class="kt-account__carname">${escapeHtml(name)}</p>\n<p class="kt-account__price">$${Number(car.price).toLocaleString("en-US")}${dot}${Number(car.miles).toLocaleString("en-US")} miles</p>\n<p class="kt-account__town">${car.dealerCity}, FL</p>`;
-      expect(block).toContain(item);
-      return block.indexOf(item);
-    });
-    expect([...at].sort((a, b) => a - b)).toEqual(at);
+    expect(underLines(html)).toEqual([CHANGE_SEARCH_LINE]);
     expect(html).not.toContain("<img");
-    expect(html).toContain(
-      '<p class="kt-account__foot">To change or stop a search, text Ambaron.</p>',
-    );
-    // The page shows the search and never changes it: Get Plus, the switch and signing out are its
-    // forms.
-    expect(html.match(/<form /g)).toHaveLength(3);
-    // No Buying Pass, no plan management and no deletion yet.
+    // Get Plus is the view's one form: the switch is on Privacy, and signing out on Account.
+    expect(html.match(/<form /g)).toHaveLength(1);
+    expect(html).not.toContain('action="/account/improve"');
+    expect(html).not.toContain('action="/signout"');
+    // No Buying Pass, and no deletion yet.
     expect(aboveFooter(html)).not.toMatch(/Buying Pass/);
-    expect(html).not.toMatch(/Delete my data/);
+    expect(html).not.toMatch(/Delete my data|\/account\/delete/);
   });
 
   it("counts the texts of the buyer's calendar month, as the allowance gate does", async () => {
@@ -238,8 +256,8 @@ describe("the account page of a buyer on Free", () => {
   });
 });
 
-describe("the account page of a buyer on Plus", () => {
-  it("shows Plus, its limits, and two searches newest first, one of them paused", async () => {
+describe("the Plan view of a buyer on Plus", () => {
+  it("shows Plus and its limits, and counts a paused search as kept and not running", async () => {
     const h = buyerHarness();
     const { phone, scope } = await greeted(h);
     await setPlan(h, scope, "plus");
@@ -247,13 +265,13 @@ describe("the account page of a buyer on Plus", () => {
     // The test's clock stands still unless moved: the second search is made a minute later.
     h.clock.advanceMinutes(1);
     await says(h, phone, "find me a rav4");
-    const [crv, rav4] = await searchesOf(h, scope);
+    const [crv] = await searchesOf(h, scope);
     toPause = String(crv?.id);
     await says(h, phone, "pause the cr-v");
     expect((await searchesOf(h, scope)).map((row) => row.status)).toEqual(["paused", "active"]);
 
     const html = await accountHtml(h, await signIn(h, phone));
-    expect(html).toContain('<h3 class="kt-account__planname">Ambaron Plus</h3>');
+    expect(html).toContain('<h2 class="kt-account__planname">Ambaron Plus</h2>');
     expect(html).toContain(
       '<p class="kt-account__plansub">$20 a month. Up to five saved searches, checked twice a day</p>',
     );
@@ -267,76 +285,51 @@ describe("the account page of a buyer on Plus", () => {
     expect(await scope.run((tx) => placesTaken(tx))).toBe(1);
     expect(html).toContain(figureRow("Running searches", 1, 5));
     expect(html).toContain(
-      '<span class="kt-account__fig kt-account__fig--plain">Twice a day</span>',
+      '<p class="kt-account__fig kt-account__fig--plain"><b>Twice a day</b></p>',
     );
-
-    const toyota = blockOf(html, "Toyota RAV4");
-    const honda = blockOf(html, "Honda CR-V");
-    expect(html.indexOf(toyota)).toBeLessThan(html.indexOf(honda));
-    expect(toyota).toContain('<span class="tagc">Watching</span>');
-    expect(honda).toContain('<span class="tagc">Paused</span>');
-    // Each search shows its own cars and no other's.
-    for (const [block, row, model] of [
-      [toyota, rav4, "RAV4"],
-      [honda, crv, "CR-V"],
-    ] as const) {
-      const cars = await shownCars(h, String(row?.id));
-      expect(cars.length).toBeGreaterThan(0);
-      expect(block.match(/<li class="kt-account__car">/g)).toHaveLength(Math.min(3, cars.length));
-      expect(block.match(/kt-account__carname">\d{4} (\w+) ([\w-]+)/g)?.join()).not.toMatch(
-        model === "RAV4" ? /CR-V/ : /RAV4/,
-      );
-    }
+    expect(underLines(html)).toEqual([CHANGE_SEARCH_LINE]);
+    // Neither search is shown, running or paused.
+    expect(html).not.toMatch(/Toyota RAV4|Honda CR-V|Watching|Paused/);
   });
 });
 
-describe("the searches the page lists", () => {
-  it("lists the running search first however many newer paused ones there are, and says when not all are shown", async () => {
+describe("the line under the plan card", () => {
+  it("tells a buyer with no search how to start one", async () => {
     const h = buyerHarness();
-    const { phone, scope } = await greeted(h);
-    await says(h, phone, "find me a cr-v");
-    const [running] = await searchesOf(h, scope);
-    expect(running?.status).toBe("active");
-    // Twenty-two paused searches, every one newer than the running one. A paused search takes no
-    // place, so nothing in the plan stops a buyer having this many. Written as the owner, from the
-    // running one's own fields, with a model's make so each block can be told apart.
-    await systemRun(h.ambaron.db, async (tx) => {
-      for (let n = 1; n <= 22; n += 1) {
-        const { id: _id, ...fields } = running as NonNullable<typeof running>;
-        await tx.insert(searches).values({
-          ...fields,
-          makes: [`Paused${n}`],
-          status: "paused",
-          createdAt: new Date((running?.createdAt ?? new Date()).getTime() + n * 60_000),
-        });
-      }
-    });
+    const { phone } = await greeted(h);
     const html = await accountHtml(h, await signIn(h, phone));
-    const blocks = html.match(/<div class="kt-account__search">/g) ?? [];
-    expect(blocks).toHaveLength(20);
-    const first = /<p class="kt-account__ask">([^<]*)<\/p>\n<span class="tagc">(\w+)<\/span>/.exec(
-      html,
+    expect(underLines(html)).toEqual([NO_SEARCHES_LINE]);
+    expect(html).toContain(
+      '<p class="kt-account__under">No searches yet: text Ambaron the car you want, your budget and your ZIP code.</p>',
     );
-    expect(first?.slice(1)).toEqual(["Honda CR-V", "Watching"]);
-    expect(html).toContain(figureRow("Running searches", 1, 1));
-    // Then the paused ones, newest first.
-    expect(html.indexOf("Paused22")).toBeLessThan(html.indexOf("Paused21"));
-    expect(html).not.toContain("Paused3 ");
-    expect(html).toContain(`<p class="kt-account__foot">${moreSearchesSentence(20, 23)}</p>`);
-    expect(moreSearchesSentence(20, 23)).toBe(
-      "This page shows 20 of your 23 searches, the running ones first.",
-    );
+    expect(html).toContain(figureRow("Running searches", 0, 1));
   });
 
-  it("says nothing of more searches when every one is listed", async () => {
+  it("tells a buyer with a running search how to change it", async () => {
     const h = buyerHarness();
     const { phone } = await greeted(h);
     await says(h, phone, "find me a cr-v");
     const html = await accountHtml(h, await signIn(h, phone));
-    expect(html).not.toContain("This page shows");
+    expect(underLines(html)).toEqual([CHANGE_SEARCH_LINE]);
+    expect(html).toContain(
+      '<p class="kt-account__under">To change or stop a search, text Ambaron.</p>',
+    );
   });
 
-  it("counts a search whose read-back is still on its way, and lists it only once it has gone", async () => {
+  it("tells a buyer whose only search is paused how to change it, with no search running", async () => {
+    const h = buyerHarness();
+    const { phone, scope } = await greeted(h);
+    await says(h, phone, "find me a cr-v");
+    const [crv] = await searchesOf(h, scope);
+    toPause = String(crv?.id);
+    await says(h, phone, "pause the cr-v");
+    expect((await searchesOf(h, scope)).map((row) => row.status)).toEqual(["paused"]);
+    const html = await accountHtml(h, await signIn(h, phone));
+    expect(underLines(html)).toEqual([CHANGE_SEARCH_LINE]);
+    expect(html).toContain(figureRow("Running searches", 0, 1));
+  });
+
+  it("counts a search whose read-back is still on its way as running, and never says there is no search beside it", async () => {
     const h = buyerHarness();
     const { phone, scope } = await greeted(h);
     const cookie = await signIn(h, phone);
@@ -349,71 +342,169 @@ describe("the searches the page lists", () => {
     await says(h, phone, "find me a cr-v");
     h.messaging.whileSending = undefined;
     // While the read-back was with the provider the search was pending: it took its place, as
-    // the search tools count places, and the page did not list it yet.
+    // the search tools count places, and the buyer had not yet been told of it.
     expect(during).toBeDefined();
     expect(during).toContain(figureRow("Running searches", 1, 1));
-    expect(during).not.toContain('<p class="kt-account__ask">Honda CR-V</p>');
-    expect(during).toContain("No searches yet");
+    expect(underLines(String(during))).toEqual([CHANGE_SEARCH_LINE]);
     const [search] = await searchesOf(h, scope);
     expect(search?.status).toBe("active");
     const after = await accountHtml(h, cookie);
-    expect(after).toContain('<p class="kt-account__ask">Honda CR-V</p>');
+    expect(underLines(after)).toEqual([CHANGE_SEARCH_LINE]);
     expect(after).toContain(figureRow("Running searches", 1, 1));
   });
-});
 
-describe("the account page of a buyer with no search and no email", () => {
-  it("says there is no search yet, and that there is no email on file", async () => {
+  it("is on the Plan view alone, once", async () => {
     const h = buyerHarness();
     const { phone } = await greeted(h);
-    const html = await accountHtml(h, await signIn(h, phone));
-    expect(html).toContain(
-      '<p class="kt-account__none">No searches yet: text Ambaron the car you want, your budget and your ZIP code.</p>',
-    );
-    expect(html).not.toContain("kt-account__foot");
-    expect(aboveFooter(html)).not.toContain("<ul");
-    expect(html).toContain(
-      '<p class="kt-account__name">Email</p>\n<span class="kt-account__value">(no email on file)</span>',
-    );
-    expect(html).not.toContain("Not verified");
-    expect(html).toContain(figureRow("Running searches", 0, 1));
-    expect(html).toContain(
-      `Signed in as <span class="kt-account__mono">+*******${phone.slice(-4)}</span>`,
-    );
-    expect(html).not.toContain(phone.slice(2));
+    await says(h, phone, "find me a cr-v");
+    const [plan, details, privacy] = await everyView(h, await signIn(h, phone));
+    expect(underLines(String(plan))).toHaveLength(1);
+    for (const html of [details, privacy]) {
+      expect(html).not.toContain("kt-account__under");
+      expect(html).not.toContain(CHANGE_SEARCH_LINE);
+      expect(html).not.toContain(NO_SEARCHES_LINE);
+    }
   });
 });
 
-describe("what the page writes and what it loads", () => {
-  it("escapes a hostile value in a search, a car and the email, and never shows the wishes", async () => {
+describe("what readAccountView counts of the buyer's searches", () => {
+  /** Writes a search of the buyer's as the owner, in the given state, and reads the view's count. */
+  async function keptWith(statuses: SearchStatus[]): Promise<number> {
+    const h = buyerHarness();
+    const { scope } = await greeted(h);
+    await systemRun(h.ambaron.db, async (tx) => {
+      for (const status of statuses) {
+        await tx.insert(searches).values({
+          customerId: scope.customerId,
+          status,
+          makes: ["Honda"],
+          postalCode: "33101",
+        });
+      }
+    });
+    const facts = await scope.run((tx) =>
+      readAccountView(tx, {
+        customerId: scope.customerId,
+        now: h.clock.now(),
+        plans: h.ambaron.config,
+      }),
+    );
+    expect(facts).toBeDefined();
+    // The view hands the page a count and nothing of any search.
+    expect(Object.keys(facts ?? {})).not.toContain("searches");
+    return Number(facts?.searchesKept);
+  }
+
+  it("counts none for a buyer with no search", async () => {
+    expect(await keptWith([])).toBe(0);
+  });
+
+  it("counts a running search and a paused one", async () => {
+    expect(await keptWith(["active"])).toBe(1);
+    expect(await keptWith(["paused"])).toBe(1);
+    expect(await keptWith(["active", "paused", "paused"])).toBe(3);
+  });
+
+  it("counts a search still waiting for its read-back, as the places taken do", async () => {
+    expect(await keptWith(["pending"])).toBe(1);
+    expect(await keptWith(["pending", "active", "paused"])).toBe(3);
+  });
+
+  it("does not count an ended or a replaced search", async () => {
+    expect(await keptWith(["ended", "replaced"])).toBe(0);
+    expect(await keptWith(["ended", "active", "replaced", "pending"])).toBe(2);
+  });
+
+  it("never counts another buyer's searches", async () => {
+    const h = buyerHarness();
+    const mine = await greeted(h);
+    const theirs = await greeted(h);
+    await systemRun(h.ambaron.db, async (tx) => {
+      for (const status of ["active", "paused", "active"] as const) {
+        await tx.insert(searches).values({
+          customerId: theirs.scope.customerId,
+          status,
+          makes: ["Toyota"],
+          postalCode: "33101",
+        });
+      }
+      await tx.insert(searches).values({
+        customerId: mine.scope.customerId,
+        status: "active",
+        makes: ["Honda"],
+        postalCode: "33101",
+      });
+    });
+    const read = (scope: Scope) =>
+      scope.run((tx) =>
+        readAccountView(tx, {
+          customerId: scope.customerId,
+          now: h.clock.now(),
+          plans: h.ambaron.config,
+        }),
+      );
+    expect((await read(mine.scope))?.searchesKept).toBe(1);
+    expect((await read(theirs.scope))?.searchesKept).toBe(3);
+  });
+});
+
+describe("what no view shows", () => {
+  it("never shows a search's words or a car, on any view", async () => {
     const h = buyerHarness();
     const { phone, scope } = await greeted(h);
     await says(h, phone, "find me a cr-v");
     const [search] = await searchesOf(h, scope);
-    const [car] = await shownCars(h, String(search?.id));
+    const cars = await shownCars(h, String(search?.id));
+    expect(cars.length).toBeGreaterThan(0);
+    // The read-back's own words, as the buyer was texted them.
+    const readBack = h.messaging.bodies(phone).find((body) => body.startsWith("Watching for:"));
+    expect(readBack?.split("\n").slice(0, 2)).toEqual([
+      "Watching for: Honda CR-V.",
+      "Within 50 miles of 33101.",
+    ]);
+    const cookie = await signIn(h, phone);
+    const shown = cars.flatMap((car) => [
+      [car.year, car.make, car.model].filter(Boolean).join(" "),
+      `$${Number(car.price).toLocaleString("en-US")}`,
+      String(car.dealerCity),
+    ]);
+    for (const html of await everyView(h, cookie)) {
+      for (const words of [
+        "Watching for",
+        "Honda CR-V",
+        "Within 50 miles",
+        "33101",
+        "Cars you asked Ambaron to find",
+        // The old page's car and search blocks, by their classes (kt-account__card is the frame's).
+        'kt-account__car"',
+        "kt-account__carname",
+        "kt-account__search",
+        "kt-account__ask",
+        ...shown,
+      ]) {
+        expect(aboveFooter(html), words).not.toContain(words);
+      }
+    }
+
+    // Marked values, some with markup in them, in the search's fields, its wishes and a car: none
+    // reaches a page, escaped or not. Written as the owner: the desk and the tools would clean
+    // such values before storing them.
     const nasty = `<script>alert("x")</script>'&`;
-    const escaped = "&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;&#39;&amp;";
-    // Written as the owner: the desk and the tools would clean such values before storing them.
     await systemRun(h.ambaron.db, async (tx) => {
       await tx
         .update(searches)
-        .set({ wishes: `wish ${nasty}`, makes: [`Make ${nasty}`], postalCode: `zip ${nasty}` })
+        .set({ wishes: `qqwish ${nasty}`, makes: [`qqmake ${nasty}`], postalCode: "qqzip" })
         .where(eq(searches.id, String(search?.id)));
       await tx
         .update(listings)
-        .set({ trim: `trim ${nasty}`, dealerCity: `town ${nasty}` })
-        .where(eq(listings.id, String(car?.id)));
+        .set({ trim: `qqtrim ${nasty}`, dealerCity: `qqtown ${nasty}` })
+        .where(eq(listings.searchId, String(search?.id)));
     });
-    await setCard(scope, { email: `mail ${nasty}` });
-
-    const html = await accountHtml(h, await signIn(h, phone));
-    expect(html).not.toContain("<script");
-    expect(html).not.toContain('alert("x")');
-    for (const value of ["Make", "trim", "town", "mail", "zip"]) {
-      expect(html, value).toContain(`${value} ${escaped}`);
+    for (const html of await everyView(h, cookie)) {
+      expect(html).not.toMatch(/qq(wish|make|zip|trim|town)/);
+      expect(html).not.toContain("<script");
+      expect(html).not.toContain("&lt;script&gt;");
     }
-    // The buyer's free-text wishes are the model's words: no text and no page shows them.
-    expect(html).not.toContain("wish ");
   });
 
   it("never holds anything of another buyer's", async () => {
@@ -421,17 +512,6 @@ describe("what the page writes and what it loads", () => {
     const marked = async (tag: string) => {
       const { phone, scope } = await greeted(h);
       await says(h, phone, "find me a cr-v");
-      const [search] = await searchesOf(h, scope);
-      await systemRun(h.ambaron.db, async (tx) => {
-        await tx
-          .update(searches)
-          .set({ makes: [`Mk${tag}make`], postalCode: `${tag}zip` })
-          .where(eq(searches.id, String(search?.id)));
-        await tx
-          .update(listings)
-          .set({ trim: `${tag}trim`, dealerCity: `${tag}town`, dealerState: `${tag}state` })
-          .where(and(eq(listings.searchId, String(search?.id)), eq(listings.status, "shown")));
-      });
       await setCard(scope, { email: `${tag}mail@example.com` });
       return { phone, tag };
     };
@@ -441,41 +521,119 @@ describe("what the page writes and what it loads", () => {
       [a, b],
       [b, a],
     ] as const) {
-      const html = await accountHtml(h, await signIn(h, me.phone));
-      for (const field of ["make", "zip", "trim", "town", "state", "mail"]) {
-        expect(html, `${me.tag} ${field}`).toContain(`${me.tag}${field}`);
+      for (const html of await everyView(h, await signIn(h, me.phone))) {
+        // The buyer's own address, at least in the frame, written breakable before its "@".
+        expect(html).toContain(`${me.tag}mail<wbr>@example.com`);
+        expect(html).toContain(me.phone.slice(-4));
+        expect(html).not.toContain(other.tag);
+        expect(html).not.toContain(other.phone.slice(-4));
       }
-      expect(html).not.toContain(other.tag);
-      expect(html).not.toContain(other.phone.slice(-4));
     }
   });
 
-  it("has no script and no inline style, and loads nothing from another host", async () => {
+  it("escapes a hostile email in the rows and in the frame, on every view", async () => {
+    const h = buyerHarness();
+    const { phone, scope } = await greeted(h);
+    const nasty = `<script>alert("x")</script>'&`;
+    const escaped = "&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;&#39;&amp;";
+    await setCard(scope, { email: `mail ${nasty}@example.com` });
+    const [plan, details, privacy] = await everyView(h, await signIn(h, phone));
+    for (const html of [plan, details, privacy]) {
+      expect(html).not.toContain("<script");
+      expect(html).not.toContain('alert("x")');
+      expect(identityIn(String(html))).toContain(
+        `<span class="kt-account__email">mail ${escaped}<wbr>@example.com</span>`,
+      );
+    }
+    // The Email row is the Account view's.
+    expect(details).toContain(
+      `<span class="kt-account__value kt-account__email">mail ${escaped}@example.com</span>`,
+    );
+  });
+
+  it("has no script and no inline style on any view, and loads nothing from another host", async () => {
     const h = buyerHarness();
     const { phone } = await greeted(h);
     await says(h, phone, "find me a cr-v");
-    const html = await accountHtml(h, await signIn(h, phone));
-    expect(html).not.toMatch(/<script|<style|\sstyle=|\son[a-z]+=/i);
-    // Every address on the page is the app's own: a path, never another host. The cars' photos
-    // and pages are on the stand-in's hosts, and none of them is written.
-    const addresses = [...html.matchAll(/\s(?:href|src|action|srcset)="([^"]*)"/g)].map((match) =>
-      String(match[1]),
-    );
-    expect(addresses.length).toBeGreaterThan(0);
-    for (const address of addresses) {
-      expect(address).toMatch(/^\/(?!\/)/);
+    const pages = await everyView(h, await signIn(h, phone));
+    for (const [index, html] of pages.entries()) {
+      const path = VIEWS[index]?.path;
+      expect(html, path).not.toMatch(/<script|<style|\sstyle=|\son[a-z]+=/i);
+      // Every address on the page is the app's own: a path, never another host. The cars' photos
+      // and pages are on the stand-in's hosts, and none of them is written.
+      const addresses = [...html.matchAll(/\s(?:href|src|action|srcset)="([^"]*)"/g)].map((match) =>
+        String(match[1]),
+      );
+      expect(addresses.length, path).toBeGreaterThan(0);
+      for (const address of addresses) {
+        expect(address, path).toMatch(/^\/(?!\/)/);
+      }
+      expect(html, path).not.toMatch(/https?:|\/\/|ambaron\.test|url\(/i);
+      expect(html, path).not.toContain("<img");
+      const sheets = [...html.matchAll(/<link rel="stylesheet" href="([^"]+)">/g)].map((m) => m[1]);
+      expect(
+        sheets.some((sheet) => /^\/assets\/account\.[0-9a-f]{10}\.css$/.test(String(sheet))),
+        path,
+      ).toBe(true);
     }
-    expect(html).not.toMatch(/https?:|\/\/|ambaron\.test|url\(/i);
-    expect(html).not.toContain("<img");
-    const sheets = [...html.matchAll(/<link rel="stylesheet" href="([^"]+)">/g)].map((m) => m[1]);
-    expect(
-      sheets.some((sheet) => /^\/assets\/account\.[0-9a-f]{10}\.css$/.test(String(sheet))),
-    ).toBe(true);
+  });
+});
+
+describe("the frame of the served views", () => {
+  it("serves each view in the frame with its own title, heading and item marked", async () => {
+    const h = buyerHarness();
+    const { phone } = await greeted(h);
+    const pages = await everyView(h, await signIn(h, phone));
+    for (const [index, view] of VIEWS.entries()) {
+      const html = String(pages[index]);
+      expect(html).toContain(`<title>${view.title} | Ambaron</title>`);
+      expect(html).toContain(
+        `<h1 class="kt-account__title" id="account-title">${view.heading}</h1>`,
+      );
+      expect(listOf(html)).toEqual(
+        VIEWS.map((one) => ({ href: one.path, current: one === view, words: one.words })),
+      );
+      // A buyer made by texting has no email on file: the frame shows the masked phone alone.
+      expect(identityIn(html)).toContain(
+        `<p class="kt-account__mename">+*******${phone.slice(-4)}</p>`,
+      );
+    }
+  });
+});
+
+describe("the Account view of a buyer with no email", () => {
+  it("says there is no email on file, and shows the masked phone alone in the frame", async () => {
+    const h = buyerHarness();
+    const { phone } = await greeted(h);
+    const html = await viewHtml(h, await signIn(h, phone), "/account/details");
+    expect(html).toContain(
+      '<p class="kt-account__name">Email</p>\n<span class="kt-account__value">(no email on file)</span>',
+    );
+    expect(html).not.toContain("Not verified");
+    expect(html).toContain(
+      `<p class="kt-account__name">Phone</p>\n<span class="kt-account__value kt-account__value--mono">+*******${phone.slice(-4)}</span>`,
+    );
+    expect(html).toContain(
+      `Signed in as <span class="kt-account__mono">+*******${phone.slice(-4)}</span>`,
+    );
+    const identity = identityIn(html);
+    expect(identity).toContain(`<p class="kt-account__mename">+*******${phone.slice(-4)}</p>`);
+    expect(identity).not.toContain("kt-account__mesub");
+    expect(html).not.toContain(phone.slice(2));
+  });
+
+  it("draws no Your data block and no link to the page that deletes", async () => {
+    const h = buyerHarness();
+    const { phone } = await greeted(h);
+    const html = await viewHtml(h, await signIn(h, phone), "/account/details");
+    expect(html).not.toContain("Your data");
+    expect(html).not.toContain("/account/delete");
+    expect(html).not.toContain("Delete my data");
   });
 });
 
 describe("the switch and the session", () => {
-  it("turns the use of the buyer's conversations off and on through its form", async () => {
+  it("turns the use of the buyer's conversations off and on through the Privacy view's form, which comes back to it", async () => {
     const h = buyerHarness();
     const { phone, scope } = await greeted(h);
     const cookie = await signIn(h, phone);
@@ -489,9 +647,9 @@ describe("the switch and the session", () => {
         )
       )[0]?.offAt;
 
-    const before = await accountHtml(h, cookie);
+    const before = await viewHtml(h, cookie, "/account/privacy");
     const switchForm =
-      /<form class="kt-account__row kt-account__row--switch" method="post" action="\/account\/improve">([\s\S]*?)<\/form>/.exec(
+      /<form class="kt-account__switchrow" method="post" action="\/account\/improve">([\s\S]*?)<\/form>/.exec(
         before,
       )?.[1];
     expect(switchForm).toBeDefined();
@@ -507,14 +665,12 @@ describe("the switch and the session", () => {
       form({ form: String(token), use: "off" }, { cookie }),
     );
     expect(off.status).toBe(303);
-    expect(off.headers.get("location")).toBe("/account#privacy");
+    expect(off.headers.get("location")).toBe("/account/privacy");
     expect(await offAt()).not.toBe(null);
     // The next request shows the present state: nothing is cached.
-    const after = await accountHtml(h, cookie);
-    // The address it sent the buyer to names the block that holds the switch.
-    const block = /<section [^>]*\bid="privacy"[^>]*>([\s\S]*?)<\/section>/.exec(after)?.[1];
-    expect(block).toContain('action="/account/improve"');
-    // The buyer's own cars are on this page: the footer does not call anything an example.
+    const after = await viewHtml(h, cookie, "/account/privacy");
+    expect(after).toContain('action="/account/improve"');
+    // The buyer's own account is on this page: the footer does not call anything an example.
     expect(after).not.toContain("illustrative examples");
     expect(after).toContain(`${String.fromCharCode(0xa9)} 2026 Ambaron.</p>`);
     expect(after).toContain('<input type="hidden" name="use" value="on">');
@@ -527,37 +683,79 @@ describe("the switch and the session", () => {
       form({ form: String(token), use: "on" }, { cookie }),
     );
     expect(on.status).toBe(303);
+    expect(on.headers.get("location")).toBe("/account/privacy");
     expect(await offAt()).toBe(null);
   });
 
-  it("still needs a session", async () => {
+  it("refuses the switch's form without its token or with a word it does not know, and sends the buyer back to Privacy", async () => {
+    const h = buyerHarness();
+    const { phone, scope } = await greeted(h);
+    const cookie = await signIn(h, phone);
+    const token = /name="form" value="([0-9a-f]{64})"/.exec(
+      await viewHtml(h, cookie, "/account/privacy"),
+    )?.[1];
+    for (const fields of [
+      { form: "0".repeat(64), use: "off" },
+      { form: String(token), use: "maybe" },
+    ]) {
+      const refused = await h.ambaron.http.request("/account/improve", form(fields, { cookie }));
+      expect(refused.status).toBe(403);
+      const html = await refused.text();
+      expect(html).toContain('<a class="btn btn--lg btn--block" href="/account/privacy">');
+    }
+    const [row] = await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .select({ offAt: customers.improvementOffAt })
+        .from(customers)
+        .where(eq(customers.id, scope.customerId)),
+    );
+    expect(row?.offAt).toBe(null);
+  });
+
+  it("signs out from the Account view, and every view then needs a session", async () => {
     const h = buyerHarness();
     const { phone } = await greeted(h);
     const without: Record<string, string>[] = [{}, { cookie: `${COOKIE}=${"n".repeat(43)}` }];
-    for (const headers of without) {
-      const response = await h.ambaron.http.request("/account", { headers });
-      expect(response.status).toBe(303);
-      expect(response.headers.get("location")).toBe("/signin");
-      expect(await response.text()).not.toContain(phone.slice(-4));
+    for (const view of VIEWS) {
+      for (const headers of without) {
+        const response = await h.ambaron.http.request(view.path, { headers });
+        expect(response.status, view.path).toBe(303);
+        expect(response.headers.get("location")).toBe("/signin");
+        expect(await response.text()).not.toContain(phone.slice(-4));
+      }
     }
     const cookie = await signIn(h, phone);
+    const details = await viewHtml(h, cookie, "/account/details");
+    // Signing out is the Account view's: Plan and Privacy have no such form.
+    expect(details).toContain('<form class="kt-account__way" method="post" action="/signout">');
+    for (const path of ["/account", "/account/privacy"]) {
+      expect(await viewHtml(h, cookie, path)).not.toContain('action="/signout"');
+    }
+    // A refused sign-out goes back to the Account view, and leaves the session as it was.
+    const refused = await h.ambaron.http.request(
+      "/signout",
+      form({ form: "0".repeat(64) }, { cookie }),
+    );
+    expect(refused.status).toBe(403);
+    expect(await refused.text()).toContain(
+      '<a class="btn btn--lg btn--block" href="/account/details">',
+    );
+    expect((await h.ambaron.http.request("/account", { headers: { cookie } })).status).toBe(200);
+
     const out = await h.ambaron.http.request(
       "/signout",
-      form(
-        {
-          form: String(
-            /name="form" value="([0-9a-f]{64})"/.exec(await accountHtml(h, cookie))?.[1],
-          ),
-        },
-        { cookie },
-      ),
+      form({ form: String(/name="form" value="([0-9a-f]{64})"/.exec(details)?.[1]) }, { cookie }),
     );
     expect(out.status).toBe(303);
-    expect((await h.ambaron.http.request("/account", { headers: { cookie } })).status).toBe(303);
+    for (const view of VIEWS) {
+      const response = await h.ambaron.http.request(view.path, { headers: { cookie } });
+      expect(response.status, view.path).toBe(303);
+      expect(response.headers.get("location")).toBe("/signin");
+    }
   });
 });
 
-describe("the page as a function of its view", () => {
+describe("the views as functions of their view", () => {
   const view = (over: Partial<AccountView> = {}): AccountView => ({
     maskedPhone: "+*******0142",
     email: "name@example.com",
@@ -574,13 +772,13 @@ describe("the page as a function of its view", () => {
       textsUsed: 12,
       textsAllowed: 30,
     },
-    searches: [],
     searchesKept: 0,
     timezone: "America/New_York",
     now: new Date("2026-12-01T15:00:00Z"),
     billing: BILLING_OFF,
     ...over,
   });
+  const PAGES = [accountPage, accountDetailsPage, accountPrivacyPage] as const;
 
   it("draws the bar in steps of five, empty only at none and full only at the allowance", () => {
     expect(barStep(0, 30)).toBe(0);
@@ -610,48 +808,134 @@ describe("the page as a function of its view", () => {
     );
     expect(plus).toContain("$25 a month. Up to three saved searches, checked 3 times a day");
     expect(plus).toContain(
-      '<span class="kt-account__fig kt-account__fig--plain">3 times a day</span>',
+      '<p class="kt-account__fig kt-account__fig--plain"><b>3 times a day</b></p>',
     );
   });
 
-  it("says a paused search with no car shown has none, and promises no text for it", () => {
-    const html = accountPage(
-      view({
-        searches: [
-          { title: "Honda CR-V", details: "Within 50 miles of 33101.", state: "paused", cars: [] },
-          {
-            title: "Toyota RAV4",
-            details: "Within 50 miles of 33101.",
-            state: "watching",
-            cars: [],
-          },
-        ],
-      }),
-    );
-    expect(blockOf(html, "Honda CR-V")).toContain(
-      '<p class="kt-account__empty">No cars shown yet.</p>',
-    );
-    expect(blockOf(html, "Toyota RAV4")).toContain(
-      '<p class="kt-account__empty">No cars shown yet. Ambaron texts you when one is worth a look.</p>',
-    );
+  it("chooses the line under the plan card by the count of searches kept, on the Plan view alone", () => {
+    expect(underLines(accountPage(view({ searchesKept: 0 })))).toEqual([NO_SEARCHES_LINE]);
+    expect(underLines(accountPage(view({ searchesKept: 3 })))).toEqual([CHANGE_SEARCH_LINE]);
+    // The count is the line's only input: what is running does not choose it.
+    expect(
+      underLines(
+        accountPage(view({ searchesKept: 0, plan: { ...view().plan, searchesRunning: 1 } })),
+      ),
+    ).toEqual([NO_SEARCHES_LINE]);
+    for (const searchesKept of [0, 3]) {
+      for (const page of [accountDetailsPage, accountPrivacyPage]) {
+        expect(underLines(page(view({ searchesKept })))).toEqual([]);
+      }
+    }
   });
 
-  it("writes a car with no price, miles or town as its name alone", () => {
-    const html = accountPage(
-      view({
-        searches: [
-          {
-            title: "Honda CR-V",
-            details: "Within 50 miles of 33101.",
-            state: "watching",
-            cars: [{ name: "2022 Honda CR-V", priceAndMiles: undefined, town: undefined }],
-          },
-        ],
-      }),
+  describe("the frame", () => {
+    it("lists the three views in order on every view, with only the open one marked", () => {
+      for (const [index, page] of PAGES.entries()) {
+        const html = page(view());
+        expect(listOf(html)).toEqual(
+          VIEWS.map((one, at) => ({ href: one.path, current: at === index, words: one.words })),
+        );
+        expect(html.match(/aria-current="page"/g)?.length).toBeGreaterThan(0);
+        // Inside the list, exactly one item is marked.
+        const nav = html.slice(
+          html.indexOf('<nav class="kt-account__nav"'),
+          html.indexOf("</nav>", html.indexOf('<nav class="kt-account__nav"')),
+        );
+        expect(nav.match(/aria-current="page"/g)).toHaveLength(1);
+      }
+    });
+
+    it("shows who is signed in: the address breakable before its last @, and the masked phone under it", () => {
+      for (const page of PAGES) {
+        expect(identityIn(page(view()))).toBe(
+          `<div class="kt-account__me">
+<span class="kt-account__avatar" aria-hidden="true">N</span>
+<div class="kt-account__meid">
+<p class="kt-account__mename"><span class="kt-account__email">name<wbr>@example.com</span></p>
+<p class="kt-account__mesub"><span class="kt-account__mono">+*******0142</span></p>
+</div>
+</div>
+</div>
+`,
+        );
+      }
+      // The break is before the last "@" only.
+      expect(identityIn(accountPage(view({ email: "a@b@example.com" })))).toContain(
+        '<span class="kt-account__email">a@b<wbr>@example.com</span>',
+      );
+    });
+
+    it("shows the phone alone, with a plain mark, when there is no email", () => {
+      for (const page of PAGES) {
+        const identity = identityIn(page(view({ email: undefined })));
+        expect(identity).toContain('<p class="kt-account__mename">+*******0142</p>');
+        expect(identity).toMatch(/<span class="kt-account__avatar" aria-hidden="true"><svg /);
+        expect(identity).not.toContain("kt-account__mesub");
+        expect(identity).not.toContain("<wbr>");
+      }
+    });
+
+    it("escapes a hostile email and phone in the frame and in the rows", () => {
+      const nasty = `<img src=x onerror="alert(1)">'&@gmail.com`;
+      const escapedLocal = "&lt;img src=x onerror=&quot;alert(1)&quot;&gt;&#39;&amp;";
+      const phone = `<b>"1"</b>`;
+      const escapedPhone = "&lt;b&gt;&quot;1&quot;&lt;/b&gt;";
+      for (const page of PAGES) {
+        const html = page(view({ email: nasty, maskedPhone: phone }));
+        expect(html).not.toContain("<img");
+        expect(html).not.toContain('onerror="');
+        expect(html).not.toContain('<b>"1"</b>');
+        const identity = identityIn(html);
+        expect(identity).toContain(
+          `<span class="kt-account__email">${escapedLocal}<wbr>@gmail.com</span>`,
+        );
+        expect(identity).toContain(`<span class="kt-account__mono">${escapedPhone}</span>`);
+      }
+      const details = accountDetailsPage(view({ email: nasty, maskedPhone: phone }));
+      expect(details).toContain(
+        `<span class="kt-account__value kt-account__email">${escapedLocal}@gmail.com</span>`,
+      );
+      expect(details).toContain(
+        `<span class="kt-account__value kt-account__value--mono">${escapedPhone}</span>`,
+      );
+      // The phone alone, when there is no email, is escaped too.
+      expect(identityIn(accountPage(view({ email: undefined, maskedPhone: phone })))).toContain(
+        `<p class="kt-account__mename">${escapedPhone}</p>`,
+      );
+    });
+
+    it("gives each view its own title and heading, and no script or inline style", () => {
+      for (const [index, page] of PAGES.entries()) {
+        const html = page(view());
+        expect(html).toContain(`<title>${VIEWS[index]?.title} | Ambaron</title>`);
+        expect(html).toContain(
+          `<h1 class="kt-account__title" id="account-title">${VIEWS[index]?.heading}</h1>`,
+        );
+        expect(html).not.toMatch(/<script|<style|\sstyle=|\son[a-z]+=/i);
+      }
+    });
+  });
+
+  it("draws Your data and its link to the page that deletes only when the view offers it, and only on the Account view", () => {
+    const offered = accountDetailsPage(view({ deleteOffered: true }));
+    expect(offered).toContain('<h2 class="kt-account__h" id="account-delete">Your data</h2>');
+    expect(offered).toContain(
+      '<a class="btn btn--line btn--sm kt-account__danger" href="/account/delete">Delete my data</a>',
     );
-    expect(html).toContain(
-      '<li class="kt-account__car">\n<p class="kt-account__carname">2022 Honda CR-V</p>\n\n\n</li>',
+    // Last on the view.
+    expect(offered.indexOf('id="account-delete"')).toBeGreaterThan(
+      offered.indexOf('action="/signout"'),
     );
+    for (const deleteOffered of [undefined, false]) {
+      const html = accountDetailsPage(view({ deleteOffered }));
+      expect(html).not.toContain("Your data");
+      expect(html).not.toContain("/account/delete");
+    }
+    for (const page of [accountPage, accountPrivacyPage]) {
+      const html = page(view({ deleteOffered: true }));
+      expect(html).not.toContain("Your data");
+      expect(html).not.toContain("/account/delete");
+    }
   });
 
   // The plan block in each state (docs/account.md, "The account page"), with its exact words.
@@ -677,13 +961,35 @@ describe("the page as a function of its view", () => {
       checking: false,
       ...over,
     });
-    /** The plan's group, from its section to the next. */
+    /** The plan card, from its start to the line under it. */
     const planOf = (html: string) => {
-      const start = html.indexOf('<section class="kt-account__group" id="plan"');
+      const start = html.indexOf('<div class="kt-account__card kt-account__plan" id="plan">');
       expect(start).toBeGreaterThan(-1);
-      return html.slice(start, html.indexOf("</section>", start));
+      return html.slice(start, html.indexOf('<p class="kt-account__under">', start));
     };
     const CHANGE_CARD = '<a class="btn btn--line btn--sm" href="/account/card">Change card</a>';
+    /** The row under the tiles with "Cancel Plus" opening its confirmation, for a cancel's route and sentence. */
+    const cancelRow = (changeCard: string, action: string, sentence: string) =>
+      `<div class="kt-account__manage kt-account__end">
+<div class="kt-account__acts">
+${changeCard}${changeCard === "" ? "" : "\n"}<details class="kt-account__cancel">
+<summary class="kt-account__textact"><span class="kt-account__when-closed">Cancel Plus</span><span class="kt-account__when-open">Not now</span></summary>
+</details>
+</div>
+<div class="kt-account__confirm">
+<form class="kt-account__confirmin" method="post" action="${action}">
+<input type="hidden" name="form" value="${TOKEN}">
+<div class="kt-account__confirmbox">
+<p class="kt-account__name">Cancel Plus</p>
+<p class="kt-account__desc">${sentence}</p>
+<span class="kt-account__confirmacts"><button class="btn btn--sm kt-account__yes" type="submit">Cancel Plus</button></span>
+</div>
+</form>
+</div>
+</div>`;
+    /** The band at the head of the card that says a payment failed, with Change card when it is offered. */
+    const failedBand = (sentence: string, changeCard: boolean) =>
+      `<div class="kt-account__alert" role="status">\n<svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3.2 17.6 16.4H2.4L10 3.2z"/><path d="M10 8.4v3.6"/><path d="M10 14.2v.1"/></svg>\n<p>${sentence}</p>\n${changeCard ? '<a class="kt-account__alertact" href="/account/card">Change card</a>' : ""}\n</div>\n`;
 
     it("draws a stored state it does not know by the stored plan, each button asking the provider first", () => {
       const free = planOf(
@@ -692,22 +998,22 @@ describe("the page as a function of its view", () => {
         ),
       );
       expect(free).toContain('action="/account/plus"');
-      expect(free).not.toMatch(/overdue|cancel-now|Cancel Plus/);
+      expect(free).not.toMatch(/overdue|cancel-now|Cancel Plus|kt-account__alert/);
       const plus = planOf(
         accountPage(view({ plan: PLUS, billing: paying({ status: "unrecognised" }) })),
       );
       expect(plus).toContain("Renews on December 28.");
       expect(plus).toContain('action="/account/plan/cancel"');
-      expect(plus).not.toMatch(/overdue|cancel-now/);
+      expect(plus).not.toMatch(/overdue|cancel-now|kt-account__alert/);
     });
 
     it("offers See Plus on Free while payments are off, and Get Plus once they are on", () => {
       const off = planOf(accountPage(view()));
-      expect(off).toContain('<a class="kt-account__pill" href="/pricing">See Plus</a>');
+      expect(off).toContain('<a class="btn kt-account__pill" href="/pricing">See Plus</a>');
       expect(off).not.toMatch(/<form|Get Plus|Change card|Cancel Plus/);
       const on = planOf(accountPage(view({ billing: { ...BILLING_OFF, connected: true } })));
       expect(on).toContain(
-        `<form class="kt-account__pillform" method="post" action="/account/plus">\n<input type="hidden" name="form" value="${TOKEN}">\n<button class="kt-account__pill" type="submit">Get Plus</button>\n</form>`,
+        `<form class="kt-account__pillform" method="post" action="/account/plus">\n<input type="hidden" name="form" value="${TOKEN}">\n<button class="btn kt-account__pill" type="submit">Get Plus</button>\n</form>`,
       );
       expect(on).not.toMatch(/See Plus|Change card|Cancel Plus|Renews/);
     });
@@ -716,25 +1022,18 @@ describe("the page as a function of its view", () => {
       const html = accountPage(view({ plan: PLUS, billing: paying() }));
       const plan = planOf(html);
       expect(plan).toContain(
-        '<p class="kt-account__plansub">$20 a month. Up to five saved searches, checked twice a day</p>\n<p class="kt-account__plansub">Renews on December 28.</p>',
+        '<p class="kt-account__plansub">$20 a month. Up to five saved searches, checked twice a day</p>\n<p class="kt-account__planline">Renews on December 28.</p>',
       );
       expect(plan).toContain(
-        `<div class="kt-account__manage kt-account__end">
-<div class="kt-account__acts">
-${CHANGE_CARD}
-<details class="kt-account__cancel">
-<summary class="btn btn--sm kt-account__danger"><span class="kt-account__when-closed">Cancel Plus</span><span class="kt-account__when-open">Not now</span></summary>
-</details>
-</div>
-<form class="kt-account__confirm" method="post" action="/account/plan/cancel">
-<input type="hidden" name="form" value="${TOKEN}">
-<p class="kt-account__desc">Plus stays on until December 28. After that your account is on Free. Searches past Free&#39;s limit are saved, not deleted.</p>
-<span><button class="btn btn--sm kt-account__yes" type="submit">Cancel Plus</button></span>
-</form>
-</div>`,
+        cancelRow(
+          CHANGE_CARD,
+          "/account/plan/cancel",
+          "Plus stays on until December 28. After that your account is on Free. Searches past Free&#39;s limit are saved, not deleted.",
+        ),
       );
-      // No pill on renewing Plus, and nothing of the old way.
+      // No pill on renewing Plus, no band, and nothing of the old way.
       expect(plan).not.toContain("kt-account__pill");
+      expect(plan).not.toContain("kt-account__alert");
       expect(html).not.toMatch(/manage plan/i);
       expect(html).not.toMatch(/<script/);
     });
@@ -760,11 +1059,11 @@ ${CHANGE_CARD}
         accountPage(view({ plan: PLUS, billing: paying({ endsAtPeriodEnd: true }) })),
       );
       expect(plan).toContain(
-        '<p class="kt-account__plansub">Plus ends on December 28. After that your account is on Free.</p>',
+        '<p class="kt-account__planline">Plus ends on December 28. After that your account is on Free.</p>',
       );
-      // Keep Plus is a button of the row, in Change card's style: the pill is Get Plus's alone.
+      // Keep Plus is a button of the row: the pill is Get Plus's alone.
       expect(plan).toContain(
-        `<div class="kt-account__manage">\n<div class="kt-account__acts">\n<form class="kt-account__actform" method="post" action="/account/plan/resume">\n<input type="hidden" name="form" value="${TOKEN}">\n<button class="btn btn--line btn--sm" type="submit">Keep Plus</button>\n</form>\n${CHANGE_CARD}\n</div>\n</div>`,
+        `<div class="kt-account__manage">\n<div class="kt-account__acts">\n<form class="kt-account__actform" method="post" action="/account/plan/resume">\n<input type="hidden" name="form" value="${TOKEN}">\n<button class="btn btn--sm" type="submit">Keep Plus</button>\n</form>\n${CHANGE_CARD}\n</div>\n</div>`,
       );
       expect(plan).not.toMatch(/kt-account__pill|Cancel Plus|Not now|Renews on|<details/);
       const undated = planOf(
@@ -776,10 +1075,10 @@ ${CHANGE_CARD}
         ),
       );
       expect(undated).toContain(
-        '<p class="kt-account__plansub">Plus ends at the end of the billing period. After that your account is on Free.</p>',
+        '<p class="kt-account__planline">Plus ends at the end of the billing period. After that your account is on Free.</p>',
       );
       expect(undated).toContain(
-        `<div class="kt-account__acts">\n<form class="kt-account__actform" method="post" action="/account/plan/resume">\n<input type="hidden" name="form" value="${TOKEN}">\n<button class="btn btn--line btn--sm" type="submit">Keep Plus</button>\n</form>\n</div>`,
+        `<div class="kt-account__acts">\n<form class="kt-account__actform" method="post" action="/account/plan/resume">\n<input type="hidden" name="form" value="${TOKEN}">\n<button class="btn btn--sm" type="submit">Keep Plus</button>\n</form>\n</div>`,
       );
     });
 
@@ -809,27 +1108,22 @@ ${CHANGE_CARD}
     });
 
     /** The row of a subscription whose payment failed: Change card, and Cancel Plus at once. */
-    const CANCEL_AT_ONCE = `<div class="kt-account__manage kt-account__end">
-<div class="kt-account__acts">
-${CHANGE_CARD}
-<details class="kt-account__cancel">
-<summary class="btn btn--sm kt-account__danger"><span class="kt-account__when-closed">Cancel Plus</span><span class="kt-account__when-open">Not now</span></summary>
-</details>
-</div>
-<form class="kt-account__confirm" method="post" action="/account/plan/cancel-now">
-<input type="hidden" name="form" value="${TOKEN}">
-<p class="kt-account__desc">Plus is cancelled at once, and Stripe stops trying the payment.</p>
-<span><button class="btn btn--sm kt-account__yes" type="submit">Cancel Plus</button></span>
-</form>
-</div>`;
+    const CANCEL_AT_ONCE = cancelRow(
+      CHANGE_CARD,
+      "/account/plan/cancel-now",
+      "Plus is cancelled at once, and Stripe stops trying the payment.",
+    );
 
-    it("keeps Plus on the page while Stripe retries a failed payment, says so in ink with no renewal date, and offers Change card and Cancel Plus at once", () => {
+    it("keeps Plus on the page while Stripe retries a failed payment, says so in a band at the head of the card with no renewal date, and offers Change card and Cancel Plus at once", () => {
       const block = planOf(
         accountPage(view({ plan: PLUS, billing: paying({ status: "past_due" }) })),
       );
-      expect(block).toContain('<h3 class="kt-account__planname">Ambaron Plus</h3>');
+      expect(block).toContain('<h2 class="kt-account__planname">Ambaron Plus</h2>');
       expect(block).toContain(
-        '<p class="kt-account__plansub">$20 a month. Up to five saved searches, checked twice a day</p>\n<p class="kt-account__plansub kt-account__plansub--ink">Your last payment for Plus failed. Plus stays on while Stripe retries the card, and ends if the retries fail. To fix it, change the card.</p>',
+        `<div class="kt-account__card kt-account__plan" id="plan">\n${failedBand(RETRYING_LINE_WITH_CARD, true)}<div class="kt-account__planhead">`,
+      );
+      expect(block).toContain(
+        '<p class="kt-account__plansub">$20 a month. Up to five saved searches, checked twice a day</p>\n</div>',
       );
       expect(block).toContain(CANCEL_AT_ONCE);
       expect(block).not.toMatch(
@@ -844,13 +1138,11 @@ ${CHANGE_CARD}
           ),
         ),
       ).toBe(block);
-      // Without the card form: the line without its last sentence, and no Change card.
+      // Without the card form: the line without its last sentence, and no Change card anywhere.
       const noForm = planOf(
         accountPage(view({ plan: PLUS, billing: paying({ status: "past_due", cardForm: false }) })),
       );
-      expect(noForm).toContain(
-        '<p class="kt-account__plansub kt-account__plansub--ink">Your last payment for Plus failed. Plus stays on while Stripe retries the card, and ends if the retries fail.</p>',
-      );
+      expect(noForm).toContain(failedBand(RETRYING_LINE, false));
       expect(noForm).not.toMatch(/Change card|change the card/);
       expect(noForm).toContain(CANCEL_AT_ONCE.replace(`${CHANGE_CARD}\n`, ""));
       expect(
@@ -858,12 +1150,10 @@ ${CHANGE_CARD}
       ).not.toMatch(/<script/);
     });
 
-    it("says in ink that Stripe stopped retrying and the account is on Free, whatever the stored plan, with Change card and Cancel Plus at once on its own route", () => {
+    it("says in a band that Stripe stopped retrying and the account is on Free, whatever the stored plan, with Change card and Cancel Plus at once on its own route", () => {
       for (const plan of [{ ...PLUS, plan: "free" as const }, PLUS]) {
         const block = planOf(accountPage(view({ plan, billing: paying({ status: "unpaid" }) })));
-        expect(block).toContain(
-          '<p class="kt-account__plansub kt-account__plansub--ink">A payment for Plus failed and Stripe has stopped retrying it, so your account is on Free.</p>',
-        );
+        expect(block).toContain(failedBand(PAST_DUE_LINE, true));
         expect(block).toContain(CANCEL_AT_ONCE);
         expect(block).not.toMatch(
           /Keep Plus|Get Plus|See Plus|kt-account__pill|Renews on|Plus ends|retries the card/,
@@ -879,19 +1169,22 @@ ${CHANGE_CARD}
         ),
       );
       expect(noForm).not.toContain("Change card");
+      expect(noForm).toContain(failedBand(PAST_DUE_LINE, false));
       expect(noForm).toContain(
         '<div class="kt-account__acts">\n<details class="kt-account__cancel">',
       );
     });
 
     it("says under the plan's lines that the page may be behind while an ask of the provider is owed", () => {
-      const CHECKING =
-        '<p class="kt-account__plansub">Ambaron is checking your plan with Stripe, so this page may be a few minutes behind.</p>';
+      const CHECKING = `<p class="kt-account__planline">${CHECKING_LINE}</p>`;
+      expect(CHECKING_LINE).toBe(
+        "Ambaron is checking your plan with Stripe, so this page may be a few minutes behind.",
+      );
       const renewing = planOf(
         accountPage(view({ plan: PLUS, billing: paying({ checking: true }) })),
       );
       expect(renewing).toContain(
-        `<p class="kt-account__plansub">Renews on December 28.</p>\n${CHECKING}`,
+        `<p class="kt-account__planline">Renews on December 28.</p>\n${CHECKING}`,
       );
       const free = planOf(
         accountPage(view({ billing: { ...BILLING_OFF, connected: true, checking: true } })),
@@ -905,7 +1198,7 @@ ${CHANGE_CARD}
     it("offers nothing to press on Plus with payments off or no customer at the provider", () => {
       for (const billing of [BILLING_OFF, paying({ hasProviderCustomer: false })]) {
         const plan = planOf(accountPage(view({ plan: PLUS, billing })));
-        expect(plan).toContain('<h3 class="kt-account__planname">Ambaron Plus</h3>');
+        expect(plan).toContain('<h2 class="kt-account__planname">Ambaron Plus</h2>');
         expect(plan).not.toMatch(/<form|<details|kt-account__pill|Change card|Renews on/);
       }
     });
@@ -916,6 +1209,14 @@ ${CHANGE_CARD}
       );
       expect(plan).toContain("$25 a month.");
       expect(plan).not.toContain("$20");
+    });
+
+    it("is on the Plan view alone", () => {
+      for (const page of [accountDetailsPage, accountPrivacyPage]) {
+        const html = page(view({ plan: PLUS, billing: paying({ status: "past_due" }) }));
+        expect(html).not.toMatch(/id="plan"|kt-account__planname|kt-account__tiles|Cancel Plus/);
+        expect(html).not.toContain("/account/plan/");
+      }
     });
 
     it("writes a date as month and day on the buyer's clock, with the year only when it is not this year", () => {
@@ -955,9 +1256,9 @@ ${CHANGE_CARD}
     });
   });
 
-  // The Sign-in row in its three states (docs/account.md, "Signing in with Google"), and the
-  // email's tag, which is worked out from the same view.
-  describe("the Sign-in row and the email's tag", () => {
+  // The Sign-in card in its three states (docs/account.md, "Signing in with Google"), and the
+  // email's tag, which is worked out from the same view. Both are the Account view's.
+  describe("the Sign-in card and the email's tag", () => {
     const TOKEN = "f".repeat(64);
     const ACCOUNT_ID = "3f2a9c1e-7b4d-4e8f-a6c5-1d0b9e8f7a62";
     const CONNECTED: GoogleAccountView = {
@@ -966,60 +1267,75 @@ ${CHANGE_CARD}
       email: "name@example.com",
       authoritative: true,
     };
-    /** The Sign-in row as written, from its block to the sign-out form after it. */
-    const rowOf = (html: string) => {
-      const start = html.indexOf(
-        '<div class="kt-account__row kt-account__row--stack" id="signin">',
-      );
+    /** The Sign-in card as written, to the end of its section. */
+    const cardOf = (html: string) => {
+      const start = html.indexOf('<div class="kt-account__card" id="signin">');
       expect(start).toBeGreaterThan(-1);
-      return html.slice(
-        start,
-        html.indexOf('<form class="kt-account__row" method="post" action="/signout">'),
-      );
+      return html.slice(start, html.indexOf("</section>", start));
     };
+    /** The row of the texted link, the way in every buyer has. */
+    const TEXTED_LINK = `<div class="kt-account__way">
+<span class="kt-account__mark" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.6" y="2.4" width="8.8" height="15.2" rx="2.2"/><path d="M9 14.8h2"/></svg></span>
+<div class="kt-account__text">
+<p class="kt-account__name">Texted link</p>
+<p class="kt-account__desc">A link texted to your phone</p>
+</div>
+
+</div>`;
+    /** Every form in a piece of the page: its action and its button's words. */
+    const formsIn = (html: string) =>
+      [
+        ...html.matchAll(/<form [^>]*action="([^"]*)">[\s\S]*?<button [^>]*>([^<]*)<\/button>/g),
+      ].map((m) => [String(m[1]), String(m[2])]);
     const tagOf = (over: Partial<AccountView>) =>
       /<span class="(tagc[^"]*)">(Verified by Google|Not verified)<\/span>/
-        .exec(accountPage(view(over)))
+        .exec(accountDetailsPage(view(over)))
         ?.slice(1);
     const GOOD = ["tagc tagc--good", "Verified by Google"];
     const NOT = ["tagc", "Not verified"];
 
-    it("off: the texted link, and nothing to press", () => {
-      const row = rowOf(accountPage(view()));
-      expect(row).toBe(
-        '<div class="kt-account__row kt-account__row--stack" id="signin">\n<p class="kt-account__name">Sign-in</p>\n<span class="kt-account__value">A link texted to your phone</span>\n</div>\n',
-      );
+    it("off: the texted link, no Google row, and Sign out the one thing to press", () => {
+      const card = cardOf(accountDetailsPage(view()));
       expect(SIGNIN_BY_LINK).toBe("A link texted to your phone");
+      expect(card.startsWith(`<div class="kt-account__card" id="signin">\n${TEXTED_LINK}\n`)).toBe(
+        true,
+      );
+      expect(card).not.toMatch(/Google|Connect|Disconnect/);
+      expect(formsIn(card)).toEqual([["/signout", "Sign out"]]);
       expect(tagOf({})).toEqual(NOT);
     });
 
     it("none: the texted link, and Connect Google as a link to the start of the connect, drawn as the small outline button", () => {
-      const row = rowOf(accountPage(view({ google: { state: "none" } })));
+      const card = cardOf(accountDetailsPage(view({ google: { state: "none" } })));
       expect(GOOGLE_START.connect).toBe("/auth/google/start?for=connect");
-      expect(row).toBe(
-        `<div class="kt-account__row kt-account__row--stack" id="signin">\n<p class="kt-account__name">Sign-in</p>\n<span class="kt-account__right"><span class="kt-account__value">A link texted to your phone</span><a class="btn btn--line btn--sm" href="${GOOGLE_START.connect}">Connect Google</a></span>\n</div>\n`,
+      expect(card).toContain(TEXTED_LINK);
+      expect(card).toContain(
+        `<p class="kt-account__name">Google</p>\n<p class="kt-account__desc">Not connected</p>\n</div>\n<a class="btn btn--line btn--sm" href="${GOOGLE_START.connect}">Connect Google</a>\n</div>`,
       );
-      expect(row).not.toMatch(/<form|<button/);
+      // Connect Google is a link: the only form is signing out.
+      expect(formsIn(card)).toEqual([["/signout", "Sign out"]]);
+      expect(card).not.toContain("Disconnect");
       expect(tagOf({ google: { state: "none" } })).toEqual(NOT);
     });
 
-    it("connected: Google with its address, or the texted link, and Disconnect with the form token and the account's id", () => {
-      const row = rowOf(accountPage(view({ google: CONNECTED })));
-      expect(row).toContain(
-        '<span class="kt-account__value kt-account__email">Google (name@example.com), or a link texted to your phone</span>',
-      );
-      expect(googleConnectedLine("name@example.com")).toBe(
-        "Google (name@example.com), or a link texted to your phone",
+    it("connected: Google with its address, and Disconnect with the form token and the account's id", () => {
+      const card = cardOf(accountDetailsPage(view({ google: CONNECTED })));
+      expect(card).toContain(TEXTED_LINK);
+      expect(card).toContain(
+        '<p class="kt-account__name">Google</p>\n<p class="kt-account__desc"><span class="kt-account__email">name@example.com</span></p>',
       );
       const forms = [
-        ...row.matchAll(
+        ...card.matchAll(
           /<form class="kt-account__actform" method="post" action="([^"]*)">\n<input type="hidden" name="form" value="([^"]*)">\n<input type="hidden" name="account" value="([^"]*)">\n<button class="btn btn--line btn--sm" type="submit">([^<]*)<\/button>\n<\/form>/g,
         ),
       ].map((m) => m.slice(1));
       expect(forms).toEqual([["/account/google/disconnect", TOKEN, ACCOUNT_ID, "Disconnect"]]);
-      expect([...row.matchAll(/<input /g)]).toHaveLength(2);
-      expect(row).not.toContain("Connect Google");
-      expect(row).not.toContain("<a ");
+      expect(formsIn(card)).toEqual([
+        ["/account/google/disconnect", "Disconnect"],
+        ["/signout", "Sign out"],
+      ]);
+      expect(card).not.toContain("Connect Google");
+      expect(card).not.toContain("<a ");
     });
 
     it("draws no state but the three, and no word of a link waiting to be allowed", () => {
@@ -1028,7 +1344,7 @@ ${CHANGE_CARD}
         { state: "none" },
         CONNECTED,
       ] as GoogleAccountView[]) {
-        const html = accountPage(view({ google }));
+        const html = accountDetailsPage(view({ google }));
         expect(html, google.state).not.toMatch(
           /waiting|allow|pending|Remove<|\/account\/google\/(connect|allow|remove)\b/i,
         );
@@ -1036,25 +1352,38 @@ ${CHANGE_CARD}
       }
     });
 
+    it("is on the Account view alone", () => {
+      for (const page of [accountPage, accountPrivacyPage]) {
+        const html = page(view({ google: CONNECTED }));
+        expect(html).not.toMatch(
+          /id="signin"|Sign-in|Texted link|This browser|Sign out|Disconnect|Verified by Google|Not verified/,
+        );
+        expect(html).not.toContain('action="/signout"');
+      }
+    });
+
     it("escapes an address with markup in it, in the row and the tag's line", () => {
       const nasty = `<img src=x onerror="alert(1)">'&@gmail.com`;
-      const html = accountPage(view({ email: nasty, google: { ...CONNECTED, email: nasty } }));
+      const html = accountDetailsPage(
+        view({ email: nasty, google: { ...CONNECTED, email: nasty } }),
+      );
       expect(html).not.toContain("<img");
       expect(html).not.toContain('onerror="');
       expect(html).toContain("&lt;img src=x onerror=&quot;alert(1)&quot;&gt;&#39;&amp;@gmail.com");
       // And the account's id, which is ours, is escaped all the same.
-      expect(accountPage(view({ google: { ...CONNECTED, id: `"><b>` } }))).toContain(
+      expect(accountDetailsPage(view({ google: { ...CONNECTED, id: `"><b>` } }))).toContain(
         'name="account" value="&quot;&gt;&lt;b&gt;"',
       );
     });
 
-    it("says under the heading how this browser is signed in: Google's address only for a Google session of a connected account", () => {
+    it("says in This browser's row how it is signed in: Google's address only for a Google session of a connected account", () => {
       const lineOf = (over: Partial<AccountView>) =>
-        /<p class="kt-account__who">[\s\S]*?<\/p>/.exec(accountPage(view(over)))?.[0];
-      const BY_PHONE =
-        '<p class="kt-account__who">Signed in as <span class="kt-account__mono">+*******0142</span></p>';
+        /<p class="kt-account__name">This browser<\/p>\n<p class="kt-account__desc">([\s\S]*?)<\/p>/.exec(
+          accountDetailsPage(view(over)),
+        )?.[1];
+      const BY_PHONE = 'Signed in as <span class="kt-account__mono">+*******0142</span>';
       expect(lineOf({ signedInByGoogle: true, google: CONNECTED })).toBe(
-        '<p class="kt-account__who">Signed in with Google as <span class="kt-account__email">name@example.com</span></p>',
+        'Signed in with Google as <span class="kt-account__email">name@example.com</span>',
       );
       // The address is Google's, not the card's, and escaped.
       expect(
@@ -1064,20 +1393,24 @@ ${CHANGE_CARD}
           google: { ...CONNECTED, email: `<b>"x"</b>@example.com` },
         }),
       ).toBe(
-        '<p class="kt-account__who">Signed in with Google as <span class="kt-account__email">&lt;b&gt;&quot;x&quot;&lt;/b&gt;@example.com</span></p>',
+        'Signed in with Google as <span class="kt-account__email">&lt;b&gt;&quot;x&quot;&lt;/b&gt;@example.com</span>',
       );
       // A texted link's session, or a Google session whose row is not connected: the phone.
       expect(lineOf({ signedInByGoogle: false, google: CONNECTED })).toBe(BY_PHONE);
       for (const google of [{ state: "off" }, { state: "none" }] as GoogleAccountView[]) {
         expect(lineOf({ signedInByGoogle: true, google })).toBe(BY_PHONE);
       }
+      // No number on file: said so, in place of the number.
+      expect(lineOf({ maskedPhone: undefined })).toBe(
+        'Signed in as <span class="kt-account__mono">(no number on file)</span>',
+      );
     });
 
-    it("lets a long address wrap inside its value", () => {
+    it("lets a long address wrap inside its line", () => {
       const long = "a.very.long.name.for.testing.the.wrap@subdomain.example-company.co.uk";
-      const row = rowOf(accountPage(view({ google: { ...CONNECTED, email: long } })));
-      expect(row).toContain(
-        `<span class="kt-account__value kt-account__email">Google (${long}), or a link texted to your phone</span>`,
+      const card = cardOf(accountDetailsPage(view({ google: { ...CONNECTED, email: long } })));
+      expect(card).toContain(
+        `<p class="kt-account__desc"><span class="kt-account__email">${long}</span></p>`,
       );
     });
 
@@ -1096,5 +1429,29 @@ ${CHANGE_CARD}
       expect(verifiedByGoogle(undefined, CONNECTED)).toBe(false);
       expect(verifiedByGoogle("name@example.com", CONNECTED)).toBe(true);
     });
+  });
+
+  it("draws the switch in its state on the Privacy view alone", () => {
+    const on = accountPrivacyPage(view());
+    expect(on).toContain(
+      '<form class="kt-account__switchrow" method="post" action="/account/improve">',
+    );
+    expect(on).toContain('<input type="hidden" name="use" value="off">');
+    expect(on).toContain('<span class="kt-account__state" aria-hidden="true">On</span>');
+    const off = accountPrivacyPage(view({ improvementOn: false }));
+    expect(off).toContain('<input type="hidden" name="use" value="on">');
+    expect(off).toContain('<span class="kt-account__state" aria-hidden="true">Off</span>');
+    expect(off).not.toContain("kt-account__switch--on");
+    for (const page of [accountPage, accountDetailsPage]) {
+      expect(page(view())).not.toMatch(/\/account\/improve|kt-account__switch/);
+    }
+    // The form token is escaped wherever a form carries it.
+    for (const page of PAGES) {
+      const html = page(view({ formToken: `"><b>`, google: { state: "none" } }));
+      expect(html).not.toContain('value=""><b>"');
+    }
+    expect(accountPrivacyPage(view({ formToken: `"><b>` }))).toContain(
+      'name="form" value="&quot;&gt;&lt;b&gt;"',
+    );
   });
 });

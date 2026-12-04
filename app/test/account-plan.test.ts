@@ -156,8 +156,10 @@ async function buyer(
   const value = new RegExp(`${COOKIE}=([^;]+)`).exec(tapped.headers.get("set-cookie") ?? "")?.[1];
   expect(value).toBeDefined();
   const cookie = `${COOKIE}=${value}`;
-  const page = await (await app.request("/account", { headers: { cookie } })).text();
+  // The Account view always carries the session's form token (its Sign out), whatever the plan.
+  const page = await (await app.request("/account/details", { headers: { cookie } })).text();
   const token = String(/name="form" value="([0-9a-f]{64})"/.exec(page)?.[1]);
+  expect(token).toMatch(/^[0-9a-f]{64}$/);
   return { cookie, token, customerId: (await h.scopeFor(phone)).customerId, phone };
 }
 
@@ -183,6 +185,11 @@ function expectPrivate(response: Response, label: string): void {
 }
 
 const BACK = '<a class="btn btn--lg btn--block" href="/account">Back to your account</a>';
+
+/** The addresses of a refusal's "Go back and try again", as written. */
+function backLinks(html: string): string[] {
+  return [...html.matchAll(/href="([^"]*)">Go back and try again</g)].map((m) => String(m[1]));
+}
 
 /** A page answered behind a session shows the signed-in nav: Account, never Log in or Get started. */
 function expectSignedInNav(html: string, label: string): void {
@@ -233,7 +240,7 @@ describe("the form token and the site a form came from", () => {
         expectPrivate(response, path);
         const html = await response.text();
         expect(html).toContain("That request could not be checked, so nothing was changed.");
-        expect(html).toContain('href="/account">Go back and try again</a>');
+        expect(backLinks(html), `${path} ${token}`).toEqual(["/account"]);
         expectSignedInNav(html, `${path} ${token}`);
       }
     }
@@ -247,12 +254,19 @@ describe("the form token and the site a form came from", () => {
     plans.calls = [];
     for (const [path, fields] of POSTS) {
       const response = await app.request(
-        path,
-        form({ form: token, ...fields }, { cookie, "sec-fetch-site": "cross-site" }),
+        `${path}?back=https://elsewhere.example/x`,
+        form(
+          { form: token, back: "https://elsewhere.example/y", ...fields },
+          { cookie, "sec-fetch-site": "cross-site", origin: "https://elsewhere.example" },
+        ),
       );
       expect(response.status, path).toBe(403);
+      expectPrivate(response, path);
       const html = await response.text();
       expect(html).toContain("Nothing was changed");
+      // Back to the Plan view, where every form of the plan is, and never where the request said.
+      expect(backLinks(html), path).toEqual(["/account"]);
+      expect(html, path).not.toContain("elsewhere");
       expectSignedInNav(html, path);
     }
     expect(plans.calls).toEqual([]);
@@ -317,7 +331,7 @@ describe("cancel and resume", () => {
           expect(lead(html), outcome).toBe(words);
           expect(html).toContain(BACK);
           expect(html).toContain(`<title>${heading} | Ambaron</title>`);
-          expect(html).toContain(`<h1 class="kt-signin__boxh1">${heading}</h1>`);
+          expect(html).toContain(`<h1 class="kt-signin__cardh1">${heading}</h1>`);
           expectSignedInNav(html, outcome);
           expect(html).not.toMatch(/<script/);
         }
@@ -401,7 +415,7 @@ describe("Get Plus", () => {
     expect(response.headers.get("location")).toBe("/account");
     expect(payments.checkoutsAsked).toHaveLength(made);
     const page = await (await app.request("/account", { headers: { cookie } })).text();
-    expect(page).toContain('<h3 class="kt-account__planname">Ambaron Plus</h3>');
+    expect(page).toContain('<h2 class="kt-account__planname">Ambaron Plus</h2>');
     expect(page).toContain("Your last payment for Plus failed.");
     expect(page).not.toMatch(/Get Plus|action="\/account\/plus"/);
   });
@@ -420,7 +434,9 @@ describe("Get Plus", () => {
     const failed = await app.request("/account/plus", form({ form: token }, { cookie }));
     expect(failed.status).toBe(502);
     const failedHtml = await failed.text();
-    expect(failedHtml).toContain('<h1 class="kt-signin__boxh1">The payment page did not open</h1>');
+    expect(failedHtml).toContain(
+      '<h1 class="kt-signin__cardh1">The payment page did not open</h1>',
+    );
     expect(lead(failedHtml)).toBe(
       "Ambaron could not open the payment page just now. Please try again in a few minutes.",
     );
@@ -454,7 +470,7 @@ describe("the card page", () => {
   it("is the one page behind a session with the card class's header and Stripe's fields", async () => {
     const plans = new FakePlans();
     const app = site(plans);
-    const { cookie, token, customerId } = await buyer(app);
+    const { cookie, token, customerId, phone } = await buyer(app);
     plans.calls = [];
     const response = await app.request("/account/card", { headers: { cookie } });
     expect(response.status).toBe(200);
@@ -464,7 +480,25 @@ describe("the card page", () => {
     expect(response.headers.get("x-content-type-options")).toBe("nosniff");
     expect(plans.calls).toEqual([["cardSetup", customerId]]);
     const html = await response.text();
-    expect(html).toContain('<h1 class="h2" id="card-title">Change your card</h1>');
+    // In the account's frame: the list of the three views, none of them marked, and over the
+    // heading one way back, to the Plan view it was opened from.
+    const nav = String(
+      /<nav class="kt-account__nav" aria-label="Your account">([\s\S]*?)<\/nav>/.exec(html)?.[1],
+    );
+    expect([...nav.matchAll(/<a href="([^"]*)"/g)].map((m) => m[1])).toEqual([
+      "/account",
+      "/account/details",
+      "/account/privacy",
+    ]);
+    expect(nav).not.toContain("aria-current");
+    expect(html).toMatch(
+      /<a class="kt-account__back" href="\/account"><svg [^>]*>[\s\S]*?<\/svg>Back<\/a>\n<h1 class="kt-account__title" id="card-title">Change your card<\/h1>/,
+    );
+    expect(html).not.toContain("Back to your account");
+    // Nothing of the buyer's: no identity at the panel's foot, and not the number in any form.
+    expect(html).not.toContain("kt-account__me");
+    expect(html).not.toContain(`*${phone.slice(-4)}`);
+    expect(html).not.toContain(phone.slice(2));
     expect(html).toContain(
       "The card fields below are Stripe's. Your card number goes to Stripe and never to Ambaron.",
     );
@@ -473,14 +507,13 @@ describe("the card page", () => {
     );
     expect(html).toContain('<p class="kt-account__error" id="card-error" role="alert"></p>');
     expect(html).toContain(
-      `<form class="kt-account__row" id="card-form" method="post" action="/account/card/done">\n<input type="hidden" name="form" value="${token}">\n<input type="hidden" name="setup" value="${SETUP_ID}">`,
+      `<form id="card-form" method="post" action="/account/card/done">\n<input type="hidden" name="form" value="${token}">\n<input type="hidden" name="setup" value="${SETUP_ID}">`,
     );
     // Disabled as sent: card.js enables it once Stripe's fields say they are ready, so with script
     // off or Stripe not loaded it cannot post a set-up that was never confirmed.
     expect(html).toContain(
-      '<button class="btn btn--sm" id="card-save" type="submit" disabled>Save card</button>',
+      '<button class="btn btn--lg btn--block" id="card-save" type="submit" disabled>Save card</button>',
     );
-    expect(html).toContain('<a class="kt-link" href="/account">Back to your account</a>');
     expectSignedInNav(html, "card page");
     // Two scripts at the end, both deferred and neither inline: Stripe's, then ours.
     const scripts = [...html.matchAll(/<script\b[^>]*>/g)].map((m) => m[0]);
@@ -524,7 +557,7 @@ describe("the card page", () => {
       expect(response.status, label).toBe(502);
       expectPrivate(response, label);
       const html = await response.text();
-      expect(html).toContain('<h1 class="kt-signin__boxh1">The card form did not open</h1>');
+      expect(html).toContain('<h1 class="kt-signin__cardh1">The card form did not open</h1>');
       expect(html).toContain("<title>The card form did not open | Ambaron</title>");
       expect(lead(html), label).toBe(
         "Ambaron could not open the card form just now. Please try again in a few minutes.",
@@ -562,7 +595,7 @@ describe("the card page", () => {
       expect(response.status, setup.kind).toBe(status);
       expectPrivate(response, setup.kind);
       const html = await response.text();
-      expect(html).toContain(`<h1 class="kt-signin__boxh1">${heading}</h1>`);
+      expect(html).toContain(`<h1 class="kt-signin__cardh1">${heading}</h1>`);
       expect(lead(html), setup.kind).toBe(words);
       expect(html).toContain(BACK);
       expectSignedInNav(html, setup.kind);
@@ -685,7 +718,7 @@ describe("the card page's form coming back", () => {
         expect(response.headers.get("location")).toBe("/account");
       } else {
         const html = await response.text();
-        expect(html).toContain(`<h1 class="kt-signin__boxh1">${heading}</h1>`);
+        expect(html).toContain(`<h1 class="kt-signin__cardh1">${heading}</h1>`);
         expect(html).toContain(`<title>${heading} | Ambaron</title>`);
         expect(lead(html)).toBe(words);
         expect(html).toContain(BACK);
@@ -716,7 +749,12 @@ describe("the card page's form coming back", () => {
         form(setup === undefined ? { form: token } : { form: token, setup }, { cookie }),
       );
       expect(response.status, String(setup)).toBe(400);
-      expect(await response.text()).toContain("Nothing was changed");
+      expectPrivate(response, String(setup));
+      const html = await response.text();
+      expect(html).toContain("Nothing was changed");
+      // Back to the Plan view, where "Change card" is, as a signed-in buyer's page.
+      expect(backLinks(html), String(setup)).toEqual(["/account"]);
+      expectSignedInNav(html, String(setup));
     }
     expect(plans.calls).toEqual([]);
     const longest = await app.request(
@@ -773,7 +811,7 @@ describe("a call to billing that throws", () => {
     const page = await app.request("/account", { headers: { cookie } });
     expect(page.status).toBe(200);
     const html = await page.text();
-    expect(html).toContain('<a class="kt-account__pill" href="/pricing">See Plus</a>');
+    expect(html).toContain('<a class="btn kt-account__pill" href="/pricing">See Plus</a>');
     expect(html).not.toMatch(/provider words|Get Plus|Change card/);
     expect(logged.mock.calls.at(-1)?.[0]).toBe("account: GET /account failed (Error)");
     logged.mockRestore();
@@ -791,10 +829,24 @@ describe("the account page with the plan's stored billing", () => {
     expect(free).toContain(
       `<form class="kt-account__pillform" method="post" action="/account/plus">\n<input type="hidden" name="form" value="${token}">`,
     );
-    expect(free).toContain(
-      '<section class="kt-account__group" id="plan" aria-labelledby="account-plan">',
-    );
+    expect(free).toContain('<div class="kt-account__card kt-account__plan" id="plan">');
     expect(free).not.toMatch(/<script/);
+  });
+
+  it("is read only by the Plan view: the Account and Privacy views ask billing nothing", async () => {
+    const plans = new FakePlans();
+    const app = site(plans);
+    const { cookie, customerId } = await buyer(app);
+    for (const [path, calls] of [
+      ["/account", [["planBilling", customerId]]],
+      ["/account/details", []],
+      ["/account/privacy", []],
+    ] as const) {
+      plans.calls = [];
+      const response = await app.request(path, { headers: { cookie } });
+      expect(response.status, path).toBe(200);
+      expect(plans.calls, path).toEqual(calls);
+    }
   });
 });
 

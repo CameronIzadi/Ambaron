@@ -105,7 +105,8 @@ describe("the pages the return from Google answers with", () => {
     expect(html).toContain(
       "It signs in to another Ambaron account, so it was not connected to this one.",
     );
-    expect(buttons(html)).toEqual([["/account", "Back to your account"]]);
+    // Back to the view Connect Google is on: the Account view, whose Sign-in card it starts from.
+    expect(buttons(html)).toEqual([["/account/details", "Back to your account"]]);
     expect(html).toContain(SIGNED_IN_NAV);
     expect(html).not.toMatch(/>Log in<|>Get started</);
     expectNoScript(html, "taken");

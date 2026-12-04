@@ -1472,9 +1472,12 @@ class Browser {
     });
   }
 
-  /** The account page as this browser sees it, with its form token. */
-  async account(): Promise<{ status: number; html: string; token: string }> {
-    const response = await this.go("/account");
+  /**
+   * A view of the account as this browser sees it, with its form token: the Plan view at /account
+   * (or a Google account's "One step left") unless the test names another.
+   */
+  async account(path = "/account"): Promise<{ status: number; html: string; token: string }> {
+    const response = await this.go(path);
     const html = await response.text();
     return {
       status: response.status,
@@ -1486,6 +1489,25 @@ class Browser {
 
 const SESSION = "__Host-ambaron_session";
 const FLOW = "__Host-ambaron_google";
+
+/** The Account view, where the Sign-in card, Connect Google, Disconnect and Sign out are. */
+const DETAILS = "/account/details";
+
+/** Where connecting and disconnecting send the buyer back: the Account view's Sign-in card. */
+const SIGNIN_CARD = "/account/details#signin";
+
+/** The nav of a page drawn for a signed-in buyer. */
+const SIGNED_IN_NAV = '<a class="kt-nav__login" href="/account" aria-current="page">Account</a>';
+
+/** The Sign-in card's Google row for a connected account: its name, then its address. */
+function connectedRow(email: string): string {
+  return `<p class="kt-account__name">Google</p>\n<p class="kt-account__desc"><span class="kt-account__email">${email}</span></p>`;
+}
+
+/** The addresses of a refusal's "Go back and try again", as written. */
+function backLinks(html: string): string[] {
+  return [...html.matchAll(/href="([^"]*)">Go back and try again</g)].map((m) => String(m[1]));
+}
 
 let httpPhones = 0;
 function usPhone(): string {
@@ -1635,7 +1657,7 @@ describe("the whole way through the HTTP app", () => {
     expect((await early.account()).html).toContain("One step left.");
     const { customerId, browser } = await buyerIn(h, "before.connect@example.com");
     expect((await pressGoogle(browser, "connect", claims)).headers.get("location")).toBe(
-      "/account#signin",
+      SIGNIN_CARD,
     );
     // The earlier browser's session is gone: it is sent to sign in, not into the buyer's account.
     const after = await early.go("/account");
@@ -1643,22 +1665,25 @@ describe("the whole way through the HTTP app", () => {
     expect(after.headers.get("location")).toBe("/signin");
     // Pressing "Continue with Google" again proves the account now, and opens the buyer's page.
     await pressGoogle(early, "signin", claims);
-    const page = await early.account();
+    const page = await early.account(DETAILS);
     expect(page.status).toBe(200);
-    expect(page.html).toContain(
-      "Google (before.connect@gmail.com), or a link texted to your phone",
-    );
+    expect(page.html).toContain(connectedRow("before.connect@gmail.com"));
     expect(await accountOf(h, customerId)).toMatchObject({ sub });
   });
 
   it("sends a web-only account back to /account from every other route, and signs it out with its form token", async () => {
     const h = site();
     const browser = new Browser(h);
-    await pressGoogle(browser, "signin", { sub: newSub(), email: "web.only@gmail.com" });
+    const sub = newSub();
+    await pressGoogle(browser, "signin", { sub, email: "web.only@gmail.com" });
     const step = await browser.account();
     const token = step.token;
     expect(token).toMatch(/^[0-9a-f]{64}$/);
+    const id = String((await accountsOfSub(h, sub))[0]?.id);
+    const codes = (await codesOf(h, id)).length;
     for (const [method, path] of [
+      ["GET", "/account/details"],
+      ["GET", "/account/privacy"],
       ["GET", "/account/card"],
       ["GET", "/account/plus/done"],
       ["POST", "/account/improve"],
@@ -1675,13 +1700,21 @@ describe("the whole way through the HTTP app", () => {
         path === "/account/google/disconnect" ? "/signin" : "/account",
       );
     }
+    // Being sent back from the two views made no code: only a load of /account itself makes one.
+    expect((await codesOf(h, id)).length).toBe(codes);
     // Connect needs a buyer's session.
     const connect = await browser.go("/auth/google/start?for=connect", {
       headers: { "sec-fetch-site": "same-origin" },
     });
     expect(connect.headers.get("location")).toBe("/signin");
-    // A sign-out with a wrong token is refused; with its own it ends the session.
-    expect((await browser.post("/signout", { form: "0".repeat(64) })).status).toBe(403);
+    // A sign-out with a wrong token is refused, back to the one page this account has, which is
+    // drawn signed in; with its own token it ends the session.
+    const refused = await browser.post("/signout", { form: "0".repeat(64) });
+    expect(refused.status).toBe(403);
+    const refusedHtml = await refused.text();
+    expect(backLinks(refusedHtml)).toEqual(["/account"]);
+    expect(refusedHtml).toContain(SIGNED_IN_NAV);
+    expect(browser.jar.has(SESSION)).toBe(true);
     const out = await browser.post("/signout", { form: token });
     expect(out.status).toBe(303);
     expect((await browser.account()).status).toBe(303);
@@ -1697,13 +1730,15 @@ describe("the whole way through the HTTP app", () => {
     expect((await browser.account()).html).toContain("One step left.");
     // The phone's YES, written as the owner (the phone worker's step does it in the app).
     await tieByPhone(h, sub, buyer);
-    const page = await browser.account();
+    const plan = await browser.account();
+    expect(plan.status).toBe(200);
+    expect(plan.html).not.toContain("One step left.");
+    const page = await browser.account(DETAILS);
     expect(page.status).toBe(200);
-    expect(page.html).not.toContain("One step left.");
-    expect(page.html).toContain("Google (tied.http@gmail.com), or a link texted to your phone");
+    expect(page.html).toContain(connectedRow("tied.http@gmail.com"));
     const improve = await browser.post("/account/improve", { form: page.token, use: "off" });
     expect(improve.status).toBe(303);
-    expect(improve.headers.get("location")).toBe("/account#privacy");
+    expect(improve.headers.get("location")).toBe("/account/privacy");
     const plus = await browser.go("/account/plus/done");
     expect(plus.headers.get("location")).toBe("/account");
   });
@@ -1713,28 +1748,31 @@ describe("the whole way through the HTTP app", () => {
     const { phone, customerId, browser } = await buyerIn(h, "maya.whole@example.com");
     const sub = newSub();
     const claims = { sub, email: "maya.whole@gmail.com" };
-    const before = await browser.account();
+    const before = await browser.account(DETAILS);
     expect(before.html).toContain('href="/auth/google/start?for=connect"');
+    // Connect Google is on the Account view alone.
+    expect((await browser.account()).html).not.toContain("/auth/google/start?for=connect");
     const back = await pressGoogle(browser, "connect", claims);
     expect(back.status).toBe(303);
-    expect(back.headers.get("location")).toBe("/account#signin");
+    expect(back.headers.get("location")).toBe(SIGNIN_CARD);
     expect(await accountOf(h, customerId)).toMatchObject({ sub, customerId });
-    const after = await browser.account();
-    expect(after.html).toContain("Google (maya.whole@gmail.com), or a link texted to your phone");
+    const after = await browser.account(DETAILS);
+    expect(after.html).toContain('<div class="kt-account__card" id="signin">');
+    expect(after.html).toContain(connectedRow("maya.whole@gmail.com"));
     // A buyer who has one already is sent back to the row, and nothing is started.
     const again = await browser.go("/auth/google/start?for=connect", {
       headers: { "sec-fetch-site": "same-origin" },
     });
-    expect(again.headers.get("location")).toBe("/account#signin");
+    expect(again.headers.get("location")).toBe(SIGNIN_CARD);
     expect(browser.jar.has(FLOW)).toBe(false);
 
     // Another browser signs in with Google, straight to the buyer's page.
     const other = new Browser(h);
     const signedIn = await pressGoogle(other, "signin", claims);
     expect(signedIn.headers.get("location")).toBe("/account");
-    const googlePage = await other.account();
+    const googlePage = await other.account(DETAILS);
     expect(googlePage.status).toBe(200);
-    expect(googlePage.html).toContain("Google (maya.whole@gmail.com)");
+    expect(googlePage.html).toContain(connectedRow("maya.whole@gmail.com"));
     // Its heading names the Google account it is signed in with, not the phone.
     expect(googlePage.html).toMatch(/Signed in with Google as <span[^>]*>maya\.whole@gmail\.com</);
     expect(after.html).not.toContain("Signed in with Google as");
@@ -1745,7 +1783,7 @@ describe("the whole way through the HTTP app", () => {
       account: accountIdIn(after.html),
     });
     expect(disconnected.status).toBe(303);
-    expect(disconnected.headers.get("location")).toBe("/account#signin");
+    expect(disconnected.headers.get("location")).toBe(SIGNIN_CARD);
     expect((await other.account()).status).toBe(303);
     expect((await browser.account()).status).toBe(200);
     expect(await accountOf(h, customerId)).toBeUndefined();
@@ -1754,7 +1792,7 @@ describe("the whole way through the HTTP app", () => {
     await pressGoogle(browser, "connect", claims);
     const third = new Browser(h);
     await pressGoogle(third, "signin", claims);
-    const own = await third.account();
+    const own = await third.account(DETAILS);
     const self = await third.post("/account/google/disconnect", {
       form: own.token,
       account: accountIdIn(own.html),
@@ -1769,6 +1807,40 @@ describe("the whole way through the HTTP app", () => {
     expect(phone).toMatch(/^\+1/);
   });
 
+  it("refuses a Disconnect with a wrong token or from another site, back to the Account view signed in, and disconnects nothing", async () => {
+    const h = site();
+    const { customerId, browser } = await buyerIn(h, "refused.disconnect@example.com");
+    const sub = newSub();
+    await pressGoogle(browser, "connect", { sub, email: "refused.disconnect@gmail.com" });
+    const page = await browser.account(DETAILS);
+    const account = accountIdIn(page.html);
+    expect(account).toMatch(/^[0-9a-f-]{36}$/);
+    for (const [label, fields, headers] of [
+      ["no token", { account }, {}],
+      ["wrong token", { form: "0".repeat(64), account }, {}],
+      [
+        "from another site",
+        { form: page.token, account },
+        { "sec-fetch-site": "cross-site", origin: "https://elsewhere.example" },
+      ],
+    ] as const) {
+      const response = await browser.post(
+        "/account/google/disconnect?back=https://elsewhere.example/x",
+        { ...fields, back: "https://elsewhere.example/y" },
+        headers,
+      );
+      expect(response.status, label).toBe(403);
+      const html = await response.text();
+      expect(html, label).toContain("Nothing was changed");
+      expect(backLinks(html), label).toEqual([DETAILS]);
+      expect(html, label).toContain(SIGNED_IN_NAV);
+      expect(html, label).not.toMatch(/>Log in<|>Get started</);
+      expect(html, label).not.toContain("elsewhere");
+    }
+    expect(await accountOf(h, customerId)).toMatchObject({ sub, customerId });
+    expect((await browser.account(DETAILS)).html).toContain("refused.disconnect@gmail.com");
+  });
+
   it("answers taken with its page, and refuses a return finished in another session of the same buyer", async () => {
     const h = site();
     const first = await buyerIn(h, "first.taken@example.com");
@@ -1777,7 +1849,12 @@ describe("the whole way through the HTTP app", () => {
     expect((await pressGoogle(first.browser, "connect", claims)).status).toBe(303);
     const taken = await pressGoogle(second.browser, "connect", claims);
     expect(taken.status).toBe(409);
-    expect(await taken.text()).toContain("That Google account is already connected");
+    const takenHtml = await taken.text();
+    expect(takenHtml).toContain("That Google account is already connected");
+    // Its one button goes back to the view Connect Google is on.
+    expect(takenHtml).toContain(
+      '<a class="btn btn--lg btn--block" href="/account/details">Back to your account</a>',
+    );
     expect(await accountOf(h, second.customerId)).toBeUndefined();
 
     // A connect started, then the same buyer signs in again in this browser: a new session.

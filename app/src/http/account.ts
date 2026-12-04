@@ -5,12 +5,23 @@
 //
 // The plan's routes (cancel, resume, Get Plus, the card) reach the payment provider only through
 // PlanManagement (src/billing/plan-management.ts), always for the session's customer, and answer
-// with the account page's plan block (a redirect to PLAN_DONE) or a panel of src/account/plan-pages.ts.
+// with the account's Plan view (a redirect to PLAN_DONE) or a panel of src/account/plan-pages.ts.
+//
+// The account is three views, each a page of its own (src/account/account-page.ts): Plan at
+// /account, Account at /account/details and Privacy at /account/privacy. A form's answer, and the
+// refusal of a form, go back to the view the form is on.
 
 import { BlockList, isIP } from "node:net";
 import type { Context, Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
-import { accountPage, BILLING_OFF } from "../account/account-page.js";
+import { viewPath } from "../account/account-frame.js";
+import {
+  type AccountView,
+  accountDetailsPage,
+  accountPage,
+  accountPrivacyPage,
+  BILLING_OFF,
+} from "../account/account-page.js";
 import type { GoogleAccountView, GoogleDoor } from "../account/google-types.js";
 import {
   deadLinkPage,
@@ -55,6 +66,7 @@ import type { PlanChangeOutcome, PlanManagement } from "../billing/plan-manageme
 import { CARD_CSP, fromThisSite, PRIVATE_CSP, registerPagePath } from "../site/policy.js";
 import {
   clearGoogleCookie,
+  GOOGLE_DISCONNECT_PATH,
   GOOGLE_OFF,
   googleRouteFailedLine,
   isPrefetch,
@@ -93,29 +105,41 @@ export interface AccountHttpDeps {
 export const PAGE_CSP = PRIVATE_CSP;
 export { fromThisSite };
 
+/** The Account view: the phone and email, how the buyer signs in, and signing out. */
+export const DETAILS_PATH = viewPath("details");
+
+/** The Privacy view: the switch for the use of the buyer's conversations. */
+export const PRIVACY_PATH = viewPath("privacy");
+
+/**
+ * Where a plan route's redirect sends the buyer back: the Plan view, which shows the plan as
+ * stored. A panel's button goes to the same page; the redirect to sign in goes to /signin.
+ */
+export const PLAN_DONE = viewPath("plan");
+
+/** Where POST /account/improve sends the buyer back: the Privacy view, which is the switch. */
+export const IMPROVE_DONE = PRIVACY_PATH;
+
+/** The form that signs a browser out: on the Account view, and on "One step left". */
+const SIGNOUT_PATH = "/signout";
+
 /**
  * Every path of these pages, each a private page (src/site/policy.ts), with the page a refused form
- * on it goes back to. The card page is registered after them as the card class (CARD_PATH).
+ * on it goes back to: the view the form is on. The order matters. A path's refusal is its
+ * registration's, and a request is refused by the first registration its path matches, so the
+ * forms that stand on a view other than Plan come before "/account/*", whose refusal goes back to
+ * Plan. The card page is registered after them as the card class (CARD_PATH).
  */
 const PATHS: readonly (readonly [path: string, back: string])[] = [
   ["/signup", "/signup"],
   ["/signin", "/signin"],
   [`${SIGNIN_LINK_PATH}/*`, "/signin"],
-  ["/account", "/account"],
-  ["/account/*", "/account"],
-  ["/signout", "/account"],
+  [PLAN_DONE, PLAN_DONE],
+  ["/account/improve", PRIVACY_PATH],
+  [GOOGLE_DISCONNECT_PATH, DETAILS_PATH],
+  ["/account/*", PLAN_DONE],
+  [SIGNOUT_PATH, DETAILS_PATH],
 ];
-
-/** Where POST /account/improve sends the buyer back: the switch's own block on the account page. */
-export const IMPROVE_DONE = "/account#privacy";
-
-/**
- * Where a plan route's redirect sends the buyer back: the account page, whose first block is the
- * plan as stored. No fragment: the page has no script, so its nav is not fixed, and the scroll
- * padding a fragment is read against would cut the page's heading in half. A panel's button goes
- * to the same page; the redirect to sign in goes to /signin.
- */
-export const PLAN_DONE = "/account";
 
 /**
  * The card page: the one path of the card class (src/site/policy.ts). The page is answered only
@@ -312,7 +336,7 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
     deps.account.session(getCookie(c, cookieName));
 
   /**
-   * The buyer's session for a route under /account other than the page itself, or where the
+   * The buyer's session for a route under /account other than the Plan view itself, or where the
    * browser goes instead: a signed-in Google account with no phone yet back to /account, whose one
    * page is "One step left"; anyone else to sign in.
    */
@@ -377,7 +401,7 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
   // class's, and only the card page's own answer below sets CARD_CSP.
   registerPagePath(app, CARD_PATH, "card", {
     baseUrl: deps.baseUrl,
-    refused: () => refusedPage("/account"),
+    refused: () => refusedPage(PLAN_DONE),
   });
 
   app.get("/signup", (c) => c.html(signUpForm(undefined, forms)));
@@ -433,44 +457,82 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
     return c.redirect("/account", 303);
   });
 
-  app.get("/account", async (c) => {
+  /**
+   * What a view of the account is drawn from, for the session's customer: what the buyer's own
+   * scope holds (Account.settings), and only what the view shows of the two things read as the
+   * owner. `billing` is what billing stored of the buyer's Plus, which the Plan view shows; it
+   * reaches no provider, and if it cannot be read the view still shows the plan as stored, with
+   * nothing to press that needs the provider. `google` is the buyer's Google account, which the
+   * Account view shows; if it cannot be read the view offers only the texted link, which is always
+   * true, and nothing to press. A view that shows neither reads neither. Undefined when the
+   * session's customer has no settings to read.
+   */
+  const viewOf = async (
+    session: Session,
+    route: string,
+    reads: { billing?: true; google?: true },
+  ): Promise<AccountView | undefined> => {
+    const facts = await deps.account.settings(session.customerId);
+    if (!facts) {
+      return undefined;
+    }
+    let billing = BILLING_OFF;
+    if (reads.billing) {
+      try {
+        billing = await deps.plans.planBilling(session.customerId);
+      } catch (error) {
+        console.error(planRouteFailedLine(route, error));
+      }
+    }
+    let googleAccount: GoogleAccountView = { state: "off" };
+    if (reads.google && google.enabled) {
+      try {
+        googleAccount = await deps.account.googleAccountOf(session.customerId);
+      } catch (error) {
+        console.error(googleRouteFailedLine(route, error));
+      }
+    }
+    return {
+      ...facts,
+      billing,
+      google: googleAccount,
+      // "This browser" names the Google account when Google signed this browser in.
+      signedInByGoogle: !session.byTextedLink,
+      formToken: session.formToken,
+    };
+  };
+
+  // The Plan view, and the one page a signed-in Google account with no phone yet has.
+  app.get(PLAN_DONE, async (c) => {
     const visitor = await visitorOf(c);
     if (visitor?.kind === "google") {
       return googleStep(c, visitor);
     }
     const session = visitor?.session;
-    const view = session ? await deps.account.settings(session.customerId) : undefined;
-    if (!session || !view) {
-      return c.redirect("/signin", 303);
+    const view = session ? await viewOf(session, `GET ${PLAN_DONE}`, { billing: true }) : undefined;
+    return view ? c.html(accountPage(view)) : c.redirect("/signin", 303);
+  });
+
+  // The Account view. A Google account with no phone yet is sent to its one page, as from every
+  // route under /account (buyerOr). "Your data" and its link to the page where a buyer deletes
+  // their account are not drawn: no route serves that page yet.
+  app.get(DETAILS_PATH, async (c) => {
+    const session = await buyerOr(c);
+    if (session instanceof Response) {
+      return session;
     }
-    // What billing stored of the buyer's Plus. It reaches no provider; if it cannot be read the
-    // page still shows the plan as stored, with nothing to press that needs the provider.
-    let billing = BILLING_OFF;
-    try {
-      billing = await deps.plans.planBilling(session.customerId);
-    } catch (error) {
-      console.error(planRouteFailedLine("GET /account", error));
+    const view = await viewOf(session, `GET ${DETAILS_PATH}`, { google: true });
+    return view ? c.html(accountDetailsPage(view)) : c.redirect("/signin", 303);
+  });
+
+  // The Privacy view.
+  app.get(PRIVACY_PATH, async (c) => {
+    const session = await buyerOr(c);
+    if (session instanceof Response) {
+      return session;
     }
-    // The buyer's Google account, read as the owner for the session's customer. If it cannot be
-    // read the row offers only the texted link, which is always true, and nothing to press.
-    let googleAccount: GoogleAccountView = { state: "off" };
-    if (google.enabled) {
-      try {
-        googleAccount = await deps.account.googleAccountOf(session.customerId);
-      } catch (error) {
-        console.error(googleRouteFailedLine("GET /account", error));
-      }
-    }
-    return c.html(
-      accountPage({
-        ...view,
-        billing,
-        google: googleAccount,
-        // The heading names the Google account when Google signed this browser in.
-        signedInByGoogle: !session.byTextedLink,
-        formToken: session.formToken,
-      }),
-    );
+    const view = await viewOf(session, `GET ${PRIVACY_PATH}`, {});
+    return view ? c.html(accountPrivacyPage(view)) : c.redirect("/signin", 303);
   });
 
   /**
@@ -523,7 +585,7 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
         return session;
       }
       if (!deps.account.formTokenMatches(session, await formField(c, "form"))) {
-        return c.html(refusedPage("/account"), 403);
+        return c.html(refusedPage(PLAN_DONE), 403);
       }
       try {
         return await work(c, session.customerId);
@@ -676,7 +738,7 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
     planPost("POST /account/card/done", cardNotConfirmedPage, async (c, customerId) => {
       const setup = await formField(c, "setup");
       if (setup === undefined || !SETUP_ID_SHAPE.test(setup)) {
-        return c.html(refusedPage("/account"), 400);
+        return c.html(refusedPage(PLAN_DONE), 400);
       }
       switch (await deps.plans.applyCard(customerId, setup)) {
         case "changed":
@@ -703,15 +765,14 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
       !deps.account.formTokenMatches(session, await formField(c, "form")) ||
       (use !== "on" && use !== "off")
     ) {
-      return c.html(refusedPage("/account"), 403);
+      return c.html(refusedPage(PRIVACY_PATH), 403);
     }
     // The customer is the one the session names. Nothing in the form says whose switch.
     await deps.account.setImprovement(session.customerId, use === "on");
-    // Back at the switch, so a phone does not land at the top of the page.
     return c.redirect(IMPROVE_DONE, 303);
   });
 
-  app.post("/signout", async (c) => {
+  app.post(SIGNOUT_PATH, async (c) => {
     // A buyer's session or a signed-in Google account's: both carry the form token of their own
     // session's secret, and signing out ends that one session.
     const visitor = await visitorOf(c);
@@ -720,7 +781,9 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
     }
     const formToken = visitor.kind === "buyer" ? visitor.session.formToken : visitor.formToken;
     if (!deps.account.formTokenMatches({ formToken }, await formField(c, "form"))) {
-      return c.html(refusedPage("/account"), 403);
+      // Back to the page the form is on: the Account view for a buyer, and for a Google account
+      // with no phone yet its one page.
+      return c.html(refusedPage(visitor.kind === "buyer" ? DETAILS_PATH : PLAN_DONE), 403);
     }
     await deps.account.signOut(getCookie(c, cookieName));
     deleteCookie(c, cookieName, { path: "/", secure });

@@ -5,6 +5,7 @@
 // not use; the sentences the product already says in fixed words (an estimate is not a quote, the
 // account page's switch) are taken from the code that says them. Built once, when the server starts.
 
+import { viewPath } from "../account/account-frame.js";
 import { IMPROVE_SENTENCE } from "../account/account-page.js";
 import { FULL_NOT_A_QUOTE, TAX_ONLY_NOT_A_QUOTE } from "../estimate/wording.js";
 import { SiteFileError } from "./assets.js";
@@ -52,6 +53,8 @@ export function policyWords(settings: SiteSettings): Readonly<Record<string, str
   return {
     notice: policyNotice(),
     "improve-sentence": IMPROVE_SENTENCE,
+    // Where the switch is: the account's Privacy view.
+    "switch-page": viewPath("privacy"),
     "full-not-a-quote": FULL_NOT_A_QUOTE,
     "tax-only-not-a-quote": TAX_ONLY_NOT_A_QUOTE,
     "plus-price": dollars(settings.PLUS_PRICE_DOLLARS),

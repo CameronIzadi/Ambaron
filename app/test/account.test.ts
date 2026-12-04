@@ -5,7 +5,12 @@ import { and, eq, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import decodeQR from "qr/decode.js";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { accountPage, BILLING_OFF } from "../src/account/account-page.js";
+import {
+  accountDetailsPage,
+  accountPage,
+  accountPrivacyPage,
+  BILLING_OFF,
+} from "../src/account/account-page.js";
 import { signUpDonePage } from "../src/account/pages.js";
 import { maskPhone, normaliseUsPhone } from "../src/account/phone.js";
 import { qrSvg, signUpQrContent } from "../src/account/qr.js";
@@ -35,6 +40,7 @@ import {
 } from "../src/db/schema.js";
 import { ClaimLost, systemRun } from "../src/db/scope.js";
 import { registerAccount, UNREAD_ADDRESS_LINE } from "../src/http/account.js";
+import { GOOGLE_OFF } from "../src/http/google.js";
 import { Vault } from "../src/secrets/vault.js";
 import { PRIVATE_CSP } from "../src/site/policy.js";
 import {
@@ -115,10 +121,47 @@ async function signIn(h: Harness, phone: string): Promise<string> {
   return `${COOKIE}=${value}`;
 }
 
-async function accountHtml(h: Harness, cookie: string): Promise<string> {
-  const response = await h.ambaron.http.request("/account", { headers: { cookie } });
-  expect(response.status).toBe(200);
+/** The account's three views, each a page of its own: Plan, Account and Privacy. */
+const PLAN_VIEW = "/account";
+const DETAILS_VIEW = "/account/details";
+const PRIVACY_VIEW = "/account/privacy";
+
+/** A view of the account, as the signed-in browser sees it. Plan unless the test names another. */
+async function accountHtml(h: Harness, cookie: string, path = PLAN_VIEW): Promise<string> {
+  const response = await h.ambaron.http.request(path, { headers: { cookie } });
+  expect(response.status, path).toBe(200);
   return response.text();
+}
+
+/** The nav of a page drawn for a signed-in buyer: Account, never Log in or Get started. */
+const SIGNED_IN_NAV = '<a class="kt-nav__login" href="/account" aria-current="page">Account</a>';
+
+/**
+ * "Nothing was changed", sent back to the view the refused form is on: its one button goes to
+ * exactly `back`, and the page has the signed-in nav.
+ */
+async function expectRefusedBackTo(response: Response, back: string, label: string) {
+  expect(response.status, label).toBe(403);
+  expect(response.headers.get("content-security-policy"), label).toBe(PRIVATE_CSP);
+  const html = await response.text();
+  expect(html, label).toContain("Nothing was changed");
+  const links = [...html.matchAll(/href="([^"]*)">Go back and try again</g)].map((m) => m[1]);
+  expect(links, label).toEqual([back]);
+  expect(html, label).toContain(SIGNED_IN_NAV);
+  expect(html, label).not.toMatch(/>Log in<|>Get started</);
+  expect(html, label).not.toContain("elsewhere");
+}
+
+/** The items of the account's list as a page draws them: [address, marked as the open one]. */
+function listItems(html: string): [string, boolean][] {
+  const nav = /<nav class="kt-account__nav" aria-label="Your account">([\s\S]*?)<\/nav>/.exec(
+    html,
+  )?.[1];
+  expect(nav).toBeDefined();
+  return [...String(nav).matchAll(/<a href="([^"]*)"( aria-current="page")?>/g)].map((m) => [
+    String(m[1]),
+    m[2] !== undefined,
+  ]);
 }
 
 function formTokenIn(html: string): string {
@@ -330,15 +373,19 @@ describe("the pages' headers (rules 11 and 12)", () => {
     expect(done).not.toContain("<script>");
     expect(done).not.toContain('alert("x")');
     expect(done).toContain("&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;&#39;&amp;");
-    const account = accountPage({
+    // What the account's three views write of the buyer's: the number and the email (at the
+    // panel's foot on every view, and in the Account view's rows), the form token, and the
+    // connected Google account's address and id. No view writes a search or a car.
+    const escaped = "&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;&#39;&amp;";
+    const view = {
       maskedPhone: nasty,
       email: nasty,
-      google: { state: "off" },
+      google: { state: "off" } as const,
       signedInByGoogle: false,
       improvementOn: true,
       formToken: nasty,
       plan: {
-        plan: "free",
+        plan: "free" as const,
         plusPriceDollars: 20,
         searchesMax: 1,
         searchesRunning: 1,
@@ -346,23 +393,36 @@ describe("the pages' headers (rules 11 and 12)", () => {
         textsUsed: 3,
         textsAllowed: 30,
       },
-      searches: [
-        {
-          title: nasty,
-          details: nasty,
-          state: "watching",
-          cars: [{ name: nasty, priceAndMiles: nasty, town: nasty }],
-        },
-      ],
       searchesKept: 1,
       timezone: "America/New_York",
       now: new Date("2026-11-13T15:00:00Z"),
       billing: BILLING_OFF,
-    });
-    expect(account).not.toContain("<script>");
-    expect(account).not.toContain(`value="${nasty}"`);
-    expect(account).toContain(
-      '&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;&#39;&amp;</span><span class="tagc">Not verified</span>',
+    };
+    const connected = {
+      ...view,
+      google: { state: "connected", id: nasty, email: nasty, authoritative: false } as const,
+      signedInByGoogle: true,
+    };
+    const pages = {
+      plan: accountPage(view),
+      details: accountDetailsPage(view),
+      privacy: accountPrivacyPage(view),
+      "details, Google connected": accountDetailsPage(connected),
+    };
+    for (const [label, html] of Object.entries(pages)) {
+      expect(html, label).not.toContain("<script>");
+      expect(html, label).not.toContain('alert("x")');
+      expect(html, label).not.toContain(`value="${nasty}"`);
+      // The panel's foot names who is signed in on every view, escaped.
+      expect(html, label).toContain(escaped);
+    }
+    expect(pages.details).toContain(`${escaped}</span><span class="tagc">Not verified</span>`);
+    expect(pages.details).toContain(`<input type="hidden" name="form" value="${escaped}">`);
+    expect(pages.privacy).toContain(`<input type="hidden" name="form" value="${escaped}">`);
+    const google = pages["details, Google connected"];
+    expect(google).toContain(`<input type="hidden" name="account" value="${escaped}">`);
+    expect(google).toContain(
+      `Signed in with Google as <span class="kt-account__email">${escaped}</span>`,
     );
   });
 });
@@ -1008,21 +1068,30 @@ describe("the email address from a sign-up, which is not an identity (rules 13 a
     // An apostrophe is one of the few marks an address may hold that a page must escape.
     const code = await codeFor(h, "O'Brien.Cars@Example.com");
     await h.text(phone, `Hi Ambaron! My sign-up code is ${code}`);
-    const page = await accountHtml(h, await signIn(h, phone));
+    const cookie = await signIn(h, phone);
+    // The Email row is on the Account view.
+    const page = await accountHtml(h, cookie, DETAILS_VIEW);
     expect(page).toContain(
       '<p class="kt-account__name">Email</p>\n<span class="kt-account__right"><span class="kt-account__value kt-account__email">O&#39;Brien.Cars@example.com</span><span class="tagc">Not verified</span></span>',
     );
-    expect(page).not.toContain("O'Brien");
-    // The only forms are the switch, signing out and, on Free with payments connected, Plus:
-    // none of them changes the email.
-    const actions = [...page.matchAll(/<form [^>]*action="([^"]*)"/g)].map((m) => m[1]).sort();
-    expect(page.match(/<form /g)).toHaveLength(actions.length);
-    expect(actions).toEqual(["/account/improve", "/account/plus", "/signout"]);
-    expect(page).not.toContain('name="email"');
+    // The only forms are, on Plan, Get Plus (Free with payments connected), on Account, signing
+    // out, and on Privacy, the switch: none of them changes the email.
+    for (const [path, forms] of [
+      [PLAN_VIEW, ["/account/plus"]],
+      [DETAILS_VIEW, ["/signout"]],
+      [PRIVACY_VIEW, ["/account/improve"]],
+    ] as const) {
+      const html = await accountHtml(h, cookie, path);
+      expect(html, path).not.toContain("O'Brien");
+      const actions = [...html.matchAll(/<form [^>]*action="([^"]*)"/g)].map((m) => m[1]);
+      expect(html.match(/<form /g) ?? [], path).toHaveLength(actions.length);
+      expect(actions, path).toEqual(forms);
+      expect(html, path).not.toContain('name="email"');
+    }
 
     // A customer who never signed up on the website has no email on file.
     const { h: other, phone: otherPhone } = await withCustomer();
-    const plain = await accountHtml(other, await signIn(other, otherPhone));
+    const plain = await accountHtml(other, await signIn(other, otherPhone), DETAILS_VIEW);
     expect(plain).toContain(
       '<p class="kt-account__name">Email</p>\n<span class="kt-account__value">(no email on file)</span>',
     );
@@ -1646,21 +1715,30 @@ describe("sessions (rule 6)", () => {
       { cookie: `${COOKIE}=${"n".repeat(43)}` },
       { cookie: `${COOKIE}=x` },
     ];
-    for (const headers of without) {
-      const response = await h.ambaron.http.request("/account", { headers });
-      expect(response.status).toBe(303);
-      expect(response.headers.get("location")).toBe("/signin");
+    for (const path of [PLAN_VIEW, DETAILS_VIEW, PRIVACY_VIEW]) {
+      for (const headers of without) {
+        const response = await h.ambaron.http.request(path, { headers });
+        expect(response.status, path).toBe(303);
+        expect(response.headers.get("location"), path).toBe("/signin");
+      }
     }
     const cookie = await signIn(h, phone);
-    const response = await h.ambaron.http.request("/account", { headers: { cookie } });
-    expect(response.headers.get("cache-control")).toBe("no-store");
-    const html = await response.text();
-    // Rule 8: the buyer's number with all but the last four digits hidden.
-    expect(html).toContain(`+*******${phone.slice(-4)}`);
-    expect(html).not.toContain(phone);
-    expect(html).not.toContain(phone.slice(2));
-    expect(html).toContain("Your messages are kept either way");
-    expect(html).toContain("Sign out");
+    const views: Record<string, string> = {};
+    for (const path of [PLAN_VIEW, DETAILS_VIEW, PRIVACY_VIEW]) {
+      const response = await h.ambaron.http.request(path, { headers: { cookie } });
+      expect(response.headers.get("cache-control"), path).toBe("no-store");
+      const html = await response.text();
+      // Rule 8: the buyer's number with all but the last four digits hidden, at the panel's foot
+      // on every view.
+      expect(html, path).toContain(`+*******${phone.slice(-4)}`);
+      expect(html, path).not.toContain(phone);
+      expect(html, path).not.toContain(phone.slice(2));
+      views[path] = html;
+    }
+    expect(views[PRIVACY_VIEW]).toContain("Your messages are kept either way");
+    expect(views[DETAILS_VIEW]).toContain("Sign out");
+    expect(views[PLAN_VIEW]).not.toContain("Your messages are kept either way");
+    expect(views[PLAN_VIEW]).not.toContain("Sign out");
   });
 
   it("is not Secure, and has no __Host- name, when the address is plain http", async () => {
@@ -1708,7 +1786,8 @@ describe("sessions (rule 6)", () => {
     const first = await signIn(h, phone);
     const second = await signIn(h, phone);
     expect(second).not.toBe(first);
-    const token = formTokenIn(await accountHtml(h, first));
+    // Sign out is on the Account view.
+    const token = formTokenIn(await accountHtml(h, first, DETAILS_VIEW));
     const out = await h.ambaron.http.request("/signout", form({ form: token }, { cookie: first }));
     expect(out.status).toBe(303);
     expect(out.headers.get("location")).toBe("/");
@@ -1767,17 +1846,18 @@ describe("forms that change something (rules 7, 8 and 9)", () => {
     const otherId = (await h.scopeFor(other)).customerId;
     const cookie = await signIn(h, phone);
     const otherCookie = await signIn(h, other);
-    const page = await accountHtml(h, cookie);
+    // The switch is on the Privacy view.
+    const page = await accountHtml(h, cookie, PRIVACY_VIEW);
     const token = formTokenIn(page);
     // The switch is drawn on, and pressing it turns it off.
     expect(page).toContain('<span class="sr">Turn off</span>');
-    expect(formTokenIn(await accountHtml(h, otherCookie))).not.toBe(token);
+    expect(formTokenIn(await accountHtml(h, otherCookie, PRIVACY_VIEW))).not.toBe(token);
 
     const post = (fields: Record<string, string>, headers: Record<string, string>) =>
       h.ambaron.http.request("/account/improve", form(fields, headers));
 
     // No token, a wrong one, another session's, and no session at all: nothing changes.
-    const otherToken = formTokenIn(await accountHtml(h, otherCookie));
+    const otherToken = formTokenIn(await accountHtml(h, otherCookie, PRIVACY_VIEW));
     for (const [fields, headers, status] of [
       [{ use: "off" }, { cookie }, 403],
       [{ use: "off", form: "0".repeat(64) }, { cookie }, 403],
@@ -1799,11 +1879,14 @@ describe("forms that change something (rules 7, 8 and 9)", () => {
       },
     );
     expect(done.status).toBe(303);
-    expect(done.headers.get("location")).toBe("/account#privacy");
+    // Back to the view the switch is on, which shows it as it is now.
+    expect(done.headers.get("location")).toBe(PRIVACY_VIEW);
     expect(await switchIsOn(h, customerId)).toBe(false);
     expect(await switchIsOn(h, otherId)).toBe(true);
-    expect(await accountHtml(h, cookie)).toContain('<span class="sr">Turn on</span>');
-    expect(await accountHtml(h, otherCookie)).toContain('<span class="sr">Turn off</span>');
+    expect(await accountHtml(h, cookie, PRIVACY_VIEW)).toContain('<span class="sr">Turn on</span>');
+    expect(await accountHtml(h, otherCookie, PRIVACY_VIEW)).toContain(
+      '<span class="sr">Turn off</span>',
+    );
 
     expect((await post({ use: "on", form: token }, { cookie })).status).toBe(303);
     expect(await switchIsOn(h, customerId)).toBe(true);
@@ -1812,7 +1895,7 @@ describe("forms that change something (rules 7, 8 and 9)", () => {
   it("stops the record of the buyer's runs while the switch is off", async () => {
     const { h, phone, customerId } = await withCustomer();
     const cookie = await signIn(h, phone);
-    const token = formTokenIn(await accountHtml(h, cookie));
+    const token = formTokenIn(await accountHtml(h, cookie, PRIVACY_VIEW));
     const steps = () =>
       systemRun(h.ambaron.db, (tx) =>
         tx.execute(sql`select count(*)::int as n from run_steps where customer_id = ${customerId}`),
@@ -1832,7 +1915,7 @@ describe("forms that change something (rules 7, 8 and 9)", () => {
   it("refuses a form posted from another site, with or without the token", async () => {
     const { h, phone, customerId } = await withCustomer();
     const cookie = await signIn(h, phone);
-    const token = formTokenIn(await accountHtml(h, cookie));
+    const token = formTokenIn(await accountHtml(h, cookie, PRIVACY_VIEW));
     const foreign: Record<string, string>[] = [
       { "sec-fetch-site": "cross-site" },
       { "sec-fetch-site": "same-site" },
@@ -1844,8 +1927,8 @@ describe("forms that change something (rules 7, 8 and 9)", () => {
         "/account/improve",
         form({ use: "off", form: token }, { cookie, ...headers }),
       );
-      expect(response.status, JSON.stringify(headers)).toBe(403);
-      expect(response.headers.get("content-security-policy")).toBe(PRIVATE_CSP);
+      // Back to the Privacy view, where the switch is, as a signed-in buyer's page.
+      await expectRefusedBackTo(response, PRIVACY_VIEW, JSON.stringify(headers));
       expect(await switchIsOn(h, customerId)).toBe(true);
     }
     // A link cannot be used up, or a browser signed in, from another site either.
@@ -1877,7 +1960,8 @@ describe("forms that change something (rules 7, 8 and 9)", () => {
     const { h, phone } = await withCustomer();
     const cookie = await signIn(h, phone);
     const response = await h.ambaron.http.request("/signout", form({}, { cookie }));
-    expect(response.status).toBe(403);
+    // Back to the Account view, where Sign out is.
+    await expectRefusedBackTo(response, DETAILS_VIEW, "no token");
     expect((await h.ambaron.http.request("/account", { headers: { cookie } })).status).toBe(200);
   });
 
@@ -1885,6 +1969,184 @@ describe("forms that change something (rules 7, 8 and 9)", () => {
     const h = harness(database);
     const response = await h.ambaron.http.request("/signup", form({ email: "m".repeat(20_000) }));
     expect(response.status).toBe(413);
+  });
+
+  it("sends a refused switch back to the Privacy view and a refused Sign out back to the Account view, signed in, and never to an address the request named", async () => {
+    const { h, phone, customerId } = await withCustomer();
+    const cookie = await signIn(h, phone);
+    const token = formTokenIn(await accountHtml(h, cookie, PRIVACY_VIEW));
+    const elsewhere = { back: "https://elsewhere.example/y", next: "/elsewhere" };
+    const crossSite = { "sec-fetch-site": "cross-site", origin: "https://elsewhere.example" };
+    for (const [label, path, fields, headers, back] of [
+      ["switch, no token", "/account/improve", { use: "off" }, {}, PRIVACY_VIEW],
+      [
+        "switch, wrong token",
+        "/account/improve",
+        { use: "off", form: "0".repeat(64) },
+        {},
+        PRIVACY_VIEW,
+      ],
+      ["switch, bad use", "/account/improve", { use: "sideways", form: token }, {}, PRIVACY_VIEW],
+      [
+        "switch, from another site",
+        "/account/improve",
+        { use: "off", form: token },
+        crossSite,
+        PRIVACY_VIEW,
+      ],
+      ["Sign out, wrong token", "/signout", { form: "0".repeat(64) }, {}, DETAILS_VIEW],
+      ["Sign out, from another site", "/signout", { form: token }, crossSite, DETAILS_VIEW],
+    ] as const) {
+      const response = await h.ambaron.http.request(
+        `${path}?back=https://elsewhere.example/x`,
+        form({ ...fields, ...elsewhere }, { cookie, ...headers }),
+      );
+      await expectRefusedBackTo(response, back, label);
+    }
+    // Nothing changed: the switch is on and the browser is still signed in.
+    expect(await switchIsOn(h, customerId)).toBe(true);
+    expect((await h.ambaron.http.request(PLAN_VIEW, { headers: { cookie } })).status).toBe(200);
+  });
+});
+
+describe('the account\'s three views (docs/account.md, "The account page")', () => {
+  const VIEWS = [
+    { path: PLAN_VIEW, title: "Your plan | Ambaron", heading: "Plan" },
+    { path: DETAILS_VIEW, title: "Your account | Ambaron", heading: "Account" },
+    { path: PRIVACY_VIEW, title: "Privacy settings | Ambaron", heading: "Privacy" },
+  ] as const;
+
+  it("serves each view behind a session as a private page with no script, its own item marked and no other", async () => {
+    const { h, phone } = await withCustomer();
+    const cookie = await signIn(h, phone);
+    for (const { path, title, heading } of VIEWS) {
+      const response = await h.ambaron.http.request(path, { headers: { cookie } });
+      expect(response.status, path).toBe(200);
+      expect(response.headers.get("content-security-policy"), path).toBe(PRIVATE_CSP);
+      expect(response.headers.get("cache-control"), path).toBe("no-store");
+      expect(response.headers.get("x-content-type-options"), path).toBe("nosniff");
+      expect(response.headers.get("referrer-policy"), path).toBe("no-referrer");
+      const html = await response.text();
+      expect(html, path).toContain(`<title>${title}</title>`);
+      expect(html, path).toContain(
+        `<h1 class="kt-account__title" id="account-title">${heading}</h1>`,
+      );
+      expect(html, path).not.toMatch(/<script/i);
+      expect(html, path).toContain(SIGNED_IN_NAV);
+      // The list has the three views in its order, and only the open one is marked.
+      expect(listItems(html), path).toEqual(
+        VIEWS.map((view): [string, boolean] => [view.path, view.path === path]),
+      );
+      expect(html.match(/<nav class="kt-account__nav"/g), path).toHaveLength(1);
+    }
+  });
+
+  it("sends a browser with no buyer's session to sign in from the Account and Privacy views, with the private class's headers", async () => {
+    const h = harness(database);
+    for (const path of [DETAILS_VIEW, PRIVACY_VIEW]) {
+      for (const cookie of [undefined, `${COOKIE}=${"n".repeat(43)}`]) {
+        const response = await h.ambaron.http.request(path, {
+          headers: cookie === undefined ? {} : { cookie },
+        });
+        expect(response.status, path).toBe(303);
+        expect(response.headers.get("location"), path).toBe("/signin");
+        expect(response.headers.get("content-security-policy"), path).toBe(PRIVATE_CSP);
+        expect(response.headers.get("cache-control"), path).toBe("no-store");
+        expect(response.headers.get("x-content-type-options"), path).toBe("nosniff");
+        expect(response.headers.get("referrer-policy"), path).toBe("no-referrer");
+      }
+    }
+  });
+
+  it("answers a HEAD of each view as its GET, with the same headers and no body", async () => {
+    const { h, phone } = await withCustomer();
+    const cookie = await signIn(h, phone);
+    for (const { path } of VIEWS) {
+      const response = await h.ambaron.http.request(path, { method: "HEAD", headers: { cookie } });
+      expect(response.status, path).toBe(200);
+      expect(response.headers.get("content-security-policy"), path).toBe(PRIVATE_CSP);
+      expect(response.headers.get("cache-control"), path).toBe("no-store");
+      expect(await response.text(), path).toBe("");
+    }
+    const signedOut = await h.ambaron.http.request(DETAILS_VIEW, { method: "HEAD" });
+    expect(signedOut.status).toBe(303);
+    expect(signedOut.headers.get("location")).toBe("/signin");
+  });
+
+  it("shows each buyer only their own number and form token on every view", async () => {
+    const { h, phone } = await withCustomer();
+    const other = newUsPhone();
+    await h.text(other, "hello");
+    const cookies = [await signIn(h, phone), await signIn(h, other)];
+    const tokens = [
+      formTokenIn(await accountHtml(h, cookies[0] as string, DETAILS_VIEW)),
+      formTokenIn(await accountHtml(h, cookies[1] as string, DETAILS_VIEW)),
+    ];
+    expect(tokens[0]).not.toBe(tokens[1]);
+    for (const { path } of VIEWS) {
+      for (const [mine, theirs, cookie, token, otherToken] of [
+        [phone, other, cookies[0], tokens[0], tokens[1]],
+        [other, phone, cookies[1], tokens[1], tokens[0]],
+      ] as const) {
+        const html = await accountHtml(h, cookie as string, path);
+        expect(html, path).toContain(`+*******${mine.slice(-4)}`);
+        expect(html, path).not.toContain(`+*******${theirs.slice(-4)}`);
+        expect(html, path).not.toContain(otherToken as string);
+        if (path !== PLAN_VIEW) {
+          expect(html, path).toContain(`name="form" value="${token}"`);
+        }
+      }
+    }
+  });
+
+  it("reads only what each view shows: Plan the stored billing, Account the Google account, Privacy neither", async () => {
+    const { h, phone } = await withCustomer();
+    const cookie = await signIn(h, phone);
+    // The app's own account service and billing, with Google sign-in on, so the Account view
+    // would read the Google account: a door that is on and starts nothing.
+    const app = new Hono();
+    registerAccount(app, {
+      account: h.ambaron.account,
+      plans: h.ambaron.billing,
+      baseUrl: "https://ambaron.test",
+      google: { ...GOOGLE_OFF, enabled: true },
+    });
+    const billing = vi.spyOn(h.ambaron.billing, "planBilling");
+    const google = vi.spyOn(h.ambaron.account, "googleAccountOf");
+    for (const [path, billingCalls, googleCalls] of [
+      [PLAN_VIEW, 1, 0],
+      [DETAILS_VIEW, 0, 1],
+      [PRIVACY_VIEW, 0, 0],
+    ] as const) {
+      billing.mockClear();
+      google.mockClear();
+      const response = await app.request(path, { headers: { cookie } });
+      expect(response.status, path).toBe(200);
+      expect(billing, path).toHaveBeenCalledTimes(billingCalls);
+      expect(google, path).toHaveBeenCalledTimes(googleCalls);
+    }
+    // With Google sign-in off, as in the harness's app, the Account view asks nothing of Google.
+    google.mockClear();
+    billing.mockClear();
+    expect((await h.ambaron.http.request(DETAILS_VIEW, { headers: { cookie } })).status).toBe(200);
+    expect(google).not.toHaveBeenCalled();
+    expect(billing).not.toHaveBeenCalled();
+  });
+
+  it("draws no Your data block and no link to the page that deletes an account, which no route serves", async () => {
+    const { h, phone } = await withCustomer();
+    const cookie = await signIn(h, phone);
+    const details = await accountHtml(h, cookie, DETAILS_VIEW);
+    expect(details).not.toContain("Your data");
+    expect(details).not.toContain("Delete my data");
+    expect(details).not.toContain("/account/delete");
+    expect(details).not.toContain('id="delete"');
+    for (const path of ["/account/delete", "/account/delete/sign-in"]) {
+      const response = await h.ambaron.http.request(path, { headers: { cookie } });
+      expect(response.status, path).toBe(404);
+      expect(response.headers.get("content-security-policy"), path).toBe(PRIVATE_CSP);
+      expect(response.headers.get("cache-control"), path).toBe("no-store");
+    }
   });
 });
 

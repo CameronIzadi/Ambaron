@@ -1,35 +1,23 @@
-// What the buyer's account page shows, read in one transaction and handed to the page as plain
-// values, so that the page (src/account/account-page.ts) is a plain function of them and a test
-// can build one by hand.
+// What the buyer's account pages show, read in one transaction and handed to the page as plain
+// values, so that each view (src/account/account-page.ts) is a plain function of them and a test
+// can build one by hand. Nothing of a search's words and nothing of a car is read: no view shows
+// either.
 //
 // It is read inside the buyer's own scope (Account.settings in src/account/service.ts opens it),
 // so row security holds every query here to one buyer: nothing here names another customer, and
 // nothing here could reach another's rows if it did. Every figure is the one code already
 // decides with: the plan's limits from entitlementsFor, the month's texts as the allowance gate
-// counts them, the searches as the search tools count places taken.
+// counts them, the running searches as the search tools count places taken.
 
-import { and, asc, count, desc, eq, gt, inArray } from "drizzle-orm";
+import { count, eq, inArray } from "drizzle-orm";
 import { entitlementsFor, type PlanSettings } from "../billing/entitlements.js";
 import { monthStartOnClock, textsRunSince } from "../billing/meter.js";
 import type { Tx } from "../db/client.js";
 import { customerPhone } from "../db/queries.js";
-import {
-  customerCards,
-  customers,
-  listings,
-  type Plan,
-  searches as searchesTable,
-} from "../db/schema.js";
-import type { ListingRow } from "../listings/store.js";
-import { cardText } from "../listings/wording.js";
-import { fieldsOf, type SearchFields } from "../searches/fields.js";
-import { buyerSearches, placesTaken } from "../searches/store.js";
-import { readBackText } from "../searches/wording.js";
+import { customerCards, customers, type Plan, searches as searchesTable } from "../db/schema.js";
+import { placesTaken } from "../searches/store.js";
 import { DEFAULT_TIMEZONE } from "../timers/settings.js";
 import { maskPhone } from "./phone.js";
-
-/** At most this many cars are shown under each search: as many as the design draws. */
-export const CARS_PER_SEARCH = 3;
 
 /** The buyer's plan and the month's use of it. Every number is one code decides with. */
 export interface PlanFacts {
@@ -48,27 +36,6 @@ export interface PlanFacts {
   textsAllowed: number;
 }
 
-/** One car Ambaron has shown for a search, in the card's own words. */
-export interface ShownCar {
-  /** "2022 Honda CR-V EX". */
-  name: string;
-  /** "$25,480", a middle dot and "28,450 miles", or undefined when the row has neither. */
-  priceAndMiles: string | undefined;
-  /** "Miami, FL", or undefined when the row has no town. */
-  town: string | undefined;
-}
-
-/** One of the buyer's searches, as Ambaron read it back to them. */
-export interface SearchFacts {
-  /** What is watched, in the read-back's own words: "Used 2022 or newer Honda CR-V". */
-  title: string;
-  /** The read-back's second line: "Under $28,000. Within 50 miles of 33133." */
-  details: string;
-  state: "watching" | "paused";
-  /** Newest first, at most CARS_PER_SEARCH. */
-  cars: ShownCar[];
-}
-
 /** Everything the account page shows but the session's form token. */
 export interface AccountFacts {
   maskedPhone: string | undefined;
@@ -80,81 +47,16 @@ export interface AccountFacts {
   email: string | undefined;
   improvementOn: boolean;
   plan: PlanFacts;
-  /** Active ones newest first, then paused ones newest first, at most SEARCHES_SHOWN. */
-  searches: SearchFacts[];
-  /** How many active and paused searches the buyer has, shown or not. */
+  /**
+   * How many searches the buyer has that are not ended or replaced: running, paused, or still
+   * waiting for their read-back to go out. A count and nothing of any search: the Plan view
+   * chooses one fixed line by whether it is zero, and no view shows a search's words or a car.
+   */
   searchesKept: number;
   /** The buyer's clock, which the month's count is read on and the plan's dates are written on. */
   timezone: string;
   /** When the page was read: a date is written with its year only when that is not this year. */
   now: Date;
-}
-
-/** At most this many searches are listed on the page: running ones first, then paused ones. */
-export const SEARCHES_SHOWN = 20;
-
-/** The fixed opening of a read-back's first line, which the page leaves to the search's state. */
-const READ_BACK_OPENING = "Watching for: ";
-
-/**
- * What the search is, in the words its read-back gave the buyer. The search's stored fields are
- * the truth the read-back was written from, and a changed search is a new row, so readBackText
- * over them gives the same two lines the buyer was texted. Only the first two are taken: the
- * third (how often it is checked) and the lead into the cars were true when it was sent and may
- * not be now. "Watching for:" is left off, because a paused search is not being watched, and the
- * page says its state beside it.
- */
-function readBackWords(fields: SearchFields): { title: string; details: string } {
-  const [watching = "", details = ""] = readBackText(fields, {
-    checksPerDay: 1,
-    cars: 0,
-    change: false,
-  }).split("\n");
-  if (!watching.startsWith(READ_BACK_OPENING) || !watching.endsWith(".")) {
-    // The read-back's wording has changed: shown as it is, which is still true of the search.
-    return { title: watching, details };
-  }
-  const what = watching.slice(READ_BACK_OPENING.length, -1);
-  return { title: what.charAt(0).toUpperCase() + what.slice(1), details };
-}
-
-/**
- * A shown car in the words of its card (cardText), handed only the facts the page shows: the
- * name and the line of price and miles. The card's other lines need what the page leaves out
- * (the photo, the dealer, the distance, the estimate), so they are not asked for. The photo's
- * count is given as enough so that the card adds no line about photos: the page shows none.
- */
-function shownCar(row: ListingRow, now: Date, timezone: string): ShownCar {
-  const [name = "", second] = cardText(
-    {
-      year: row.year,
-      make: row.make,
-      model: row.model,
-      trim: row.trim,
-      price: row.price,
-      miles: row.miles,
-      priceWithFees: null,
-      similarMedian: null,
-      similarCount: null,
-      baseExteriorColor: null,
-      dealerName: null,
-      distanceMiles: null,
-      listedAt: null,
-      photoUrl: null,
-      photoCount: 0,
-      pageUrl: null,
-    },
-    { now, timezone, withAddress: false, photosMinForReal: 0 },
-  ).split("\n");
-  const town = [row.dealerCity, row.dealerState]
-    .map((part) => part?.trim() ?? "")
-    .filter((part) => part !== "")
-    .join(", ");
-  return {
-    name,
-    priceAndMiles: row.price === null && row.miles === null ? undefined : second,
-    town: town === "" ? undefined : town,
-  };
 }
 
 /**
@@ -195,37 +97,13 @@ export async function readAccountView(
   });
   const allowed = entitlementsFor(buyer.plan, input.plans);
 
-  // The running searches first and then the paused, each newest first, at most SEARCHES_SHOWN in
-  // all: paused searches take no place, so a buyer can have any number, and newer paused ones
-  // must never push a running one off the page. When more are kept than shown, the page says so.
-  const running = await buyerSearches(tx, ["active"], SEARCHES_SHOWN);
-  const paused = await buyerSearches(tx, ["paused"], SEARCHES_SHOWN - running.length);
+  // Counted in the buyer's own scope, so row security holds it to their searches. A search whose
+  // read-back has not gone out yet (pending) is counted, as it is among the places taken: the line
+  // under the plan card never says "No searches yet" beside a count of one running.
   const [kept] = await tx
     .select({ total: count() })
     .from(searchesTable)
-    .where(inArray(searchesTable.status, ["active", "paused"]));
-  const searches: SearchFacts[] = [];
-  for (const row of [...running, ...paused]) {
-    const cars = await tx
-      .select()
-      .from(listings)
-      .where(
-        and(
-          eq(listings.searchId, row.id),
-          eq(listings.status, "shown"),
-          // A row past its end is no longer Ambaron's to show, even before the sweep removes it.
-          gt(listings.expiresAt, input.now),
-        ),
-      )
-      // The latest text's cars first, and the cars of one text in the order the buyer read them.
-      .orderBy(desc(listings.shownAt), asc(listings.shownSeq), desc(listings.id))
-      .limit(CARS_PER_SEARCH);
-    searches.push({
-      ...readBackWords(fieldsOf(row)),
-      state: row.status === "paused" ? "paused" : "watching",
-      cars: cars.map((car) => shownCar(car, input.now, timezone)),
-    });
-  }
+    .where(inArray(searchesTable.status, ["pending", "active", "paused"]));
 
   return {
     maskedPhone: phone === undefined ? undefined : maskPhone(phone),
@@ -240,8 +118,7 @@ export async function readAccountView(
       textsUsed,
       textsAllowed: allowed.textsPerMonth,
     },
-    searches,
-    searchesKept: Math.max(Number(kept?.total ?? 0), searches.length),
+    searchesKept: Number(kept?.total ?? 0),
     timezone,
     now: input.now,
   };
