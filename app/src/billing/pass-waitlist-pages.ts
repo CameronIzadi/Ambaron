@@ -3,12 +3,13 @@
 // name) goes through escapeHtml. No page writes back an address a visitor typed, or says whether
 // one was on the list. There is no script: these are private pages (src/site/policy.ts).
 //
-// The design has no waitlist page, so these take the one-panel manner of the sign-up cap's
-// waitlist page (src/account/waitlist-pages.ts): the panel, the design's labelled fields, one
-// button, and the quiet line under it (panelPage in src/account/pages.ts, site/css/signin.css).
+// The form is the site's page of a statement and a form (askPage in src/site/ask-page.ts): what
+// the waitlist is for at the left, the form as a card on a painted panel at the right. Every answer,
+// and the way off the list, is the site's notice card (noticePage in src/account/pages.ts).
 
-import { escapeHtml, panelPage } from "../account/pages.js";
+import { actions, escapeHtml, noticePage } from "../account/pages.js";
 import { US_STATES } from "../account/waitlist.js";
+import { askPage } from "../site/ask-page.js";
 
 /** Where the form posts, and where the way off the list is. */
 export const PASS_WAITLIST_PATH = "/waitlist";
@@ -56,7 +57,7 @@ function namesInWords(codes: readonly string[]): string {
 }
 
 function document(viewer: WaitlistViewer, title: string, heading: string, inner: string): string {
-  return panelPage(title, heading, inner, { signedIn: viewer.kind === "buyer" });
+  return noticePage(title, heading, inner, { signedIn: viewer.kind === "buyer" });
 }
 
 function tokenField(viewer: WaitlistViewer): string {
@@ -84,7 +85,7 @@ export function passWaitlistForm(input: {
       `<option value="${escapeHtml(code)}"${code === chosen ? " selected" : ""}>${escapeHtml(name)}</option>`,
   ).join("\n");
   const problem = input.problem
-    ? `<p class="kt-signin__error" id="waitlist-problem">${PROBLEM_LINES[input.problem]}</p>\n`
+    ? `<p class="kt-ask__problem" id="waitlist-problem">${PROBLEM_LINES[input.problem]}</p>\n`
     : "";
   const stateDescribed =
     input.problem === "state" || input.problem === "both"
@@ -97,7 +98,7 @@ export function passWaitlistForm(input: {
   const listed = input.listed ?? [];
   const already =
     viewer.kind === "buyer" && listed.length > 0
-      ? `<p class="kt-signin__lead">You are on the waitlist for ${escapeHtml(namesInWords(listed))}.</p>\n`
+      ? `\n<p class="kt-ask__for">You are on the waitlist for ${escapeHtml(namesInWords(listed))}.</p>`
       : "";
   const email =
     viewer.kind === "visitor"
@@ -113,12 +114,13 @@ export function passWaitlistForm(input: {
     viewer.kind === "visitor"
       ? "Your email address is used only to email you about the Buying Pass in your state."
       : "Ambaron will send that email to the address on your account.";
-  return document(
-    viewer,
-    "The Buying Pass waitlist | Ambaron",
-    "Hear when the Buying Pass opens in your state",
-    `<p class="kt-signin__lead">The Buying Pass is for buyers in Florida, and more states follow. Join the waitlist, and Ambaron will email you when it opens in yours.</p>
-${already}<form method="post" action="${PASS_WAITLIST_PATH}">
+  return askPage({
+    title: "The Buying Pass waitlist | Ambaron",
+    ground: "step",
+    signedIn: viewer.kind === "buyer",
+    statement: `<h1 class="kt-ask__h1">Hear when the Buying Pass opens in your state</h1>
+<p class="kt-ask__text">The Buying Pass is for buyers in Florida, and more states follow. Join the waitlist, and Ambaron will email you when it opens in yours.</p>${already}`,
+    card: `<form class="kt-ask__form" method="post" action="${PASS_WAITLIST_PATH}">
 ${tokenField(viewer)}${problem}<div class="kt-field">
 <label for="state">Your state</label>
 <select id="state" name="state" required${stateDescribed}>
@@ -126,10 +128,10 @@ ${tokenField(viewer)}${problem}<div class="kt-field">
 ${options}
 </select>
 </div>
-${email}<button class="btn btn--lg btn--block" type="submit">Join the waitlist</button>
+${email}<button class="btn" type="submit">Join the waitlist</button>
 </form>
-<p class="kt-signin__small">${openInEveryState(input.payments)} ${used} <a class="kt-link" href="${PASS_WAITLIST_LEAVE_PATH}">Leave the waitlist</a></p>`,
-  );
+<p class="kt-ask__small">${openInEveryState(input.payments)} ${used} <a class="kt-link" href="${PASS_WAITLIST_LEAVE_PATH}">Leave the waitlist</a></p>`,
+  });
 }
 
 /** The answer to a join, new or repeat: the same bytes for both. */
@@ -149,7 +151,7 @@ export function passWaitlistJoinedPage(
     "You're on the waitlist | Ambaron",
     "You're on the waitlist",
     `<p class="kt-signin__lead">Ambaron will email you when the Buying Pass opens in ${escapeHtml(stateName(state) ?? state)}. ${openToYou(payments)}</p>
-${onward}`,
+${actions(onward)}`,
   );
 }
 
@@ -189,9 +191,9 @@ export function passWaitlistLeaveForm(viewer: WaitlistViewer, problem?: "email")
       "Leave the waitlist | Ambaron",
       "Leave the waitlist",
       `<p class="kt-signin__lead">This takes you off the Buying Pass waitlist for every state.</p>
-<form method="post" action="${PASS_WAITLIST_LEAVE_PATH}">
+${actions(`<form method="post" action="${PASS_WAITLIST_LEAVE_PATH}">
 ${tokenField(viewer)}<button class="btn btn--lg btn--block" type="submit">Leave the waitlist</button>
-</form>`,
+</form>`)}`,
     );
   }
   const error =
@@ -205,13 +207,13 @@ ${tokenField(viewer)}<button class="btn btn--lg btn--block" type="submit">Leave 
     "Leave the waitlist | Ambaron",
     "Leave the waitlist",
     `<p class="kt-signin__lead">Type the email address you joined with. It comes off the Buying Pass waitlist for every state.</p>
-<form method="post" action="${PASS_WAITLIST_LEAVE_PATH}">
+${actions(`<form method="post" action="${PASS_WAITLIST_LEAVE_PATH}">
 ${error}<div class="kt-field">
 <label for="email">Email address</label>
 <input type="email" id="email" name="email" maxlength="254" autocomplete="email" inputmode="email" autocapitalize="none" spellcheck="false" required placeholder="name@example.com"${described}>
 </div>
 <button class="btn btn--lg btn--block" type="submit">Leave the waitlist</button>
-</form>`,
+</form>`)}`,
   );
 }
 

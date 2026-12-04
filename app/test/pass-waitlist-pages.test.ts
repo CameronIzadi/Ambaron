@@ -118,7 +118,7 @@ describe("the form, for a visitor", () => {
     expect(status).toBe(200);
     expectPrivate(response, "GET /waitlist");
     expectNoScript(html, "GET /waitlist");
-    expect(html).toContain('<form method="post" action="/waitlist">');
+    expect(html).toContain('<form class="kt-ask__form" method="post" action="/waitlist">');
     expect(html).toContain('<select id="state" name="state" required>\n<option value=""></option>');
     for (const [code, name] of US_STATES) {
       expect(html).toContain(`<option value="${code}">${name}</option>`);
@@ -130,13 +130,13 @@ describe("the form, for a visitor", () => {
     expect(html).toContain(">Join the waitlist</button>");
     // The pass is stated as a product, in the present tense, with where it is available.
     expect(html).toContain(
-      '<p class="kt-signin__lead">The Buying Pass is for buyers in Florida, and more states follow. Join the waitlist, and Ambaron will email you when it opens in yours.</p>',
+      '<p class="kt-ask__text">The Buying Pass is for buyers in Florida, and more states follow. Join the waitlist, and Ambaron will email you when it opens in yours.</p>',
     );
     expect(mainOf(html)).not.toMatch(
       /not on sale|as planned|opens first|one state at a time|would/i,
     );
     expect(html).toContain(
-      '<p class="kt-signin__small">Free and Plus are open in every state now. Your email address is used only to email you about the Buying Pass in your state. <a class="kt-link" href="/waitlist/leave">Leave the waitlist</a></p>',
+      '<p class="kt-ask__small">Free and Plus are open in every state now. Your email address is used only to email you about the Buying Pass in your state. <a class="kt-link" href="/waitlist/leave">Leave the waitlist</a></p>',
     );
     // No session token on a visitor's form, and the signed-out nav.
     expect(html).not.toContain('name="form"');
@@ -243,7 +243,7 @@ describe("with payments off, as in production before Stripe is connected", () =>
     });
     const empty = await page("/waitlist", undefined, app);
     expect(empty.html).toContain(
-      '<p class="kt-signin__small">Free is open in every state now. Your email address is used only to email you about the Buying Pass in your state.',
+      '<p class="kt-ask__small">Free is open in every state now. Your email address is used only to email you about the Buying Pass in your state.',
     );
     const joined = await page("/waitlist", form({ state: "OR", email: address("free") }), app);
     expect(joined.html).toContain(
@@ -318,7 +318,7 @@ describe("a signed-in buyer", () => {
     expect(empty.html).not.toContain('name="email"');
     expect(empty.html).not.toContain("You are on the waitlist for");
     expect(empty.html).toContain(
-      '<p class="kt-signin__small">Free and Plus are open in every state now. Ambaron will send that email to the address on your account. <a class="kt-link" href="/waitlist/leave">Leave the waitlist</a></p>',
+      '<p class="kt-ask__small">Free and Plus are open in every state now. Ambaron will send that email to the address on your account. <a class="kt-link" href="/waitlist/leave">Leave the waitlist</a></p>',
     );
     expect(empty.html).not.toContain("used only");
     expect(empty.html).toContain('<a class="kt-nav__login" href="/account"');

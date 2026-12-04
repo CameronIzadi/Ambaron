@@ -259,7 +259,7 @@ describe("with no cap set, the owner's decision of 2026-12-01", () => {
     // The state form: nothing to save, so its one refusal; it has no page of its own to open.
     const posted = await h.ambaron.http.request(WAITLIST_STATE_PATH, form({ token, state: "FL" }));
     expect(posted.status).toBe(400);
-    expect(await posted.text()).toContain('<h1 class="kt-signin__boxh1">Nothing was saved</h1>');
+    expect(await posted.text()).toContain('<h1 class="kt-signin__cardh1">Nothing was saved</h1>');
     const opened = await h.ambaron.http.request(WAITLIST_STATE_PATH);
     expect(opened.status).toBe(404);
     // An invitation: the one page for a link that does not work, opened or tapped.
@@ -267,7 +267,7 @@ describe("with no cap set, the owner's decision of 2026-12-01", () => {
       const answer = await h.ambaron.http.request(`${JOIN_PATH}/${token}`, init);
       expect(answer.status).toBe(404);
       expect(await answer.text()).toContain(
-        '<h1 class="kt-signin__boxh1">This link does not work.</h1>',
+        '<h1 class="kt-signin__cardh1">This link does not work.</h1>',
       );
     }
     expect(await listRows(h)).toEqual([]);
@@ -301,12 +301,12 @@ describe("with no cap set, the owner's decision of 2026-12-01", () => {
       form({ token: stateToken, state: "FL" }),
     );
     expect(posted.status).toBe(400);
-    expect(await posted.text()).toContain('<h1 class="kt-signin__boxh1">Nothing was saved</h1>');
+    expect(await posted.text()).toContain('<h1 class="kt-signin__cardh1">Nothing was saved</h1>');
     for (const init of [undefined, { method: "POST" }]) {
       const answer = await h.ambaron.http.request(`${JOIN_PATH}/${live}`, init);
       expect(answer.status).toBe(404);
       expect(await answer.text()).toContain(
-        '<h1 class="kt-signin__boxh1">This link does not work.</h1>',
+        '<h1 class="kt-signin__cardh1">This link does not work.</h1>',
       );
     }
     // Nothing was saved, nothing was used, and no sign-up was made.
@@ -323,7 +323,7 @@ describe("the form when every place is taken", () => {
     const { status, page } = await fullAnswer(h, email);
     expect(status).toBe(200);
     expect(page).toContain("<title>The pilot is full | Ambaron</title>");
-    expect(page).toContain(`<h1 class="kt-signin__boxh1">The pilot is full</h1>`);
+    expect(page).toContain(`<h1 class="kt-signin__cardh1">The pilot is full</h1>`);
     expect(page).toContain(
       "Every place in the pilot is taken right now. Your email address is saved, and when a place opens, an invitation may come to it by email.",
     );
@@ -468,7 +468,7 @@ describe("the state form", () => {
     const token = await onTheList(h);
     const saved = await post(h, { token, state: "TX" });
     expect(saved.status).toBe(200);
-    expect(saved.page).toContain(`<h1 class="kt-signin__boxh1">Thanks, that's saved</h1>`);
+    expect(saved.page).toContain(`<h1 class="kt-signin__cardh1">Thanks, that's saved</h1>`);
     expect(saved.page).toContain(
       `<p class="kt-signin__lead">When a place opens, an invitation may come to your email address.</p>`,
     );
@@ -506,7 +506,7 @@ describe("the state form", () => {
     pages.add(stale.page);
     expect(pages.size).toBe(1);
     const refusal = [...pages][0] ?? "";
-    expect(refusal).toContain('<h1 class="kt-signin__boxh1">Nothing was saved</h1>');
+    expect(refusal).toContain('<h1 class="kt-signin__cardh1">Nothing was saved</h1>');
     expect(refusal).toContain(
       '<p class="kt-signin__lead">That form could not be used, so nothing was changed. Anything saved before is as it was.</p>',
     );
@@ -746,7 +746,7 @@ describe("moving from the list", () => {
       expect(opened.headers.get("cache-control")).toBe("no-store");
       expect(opened.headers.get("referrer-policy")).toBe("no-referrer");
       const page = await opened.text();
-      expect(page).toContain(`<h1 class="kt-signin__boxh1">There's room for you</h1>`);
+      expect(page).toContain(`<h1 class="kt-signin__cardh1">There's room for you</h1>`);
       expect(page).toContain(
         "Tap the button to get your sign-up code and the first text to send Ambaron.",
       );
@@ -802,7 +802,7 @@ describe("moving from the list", () => {
     }
     expect(pages.size).toBe(1);
     const page = [...pages][0] ?? "";
-    expect(page).toContain('<h1 class="kt-signin__boxh1">This link does not work.</h1>');
+    expect(page).toContain('<h1 class="kt-signin__cardh1">This link does not work.</h1>');
     expect(page).toContain(
       'An invitation works once and for a limited time. You can put your email address in again on the <a class="kt-link" href="/">home page</a>.',
     );

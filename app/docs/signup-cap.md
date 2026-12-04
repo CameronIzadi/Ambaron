@@ -95,7 +95,7 @@ A customer who already exists is never affected by the cap. With `SIGNUP_REQUIRE
 
 The two paths of the state form (`POST /pilot/state`, `WAITLIST_STATE_PATH`) and the invitation (`/join/<token>`) are private pages (`src/site/policy.ts`): no script, no referrer, `no-store`, and a form posted from another site is refused. The token is never logged: the app's error log names the route as registered.
 
-The design has no page for a full sign-up, so each of these pages is the site's layout (`sitePage`, with the site's nav and footer) around one panel on a Dawn card, in the manner of the design's page for a sign-in link that does not work (`panelPage` in `src/account/pages.ts`, styles in `site/css/signin.css`). The list of states is drawn as the design's field, with an arrow made of two CSS gradients, so nothing is loaded for it, and the buttons are the design's. The headings and sentences are those below; the page titles are the headings with "| Ambaron", and the dead invitation's heading has a full stop, to match the sign-in link's.
+Each of these pages is the site's notice card (`noticePage` in `src/account/pages.ts`, styles in `site/css/signin.css`): one message and at most one form in a card in the foreground, as the page for a sign-in link that does not work is. The list of states is drawn as the card's field, with an arrow made of two CSS gradients, so nothing is loaded for it. The headings and sentences are those below; the page titles are the headings with "| Ambaron", and the dead invitation's heading has a full stop, to match the sign-in link's.
 
 ## Every fixed sentence
 

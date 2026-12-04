@@ -18,6 +18,8 @@ export interface AskPageOptions {
   ground: AskGround;
   /** False for a page whose reader is not a buyer (a dealer's invite): the nav is the brand alone. */
   navLinks?: boolean;
+  /** For a page answered behind a session: its nav shows Account. */
+  signedIn?: boolean;
 }
 
 export function askPage(options: AskPageOptions): string {
@@ -25,6 +27,7 @@ export function askPage(options: AskPageOptions): string {
     title: options.title,
     kind: "private",
     ...(options.navLinks === false ? { navLinks: false } : {}),
+    ...(options.signedIn ? { current: "account" as const, signedIn: true } : {}),
     styles: ["css/ask.css"],
     body: `<section class="kt-ask">
 <div class="kt-ask__in">

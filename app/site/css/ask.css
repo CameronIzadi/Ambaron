@@ -136,8 +136,27 @@
     inset 0 0 0 1px #8e8a82,
     0 1px 2px rgba(20, 20, 18, 0.04);
 }
+/* The list of states, drawn as the field. The arrow is two gradients, so nothing is loaded for it. */
 .kt-ask .kt-field select {
+  width: 100%;
   padding-right: 48px;
+  border: 0;
+  outline: none;
+  -webkit-appearance: none;
+  appearance: none;
+  background-color: var(--card);
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--ink-2) 50%),
+    linear-gradient(135deg, var(--ink-2) 50%, transparent 50%);
+  background-position:
+    calc(100% - 26px) 50%,
+    calc(100% - 20px) 50%;
+  background-size: 6px 6px;
+  background-repeat: no-repeat;
+  font: inherit;
+  font-size: 18px;
+  color: var(--ink);
+  cursor: pointer;
 }
 .kt-ask .kt-field input:focus-visible,
 .kt-ask .kt-field select:focus-visible {
@@ -203,6 +222,16 @@
   .kt-ask__panel {
     position: relative;
     top: auto;
+  }
+}
+@media (forced-colors: active) {
+  .kt-ask .kt-field select {
+    -webkit-appearance: auto;
+    appearance: auto;
+  }
+  .kt-ask .kt-field select:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
