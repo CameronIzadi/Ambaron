@@ -192,6 +192,21 @@ function siteWith(deletions: AccountDeletions | undefined): Hono {
   return app;
 }
 
+/**
+ * The site's bar and its footer as a page carries them, with the mark of the page it is taken out:
+ * the terms mark their own item in the footer and a notice marks none.
+ */
+function part(page: string, shape: RegExp): string | undefined {
+  return shape.exec(page)?.[0].replaceAll(' aria-current="page"', "");
+}
+const barOf = (page: string) => part(page, /<header class="kt-nav"[\s\S]*?<\/header>/);
+const footOf = (page: string) => part(page, /<footer class="kt-foot">[\s\S]*?<\/footer>/);
+
+/** A public page as someone with no session gets it, to hold a signed-out answer's bar and footer to. */
+async function visitors(): Promise<string> {
+  return (await h.ambaron.http.request("/terms")).text();
+}
+
 /** A refused form's one way back: the Account view, where "Delete my data" is offered. */
 const REFUSAL_BACK =
   '<a class="btn btn--lg btn--block" href="/account/details">Go back and try again</a>';
@@ -773,13 +788,7 @@ describe("the typed word", () => {
   });
 
   it("deletes for DELETE, ' delete ' and Delete: rows gone, cookie cleared, the old cookie opens nothing", async () => {
-    // A public page as someone with no session gets it. The terms mark their own item in the
-    // footer and the notice marks none, so the mark is taken out before the two are compared.
-    const visitorsPage = await (await h.ambaron.http.request("/terms")).text();
-    const part = (page: string, shape: RegExp) =>
-      shape.exec(page)?.[0].replaceAll(' aria-current="page"', "");
-    const barOf = (page: string) => part(page, /<header class="kt-nav"[\s\S]*?<\/header>/);
-    const footOf = (page: string) => part(page, /<footer class="kt-foot">[\s\S]*?<\/footer>/);
+    const visitorsPage = await visitors();
     expect(barOf(visitorsPage)).toContain(">Log in</a>");
     expect(footOf(visitorsPage)).toContain(">Log in</a>");
     for (const typed of ["DELETE", " delete ", "Delete"]) {
@@ -820,6 +829,7 @@ describe("each answer of the function", () => {
   it("is shown from the answer alone, with its status and whether the cookie is cleared", async () => {
     const deletions = new StandInDeletions();
     const app = siteWith(deletions);
+    const visitorsPage = await visitors();
     const cases: {
       answer: StandInDeletions["answer"];
       status: number;
@@ -869,7 +879,12 @@ describe("each answer of the function", () => {
         ["deleteBuyer", b.customerId],
       ]);
       if (each.cleared) {
-        expect(html, label).not.toMatch(/>Account<\/a>/);
+        // Signed out from this answer on, whichever of the three it is: the bar and the footer
+        // are a signed-out visitor's, to the letter, and nothing links to the account.
+        expect(html, label).not.toMatch(/>Account<\/a>|>Your account<\/a>|href="\/account/);
+        expect(html, label).not.toContain("aria-current");
+        expect(barOf(html), label).toBe(barOf(visitorsPage));
+        expect(footOf(html), label).toBe(footOf(visitorsPage));
       } else {
         // Nothing was deleted: still signed in, with the signed-in nav.
         expect(html, label).toContain(
