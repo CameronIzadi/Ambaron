@@ -6,9 +6,18 @@
 // The address is not verified. Nothing proves it belongs to the person who typed it, so it is
 // never an identity: it goes on the buyer's card marked unverified, never into
 // customer_identities, and two sign-ups or two customers may hold the same one.
+//
+// One other kind of row: the code a signed-in Google account with no phone yet is shown on "One
+// step left" (Account.googlePhoneStep, docs/account.md, "Signing in with Google"). It names the
+// Google account (`google_account_id`) and the session whose page showed it (`web_session_id`),
+// carries that account's address, works for GOOGLE_CODE_LIFE_MS and not a day (its row is kept
+// for a day, see sweepSignUps), holds no place and is not counted against the form's limits on
+// sign-ups (it has a limit of its own, GOOGLE_CODES_PER_DAY). The browser is
+// signed in by Google, never by the code: the text that carries it asks, on the phone, whether to
+// tie that number to the Google account (src/account/google-connect.ts).
 
 import { randomInt } from "node:crypto";
-import { and, eq, gt, isNull, lt } from "drizzle-orm";
+import { and, eq, gt, isNotNull, isNull, lt, or } from "drizzle-orm";
 import { z } from "zod";
 import { sha256Hex } from "../core/ids.js";
 import type { Tx } from "../db/client.js";
@@ -77,6 +86,14 @@ export function cleanSignUpEmail(value: unknown): string | undefined {
   return EMAIL.safeParse(email).success ? email : undefined;
 }
 
+/** The longest Google id for an account that is kept. Google's are far shorter. */
+export const GOOGLE_SUB_MAX = 255;
+
+/** Whether a value is a Google id for an account as it is kept: a non-empty string of at most GOOGLE_SUB_MAX. */
+export function isGoogleSub(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 && value.length <= GOOGLE_SUB_MAX;
+}
+
 function hashOf(code: string): string {
   return sha256Hex(`ambaron sign-up code\u001f${code}`);
 }
@@ -84,11 +101,22 @@ function hashOf(code: string): string {
 /**
  * Stores a sign-up and returns its code, which is kept nowhere. Owner role only. `holdsPlace` is
  * set only by taking an invitation from the waitlist (src/account/waitlist.ts), under the cap's
- * lock: an ordinary sign-up holds no place under SIGNUP_CAP.
+ * lock: an ordinary sign-up holds no place under SIGNUP_CAP. `googleAccountId`, `webSessionId`
+ * and `lifeMs` are given only for the code a signed-in Google account is shown
+ * (Account.googlePhoneStep), which lives minutes and names its account and the session whose page
+ * showed it.
  */
 export async function storeSignUp(
   tx: Tx,
-  input: { email: string; addressHash: string | undefined; now: Date; holdsPlace?: boolean },
+  input: {
+    email: string;
+    addressHash: string | undefined;
+    now: Date;
+    holdsPlace?: boolean;
+    googleAccountId?: string | undefined;
+    webSessionId?: string | undefined;
+    lifeMs?: number | undefined;
+  },
 ): Promise<string> {
   const code = newSignUpCode();
   await tx.insert(signups).values({
@@ -96,7 +124,9 @@ export async function storeSignUp(
     email: input.email,
     addressHash: input.addressHash,
     holdsPlace: input.holdsPlace === true,
-    expiresAt: new Date(input.now.getTime() + SIGNUP_LIFE_MS),
+    googleAccountId: input.googleAccountId ?? null,
+    webSessionId: input.webSessionId ?? null,
+    expiresAt: new Date(input.now.getTime() + (input.lifeMs ?? SIGNUP_LIFE_MS)),
     createdAt: input.now,
   });
   return code;
@@ -126,16 +156,32 @@ export async function claimSignUp(
 }
 
 /**
- * claimSignUp, also handing back when the sign-up was made and whether it holds a place. The
- * router uses it under the cap's lock (docs/waitlist.md): a sign-up from an invitation is let in
- * on its own place, and a code that finds no place puts its address on the waitlist from when the
- * sign-up was made. The same rules and the same one update.
+ * claimSignUp, also handing back when the sign-up was made, whether it holds a place, the Google
+ * account whose code it was, if any, and the session whose page showed that code (null for a typed
+ * sign-up, or once that session's row is gone). The router uses it under the cap's lock
+ * (docs/waitlist.md): a sign-up from an invitation is let in on its own place, and a code that
+ * finds no place puts its address on the waitlist from when the sign-up was made. The same rules
+ * and the same one update.
+ *
+ * With `googleOnly`, only a code shown to a Google account is claimed, and any other is left
+ * unused: a text from someone who is already a customer is looked at for that kind alone
+ * (src/account/google-connect.ts), so a typed sign-up's code they send changes nothing.
  */
 export async function claimSignUpWithTime(
   tx: Tx,
   codeAsWritten: string,
   now: Date,
-): Promise<{ email: string; createdAt: Date; holdsPlace: boolean } | undefined> {
+  options: { googleOnly?: boolean } = {},
+): Promise<
+  | {
+      email: string;
+      createdAt: Date;
+      holdsPlace: boolean;
+      googleAccountId: string | null;
+      webSessionId: string | null;
+    }
+  | undefined
+> {
   const code = codeAsWritten.trim().toUpperCase();
   if (!WHOLE_CODE.test(code)) {
     return undefined;
@@ -144,11 +190,17 @@ export async function claimSignUpWithTime(
   const [claimed] = await tx
     .update(signups)
     .set({ usedAt: now })
-    .where(liveCode(code, now))
+    .where(
+      options.googleOnly
+        ? and(liveCode(code, now), isNotNull(signups.googleAccountId))
+        : liveCode(code, now),
+    )
     .returning({
       email: signups.email,
       createdAt: signups.createdAt,
       holdsPlace: signups.holdsPlace,
+      googleAccountId: signups.googleAccountId,
+      webSessionId: signups.webSessionId,
     });
   return claimed;
 }
@@ -171,7 +223,42 @@ export async function isSignUpCode(tx: Tx, codeAsWritten: string): Promise<boole
   return found !== undefined;
 }
 
-/** Removes sign-ups whose day is over. Owner role only. */
+/**
+ * Ends a Google account's codes that are still waiting, in the caller's owner transaction: when
+ * the account is tied to a buyer, by the phone's YES or by Connect Google, no code shown before
+ * can tie it again. Nothing is deleted: a lapsed code's row is kept until the sweep, so that the
+ * router still knows its words as a code and never stores them in a text. Owner role only.
+ */
+export async function expireGoogleCodes(tx: Tx, accountId: string, now: Date): Promise<void> {
+  await tx
+    .update(signups)
+    .set({ expiresAt: now })
+    .where(
+      and(
+        eq(signups.googleAccountId, accountId),
+        isNull(signups.usedAt),
+        gt(signups.expiresAt, now),
+      ),
+    );
+}
+
+/**
+ * Removes sign-ups whose time is over. Owner role only. A typed sign-up's row goes at its expiry,
+ * a day after it was made. A Google account's code lives minutes, but its row is kept until a day
+ * after it was MADE, used or lapsed: until then the router still knows its words as a code and
+ * never stores them in a text (isSignUpCode), and the day's count of the account's codes
+ * (GOOGLE_CODES_PER_DAY) is read from these rows.
+ */
 export async function sweepSignUps(tx: Tx, now: Date): Promise<void> {
-  await tx.delete(signups).where(lt(signups.expiresAt, now));
+  await tx
+    .delete(signups)
+    .where(
+      or(
+        and(isNull(signups.googleAccountId), lt(signups.expiresAt, now)),
+        and(
+          isNotNull(signups.googleAccountId),
+          lt(signups.createdAt, new Date(now.getTime() - SIGNUP_LIFE_MS)),
+        ),
+      ),
+    );
 }

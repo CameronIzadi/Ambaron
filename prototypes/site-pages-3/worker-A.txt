@@ -1,0 +1,19 @@
+WORKER A: paintings, photographs and rendered objects. Read worker-common.txt first. Your letter is A.
+Your list, in priority order (nn-company : where to start):
+01-cursor     : the painting behind the demo windows on cursor.com's home page. S\cursor\home ; R2\B2-cursor. The home page uses SEVERAL paintings (hero demo, feature cards): list the family and fetch the hero's plus one other.
+02-linq       : the painted landscape behind the large message thread ("Talk like a human") on linqapp.com. R2\linq-home. It is a video: one frame as bg.jpg.
+03-martin     : the picture in the right half of trymartin.com's sign-in page (mountains at dusk). G2\martin ; R2\martin-home.
+04-devin      : the painted/textured picture behind the model picker and other product cards on devin.ai's home page. S\devin\home.
+05-harvey     : the brushed dark texture behind the product window(s) on harvey.ai's home page. S\harvey\home ; R2\nav-harvey.
+06-notion     : the painted abstract picture behind the product window on notion.com (the page whose window says "Scaling your ambitions"). R2\notionmail-product, R2\nav-notion, G2\notion; if none shows it, one fresh read of https://www.notion.com/ .
+07-clay       : the sign-in picture on app.clay.com (navy ground with clay shapes) AND the rendered landscape at the top of clay.com's home page. R2\B2-clay ; S\clay\home. Two shots, two bg files (bg.png, bg-home.<ext>).
+08-cohere     : the cut-stone objects around the form on dashboard.cohere.com's sign-in page. R2\cohere-signin. Several object files: fetch up to three.
+09-fin        : the rounded green form with a phone on fin.ai's / app.intercom.com's sign-in page panel. S\fin (look for signin) .
+10-glean      : the blue-pink glass ribbon behind the search box and behind "Plan" on glean.com's home page. R2\glean-home.
+11-retool     : the picture on retool.com's sign-up page (a paper plane in light). R2\retool-signup.
+12-superhuman : the Auto Drafts card's violet block and sky photograph on superhuman.com's home page; and whether its other cards use the same kind. R2\B2-superhuman ; R2\superhuman-home.
+13-runway     : the product shot (a blue bottle on yellow-green) in the left half of runwayml.com's sign-up page. R2\runway-signup. It may be a carousel or video: say which, and list the other slides.
+14-leonardo   : the large picture on leonardo.ai's sign-in page. R2\leonardo-signin.
+15-calcom     : the wall of photographs on cal.com's sign-up page. R2\calcom-signup. Fetch two of the photographs.
+16-synthesia  : the violet ground with the fanned portraits on synthesia.io's sign-up page. R2\synthesia-signup.
+17-decagon    : ONE of the three photographs of people (Voice / Chat / Email) on decagon.ai's home page, and what colour wash lies on it. S\decagon\home.

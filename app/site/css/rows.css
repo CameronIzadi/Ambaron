@@ -361,24 +361,21 @@
   --g-y: 55%;
   --g-s: 1.35;
 }
+/* The phone is the opening's device hung from the top (device.css, .ip--hung). It is sized from its
+   screen, which keeps round four's place: the frame was --otd-w wide and --otd-h tall with an edge of
+   --otd-edge, so the screen is the width less two edges, and the body ends one device edge below where
+   the screen ends. The shadow is tinted with the peach sky. */
 .kt-otd__phone {
+  --otd-w: min(81cqw, 432px);
+  --otd-h: 94.5cqh;
+  --otd-edge: 11px;
+  --ip-w: calc((var(--otd-w) - 2 * var(--otd-edge)) / 0.9386);
+  --ip-shade: 102 58 38;
+  --ip-depth: 0.8;
   top: 0;
   left: 50%;
-  width: min(81cqw, 432px);
-  height: 94.5cqh;
-  padding: 0 11px 11px;
-  border-radius: 0 0 60px 60px;
+  height: calc(var(--otd-h) - var(--otd-edge) + var(--ip-w) * 0.0307);
   translate: -50% 0;
-  background: rgba(255, 255, 255, 0.46);
-  box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.85),
-    0 0 0 1px rgba(60, 34, 22, 0.14),
-    0 24px 48px -20px rgba(var(--sc-shadow), 0.34),
-    0 60px 110px -30px rgba(var(--sc-shadow), 0.46);
-}
-.kt-otd__phone .sph__screen {
-  border-radius: 0 0 49px 49px;
-  box-shadow: 0 0 0 1px rgba(60, 34, 22, 0.1);
 }
 .kt-otd__phone .sph__thread {
   justify-content: flex-start;
@@ -497,19 +494,18 @@
   font-size: 20px;
   font-weight: 500;
 }
+/* The compose bar stands a little in from the device's lower corners and above them, as Messages'
+   does above the home line: the button and the field keep their size and clear the curve, and the
+   bar grows upward into the room under the reply, so no message moves */
 .kt-otd__bar {
-  height: 54px;
-  padding: 0 14px 4px;
+  height: 66px;
+  padding: 0 22px 16px;
 }
 @media (max-width: 879px) {
   .kt-otd__phone {
-    width: 92cqw;
-    height: 96cqh;
-    padding: 0 8px 8px;
-    border-radius: 0 0 44px 44px;
-  }
-  .kt-otd__phone .sph__screen {
-    border-radius: 0 0 36px 36px;
+    --otd-w: 92cqw;
+    --otd-h: 96cqh;
+    --otd-edge: 8px;
   }
   .kt-otd__phone .sph__thread {
     padding: 14px 10px 0;
@@ -554,8 +550,8 @@
   }
   .kt-otd__bar {
     gap: 8px;
-    height: 44px;
-    padding: 0 10px 2px;
+    height: 52px;
+    padding: 0 16px 10px;
   }
   .kt-otd__bar .sph__plus {
     width: 32px;
@@ -568,8 +564,8 @@
 }
 @container kt-rs (width < 300px) {
   .kt-otd__phone {
-    width: 95cqw;
-    height: 97cqh;
+    --otd-w: 95cqw;
+    --otd-h: 97cqh;
   }
   .kt-otd__phone .sph__thread {
     padding: 10px 8px 0;
@@ -596,7 +592,7 @@
     font-size: 15px;
   }
   .kt-otd__bar {
-    height: 40px;
+    height: 48px;
   }
 }
 

@@ -50,8 +50,17 @@ export function isSignUpTextOnly(body: string): boolean {
   return wholeMessage(body) === wholeMessage(signUpText(SIGNUP_CODE_REMOVED));
 }
 
-/** The gate that welcomes the buyer's first text. Asked after the opt-out gate. */
-export function welcomeGate(deps: GateDeps): MessageGate {
+/**
+ * The gate that welcomes the buyer's first text. Asked after the opt-out gate.
+ *
+ * `next` is a gate to ask before this one answers "handled" for the sign-up text alone after its
+ * welcome went out, since no later gate runs then: the Google gate (src/account/google-connect.ts),
+ * whose question follows the welcome and the contact card when the text carried a Google account's
+ * code. Its answer is not used: the text is handled either way. It is not asked when the welcome's
+ * outcome is unknown, where the prepared text is settled in silence. When this gate goes on, the
+ * gates' list asks it.
+ */
+export function welcomeGate(deps: GateDeps, next?: MessageGate): MessageGate {
   return {
     name: "welcome",
     async check(input): Promise<GateAnswer> {
@@ -109,10 +118,13 @@ export function welcomeGate(deps: GateDeps): MessageGate {
             trust: "customer",
             conversationId: input.message.conversationId,
           });
+          await next?.check(input);
           return "handled";
         case "unknown":
           // The buyer may have it. An unknown outcome is never tried again (rule 3), and no
           // card follows a welcome that may not have opened the chat.
+          // Nor any other text of ours, the Google gate's question included: the prepared text
+          // is settled in silence.
           return signUpOnly ? "handled" : "go_on";
         case "approved":
         case "sending":

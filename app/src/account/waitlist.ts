@@ -42,11 +42,19 @@ const DAY_MS = 24 * 60 * MINUTE_MS;
  *   (Router.whoTexted): the number's key, the cap's lock, the sign-up's row, the customer's rows
  *   or a waitlist row, and only after all of them the new customer's arrival key;
  * The form and the first text take it with no cap set too: the order is the same either way.
+ * - a text from someone who is already a customer, with a word of a code's shape in it
+ *   (Router.customerTexted): the cap's lock, a Google account's code's row, then the customer's
+ *   arrival key, the new event and last the Google account's row;
  * - housekeeping's sweep (Account.sweep), inviteNext, taking an invitation and the state form:
- *   the cap's lock, then rows.
+ *   the cap's lock, then rows;
+ * - the code a Google account is shown (Account.googlePhoneStep): the cap's lock, then rows;
+ * - the steps that tie or untie a Google account and change its codes (the phone's YES in
+ *   src/account/google-connect.ts, Account.googleConnect, Account.googleDisconnect) and the sweep:
+ *   the cap's lock, then the Google accounts' lock, then the buyer's lock, then rows.
  * So while holding it a path waits only on rows that every other holder also takes after it, on
- * the sign-ups key (taken only by the form, and only after the cap's lock), and on the arrival key
- * of a customer it has just made, which no other transaction can know yet.
+ * the sign-ups key (taken only by the form, and only after the cap's lock), on the Google accounts'
+ * lock and a buyer's lock (which no holder of either asks the cap's lock after), and on the arrival
+ * key of a customer, which only the router takes, and never before the cap's lock.
  */
 const CAP_LOCK = "ambaron sign-up cap";
 

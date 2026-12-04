@@ -6,6 +6,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import type { GoogleConnectAnswer, GoogleDoor, GoogleReturn } from "../src/account/google-types.js";
 import type { PlanManagement } from "../src/billing/plan-management.js";
 import type { Database } from "../src/db/client.js";
 import { registerAccount } from "../src/http/account.js";
@@ -67,6 +68,9 @@ const PRIVATE_POSTS = [
   "/account/plan/resume",
   "/account/plus",
   "/account/card/done",
+  // Google sign-in's one form of the account page, Disconnect: with Google off (as here), the
+  // ordinary 404. Connect Google is a link to the start route, a GET.
+  "/account/google/disconnect",
 ];
 
 function form(fields: Record<string, string>): RequestInit {
@@ -146,9 +150,10 @@ describe("the headers of each class of page", () => {
     expect(signUp).toHaveBeenCalledTimes(2);
     signUp.mockRestore();
     // On the card page's path too: a session read that throws is answered with the private
-    // class's header, never the card class's, which only the card page itself carries.
+    // class's header, never the card class's, which only the card page itself carries. The route
+    // reads who the cookie names (Account.visitor), a buyer or a Google account with no phone yet.
     const session = vi
-      .spyOn(h.ambaron.account, "session")
+      .spyOn(h.ambaron.account, "visitor")
       .mockRejectedValueOnce(new Error("the session store is gone"));
     const card = await h.ambaron.http.request("/account/card", {
       headers: { cookie: `ambaron_session=${"s".repeat(43)}` },
@@ -169,6 +174,10 @@ describe("the headers of each class of page", () => {
       "/signup/",
       "/account/",
       "/assets/",
+      // Google sign-in is off here, so its routes are nobody's.
+      "/auth/google/start?for=signin",
+      "/auth/google/start?for=connect",
+      "/auth/google/callback?code=c&state=s",
     ]) {
       for (const method of ["GET", "POST"]) {
         const response = await h.ambaron.http.request(path, { method });
@@ -428,6 +437,7 @@ describe("a form refused as from another site", () => {
     "/account/plan/resume": "/account",
     "/account/plus": "/account",
     "/account/card/done": "/account",
+    "/account/google/disconnect": "/account",
     "/waitlist/state": "/",
     [`/join/${"x".repeat(43)}`]: "/",
     "/calculator": "/calculator",
@@ -483,7 +493,7 @@ describe("the footer's line about examples", () => {
     }
   });
 
-  it("is on the private pages that draw the example phone, and on no other private page", async () => {
+  it("is on the private pages whose picture shows examples, and on no other private page", async () => {
     const withExample = [
       (await page("/signup")).html,
       (await page("/signin")).html,
@@ -492,7 +502,7 @@ describe("the footer's line about examples", () => {
     for (const html of withExample) {
       expect(legal(html)).toBe(`${COPYRIGHT} ${EXAMPLES}`);
     }
-    // The line goes where the drawn phone goes: both are hidden below 960px, where a phone shows
+    // The line goes where the picture goes: both are hidden below 960px, where a phone shows
     // the column alone, and shown from 960px.
     const css = await (
       await h.ambaron.http.request(
@@ -500,10 +510,10 @@ describe("the footer's line about examples", () => {
       )
     ).text();
     expect(css).toMatch(
-      /\.kt-signin__side \{\s*display: none;\s*\}[\s\S]*?\.kt-foot__examples \{\s*display: none;\s*\}/,
+      /\.kt-signin__side \.ip,\s*\.kt-signin__side \.pc \{\s*display: none;\s*\}[\s\S]*?\.kt-foot__examples \{\s*display: none;\s*\}/,
     );
     expect(css).toMatch(
-      /\.kt-foot__examples \{\s*display: inline;\s*\}\s*\.kt-signin__side \{\s*align-self: start;\s*display: grid;/,
+      /@media \(min-width: 960px\) \{[\s\S]*?\.kt-foot__examples \{\s*display: inline;\s*\}[\s\S]*?\.kt-signin__side \.pc \{\s*display: block;\s*\}/,
     );
     const without = [
       // One step left, the calculator's answer, the dead link pages of signing in, the waitlist
@@ -522,21 +532,42 @@ describe("the footer's line about examples", () => {
     }
   });
 
-  it("sits under a drawn phone that says what the home page's thread says", async () => {
-    const home = (await page("/")).html;
+  it("sits under pictures whose example is the home page's own: the same search, car and figures", async () => {
+    const home = (await page("/")).html.replaceAll(String.fromCharCode(0xb7), "&#183;");
     const signUp = (await page("/signup")).html;
     const signIn = (await page("/signin")).html;
+    // The home page's thread, which the pictures take their example from.
     for (const line of [
       "2022 or newer compact SUV under $28,000, not white, near 33130",
-      "Watching for: 2022 or newer compact SUVs. Under $28,000. Any colour but white. Within 50 miles of 33130.",
       "$25,480 &#183; 31,204 mi",
       "About $900 under similar cars",
-      "Listed today, and under your budget.",
     ]) {
-      expect(home.replaceAll(String.fromCharCode(0xb7), "&#183;"), line).toContain(line);
-      expect(signUp, line).toContain(line);
+      expect(home, line).toContain(line);
     }
-    expect(signIn).toContain("Listed today, and under your budget.");
+    for (const html of [signUp, signIn]) {
+      for (const piece of [
+        "2022 or newer compact SUVs",
+        "Under $28,000",
+        "Not white",
+        "2022 Honda CR-V EX",
+        "$25,480",
+        "31,204 mi",
+        "$900 under similar cars",
+      ]) {
+        expect(html, piece).toContain(piece);
+      }
+    }
+    // Each picture's own cars, read from the picture and not from the whole page: the sign-up
+    // picture is about one car, and the saved search on the sign-in picture lists three
+    // different ones.
+    const carsOf = (html: string, picture: string) => {
+      const from = html.indexOf(`<div class="pc pc--${picture}"`);
+      expect(from, picture).toBeGreaterThan(-1);
+      const drawing = html.slice(from, html.indexOf("</section>", from));
+      return [...drawing.matchAll(/\/assets\/(p-1[123])\./g)].map((m) => m[1]);
+    };
+    expect(carsOf(signUp, "watch")).toEqual(["p-11"]);
+    expect(carsOf(signIn, "back")).toEqual(["p-11", "p-12", "p-13"]);
     for (const html of [signUp, signIn]) {
       expect(html).not.toMatch(/every listing|\b9 ?m(?:in)? ago\b/i);
     }
@@ -572,7 +603,7 @@ describe("the home page's words", () => {
       "The right car, a fair price in writing, and paperwork checked line by line. Without the haggling.",
     );
     expect(html).toContain('href="/signin">Log in</a>');
-    expect(html).toContain('<a class="btn btn--sm" href="#start">Get started</a>');
+    expect(html).toContain('<a class="btn btn--sm" href="/signup">Get started</a>');
     expect(html).toContain('href="/pricing">Pricing</a>');
     expect(html).toContain("illustrative examples");
   });
@@ -595,12 +626,16 @@ describe("the pricing page", () => {
     expect(html).not.toMatch(/refund|trusted by|ambaron\.com/i);
   });
 
-  it("marks Pricing as the current page, and sends every button to the page's email field", async () => {
+  it("marks Pricing as the current page, and sends every button to the sign-up page", async () => {
     const { html } = await page("/pricing");
-    expect(html).toContain('<a href="/pricing" aria-current="page">Pricing</a>');
-    expect(html).toContain('<a class="btn btn--sm" href="#close">Get started</a>');
-    for (const button of html.match(/<a class="btn [^"]*" href="[^"]*">/g) ?? []) {
-      expect(button).toMatch(/href="#close">$/);
+    expect(html).toContain(
+      '<a class="kt-nav__top" href="/pricing" aria-current="page">Pricing</a>',
+    );
+    expect(html).toContain('<a class="btn btn--sm" href="/signup">Get started</a>');
+    const buttons = html.match(/<a class="btn [^"]*" href="[^"]*">/g) ?? [];
+    expect(buttons.length).toBeGreaterThanOrEqual(5);
+    for (const button of buttons) {
+      expect(button).toMatch(/href="\/signup">$/);
     }
   });
 });
@@ -657,7 +692,24 @@ describe("the home page shows only what launches", () => {
       const sheet = /<div class="kt-nav__sheet"[^>]*>([\s\S]*?)<\/div>/.exec(html)?.[1] ?? "";
       const words = (part: string) =>
         [...part.matchAll(/<a [^>]*>([^<]*)<\/a>/g)].map((m) => String(m[1]));
-      expect(words(bar), path).toEqual(["Product", "Channels", "Pricing"]);
+      // The bar's three words: Product opens the panel and is no link; the other two are links.
+      const tops = [...bar.matchAll(/class="kt-nav__top"[^>]*>([^<]*)</g)].map((m) => String(m[1]));
+      expect(tops, path).toEqual(["Product", "Channels", "Pricing"]);
+      // The panel's links go only to places the footer's columns already go to, and to the
+      // section of the home page on what each car comes with.
+      const panel = [...bar.matchAll(/<a class="kt-nav__go" href="([^"]*)"[^>]*><b>([^<]*)<\/b>/g)];
+      const here = (address: string) => (path === "/" ? address.replace(/^\/(?=#)/, "") : address);
+      expect(
+        panel.map((m) => [m[2], m[1]]),
+        path,
+      ).toEqual([
+        ["How it works", here("/#what")],
+        ["The whole picture", here("/#cards")],
+        ["Buying Pass", here("/#sheet")],
+        ["Channels", here("/#reach")],
+        ["Plans", "/pricing"],
+        ["Out-the-door calculator", "/calculator"],
+      ]);
       expect(words(sheet).slice(0, 3), path).toEqual(["Product", "Channels", "Pricing"]);
       // The phone menu ends with Log in and, held at the bottom of the screen, the main button.
       expect(words(sheet).slice(3), path).toEqual(["Log in", "Get started"]);
@@ -897,5 +949,185 @@ describe("the card page", () => {
     });
     expect(posted.status).toBe(404);
     expect(posted.headers.get("content-security-policy")).toBe(PRIVATE_CSP);
+  });
+});
+
+// Google sign-in's pages (docs/account.md, "Signing in with Google"), with Google on: built here
+// from the app's own account service with a hand-made door, since the flow needs Google. Every one
+// is a private page with no script, and no page names a Google host of its own: the one way to
+// Google is the start route's redirect, whose address is a header and the door's (here a made-up
+// host), for the two forms' "Continue with Google" and the account page's "Connect Google" alike.
+describe("the Google sign-in pages", () => {
+  const GOOGLE_HOSTS = /google\.com|googleapis|gstatic|googleusercontent|googletagmanager/i;
+  const proof = { sub: "1098765", email: "maya@gmail.com", authoritative: true };
+  const plans: PlanManagement = {
+    planBilling: async () => ({
+      connected: false,
+      hasProviderCustomer: false,
+      status: "none",
+      endsAtPeriodEnd: false,
+      periodEndsAt: undefined,
+      cardForm: false,
+      checking: false,
+    }),
+    cancelAtPeriodEnd: async () => "off",
+    cancelNow: async () => "off",
+    resume: async () => "off",
+    refresh: async () => true,
+    plusCheckout: async () => ({ kind: "off" }),
+    cardSetup: async () => ({ kind: "off" }),
+    applyCard: async () => "off",
+  };
+
+  /**
+   * A door whose next answers the test sets. Signing in goes through the account's own service,
+   * so a sign-in's session is a real one; the flow itself, which needs Google, is the test's.
+   */
+  function door(next: { returns?: GoogleReturn; connect?: GoogleConnectAnswer }): GoogleDoor {
+    return {
+      enabled: true,
+      start: async () => ({ redirectTo: "https://accounts.example/auth?s=1", cookie: "sealed" }),
+      finish: async () => next.returns ?? { kind: "failed", cookie: "clear" },
+      signIn: (proved) => h.ambaron.account.googleSignIn(proved),
+      connect: async () => next.connect ?? "connected",
+      disconnect: async () => true,
+    };
+  }
+
+  function app(google: GoogleDoor): Hono {
+    const site = new Hono();
+    registerEveryAnswersHeaders(site);
+    registerSite(site, { baseUrl: "https://ambaron.test" });
+    registerAccount(site, {
+      account: h.ambaron.account,
+      baseUrl: "https://ambaron.test",
+      plans,
+      google,
+    });
+    return site;
+  }
+
+  it("are private pages with no script, and none names a Google host", async () => {
+    const phone = "+12025559922";
+    await says(h, phone, "hi");
+    await h.ambaron.http.request("/signin", form({ phone }));
+    await h.ambaron.account.settled();
+    const link = h.messaging
+      .bodies(phone)
+      .flatMap((body) => [...body.matchAll(/\/sign-in-link\/([A-Za-z0-9_-]+)/g)])
+      .map((m) => String(m[1]))
+      .at(-1);
+    const tapped = await h.ambaron.http.request(`/sign-in-link/${link}`, { method: "POST" });
+    const cookie = String(tapped.headers.get("set-cookie")?.split(";")[0]);
+    const cookieName = cookie.split("=")[0];
+    const customerId = (await h.scopeFor(phone)).customerId;
+    const sessionId = String((await h.ambaron.account.session(cookie.split("=")[1]))?.id);
+    const accountOf = vi.spyOn(h.ambaron.account, "googleAccountOf");
+    // A Google account that has not texted yet, signed in by the account's own service: its
+    // session opens "One step left" at /account.
+    const fresh = await h.ambaron.account.googleSignIn({
+      sub: "2098765",
+      email: "lin.maya@gmail.com",
+      authoritative: true,
+    });
+    expect(fresh.kind).toBe("session");
+    const googleCookie = `${cookieName}=${fresh.kind === "session" ? fresh.secret : ""}`;
+
+    const answers: {
+      label: string;
+      google: GoogleDoor;
+      path: string;
+      status: number;
+      cookie?: string;
+    }[] = [
+      { label: "sign-in form", google: door({}), path: "/signin", status: 200 },
+      { label: "sign-up form", google: door({}), path: "/signup", status: 200 },
+      { label: "start", google: door({}), path: "/auth/google/start?for=signin", status: 303 },
+      {
+        label: "start of a connect",
+        google: door({}),
+        path: "/auth/google/start?for=connect",
+        status: 303,
+      },
+      { label: "failed", google: door({}), path: "/auth/google/callback?code=c", status: 400 },
+      {
+        label: "taken",
+        google: door({
+          returns: { kind: "proved", intent: "connect", connect: { customerId, sessionId }, proof },
+          connect: "taken",
+        }),
+        path: "/auth/google/callback?code=c",
+        status: 409,
+      },
+      {
+        label: "one step left",
+        google: door({}),
+        path: "/account",
+        status: 200,
+        cookie: googleCookie,
+      },
+    ];
+    const id = "3f2a9c1e-7b4d-4e8f-a6c5-1d0b9e8f7a62";
+    for (const state of [
+      { state: "none" },
+      { state: "connected", id, email: "maya@gmail.com", authoritative: true },
+    ] as const) {
+      accountOf.mockResolvedValueOnce(state);
+      answers.push({
+        label: `account, ${state.state}`,
+        google: door({}),
+        path: "/account",
+        status: 200,
+      });
+    }
+    for (const answer of answers) {
+      const response = await app(answer.google).request(answer.path, {
+        headers: { cookie: answer.cookie ?? cookie },
+      });
+      expect(response.status, answer.label).toBe(answer.status);
+      expect(response.headers.get("content-security-policy"), answer.label).toBe(PRIVATE_CSP);
+      expect(response.headers.get("cache-control"), answer.label).toBe("no-store");
+      expect(response.headers.get("referrer-policy"), answer.label).toBe("no-referrer");
+      const html = await response.text();
+      expect(html, answer.label).not.toMatch(/<script|<style|\sstyle=|\son[a-z]+=/i);
+      expect(html, answer.label).not.toMatch(GOOGLE_HOSTS);
+      if (answer.status === 303) {
+        // The one way to Google: the start route's redirect to the door's address exactly.
+        expect(response.headers.get("location"), answer.label).toBe(
+          "https://accounts.example/auth?s=1",
+        );
+      }
+      if (answer.label === "one step left") {
+        expect(html).toContain("One step left.");
+        expect(html).toContain("Signed in with Google as");
+        // No address of another site but the messages app's.
+        expect(
+          addresses(html).filter(
+            (a) => !a.startsWith("/") && !a.startsWith("#") && !a.startsWith("sms:"),
+          ),
+          answer.label,
+        ).toEqual([]);
+      }
+    }
+
+    // Disconnect, the row's one form, answers with a redirect back to the row, under the private
+    // header.
+    const page = await (await app(door({})).request("/account", { headers: { cookie } })).text();
+    const token = String(/name="form" value="([0-9a-f]{64})"/.exec(page)?.[1]);
+    const response = await app(door({})).request("/account/google/disconnect", {
+      ...form({ form: token, account: id }),
+      headers: { "content-type": "application/x-www-form-urlencoded", cookie },
+    });
+    expect(response.status).toBe(303);
+    expect(response.headers.get("location")).toBe("/account#signin");
+    expect(response.headers.get("content-security-policy")).toBe(PRIVATE_CSP);
+    accountOf.mockRestore();
+  });
+
+  it("leaves every page the app serves without a Google host, with Google off", async () => {
+    for (const path of [...PUBLIC_PATHS, ...PRIVATE_GETS]) {
+      const html = await (await h.ambaron.http.request(path)).text();
+      expect(html, path).not.toMatch(GOOGLE_HOSTS);
+    }
   });
 });

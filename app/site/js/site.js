@@ -18,6 +18,20 @@
   window.addEventListener("scroll", stuck, { passive: true });
   stuck();
 
+  // The desktop bar's panel opens in styles alone (the pointer over it, or the focus inside it).
+  // Here it is only let go of: on Escape, and on a choice, since a link to a place on this same
+  // page would otherwise leave the panel open over the place it has just gone to.
+  const letGo = () => {
+    const held = document.activeElement;
+    if (held instanceof HTMLElement && held.closest(".kt-nav__item")) held.blur();
+  };
+  nav.addEventListener("click", (e) => {
+    if (e.target instanceof Element && e.target.closest(".kt-nav__panel a")) letGo();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") letGo();
+  });
+
   const menu = nav.querySelector(".kt-nav__more");
   if (!menu) return;
   const close = () => {

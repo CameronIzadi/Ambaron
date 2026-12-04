@@ -83,9 +83,13 @@ describe("the empty page (GET)", () => {
     expect(html).toContain('<a href="/calculator" aria-current="page">Out-the-door calculator</a>');
     const home = await (await h.ambaron.http.request("/")).text();
     expect(home).toContain('<a href="/calculator">Out-the-door calculator</a>');
-    // The nav is the design's, unchanged: no link to the calculator in it.
+    // The bar's own words are three and none is the calculator: it is reached from the panel
+    // that Product opens, and from the footer.
     const nav = home.slice(0, home.indexOf("</header>"));
-    expect(nav).not.toContain("/calculator");
+    expect(nav).toContain(
+      '<a class="kt-nav__go" href="/calculator"><b>Out-the-door calculator</b>',
+    );
+    expect(nav).not.toMatch(/class="kt-nav__top" href="\/calculator"/);
   });
 });
 
@@ -246,7 +250,8 @@ describe("what was typed", () => {
     const { status, html } = await post({ price: hostile, zip: `33101"><b>` });
     expect(status).toBe(400);
     expect(html).not.toContain("<script>alert");
-    expect(html).not.toContain("<b>");
+    // The page has bold words of its own (the nav's panel): what must not be there is the visitor's.
+    expect(html).not.toContain('33101"><b>');
     expect(html).toContain(`value="${escapeHtml(hostile)}"`);
     expect(html).toContain(`value="${escapeHtml(`33101"><b>`)}"`);
   });

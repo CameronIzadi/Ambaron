@@ -3,7 +3,7 @@
 // text. Each test holds the job at the provider step, so the door is closed and the rows are there.
 
 import { randomUUID } from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull, or } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { lastSaid } from "../src/agent/model.js";
 import { allowMessageToCustomer } from "../src/agent/policy.js";
@@ -15,6 +15,7 @@ import {
   billingAccounts,
   customers,
   events,
+  googleAccounts,
   messages,
   signinLinks,
   signups,
@@ -613,6 +614,65 @@ describe("after the door has closed", () => {
     h.ambaron.account.requestLink("+15559998888");
     await h.ambaron.account.settled();
     expect(h.messaging.sent.length).toBe(texts);
+  });
+
+  it("(e) their Google account signs nobody in, and every session it started is ended", async () => {
+    const h = deletionApp(database);
+    const buyer = await textedBuyer(h);
+    const session = await h.ambaron.account.session(await signIn(h, buyer.phone));
+    if (!session) {
+      throw new Error("the texted link opened no session");
+    }
+    // A Google account connected from that session, as the account page's Connect Google does it.
+    const proof = { sub: "google-sub-closing", email: "pat@example.org", authoritative: true };
+    expect(
+      await h.ambaron.account.googleConnect(
+        { customerId: buyer.customerId, sessionId: session.id },
+        proof,
+      ),
+    ).toBe("connected");
+    const [account] = await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .select({ id: googleAccounts.id })
+        .from(googleAccounts)
+        .where(eq(googleAccounts.customerId, buyer.customerId)),
+    );
+    const before = await h.ambaron.account.googleSignIn(proof);
+    if (before.kind !== "session") {
+      throw new Error(`expected the connected account to sign in, got ${before.kind}`);
+    }
+    expect(await h.ambaron.account.session(before.secret)).toMatchObject({
+      customerId: buyer.customerId,
+      byTextedLink: false,
+    });
+    await closed(h, buyer);
+    // The session Google started opens nothing, and the account signs nobody in and makes nothing.
+    // The account itself stays until the rows.
+    expect(await h.ambaron.account.session(before.secret)).toBeUndefined();
+    expect(await h.ambaron.account.visitor(before.secret)).toBeUndefined();
+    const sessionsBefore = await systemRun(h.ambaron.db, (tx) => tx.select().from(webSessions));
+    expect(await h.ambaron.account.googleSignIn(proof)).toEqual({ kind: "closed" });
+    expect(await systemRun(h.ambaron.db, (tx) => tx.select().from(webSessions))).toHaveLength(
+      sessionsBefore.length,
+    );
+    // Ended at the door: the texted link's sessions, which name the buyer, and the Google
+    // account's, which name the account and no customer.
+    const open = await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .select({ id: webSessions.id })
+        .from(webSessions)
+        .where(
+          and(
+            or(
+              eq(webSessions.customerId, buyer.customerId),
+              eq(webSessions.googleAccountId, account?.id ?? ""),
+            ),
+            isNull(webSessions.endedAt),
+          ),
+        ),
+    );
+    expect(open).toEqual([]);
+    expect(account).toBeDefined();
   });
 
   it("(f) the plan's and the pass's passes ask the provider nothing, and a payment delivery changes and stores nothing", async () => {

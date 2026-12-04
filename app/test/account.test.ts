@@ -313,7 +313,8 @@ describe("the pages' headers (rules 11 and 12)", () => {
       const css = await (await h.ambaron.http.request(String(sheet))).text();
       expect(css).toContain(".kt-signin__panel");
       for (const src of html.matchAll(/\ssrc="([^"]*)"/g)) {
-        expect(src[1], path).toMatch(/^\/assets\/p-01\.[0-9a-f]{10}\.jpg$/);
+        // the three example cars of the pages' pictures, and nothing else
+        expect(src[1], path).toMatch(/^\/assets\/p-1[123]\.[0-9a-f]{10}\.jpg$/);
       }
     }
   });
@@ -332,6 +333,8 @@ describe("the pages' headers (rules 11 and 12)", () => {
     const account = accountPage({
       maskedPhone: nasty,
       email: nasty,
+      google: { state: "off" },
+      signedInByGoogle: false,
       improvementOn: true,
       formToken: nasty,
       plan: {

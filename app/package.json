@@ -41,6 +41,7 @@
     "inngest": "^4.26.2",
     "libphonenumber-js": "^1.13.16",
     "mailparser": "^3.14.3",
+    "openid-client": "^6.9.1",
     "postgres": "^4.1.1",
     "qr": "^0.7.2",
     "robots-parser": "^3.0.1",

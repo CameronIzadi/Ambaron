@@ -77,6 +77,70 @@ describe("the site's files", () => {
     ).toThrow(SiteFileError);
   });
 
+  it("serves each painted ground as AVIF with a JPEG behind it, chosen by the stylesheet alone", async () => {
+    const served = app();
+    const css = await (await served.request(assetPath("css/signin.css"))).text();
+    const address = (file: string) => `url("${assetPath(file)}")`;
+    for (const name of ["up", "in", "code", "asked", "step"]) {
+      const jpeg = address(`img/dawn-${name}.jpg`);
+      const small = address(`img/dawn-${name}.avif`);
+      const large = address(`img/dawn-${name}-l.avif`);
+      // a plain rule first, for a browser that reads no image-set(), then a rule with the set
+      const selector = `.kt-signin__side--dawn-${name} .kt-signin__sky {`;
+      const rules = css
+        .split(selector)
+        .slice(1)
+        .map((rest) => rest.slice(0, rest.indexOf("}")).replace(/\s+/g, " ").trim());
+      expect(rules[0], name).toBe(`background-image: ${jpeg};`);
+      expect(rules[1], name).toContain(
+        `background-image: image-set( ${small} type("image/avif") 1x, ${large} type("image/avif") 1.5x, ${jpeg} type("image/jpeg") 1x );`,
+      );
+      for (const [file, type] of [
+        [`img/dawn-${name}.jpg`, "image/jpeg"],
+        [`img/dawn-${name}.avif`, "image/avif"],
+        [`img/dawn-${name}-l.avif`, "image/avif"],
+      ] as const) {
+        const response = await served.request(assetPath(file));
+        expect(response.status, file).toBe(200);
+        expect(response.headers.get("content-type"), file).toBe(type);
+        expect(response.headers.get("x-content-type-options"), file).toBe("nosniff");
+      }
+      // what a panel shows on an ordinary screen: about a third of the 200 KB a ground was as made
+      expect(siteAssets().get(`img/dawn-${name}.avif`)?.body.byteLength, name).toBeLessThan(70_000);
+    }
+    // from 1680 wide a panel is wider than the small cut: the painting's own pixels, at any density
+    const wide = css.slice(css.indexOf("@media (min-width: 1680px)"));
+    for (const name of ["up", "in", "code", "asked", "step"]) {
+      const rule = wide.split(`.kt-signin__side--dawn-${name} .kt-signin__sky {`)[1] ?? "";
+      expect(rule.slice(0, rule.indexOf("}")).replace(/\s+/g, " ").trim(), name).toBe(
+        `background-image: image-set( ${address(`img/dawn-${name}-l.avif`)} type("image/avif") 1x, ${address(`img/dawn-${name}.jpg`)} type("image/jpeg") 1x );`,
+      );
+    }
+    // the ground behind a notice: one size, the same two formats in the same order of rules
+    const notice = css
+      .split(".kt-signin__ground .kt-signin__sky {")
+      .slice(1)
+      .map((rest) => rest.slice(0, rest.indexOf("}")).replace(/\s+/g, " ").trim());
+    expect(notice[0]).toBe(`background-image: ${address("img/dawn-notice.jpg")};`);
+    expect(notice[1]).toBe(
+      `background-image: image-set( ${address("img/dawn-notice.avif")} type("image/avif"), ${address("img/dawn-notice.jpg")} type("image/jpeg") );`,
+    );
+    for (const [file, type] of [
+      ["img/dawn-notice.jpg", "image/jpeg"],
+      ["img/dawn-notice.avif", "image/avif"],
+    ] as const) {
+      const response = await served.request(assetPath(file));
+      expect(response.status, file).toBe(200);
+      expect(response.headers.get("content-type"), file).toBe(type);
+    }
+    // five panels and the notice's ground: six cuts, and none of the grounds they replace
+    const cuts = [...siteAssets().keys()].filter((file) => /^img\/dawn-[a-z]+\.avif$/.test(file));
+    expect(cuts.sort()).toEqual(
+      ["asked", "code", "in", "notice", "step", "up"].map((name) => `img/dawn-${name}.avif`),
+    );
+    expect([...siteAssets().keys()].filter((file) => /^img\/d-\d/.test(file))).toEqual([]);
+  });
+
   it("throws for a file a page names that does not exist", () => {
     expect(() => assetPath("css/nothing.css")).toThrow(SiteFileError);
     expect(() => assetPath("../package.json")).toThrow(SiteFileError);
@@ -186,9 +250,10 @@ describe("the site's files", () => {
 describe("the parts", () => {
   it("are filled for the page they are on", () => {
     const nav = fillPart("shared/nav.html", { page: "pricing", closing: true, signedIn: false });
-    expect(nav).toContain('<a href="/pricing" aria-current="page">Pricing</a>');
-    expect(nav).toContain('<a href="/#what">Product</a>');
-    expect(nav).toContain('href="#close">Get started</a>');
+    expect(nav).toContain('<a class="kt-nav__top" href="/pricing" aria-current="page">Pricing</a>');
+    expect(nav).toContain('<a class="kt-nav__go" href="/#what"><b>How it works</b>');
+    expect(nav).toContain('<a class="kt-nav__go" href="/pricing" aria-current="page"><b>Plans</b>');
+    expect(nav).toContain('<a class="btn btn--sm" href="/signup">Get started</a>');
     expect(nav).not.toContain("Account");
     const signedIn = fillPart("shared/nav.html", {
       page: "account",
@@ -197,9 +262,28 @@ describe("the parts", () => {
     });
     expect(signedIn).toContain('href="/account" aria-current="page">Account</a>');
     expect(signedIn).not.toContain("Log in");
-    const elsewhere = fillPart("shared/nav.html", { closing: false, signedIn: false });
-    expect(elsewhere).toContain('href="/#start">Get started</a>');
-    expect(elsewhere).not.toMatch(/@@|<!--@/);
+    // "Get started" is the sign-up page from every page, and never an anchor on the home page:
+    // from the sign-in page that landed a visitor halfway down the home page (3 December 2026).
+    for (const context of [
+      { page: "home", closing: true, signedIn: false },
+      { page: "signin", closing: false, signedIn: false },
+      { closing: false, signedIn: false },
+    ] as const) {
+      for (const part of ["shared/nav.html", "shared/foot.html"]) {
+        const filled = fillPart(part, context);
+        expect(filled).toContain('href="/signup">Get started</a>');
+        expect(filled).not.toMatch(/href="[^"]*#(?:start|close)"/);
+        expect(filled).not.toMatch(/@@|<!--@/);
+      }
+    }
+    const onSignUp = fillPart("shared/nav.html", {
+      page: "signup",
+      closing: false,
+      signedIn: false,
+    });
+    expect(onSignUp).toContain(
+      '<a class="btn btn--sm" href="/signup" aria-current="page">Get started</a>',
+    );
   });
 
   it("refuse, by the part's name, a token, a flag or a block they cannot read", () => {

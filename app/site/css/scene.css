@@ -162,27 +162,16 @@
   object-fit: cover;
 }
 
-/* A phone in a scene: the same Messages layout as the opening's, at the scene's scale. It is placed
-   by the scene (position, width) and usually cut by the scene's lower edge. */
+/* A phone in a scene: the same Messages layout as the opening's, at the scene's scale, in the same
+   device (device.css: the element is also an .ip, its screen an .ip__screen, so the rim, the bezel,
+   the island and the screen's corners are the opening's). Here is only the thread's layout. The scene
+   places the phone and sets the device's width, --ip-w, which is also the phone's width; it is
+   usually cut by the scene's lower edge. */
 .sph {
   --blue: #006fe6;
   --gray: #e9e9eb;
   position: absolute;
-  display: flex;
-  width: 340px;
-  padding: 9px 9px 0;
-  border-radius: 52px 52px 0 0;
-  background: rgba(255, 255, 255, 0.66);
-  -webkit-backdrop-filter: blur(16px) saturate(1.15);
-  backdrop-filter: blur(16px) saturate(1.15);
-  box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.9),
-    0 0 0 1px rgba(20, 20, 18, 0.07),
-    0 24px 48px -20px rgba(var(--sc-shadow), 0.3),
-    0 60px 110px -30px rgba(var(--sc-shadow), 0.42);
-  font-family:
-    -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Helvetica Neue", Arial, sans-serif;
-  letter-spacing: -0.012em;
+  width: var(--ip-w);
   color: #000000;
 }
 .sph__screen {
@@ -191,7 +180,6 @@
   flex-direction: column;
   min-width: 0;
   overflow: hidden;
-  border-radius: 44px 44px 0 0;
   background: #ffffff;
 }
 .sph__status {
@@ -327,17 +315,10 @@
 /* Round two: a close-up of the thread. The phone is larger than the scene and runs off two of its
    edges, so the scene is one close look at what the buyer reads, at a size near the page's own
    headings (the steps' reference draws its window at one and a half times its size). */
-.sph--close {
-  width: 470px;
-  padding: 11px 11px 0;
-  border-radius: 64px 64px 0 0;
-}
-.sph--close .sph__screen {
-  border-radius: 54px 54px 0 0;
-}
+/* the status row stands in the ears beside the device's island: its middle at the island's */
 .sph--close .sph__status {
   height: 54px;
-  padding: 16px 34px 0 40px;
+  padding: 5px 34px 0 40px;
   font-size: 18px;
 }
 .sph--close .sph__who {
@@ -368,16 +349,6 @@
   padding: 0 0 2px;
   font-size: 15px;
 }
-/* A scene that opens part-way down a thread: no status bar or contact, the screen starts at the
-   scene's top edge */
-.sph--mid {
-  border-radius: 0;
-  padding-top: 0;
-}
-.sph--mid .sph__screen {
-  border-radius: 0;
-}
-
 /* The compose bar at the foot of a close-up's thread, as Messages draws it: with it a screen cut by
    its scene's top and sides still reads as a phone */
 .sph__bar {
