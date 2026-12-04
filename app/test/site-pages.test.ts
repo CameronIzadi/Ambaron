@@ -303,6 +303,47 @@ describe("the headers of each class of page", () => {
     logged.mockRestore();
   });
 
+  it("answer a failure on a public page's path with the private class's headers, and keep machines' answers plain", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    // The calculator's GET is a public page, built for each request from the clock.
+    const clock = vi.spyOn(h.clock, "now").mockImplementation(() => {
+      throw new Error("the clock is gone");
+    });
+    for (const method of ["GET", "HEAD"]) {
+      const response = await h.ambaron.http.request("/calculator", {
+        method,
+        headers: { accept: "text/html" },
+      });
+      expect(response.status, method).toBe(500);
+      // Not the public class's: no script may run on it, and nothing keeps it.
+      expectPrivate(response, `${method} /calculator, failed`);
+      expect(await response.text(), method).toContain(
+        method === "GET" ? "Something went wrong." : "",
+      );
+    }
+    // A caller that weighs HTML at zero has refused it, and gets the plain answers.
+    const refusesHtml = { headers: { accept: "application/json, text/html;q=0" } };
+    const failed = await h.ambaron.http.request("/calculator", refusesHtml);
+    expect(failed.status).toBe(500);
+    expectPrivate(failed, "a JSON caller's failure");
+    expect(await failed.json()).toEqual({ error: "internal error" });
+    clock.mockRestore();
+    const missing = await h.ambaron.http.request("/no-such-page", refusesHtml);
+    expect(missing.status).toBe(404);
+    expect(await missing.text()).toBe("404 Not Found");
+    // A POST that is not a form is a machine's, whatever it says it accepts.
+    const signUp = vi.spyOn(h.ambaron.account, "signUp").mockRejectedValue(new Error("gone"));
+    const posted = await h.ambaron.http.request("/signup", {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "text/html" },
+      body: "{}",
+    });
+    expect(posted.status).toBe(500);
+    expect(await posted.json()).toEqual({ error: "internal error" });
+    signUp.mockRestore();
+    logged.mockRestore();
+  });
+
   it("go on a HEAD, of a public page with the public class's and of a private one with the private's", async () => {
     for (const path of PUBLIC_PATHS) {
       const response = await h.ambaron.http.request(path, { method: "HEAD" });

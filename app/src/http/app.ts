@@ -161,18 +161,54 @@ export const APPROVAL_PAGE_HEADERS = {
   "Content-Security-Policy": PRIVATE_CSP,
 } as const;
 
+/** Whether an Accept header names HTML with a weight above zero ("text/html;q=0" refuses it). */
+function acceptsHtml(accept: string | undefined): boolean {
+  return (accept ?? "").split(",").some((part) => {
+    const [type, ...params] = part.split(";").map((piece) => piece.trim().toLowerCase());
+    if (type !== "text/html") {
+      return false;
+    }
+    const weight = params.find((param) => param.startsWith("q="));
+    return weight === undefined || Number(weight.slice(2)) > 0;
+  });
+}
+
+/** Whether a request's body is a form as a browser posts one. */
+function postsForm(contentType: string | undefined): boolean {
+  const type = (contentType ?? "").split(";")[0]?.trim().toLowerCase();
+  return type === "application/x-www-form-urlencoded" || type === "multipart/form-data";
+}
+
 /**
  * Whether a request that reached no page, or whose page failed, is a browser's for a page: one of
- * `methods`, with an Accept header that names HTML, and not for a path whose callers are machines
- * (the host's check, a provider's webhook, the queue's endpoint). Those, and every caller that
- * names no HTML, keep the plain answers they always had.
+ * `methods`, with an Accept header that names HTML and does not weigh it at zero, a POST only when
+ * its body is a form, and not for a path whose callers are machines (the host's check, a
+ * provider's webhook, the queue's endpoint). Those, a POST of anything but a form, and every
+ * caller that names no HTML, keep the plain answers they always had.
  */
 function asksForPage(c: Context, methods: readonly string[]): boolean {
   const path = c.req.path;
   if (path === "/health" || path.startsWith("/webhooks/") || path.startsWith("/api/")) {
     return false;
   }
-  return methods.includes(c.req.method) && (c.req.header("accept") ?? "").includes("text/html");
+  if (!methods.includes(c.req.method) || !acceptsHtml(c.req.header("accept"))) {
+    return false;
+  }
+  return c.req.method !== "POST" || postsForm(c.req.header("content-type"));
+}
+
+/**
+ * The private class's two headers, written on the answer to a failure or to an address that is not
+ * a page. A public path's own registration has by then prepared the public class's (a script
+ * allowed, and no word on caching), and the answer would leave with them.
+ */
+function asPrivateAnswer(c: Context): void {
+  const path = c.req.path;
+  if (path === "/health" || path.startsWith("/webhooks/") || path.startsWith("/api/")) {
+    return;
+  }
+  c.header("Content-Security-Policy", PRIVATE_CSP);
+  c.header("Cache-Control", "no-store");
 }
 
 export function createHttpApp(deps: HttpDeps): Hono {
@@ -204,6 +240,7 @@ export function createHttpApp(deps: HttpDeps): Hono {
     console.error(
       `http: ${c.req.method} ${routePath(c, -1)} failed (${/^\w{1,60}$/.test(kind) ? kind : "Error"})`,
     );
+    asPrivateAnswer(c);
     return asksForPage(c, ["GET", "HEAD", "POST"])
       ? c.html(failed, 500)
       : c.json({ error: "internal error" }, 500);
