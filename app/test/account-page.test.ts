@@ -1458,4 +1458,70 @@ ${changeCard}${changeCard === "" ? "" : "\n"}<details class="kt-account__cancel"
       'name="form" value="&quot;&gt;&lt;b&gt;"',
     );
   });
+
+  describe("while signing in by email is on (view.mail)", () => {
+    const CONNECTED: GoogleAccountView = {
+      state: "connected",
+      id: "11111111-1111-4111-8111-111111111111",
+      email: "name@example.com",
+      authoritative: true,
+    };
+
+    it("is byte for byte the view with no mail given when mail is left out", () => {
+      for (const google of [{ state: "off" } as const, { state: "none" } as const, CONNECTED]) {
+        for (const page of PAGES) {
+          expect(page(view({ google, mail: undefined }))).toBe(page(view({ google })));
+        }
+      }
+    });
+
+    it("offers Verify only for an address nothing proved, inside a div, with the session's token", () => {
+      const html = accountDetailsPage(
+        view({ mail: { provedEmail: undefined, signedInByEmail: false } }),
+      );
+      expect(html).toContain(
+        `<div class="kt-account__right"><span class="kt-account__value kt-account__email">name@example.com</span><span class="tagc">Not verified</span><form class="kt-account__actform" method="post" action="/account/email/verify">
+<input type="hidden" name="form" value="${"f".repeat(64)}">
+<button class="btn btn--line btn--sm" type="submit">Verify</button>
+</form></div>`,
+      );
+      expect(html).not.toContain(">Verified<");
+      expect(html).not.toContain("Emailed code");
+      // Google vouches for it: no Verify, and Google's tag as before.
+      const byGoogle = accountDetailsPage(
+        view({ google: CONNECTED, mail: { provedEmail: undefined, signedInByEmail: false } }),
+      );
+      expect(byGoogle).toContain('<span class="tagc tagc--good">Verified by Google</span>');
+      expect(byGoogle).not.toContain("/account/email/verify");
+    });
+
+    it("says Verified only of the card's own address a code proved, compared without case", () => {
+      const proved = accountDetailsPage(
+        view({ mail: { provedEmail: "Name@Example.com", signedInByEmail: true } }),
+      );
+      expect(proved).toContain('<span class="tagc tagc--good">Verified</span>');
+      expect(proved).not.toContain("/account/email/verify");
+      expect(proved).toContain(
+        '<p class="kt-account__name">Emailed code</p>\n<p class="kt-account__desc">A code sent to <span class="kt-account__email">Name@Example.com</span></p>',
+      );
+      expect(proved).toContain(
+        'Signed in as <span class="kt-account__email">Name@Example.com</span>',
+      );
+      // Another address proved on the account: not this card's, so no "Verified" and no Verify
+      // (an account holds one proved address), and the phone names a session the link started.
+      const other = accountDetailsPage(
+        view({ mail: { provedEmail: "other@example.org", signedInByEmail: false } }),
+      );
+      expect(other).not.toContain(">Verified<");
+      expect(other).toContain('<span class="tagc">Not verified</span>');
+      expect(other).not.toContain("/account/email/verify");
+      expect(other).toContain('Signed in as <span class="kt-account__mono">+*******0142</span>');
+      // Escaped wherever it is written.
+      const odd = accountDetailsPage(
+        view({ mail: { provedEmail: `<b>"x"@example.org`, signedInByEmail: true } }),
+      );
+      expect(odd).not.toContain('<b>"x"');
+      expect(odd).toContain("&lt;b&gt;&quot;x&quot;@example.org");
+    });
+  });
 });

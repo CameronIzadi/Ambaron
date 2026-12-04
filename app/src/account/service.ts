@@ -1183,6 +1183,52 @@ export class Account {
   }
 
   /**
+   * Every way the session's customer signs in on the website, for the Account view while signing
+   * in by email is on, in one read: the address a mailed code proved (undefined when none is), and
+   * their Google account as googleAccountOf answers it ("off" while Google sign-in is off). A
+   * customer has at most one account (google_accounts_customer). Read as the owner, from the
+   * session's customer and from nowhere else: the run role has no right on the table.
+   */
+  async signInWaysOf(
+    customerId: string,
+  ): Promise<{ provedEmail: string | undefined; google: GoogleAccountView }> {
+    const googleOn = this.deps.googleEnabled === true;
+    if (!UUID.test(customerId)) {
+      return { provedEmail: undefined, google: googleOn ? { state: "none" } : { state: "off" } };
+    }
+    const [account] = await systemRun(this.deps.db, (tx) =>
+      tx
+        .select({
+          id: webAccounts.id,
+          sub: webAccounts.googleSub,
+          googleEmail: webAccounts.googleEmail,
+          authoritative: webAccounts.googleAuthoritative,
+          provedEmail: webAccounts.provedEmail,
+        })
+        .from(webAccounts)
+        .where(eq(webAccounts.customerId, customerId))
+        .limit(1),
+    );
+    let google: GoogleAccountView = { state: "off" };
+    if (googleOn) {
+      // The Google columns are set together (google_accounts_google_together_check).
+      google =
+        account &&
+        account.sub !== null &&
+        account.googleEmail !== null &&
+        account.authoritative !== null
+          ? {
+              state: "connected",
+              id: account.id,
+              email: account.googleEmail,
+              authoritative: account.authoritative,
+            }
+          : { state: "none" };
+    }
+    return { provedEmail: account?.provedEmail ?? undefined, google };
+  }
+
+  /**
    * Signs a browser in by an address a mailed code has just proved: the email sign-in's last step
    * (docs/account.md, "One account, two ways to prove it"). The code itself, its one use, its
    * binding to the browser that asked and its limits are the caller's; this is what the proof
