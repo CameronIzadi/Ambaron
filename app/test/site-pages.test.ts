@@ -603,7 +603,7 @@ describe("the home page's words", () => {
       "The right car, a fair price in writing, and paperwork checked line by line. Without the haggling.",
     );
     expect(html).toContain('href="/signin">Log in</a>');
-    expect(html).toContain('<a class="btn btn--sm" href="#start">Get started</a>');
+    expect(html).toContain('<a class="btn btn--sm" href="/signup">Get started</a>');
     expect(html).toContain('href="/pricing">Pricing</a>');
     expect(html).toContain("illustrative examples");
   });
@@ -626,14 +626,16 @@ describe("the pricing page", () => {
     expect(html).not.toMatch(/refund|trusted by|ambaron\.com/i);
   });
 
-  it("marks Pricing as the current page, and sends every button to the page's email field", async () => {
+  it("marks Pricing as the current page, and sends every button to the sign-up page", async () => {
     const { html } = await page("/pricing");
     expect(html).toContain(
       '<a class="kt-nav__top" href="/pricing" aria-current="page">Pricing</a>',
     );
-    expect(html).toContain('<a class="btn btn--sm" href="#close">Get started</a>');
-    for (const button of html.match(/<a class="btn [^"]*" href="[^"]*">/g) ?? []) {
-      expect(button).toMatch(/href="#close">$/);
+    expect(html).toContain('<a class="btn btn--sm" href="/signup">Get started</a>');
+    const buttons = html.match(/<a class="btn [^"]*" href="[^"]*">/g) ?? [];
+    expect(buttons.length).toBeGreaterThanOrEqual(5);
+    for (const button of buttons) {
+      expect(button).toMatch(/href="\/signup">$/);
     }
   });
 });

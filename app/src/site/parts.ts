@@ -5,8 +5,6 @@
 //   @@img:name@@            the address of site/img/name.jpg (or .svg)
 //   @@href:page@@           the page's path, such as /pricing
 //   @@href:page#anchor@@    the path and the anchor; only #anchor on that page itself
-//   @@href:start@@          the page's email field: #start on the home page, #close on a page
-//                           with the closing, /#start anywhere else
 //   <!--@if flag-->...<!--@end-->, <!--@if !flag-->...<!--@end-->
 //                           kept only on a page that has (or has not) the flag: a page's own
 //                           name, has-close, signed-in, or examples (the page shows made-up
@@ -75,7 +73,7 @@ export function checkPart(part: string, text: string): void {
   }
   for (const match of text.matchAll(HREF)) {
     const target = String(match[1]);
-    if (target !== "start" && !isPage(target)) {
+    if (!isPage(target)) {
       throw new SiteFileError(`site: ${part} links to a page the site does not know: ${target}`);
     }
   }
@@ -116,12 +114,6 @@ export function readPart(part: string): string {
 }
 
 function href(target: string, anchor: string | undefined, context: PartContext): string {
-  if (target === "start") {
-    if (context.page === "home") {
-      return "#start";
-    }
-    return context.closing ? "#close" : "/#start";
-  }
   if (anchor !== undefined && target === context.page) {
     return `#${anchor}`;
   }

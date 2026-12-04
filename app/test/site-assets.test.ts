@@ -253,7 +253,7 @@ describe("the parts", () => {
     expect(nav).toContain('<a class="kt-nav__top" href="/pricing" aria-current="page">Pricing</a>');
     expect(nav).toContain('<a class="kt-nav__go" href="/#what"><b>How it works</b>');
     expect(nav).toContain('<a class="kt-nav__go" href="/pricing" aria-current="page"><b>Plans</b>');
-    expect(nav).toContain('href="#close">Get started</a>');
+    expect(nav).toContain('<a class="btn btn--sm" href="/signup">Get started</a>');
     expect(nav).not.toContain("Account");
     const signedIn = fillPart("shared/nav.html", {
       page: "account",
@@ -262,9 +262,28 @@ describe("the parts", () => {
     });
     expect(signedIn).toContain('href="/account" aria-current="page">Account</a>');
     expect(signedIn).not.toContain("Log in");
-    const elsewhere = fillPart("shared/nav.html", { closing: false, signedIn: false });
-    expect(elsewhere).toContain('href="/#start">Get started</a>');
-    expect(elsewhere).not.toMatch(/@@|<!--@/);
+    // "Get started" is the sign-up page from every page, and never an anchor on the home page:
+    // from the sign-in page that landed a visitor halfway down the home page (3 December 2026).
+    for (const context of [
+      { page: "home", closing: true, signedIn: false },
+      { page: "signin", closing: false, signedIn: false },
+      { closing: false, signedIn: false },
+    ] as const) {
+      for (const part of ["shared/nav.html", "shared/foot.html"]) {
+        const filled = fillPart(part, context);
+        expect(filled).toContain('href="/signup">Get started</a>');
+        expect(filled).not.toMatch(/href="[^"]*#(?:start|close)"/);
+        expect(filled).not.toMatch(/@@|<!--@/);
+      }
+    }
+    const onSignUp = fillPart("shared/nav.html", {
+      page: "signup",
+      closing: false,
+      signedIn: false,
+    });
+    expect(onSignUp).toContain(
+      '<a class="btn btn--sm" href="/signup" aria-current="page">Get started</a>',
+    );
   });
 
   it("refuse, by the part's name, a token, a flag or a block they cannot read", () => {
