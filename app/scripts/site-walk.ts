@@ -40,8 +40,9 @@
 // smallest way that leaves the route and its page the app's own, and each is said here:
 //   - a session older than fifteen minutes: the session's time is set back, as the owner;
 //   - a buyer with a Buying Pass: one row in `passes`, as the owner (no pass is sold);
-//   - a text the provider refuses, and a payment provider that does not answer a deletion: the
-//     stand-ins' own switches, for that buyer alone;
+//   - a text the provider refuses: the texting stand-in's own switch, for that number alone;
+//   - a payment provider that does not answer a deletion: the payment stand-in's call fails as
+//     one that is down does, for that buyer's customer alone;
 //   - the two answers to something of ours failing ("Nothing was deleted", "No link yet"): the
 //     app's own deletion, or its sign-in link for the delete page, is made to throw once for that
 //     buyer, at the door the route calls it through. Nothing else of the app is changed.
@@ -65,7 +66,7 @@ import { normaliseUsPhone } from "../src/account/phone.js";
 import { SIGNIN_LINK_PATH } from "../src/account/service.js";
 import { SIGNUP_CODE_SHAPE, signUpText } from "../src/account/signups.js";
 import { createAmbaron } from "../src/app.js";
-import { FakePayments, type StandInPresent } from "../src/billing/payments.js";
+import { FakePayments, PaymentsError, type StandInPresent } from "../src/billing/payments.js";
 import { loadConfig } from "../src/config.js";
 import { passes } from "../src/db/schema/pass.js";
 import { customerIdentities, searches, webSessions } from "../src/db/schema.js";
@@ -294,16 +295,17 @@ ambaron.start();
 
 /**
  * The provider customers whose deletion the stand-in payment provider does not answer, as a
- * provider that is down: the buyer's deletion then waits on it, and the page says the data is
- * being deleted. Through the stand-in's own switches, set as each call arrives for the customer it
- * names, so every other buyer's deletion is answered.
+ * provider that is down (an error with no status, and nothing deleted): the buyer's deletion then
+ * waits on it, and the page says the data is being deleted. Decided inside each call from the
+ * customer that call names and from nothing shared, so two deletions at once, or housekeeping
+ * carrying one on, cannot take each other's answer.
  */
 const providerSilentFor = new Set<string>();
-payments.whileDeleting = async () => {
-  payments.deleteOutcome = providerSilentFor.has(payments.deletedAsked.at(-1) ?? "")
-    ? { kind: "unknown", tookEffect: false }
-    : undefined;
-};
+const deleteCustomer = payments.deleteCustomer.bind(payments);
+payments.deleteCustomer = (input) =>
+  providerSilentFor.has(input.providerCustomerId)
+    ? Promise.reject(new PaymentsError("the stand-in payment provider did not answer"))
+    : deleteCustomer(input);
 
 /**
  * The buyers for whom the app's next deletion, or its next sign-in link from the delete page,
@@ -788,7 +790,8 @@ async function askDeleteLink(cookie: Cookie): Promise<number> {
 const BEFORE = {
   page: "Type DELETE to confirm",
   signInAgain: "Sign in again to do this",
-  refused: "Buying Pass",
+  // The refusal's own sentence: the site's bar names the Buying Pass on every page.
+  refused: "because it has a Buying Pass",
 } as const;
 
 const DELETE_STATES: Record<
