@@ -4,6 +4,7 @@
 // routes that serve them are tested through HTTP in test/email-pages.test.ts.
 
 import { describe, expect, it } from "vitest";
+import { SIGN_IN_MAIL_SUBJECT } from "../src/account/buyer-mail.js";
 import {
   EMAIL_CODE_AGAIN_PATH,
   EMAIL_CODE_PATH,
@@ -101,6 +102,20 @@ describe("the page where an emailed code is typed", () => {
     expect(words.replace(/10 minutes/g, "")).not.toMatch(/\d/);
     expect(other).toBe(one);
     expect(one).not.toMatch(/maya|example\.com/);
+  });
+
+  it("gives the pictured email the real mail's subject, in the drawing and in its alt text", () => {
+    const html = emailCodePage(SIGNIN);
+    const picture = html.slice(
+      html.indexOf('<div class="pc pc--mail"'),
+      html.indexOf("</section>"),
+    );
+    expect(SIGN_IN_MAIL_SUBJECT).toBe("Your Ambaron sign-in code");
+    expect(picture).toContain(
+      `<p class="pc-mail__row"><b>Ambaron</b><span>${SIGN_IN_MAIL_SUBJECT}</span></p>`,
+    );
+    expect(picture).toContain(`It reads: ${SIGN_IN_MAIL_SUBJECT}. Type this code`);
+    expect(picture).not.toContain("Your Ambaron code");
   });
 });
 
