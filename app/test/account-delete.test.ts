@@ -192,6 +192,10 @@ function siteWith(deletions: AccountDeletions | undefined): Hono {
   return app;
 }
 
+/** A refused form's one way back: the Account view, where "Delete my data" is offered. */
+const REFUSAL_BACK =
+  '<a class="btn btn--lg btn--block" href="/account/details">Go back and try again</a>';
+
 describe("the block that ends the Account view", () => {
   it("is last on the Account view, a plain link to the delete page, and posts nothing", async () => {
     const b = await buyer();
@@ -613,11 +617,14 @@ describe("the fresh sign-in", () => {
     const count = h.messaging.bodies(b.phone).length;
     const wrong = await post("/account/delete/sign-in", b, { form: "0".repeat(64) });
     expect(wrong.status).toBe(403);
+    // The refusal's way back is the Account view, where "Delete my data" is.
+    expect(await wrong.text()).toContain(REFUSAL_BACK);
     const elsewhere = await h.ambaron.http.request(
       "/account/delete/sign-in",
       form({ form: b.token }, { cookie: b.cookie, "sec-fetch-site": "cross-site" }),
     );
     expect(elsewhere.status).toBe(403);
+    expect(await elsewhere.text()).toContain(REFUSAL_BACK);
     expect(h.messaging.bodies(b.phone)).toHaveLength(count);
     expect(await chatLinks(b.customerId)).toBe(0);
   });
@@ -745,7 +752,9 @@ describe("the typed word", () => {
       confirm: "DELETE",
     });
     expect(wrongToken.status).toBe(403);
-    expect(await wrongToken.text()).toContain("Nothing was changed");
+    const refusal = await wrongToken.text();
+    expect(refusal).toContain("Nothing was changed");
+    expect(refusal).toContain(REFUSAL_BACK);
     const noToken = await post("/account/delete", b, { confirm: "DELETE" });
     expect(noToken.status).toBe(403);
     const elsewhere = await h.ambaron.http.request(
@@ -756,6 +765,7 @@ describe("the typed word", () => {
       ),
     );
     expect(elsewhere.status).toBe(403);
+    expect(await elsewhere.text()).toContain(REFUSAL_BACK);
     expect(await exists(b.customerId)).toBe(true);
     // Still signed in.
     const account = await h.ambaron.http.request("/account", { headers: { cookie: b.cookie } });
@@ -763,6 +773,15 @@ describe("the typed word", () => {
   });
 
   it("deletes for DELETE, ' delete ' and Delete: rows gone, cookie cleared, the old cookie opens nothing", async () => {
+    // A public page as someone with no session gets it. The terms mark their own item in the
+    // footer and the notice marks none, so the mark is taken out before the two are compared.
+    const visitorsPage = await (await h.ambaron.http.request("/terms")).text();
+    const part = (page: string, shape: RegExp) =>
+      shape.exec(page)?.[0].replaceAll(' aria-current="page"', "");
+    const barOf = (page: string) => part(page, /<header class="kt-nav"[\s\S]*?<\/header>/);
+    const footOf = (page: string) => part(page, /<footer class="kt-foot">[\s\S]*?<\/footer>/);
+    expect(barOf(visitorsPage)).toContain(">Log in</a>");
+    expect(footOf(visitorsPage)).toContain(">Log in</a>");
     for (const typed of ["DELETE", " delete ", "Delete"]) {
       const b = await buyer();
       const answer = await post("/account/delete", b, { form: b.token, confirm: typed });
@@ -779,6 +798,11 @@ describe("the typed word", () => {
       expect(html, typed).not.toMatch(/>Account<\/a>|href="\/account/);
       // It says no last text confirms it: a buyer who said STOP is sent none.
       expect(html, typed).not.toMatch(/last text/i);
+      // The reader is signed out, so the bar and the footer are a signed-out visitor's on a public
+      // page, to the letter: nothing of the account is left in either.
+      expect(html, typed).not.toContain("aria-current");
+      expect(barOf(html), typed).toBe(barOf(visitorsPage));
+      expect(footOf(html), typed).toBe(footOf(visitorsPage));
 
       expect(await exists(b.customerId), typed).toBe(false);
       const again = await h.ambaron.http.request("/account", { headers: { cookie: b.cookie } });

@@ -1,8 +1,8 @@
 // The pages of "Delete my data" (src/account/delete-pages.ts): the page before the button, the
-// Account view's block that links to it, and the panels its routes will answer with. No route
-// serves them yet; they are kept for the piece that does, and are held here to the private pages'
-// rules (src/site/policy.ts) so that the piece finds them already safe: no script, no style,
-// nothing from another site, every value escaped, and every way back to the Account view.
+// Account view's block that links to it, and the panels its routes answer with, each drawn here
+// from its function alone and held to the private pages' rules (src/site/policy.ts): no script, no
+// style, nothing from another site, every value escaped, and every way back to the Account view.
+// The routes that serve them are in test/account-delete.test.ts.
 
 import { describe, expect, it } from "vitest";
 import {
