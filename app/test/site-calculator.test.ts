@@ -11,6 +11,15 @@ import { escapeHtml } from "../src/site/html.js";
 import { MAX_FORM_BYTES, PRIVATE_CSP, PUBLIC_CSP } from "../src/site/policy.js";
 import { freshDatabase, type Harness, harness } from "./helpers.js";
 
+// The estimate's function is the real one, watched: the tests below read what the page asked it,
+// so that an example kept from an earlier request, or an estimate worked out from a refused field
+// and thrown away, cannot pass.
+vi.mock("../src/estimate/index.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/estimate/index.js")>();
+  return { ...actual, calculatorEstimate: vi.fn(actual.calculatorEstimate) };
+});
+const asked = vi.mocked(calculatorEstimate);
+
 let database: Database;
 let h: Harness;
 beforeAll(async () => {
@@ -106,7 +115,9 @@ describe("the empty page (GET)", () => {
     // It is not what the form's address names: nothing on this page is a visitor's result.
     expect(html).not.toContain('id="result"');
     const part = card(html);
-    // Headed with the example's car and ZIP code, never with the words of a visitor's own total.
+    // Headed as an example, in so many words, with its car and ZIP code: never with the words of a
+    // visitor's own total.
+    expect(EXAMPLE_LABEL).toBe("Example estimate for a $25,480 car in 33130");
     expect(EXAMPLE_LABEL).toContain(EXAMPLE_PRICE);
     expect(EXAMPLE_LABEL).toContain(CALCULATOR_EXAMPLE.zip);
     expect(part).toContain(
@@ -131,16 +142,29 @@ describe("the empty page (GET)", () => {
   it("works the example out with the app's clock on each request, not once at start", async () => {
     // A rate in the tables changes with the date (the next block's Broward surtax), so an example
     // worked out once, when the server started, could show a figure the form no longer gives.
-    const clock = vi.spyOn(h.clock, "now");
-    const html = await (await h.ambaron.http.request("/calculator")).text();
-    expect(clock, "the request read the clock").toHaveBeenCalled();
-    const asked = clock.mock.results.at(-1)?.value as Date;
-    const total = calculatorEstimate(CALCULATOR_EXAMPLE, asked).lines.find(
-      (line) => line.kind === "total",
-    );
-    expect(card(html)).toContain(
-      `<p class="kt-calc__total">${escapeHtml(total?.amount ?? "?")}</p>`,
-    );
+    const DAYS_60 = 60 * 24 * 60;
+    for (const minutes of [0, DAYS_60]) {
+      h.clock.advanceMinutes(minutes);
+      asked.mockClear();
+      const html = await (await h.ambaron.http.request("/calculator")).text();
+      // One estimate, the example's, at the clock's instant. A page kept from an earlier request
+      // would ask for none.
+      expect(asked.mock.calls).toEqual([[CALCULATOR_EXAMPLE, h.clock.now()]]);
+      const total = calculatorEstimate(CALCULATOR_EXAMPLE, h.clock.now()).lines.find(
+        (line) => line.kind === "total",
+      );
+      expect(card(html)).toContain(
+        `<p class="kt-calc__total">${escapeHtml(total?.amount ?? "?")}</p>`,
+      );
+    }
+    expect(h.clock.now().getUTCFullYear()).toBe(2027);
+    h.clock.advanceMinutes(-DAYS_60);
+  });
+
+  it("is built once when the app is made as well, so a file it names that is missing stops the start", () => {
+    asked.mockClear();
+    harness(database);
+    expect(asked.mock.calls.map(([input]) => input)).toEqual([CALCULATOR_EXAMPLE]);
   });
 });
 
@@ -283,8 +307,30 @@ describe("what the page refuses", () => {
 
   for (const [what, fields, sentences] of cases) {
     it(`refuses ${what} with its fixed sentence and 400, and works nothing out`, async () => {
+      asked.mockClear();
       const { status, html } = await post(fields);
       expect(status).toBe(400);
+      // The one estimate asked for is the example's: none from what was typed, not even one that
+      // is thrown away.
+      expect(asked.mock.calls.map(([input]) => input)).toEqual([CALCULATOR_EXAMPLE]);
+      // Each refused field is marked and points at its own sentence; a field that was taken is not.
+      for (const [name, sentence] of [
+        ["price", PRICE_PROBLEM],
+        ["zip", ZIP_PROBLEM],
+      ] as const) {
+        const input = new RegExp(`<input id="calc-${name}"[^>]*>`).exec(html)?.[0] ?? "";
+        if (sentences.includes(sentence)) {
+          expect(input, name).toContain(
+            `aria-invalid="true" aria-describedby="calc-${name}-problem"`,
+          );
+          expect(html, name).toContain(
+            `<p class="kt-calc__problem" id="calc-${name}-problem">${escapeHtml(sentence)}</p>`,
+          );
+        } else {
+          expect(input, name).not.toContain("aria-invalid");
+          expect(html, name).not.toContain(`id="calc-${name}-problem"`);
+        }
+      }
       for (const sentence of sentences) {
         expect(html).toContain(escapeHtml(sentence));
       }
@@ -304,6 +350,17 @@ describe("what the page refuses", () => {
     });
   }
 
+  it("heads the example as an example even when the refused form names its very price and ZIP code", async () => {
+    // "$25,480.00" is refused (not whole dollars), and the example beside it is a $25,480 car in
+    // the same ZIP code: its head must say it is an example, or it reads as the visitor's answer.
+    const { status, html } = await post({ price: "$25,480.00", zip: "33130" });
+    expect(status).toBe(400);
+    expect(html).not.toContain('id="result"');
+    expect(card(html)).toContain(
+      '<h2 class="kt-calc__k" id="calc-total">Example estimate for a $25,480 car in 33130</h2>',
+    );
+  });
+
   it("takes the highest price the estimate allows", async () => {
     const { status } = await post({ price: dollarText(CALCULATOR_PRICE_MAX), zip: "33101" });
     expect(status).toBe(200);
@@ -320,6 +377,9 @@ describe("what was typed", () => {
     expect(html).not.toContain('33101"><b>');
     expect(html).toContain(`value="${escapeHtml(hostile)}"`);
     expect(html).toContain(`value="${escapeHtml(`33101"><b>`)}"`);
+    // Each is on the page once, in its own field, and in no sentence or card.
+    expect(html.split(escapeHtml(hostile))).toHaveLength(2);
+    expect(html.split(escapeHtml(`33101"><b>`))).toHaveLength(2);
   });
 
   it("goes into no address and no log line", async () => {

@@ -51,6 +51,9 @@ export function registerSite(app: Hono, deps: SiteHttpDeps): void {
   // private class's headers. This runs around the path's own policy, which is public: it rewrites
   // the two headers on the finished answer.
   const now = deps.now ?? (() => new Date());
+  // Built once here too, and thrown away: a file the page names that does not exist stops the
+  // start, as it does for every page built at start, and never fails a visitor's request.
+  calculatorPage(now());
   app.use("/calculator", async (c, next) => {
     await next();
     if (c.req.method === "POST") {

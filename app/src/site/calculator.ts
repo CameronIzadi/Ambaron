@@ -97,8 +97,12 @@ function problemLine(id: string, words: string): string {
  * the estimate's own for that price and ZIP code, never typed here.
  */
 export const CALCULATOR_EXAMPLE = { priceDollars: 25_480, zip: "33130" } as const;
-/** What the example's card is headed with, so it is never read as the visitor's own total. */
-export const EXAMPLE_LABEL = `Out the door, for a ${dollarText(CALCULATOR_EXAMPLE.priceDollars)} car in ${CALCULATOR_EXAMPLE.zip}`;
+/**
+ * What the example's card is headed with. It says "Example" outright, so that it is never read as
+ * the visitor's own total: beside a refused field it may show the very price and ZIP code they
+ * meant ("$25,480.00" is refused, and the example is a $25,480 car).
+ */
+export const EXAMPLE_LABEL = `Example estimate for a ${dollarText(CALCULATOR_EXAMPLE.priceDollars)} car in ${CALCULATOR_EXAMPLE.zip}`;
 
 /**
  * The left column: the head, its line, and the form with what was typed written back, escaped,
