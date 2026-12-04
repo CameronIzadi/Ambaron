@@ -487,7 +487,8 @@ async function answer(request: Request, env: unknown): Promise<Response> {
     return new Response(null, { status: 303, headers: { location: await dealerInvite() } });
   }
   if (url.pathname === SHOWN_PATH && request.method === "GET") {
-    const shown = SHOWN[url.searchParams.get("page") ?? ""];
+    const name = url.searchParams.get("page") ?? "";
+    const shown = Object.hasOwn(SHOWN, name) ? SHOWN[name] : undefined;
     return shown
       ? new Response(shown.page(), { headers: { ...shown.headers, "content-type": HTML } })
       : new Response("The walk shows no such page.", { status: 404 });
