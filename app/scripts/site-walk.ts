@@ -8,9 +8,14 @@
 //
 //   npx --no -- tsx scripts/site-walk.ts [--port 4321] [--out <file>]
 //
-// Nothing leaves this machine. Every provider is the app's own stand-in, the settings are built
-// here by hand (no .env is read), the global fetch is replaced by one that refuses any host but
-// this machine, and Google is stood in for in this process: its key set and token endpoint
+// Nothing leaves this machine from this process. Every provider is the app's own stand-in, the
+// settings are built here by hand (no .env is read), the global fetch is replaced by one that
+// refuses any host but this machine, the script refuses to start when Node is told to send its
+// requests through a proxy from the environment, and the walk's file is written only to a local
+// path. A browser is its own process: the card page (GET /account/card) names Stripe's script, so
+// a browser that opens it asks Stripe for that file unless it is stopped there, as
+// prototypes/tools/site_walk.py stops every request to another host. Google is stood in for in
+// this process: its key set and token endpoint
 // through the flow's own fetch hook (as test/account-google.test.ts does), and its authorisation
 // page by a small endpoint this script serves, `/__walk/google/authorize`, which agrees at once
 // and sends the browser straight back to the app's callback. The one change made to the app's
@@ -83,6 +88,24 @@ if (!Number.isInteger(port) || port < 1024 || port > 65535 || port === 3000) {
   process.exit(2);
 }
 const outFile = resolve(args.out ?? join(tmpdir(), "ambaron-site-walk.json"));
+if (/^[\\/]{2}/.test(outFile)) {
+  // The file holds the walk's session cookies: never onto another machine's share.
+  console.error("site-walk: --out must be a path on this machine, not a network share");
+  process.exit(2);
+}
+// With this set, Node's own fetch would send a request for 127.0.0.1 to a proxy named in the
+// environment, past the check on the host below.
+const proxied =
+  Boolean(process.env.NODE_USE_ENV_PROXY) ||
+  [...process.execArgv, process.env.NODE_OPTIONS ?? ""].some((arg) =>
+    arg.includes("--use-env-proxy"),
+  );
+if (proxied) {
+  console.error(
+    "site-walk: Node is set to use a proxy from the environment, and the walk uses none",
+  );
+  process.exit(2);
+}
 const base = `http://${HOST}:${port}`;
 
 // --- Nothing leaves this machine ---
