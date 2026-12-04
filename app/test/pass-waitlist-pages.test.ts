@@ -382,6 +382,7 @@ describe("a signed-in buyer whose account is being deleted or is gone", () => {
     account.session = async () => ({
       ...session,
       id: "00000000-0000-4000-8000-000000000001",
+      via: "link",
       byTextedLink: true,
       signedInAt: h.clock.now(),
     });

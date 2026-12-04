@@ -2,7 +2,7 @@
 // Google"): a text that carries a Google account's code ties nothing; Ambaron asks that phone, in
 // fixed words that name the account, to reply YES, and only that YES, while the question is live,
 // ties the account. The accounts and their codes are made here directly as the owner role, as
-// Account.googleSignIn and Account.googlePhoneStep make them, so these tests stand apart from the
+// Account.googleSignIn and Account.phoneStep make them, so these tests stand apart from the
 // website's half.
 
 import { randomUUID } from "node:crypto";
@@ -31,10 +31,10 @@ import {
   customerCards,
   customerIdentities,
   events,
-  googleAccounts,
   messages,
   runs,
   signups,
+  webAccounts,
   webSessions,
 } from "../src/db/schema.js";
 import { type Scope, systemRun } from "../src/db/scope.js";
@@ -76,9 +76,13 @@ async function googleAccount(h: Harness, email = `person${subs + 1}@gmail.com`):
   subs += 1;
   const [row] = await systemRun(h.ambaron.db, (tx) =>
     tx
-      .insert(googleAccounts)
-      .values({ sub: `google-sub-${subs}-${randomUUID()}`, email, emailAuthoritative: true })
-      .returning({ id: googleAccounts.id }),
+      .insert(webAccounts)
+      .values({
+        googleSub: `google-sub-${subs}-${randomUUID()}`,
+        googleEmail: email,
+        googleAuthoritative: true,
+      })
+      .returning({ id: webAccounts.id }),
   );
   if (!row) {
     throw new Error("the Google account was not made");
@@ -86,15 +90,15 @@ async function googleAccount(h: Harness, email = `person${subs + 1}@gmail.com`):
   return row.id;
 }
 
-/** The code "One step left" shows a Google account, as Account.googlePhoneStep makes it. */
+/** The code "One step left" shows a Google account, as Account.phoneStep makes it. */
 async function googleCode(h: Harness, accountId: string, webSessionId?: string): Promise<string> {
   const account = await accountRow(h, accountId);
   return systemRun(h.ambaron.db, (tx) =>
     storeSignUp(tx, {
-      email: account.email,
+      email: String(account.googleEmail),
       addressHash: undefined,
       now: h.clock.now(),
-      googleAccountId: accountId,
+      accountId: accountId,
       lifeMs: GOOGLE_CODE_LIFE_MS,
       webSessionId,
     }),
@@ -107,7 +111,7 @@ async function googleSession(h: Harness, accountId: string): Promise<string> {
     tx
       .insert(webSessions)
       .values({
-        googleAccountId: accountId,
+        accountId: accountId,
         secretHash: randomUUID(),
         expiresAt: new Date(h.clock.now().getTime() + 24 * 60 * 60_000),
         lastUsedAt: h.clock.now(),
@@ -123,10 +127,7 @@ async function googleSession(h: Harness, accountId: string): Promise<string> {
 /** The ids of the sessions a Google account has. */
 async function sessionsOf(h: Harness, accountId: string): Promise<string[]> {
   const rows = await systemRun(h.ambaron.db, (tx) =>
-    tx
-      .select({ id: webSessions.id })
-      .from(webSessions)
-      .where(eq(webSessions.googleAccountId, accountId)),
+    tx.select({ id: webSessions.id }).from(webSessions).where(eq(webSessions.accountId, accountId)),
   );
   return rows.map((row) => row.id).sort();
 }
@@ -151,7 +152,7 @@ async function typedCode(h: Harness, email: string): Promise<string> {
 
 async function accountRow(h: Harness, id: string) {
   const [row] = await systemRun(h.ambaron.db, (tx) =>
-    tx.select().from(googleAccounts).where(eq(googleAccounts.id, id)),
+    tx.select().from(webAccounts).where(eq(webAccounts.id, id)),
   );
   if (!row) {
     throw new Error("no such Google account");
@@ -260,15 +261,15 @@ describe("a text that carries a Google account's code", () => {
     expect(row.askedUntil?.getTime()).toBe(h.clock.now().getTime() + GOOGLE_QUESTION_LIFE_MS);
   });
 
-  it("writes the question in fixed words that name the account", () => {
+  it("writes the question in fixed words that name the account, one wording for either kind", () => {
     expect(googleQuestionText("dana@gmail.com")).toBe(
-      "Reply YES to connect the Google account dana@gmail.com to this number, so that you can open your Ambaron account on the website with it. If that is not your Google account, do not reply YES.",
+      "Reply YES to connect the Ambaron account signed in as dana@gmail.com to this number, so that you can open your account on the website. If that is not your address, do not reply YES.",
     );
     expect(GOOGLE_CONNECTED_TEXT).toBe(
-      "Connected. You can now sign in on the Ambaron website with Google.",
+      "Connected. You can now open your Ambaron account on the website.",
     );
     expect(GOOGLE_ALREADY_TEXT).toBe(
-      "This number's Ambaron account already signs in with another Google account. To change it, sign in on the website and disconnect that one first.",
+      "This number's Ambaron account already has a sign-in on the website. Sign in there to add another way.",
     );
   });
 
@@ -402,9 +403,9 @@ describe("a text that carries a Google account's code", () => {
     const theirs = await googleAccount(h, "theirs@gmail.com");
     await systemRun(h.ambaron.db, (tx) =>
       tx
-        .update(googleAccounts)
+        .update(webAccounts)
         .set({ customerId, connectedAt: h.clock.now() })
-        .where(eq(googleAccounts.id, theirs)),
+        .where(eq(webAccounts.id, theirs)),
     );
     const other = await googleAccount(h, "other@gmail.com");
     await h.text(phone, signUpText(await googleCode(h, other)), { chatId: CHAT });
@@ -460,9 +461,9 @@ describe("a text that carries a Google account's code", () => {
     const { customerId: someoneElse } = await buyer(h, "else@example.com");
     await systemRun(h.ambaron.db, (tx) =>
       tx
-        .update(googleAccounts)
+        .update(webAccounts)
         .set({ customerId: someoneElse, connectedAt: h.clock.now() })
-        .where(eq(googleAccounts.id, accountId)),
+        .where(eq(webAccounts.id, accountId)),
     );
     await h.text(phone, signUpText(code), { chatId: CHAT });
     const row = await accountRow(h, accountId);
@@ -494,7 +495,7 @@ describe("a text that carries a Google account's code", () => {
     expect((await accountRow(h, one)).askedCustomerId).toBe(customerId);
     // The repeat's claim of the second code was undone with its transaction.
     const unused = await systemRun(h.ambaron.db, (tx) =>
-      tx.select({ usedAt: signups.usedAt }).from(signups).where(eq(signups.googleAccountId, two)),
+      tx.select({ usedAt: signups.usedAt }).from(signups).where(eq(signups.accountId, two)),
     );
     expect(unused).toEqual([{ usedAt: null }]);
     expect((await accountRow(h, two)).askedCustomerId).toBeNull();
@@ -723,7 +724,7 @@ describe("which YES ties the account (the pass's own tests for its question)", (
     const live = await systemRun(h.ambaron.db, (tx) =>
       tx.$count(
         signups,
-        sql`${signups.googleAccountId} = ${accountId} and ${signups.usedAt} is null and ${signups.expiresAt} > ${h.clock.now().toISOString()}::timestamptz`,
+        sql`${signups.accountId} = ${accountId} and ${signups.usedAt} is null and ${signups.expiresAt} > ${h.clock.now().toISOString()}::timestamptz`,
       ),
     );
     expect(live).toBe(0);

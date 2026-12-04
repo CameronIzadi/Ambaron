@@ -88,13 +88,14 @@ ${row("p-13", "2022 Mazda CX-5 Select", "$25,150", "22,870 mi", "")}
  * The emailed code: the email, as one card on the painting. Its code is drawn as six marks, never
  * as digits: the form beside it asks for six digits, and a visitor could take digits in the picture
  * for the code and type them (the owner, 3 December 2026). The real one is only ever in the email.
- * It does not move: the card it is built after does not.
+ * It does not move: the card it is built after does not. Its subject line is the real mail's
+ * (SIGN_IN_MAIL_SUBJECT in buyer-mail.ts), which test/email-code-page.test.ts holds it to.
  */
 function mailPicture(): string {
-  return `<div class="pc pc--mail" role="img" aria-label="Example of the email from Ambaron that carries a sign-in code. It reads: Your Ambaron code. Type this code on the page you came from. It works once and for 10 minutes.">
+  return `<div class="pc pc--mail" role="img" aria-label="Example of the email from Ambaron that carries a sign-in code. It reads: Your Ambaron sign-in code. Type this code on the page you came from. It works once and for 10 minutes.">
 <div class="pc__in" aria-hidden="true">
 <div class="pc-win pc-mail__letter">
-<p class="pc-mail__row"><b>Ambaron</b><span>Your Ambaron code</span></p>
+<p class="pc-mail__row"><b>Ambaron</b><span>Your Ambaron sign-in code</span></p>
 <div class="pc-mail__box">
 <p class="pc-mail__subject"><b>Sign-in code</b> to you</p>
 <p class="pc-mail__say">Type this code on the page you came from.</p>

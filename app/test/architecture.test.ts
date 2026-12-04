@@ -120,7 +120,7 @@ describe("boundaries in the code", () => {
     // Any mention counts, an import included, so a new use cannot slip past this list.
     const users = files.filter((file) => file.text.includes("systemRun")).map((file) => file.name);
     expect(users.sort()).toEqual([
-      "src/account/google-connect.ts", // the question on the phone that names a Google account, and the YES that ties it: google_accounts and signups have no grant for the run role
+      "src/account/google-connect.ts", // the question on the phone that names an account, and the YES that ties it: google_accounts and signups have no grant for the run role
       "src/account/service.ts", // the website: a sign-in link or a session is found by its hash before any customer is known, and its tables have no grant for the run role
       "src/account/waitlist.ts", // the sign-up cap and the waitlist: the count looks across customers and sign-ups, and waitlist has no grant for the run role
       "src/actions/outbox.ts", // the sweeps, which look across customers for stuck work
@@ -169,6 +169,30 @@ describe("boundaries in the code", () => {
     expect(closing?.text).not.toMatch(/\.(insert|update|delete)\(/);
   });
 
+  it("reaches the website's accounts only from the account service and the question on the phone", () => {
+    // AGENTS.md, rule 13: google_accounts (webAccounts in the code), an account Google or a mailed
+    // code opened, is the owner's alone, reached through its Drizzle object from these two files and
+    // no other. (src/deletion/rows.ts names the table in its list of a buyer's rows and leaves its
+    // removal to removeAccountRows in src/account/service.ts.)
+    const reachers = files
+      .filter((file) => /\bwebAccounts\b/.test(file.text))
+      .map((file) => file.name);
+    expect(reachers.sort()).toEqual([
+      "src/account/google-connect.ts",
+      "src/account/service.ts",
+      "src/db/schema.ts",
+    ]);
+  });
+
+  it("reaches the codes mailed to prove an address only from their own file", () => {
+    // AGENTS.md, rule 13: email_codes is the owner's alone. src/account/email-codes.ts holds every
+    // statement on it, each in a transaction its caller (src/account/service.ts) opened as the owner.
+    const reachers = files
+      .filter((file) => /\bemailCodes\b/.test(file.text))
+      .map((file) => file.name);
+    expect(reachers.sort()).toEqual(["src/account/email-codes.ts", "src/db/schema.ts"]);
+  });
+
   it("renews a run's claim only through the one function that takes the buyer's lock first", () => {
     // One order for the two (AGENTS.md, "Deciding for a customer"; docs/deletion.md, "The door"):
     // the door takes the buyer's lock and then ends the buyer's events, so a writer that renewed
@@ -207,6 +231,7 @@ describe("boundaries in the code", () => {
       .filter((file) => /\bvault\.open(Bytes)?\(|insertSecrets\(/.test(file.text))
       .map((file) => file.name);
     expect(openers.sort()).toEqual([
+      "src/account/email-door.ts", // the email cookie, opened where a typed code is matched to it
       "src/account/google.ts", // the Google sign-in cookie, opened where the return is matched to it
       "src/actions/outbox.ts", // at send time
       "src/secrets/vault.ts", // where it is defined
@@ -290,8 +315,11 @@ describe("boundaries in the code", () => {
     // no customer, and only owner-role code in src/dealers/directory.ts reaches them.
     // owner_faults (a fault the owner must act on himself, docs/owner.md) belongs to no customer
     // either, and only owner-role code in src/owner/ reaches it.
+    // email_codes (a code mailed to prove an address, docs/account.md, "Signing in by email") is
+    // nobody's until it is typed, as signups is, and only src/account/email-codes.ts reaches it.
     const closed = [
       "signups",
+      "email_codes",
       "turned_away",
       "waitlist",
       "dealer_invites",
@@ -315,7 +343,7 @@ describe("boundaries in the code", () => {
     // dealer's yes and of its no, which may name a buyer's stored email with its buyer),
     // dealer_send_receipts (what code recorded of each email it sent, which reports are matched
     // against) and dealer_future_questions (the email that asked a dealer about future requests).
-    // google_accounts (a Google account that signed in to Ambaron, tied to a buyer or not yet) is
+    // google_accounts (an account on the website, opened by Google or a mailed code, tied to a buyer or not yet) is
     // behind the website as signin_links is, and only the account's own code reaches it
     // (src/account/service.ts and src/account/google-connect.ts, docs/account.md).
     const noGrant = [

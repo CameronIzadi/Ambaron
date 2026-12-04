@@ -15,7 +15,7 @@ import { GOOGLE_CODE_LIFE_MS } from "../src/account/google-store.js";
 import { signUpText, storeSignUp } from "../src/account/signups.js";
 import type { Database } from "../src/db/client.js";
 import { lockArrival } from "../src/db/queries.js";
-import { customerIdentities, googleAccounts, signups, webSessions } from "../src/db/schema.js";
+import { customerIdentities, signups, webAccounts, webSessions } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
 import { freshDatabase, type Harness, harness, newPhone, replyOnce } from "./helpers.js";
 
@@ -115,9 +115,9 @@ async function accountWithTwoCodes(h: Harness) {
   const email = "dana@gmail.com";
   return systemRun(h.ambaron.db, async (tx) => {
     const [account] = await tx
-      .insert(googleAccounts)
-      .values({ sub, email, emailAuthoritative: true })
-      .returning({ id: googleAccounts.id });
+      .insert(webAccounts)
+      .values({ googleSub: sub, googleEmail: email, googleAuthoritative: true })
+      .returning({ id: webAccounts.id });
     if (!account) {
       throw new Error("the Google account was not made");
     }
@@ -126,7 +126,7 @@ async function accountWithTwoCodes(h: Harness) {
         email,
         addressHash: undefined,
         now: h.clock.now(),
-        googleAccountId: account.id,
+        accountId: account.id,
         lifeMs: GOOGLE_CODE_LIFE_MS,
       });
     return { id: account.id, sub, email, first: await code(), second: await code() };
@@ -155,7 +155,7 @@ function accepted(result: Awaited<ReturnType<Harness["text"]>>): string {
 
 async function accountRow(h: Harness, id: string) {
   const [row] = await systemRun(h.ambaron.db, (tx) =>
-    tx.select().from(googleAccounts).where(eq(googleAccounts.id, id)),
+    tx.select().from(webAccounts).where(eq(webAccounts.id, id)),
   );
   return row;
 }
@@ -165,7 +165,7 @@ async function liveCodes(h: Harness, accountId: string): Promise<number> {
   return systemRun(h.ambaron.db, (tx) =>
     tx.$count(
       signups,
-      sql`${signups.googleAccountId} = ${accountId} and ${signups.usedAt} is null and ${signups.expiresAt} > ${h.clock.now().toISOString()}::timestamptz`,
+      sql`${signups.accountId} = ${accountId} and ${signups.usedAt} is null and ${signups.expiresAt} > ${h.clock.now().toISOString()}::timestamptz`,
     ),
   );
 }

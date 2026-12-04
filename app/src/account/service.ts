@@ -1,7 +1,9 @@
-// The buyer's account on the website: sign-ups, sign-in links, sessions and Google accounts.
+// The buyer's account on the website: sign-ups, sign-in links, sessions and accounts (one opened
+// by "Continue with Google", one opened by a code mailed to an address, or one that holds both).
 //
 // This is the one file that reaches the three tables behind the website for the website's own
-// pages, and google_accounts beside them (src/account/google-connect.ts reaches google_accounts
+// pages, and google_accounts beside them (webAccounts in the code: the table keeps its first name
+// while a deploy runs; src/account/google-connect.ts reaches it
 // and signups too, for the question on the phone and the YES that ties a phone to a Google
 // account). None of them has a grant for the run role, so every query here runs as the owner, through
 // systemRun, and a link or a session is found by its hash before any customer is known.
@@ -43,22 +45,39 @@ import {
   actions,
   customerIdentities,
   customers,
-  googleAccounts,
+  type SessionVia,
   signinLinks,
   signups,
+  webAccounts,
   webSessions,
 } from "../db/schema.js";
 import { type Claim, customerScope, renewClaimForBuyer, systemRun } from "../db/scope.js";
 import { isClosing } from "../deletion/closing.js";
 import type { Vault } from "../secrets/vault.js";
 import { secretPlaceholder } from "../secrets/vault.js";
+import {
+  accountAddress,
+  type EmailSignInAnswer,
+  type PhoneStep,
+  type ProveAnswer,
+} from "./account-types.js";
 import { type AccountFacts, readAccountView } from "./account-view.js";
+import type { BuyerMailOutcome } from "./buyer-mail.js";
+import {
+  deleteEmailCodesFor,
+  emailRequestIsOpen,
+  recordEmailCodeMail,
+  type StoredEmailCode,
+  storeEmailCode,
+  sweepEmailCodes,
+  tryEmailCode,
+} from "./email-codes.js";
+import type { EmailIntent, EmailRedeemed } from "./email-types.js";
 import { GOOGLE_CODE_LIFE_MS, GOOGLE_CODES_PER_DAY, lockGoogleAccounts } from "./google-store.js";
 import type {
   GoogleAccountView,
   GoogleConnectAnswer,
   GoogleConnectSession,
-  GooglePhoneStep,
   GoogleProof,
   GoogleSignInAnswer,
 } from "./google-types.js";
@@ -178,29 +197,52 @@ export interface AccountDeps {
   googleEnabled?: boolean | undefined;
 }
 
-/** A buyer's session: one a texted link started, or one a Google account tied to them started. */
+/**
+ * A buyer's session: one a texted link started, or one an account tied to them started (by
+ * "Continue with Google" or by a mailed code).
+ */
 export interface Session {
   /** The session row's own id: what a Google connect is bound to (docs/account.md). */
   id: string;
   customerId: string;
   /** What every form on a signed-in page must carry back. */
   formToken: string;
-  /** True when a texted link's tap started this session, false when "Continue with Google" did. */
+  /** How the session was started (sessionVia). */
+  via: SessionVia;
+  /** True exactly when `via` is "link": a texted link's tap started this session. */
   byTextedLink: boolean;
   /**
-   * When the session was made: by the tap on a texted link or by "Continue with Google", so this is
-   * when the buyer last signed in. "Delete my data" asks for one made in the last minutes.
+   * When the session was made: by the tap on a texted link, by "Continue with Google" or by a
+   * mailed code, so this is when the buyer last signed in. "Delete my data" asks for one made in
+   * the last minutes.
    */
   signedInAt: Date;
 }
 
 /**
- * Who a session cookie names: a buyer, or a Google account that has signed in and has no phone
- * yet, whose one page is "One step left" (docs/account.md, "Signing in with Google").
+ * Who a session cookie names: a buyer, or an account that has signed in and has no phone yet,
+ * whose one page is "One step left" (docs/account.md, "Signing in with Google"). `email` is the
+ * account's address (accountAddress), and `via` how this session was started.
  */
 export type Visitor =
   | { kind: "buyer"; session: Session }
-  | { kind: "google"; sessionId: string; accountId: string; email: string; formToken: string };
+  | {
+      kind: "account";
+      sessionId: string;
+      accountId: string;
+      email: string;
+      formToken: string;
+      via: "google" | "email";
+    };
+
+/**
+ * How a session was started, read from its row: its `via`, or for a row the server of the version
+ * before this one wrote, which writes none, "link" when it names a customer and "google" otherwise,
+ * which is true of every row that version writes (drizzle/0044_web_accounts_rights.sql).
+ */
+export function sessionVia(row: { via: SessionVia | null; customerId: string | null }): SessionVia {
+  return row.via ?? (row.customerId !== null ? "link" : "google");
+}
 
 export type SignUpResult =
   | { ok: true; code: string }
@@ -215,18 +257,18 @@ export type SignUpResult =
  * Ends every web session of one customer and removes their sign-in links, in the caller's owner
  * transaction: the deletion's door (docs/deletion.md, docs/account.md). The links go first, so a
  * tap on one that is being redeemed at this moment has committed its session before the sessions
- * are ended, and that session is ended too. The sessions of their Google account are ended with
- * the ones a texted link started: such a session names the Google account and no customer. The
- * account's row is locked first, so a Google sign-in in flight, which holds it, has committed its
- * session before the sessions are ended, and that one is ended too.
+ * are ended, and that session is ended too. The sessions of their account (Google's or a mailed
+ * code's) are ended with the ones a texted link started: such a session names the account and no
+ * customer. The account's row is locked first, so a sign-in in flight, which holds it, has committed
+ * its session before the sessions are ended, and that one is ended too.
  */
 export async function endEverySession(tx: Tx, customerId: string, now: Date): Promise<void> {
   await tx.delete(signinLinks).where(eq(signinLinks.customerId, customerId));
   const google = (
     await tx
-      .select({ id: googleAccounts.id })
-      .from(googleAccounts)
-      .where(eq(googleAccounts.customerId, customerId))
+      .select({ id: webAccounts.id })
+      .from(webAccounts)
+      .where(eq(webAccounts.customerId, customerId))
       .for("update")
   ).map((row) => row.id);
   await tx
@@ -236,7 +278,7 @@ export async function endEverySession(tx: Tx, customerId: string, now: Date): Pr
       and(
         isNull(webSessions.endedAt),
         google.length > 0
-          ? or(eq(webSessions.customerId, customerId), inArray(webSessions.googleAccountId, google))
+          ? or(eq(webSessions.customerId, customerId), inArray(webSessions.accountId, google))
           : eq(webSessions.customerId, customerId),
       ),
     );
@@ -246,19 +288,25 @@ export async function endEverySession(tx: Tx, customerId: string, now: Date): Pr
  * Removes what the website holds of one customer, in the caller's owner transaction: the
  * deletion's last step (docs/deletion.md). In this order:
  * - their sign-in links, and the sessions a texted link started, which name the customer;
- * - their Google account, whose codes are removed first and whose sessions go with it by the
+ * - their account, with its Google side and the address a code proved on it (one row), whose codes
+ *   are removed first and whose sessions go with it by the
  *   foreign key's cascade: a session it started names it and no customer. The codes go first in
  *   the order the router takes the two (a code's row, then the account's). None of them is a row
  *   a text's ingest can hold locked while it waits on this buyer: an ingest locks only a live
  *   code's row, every tie ends the account's live codes (expireGoogleCodes, at the phone's YES and
- *   at Connect Google), and no code is made for an account that has a buyer (googlePhoneStep reads
+ *   at Connect Google), and no code is made for an account that has a buyer (phoneStep reads
  *   the account FOR SHARE, so a tie waits for a code being made and then ends it);
- * - the question on the phone of any other Google account that was asked of this customer
+ * - the question on the phone of any other account that was asked of this customer
  *   (`asked_customer_id`), taken off that account, which is someone else's and stays;
  * - every USED sign-up whose email is the one on their card, compared as signups stores it
  *   (cleaned when it was taken): a sign-up holds no customer id, so the address is how it is
  *   found. An unused one may be another person's who typed the same address, and its code still
- *   works for them: it is left to go by its own expiry within a day.
+ *   works for them: it is left to go by its own expiry within a day;
+ * - every code mailed to prove an address (email_codes) for the address their account proved, its
+ *   Google address and the address on their card, compared in lower case. A code holds no customer
+ *   id and no account: the address is how it is found, and each holds one. They go before the
+ *   account, whose addresses are read first, and with no lock of their own: a try at a code holds
+ *   its row only while its transaction runs, and this waits for it.
  */
 export async function removeAccountRows(
   tx: Tx,
@@ -266,20 +314,28 @@ export async function removeAccountRows(
 ): Promise<void> {
   await tx.delete(signinLinks).where(eq(signinLinks.customerId, input.customerId));
   await tx.delete(webSessions).where(eq(webSessions.customerId, input.customerId));
-  const own = (
-    await tx
-      .select({ id: googleAccounts.id })
-      .from(googleAccounts)
-      .where(eq(googleAccounts.customerId, input.customerId))
-  ).map((row) => row.id);
+  const accounts = await tx
+    .select({
+      id: webAccounts.id,
+      provedEmail: webAccounts.provedEmail,
+      googleEmail: webAccounts.googleEmail,
+    })
+    .from(webAccounts)
+    .where(eq(webAccounts.customerId, input.customerId));
+  const own = accounts.map((row) => row.id);
+  const addresses = [
+    ...accounts.flatMap((row) => [row.provedEmail, row.googleEmail]),
+    input.email,
+  ].filter((email): email is string => typeof email === "string" && email.length > 0);
+  await deleteEmailCodesFor(tx, addresses);
   if (own.length > 0) {
-    await tx.delete(signups).where(inArray(signups.googleAccountId, own));
-    await tx.delete(googleAccounts).where(inArray(googleAccounts.id, own));
+    await tx.delete(signups).where(inArray(signups.accountId, own));
+    await tx.delete(webAccounts).where(inArray(webAccounts.id, own));
   }
   await tx
-    .update(googleAccounts)
+    .update(webAccounts)
     .set({ askedCustomerId: null, askedUntil: null, askedEventId: null, askedSessionId: null })
-    .where(eq(googleAccounts.askedCustomerId, input.customerId));
+    .where(eq(webAccounts.askedCustomerId, input.customerId));
   if (input.email !== undefined) {
     await tx.delete(signups).where(and(eq(signups.email, input.email), isNotNull(signups.usedAt)));
   }
@@ -323,11 +379,11 @@ export class Account {
       const since = new Date(now.getTime() - DAY_MS);
       // A code shown to a signed-in Google account is not a sign-up of the form's: it needs a
       // Google sign-in to be made, lives minutes and replaces the account's earlier one
-      // (googlePhoneStep), so it is not counted against the form's limits.
+      // (phoneStep), so it is not counted against the form's limits.
       const [all] = await tx
         .select({ total: count() })
         .from(signups)
-        .where(and(gt(signups.createdAt, since), isNull(signups.googleAccountId)));
+        .where(and(gt(signups.createdAt, since), isNull(signups.accountId)));
       // A row the form put on the waitlist counts as a sign-up does (docs/signup-cap.md).
       if ((all?.total ?? 0) + (await waitlistRowsSince(tx, since)) >= SIGNUPS_IN_ALL) {
         return { ok: false, reason: "limit" };
@@ -746,6 +802,13 @@ export class Account {
    * tag follows it when the account page is read. A Google account tied to a buyer whose deletion
    * has closed the door signs nobody in (`closed`), and nothing is made or changed. Nothing here
    * takes the cap's lock (lockGoogleAccounts says why that matters).
+   *
+   * One join, and only one (docs/account.md, "One account, two ways to prove it"): a Google account
+   * not seen before, for an address Google is authoritative for, is added to the account a mailed
+   * code proved that address on, when that account has no Google account yet, instead of a new
+   * account being made. Both sides then prove the same inbox. That account's row is read FOR UPDATE
+   * and written only while it still has no Google account, so two first presses together add one
+   * and the other finds it by Google's id. An address Google is not authoritative for joins nothing.
    */
   async googleSignIn(proof: GoogleProof): Promise<GoogleSignInAnswer> {
     const email = cleanSignUpEmail(proof.email);
@@ -755,20 +818,37 @@ export class Account {
     const authoritative = proof.authoritative === true;
     const now = this.deps.clock.now();
     return systemRun(this.deps.db, async (tx): Promise<GoogleSignInAnswer> => {
+      const google = {
+        googleSub: proof.sub,
+        googleEmail: email,
+        googleAuthoritative: authoritative,
+      };
+      if (authoritative) {
+        const joined = await joinGoogleToProved(tx, google);
+        if (joined === "closed") {
+          return { kind: "closed" };
+        }
+        if (joined !== undefined) {
+          return {
+            kind: "session",
+            secret: await startSession(tx, { accountId: joined, via: "google" }, now),
+          };
+        }
+      }
       const makeOrFind = async () => {
         await tx
-          .insert(googleAccounts)
-          .values({ sub: proof.sub, email, emailAuthoritative: authoritative, createdAt: now })
-          .onConflictDoNothing({ target: googleAccounts.sub });
+          .insert(webAccounts)
+          .values({ ...google, createdAt: now })
+          .onConflictDoNothing({ target: webAccounts.googleSub });
         const [row] = await tx
           .select({
-            id: googleAccounts.id,
-            customerId: googleAccounts.customerId,
-            email: googleAccounts.email,
-            emailAuthoritative: googleAccounts.emailAuthoritative,
+            id: webAccounts.id,
+            customerId: webAccounts.customerId,
+            email: webAccounts.googleEmail,
+            authoritative: webAccounts.googleAuthoritative,
           })
-          .from(googleAccounts)
-          .where(eq(googleAccounts.sub, proof.sub))
+          .from(webAccounts)
+          .where(eq(webAccounts.googleSub, proof.sub))
           .limit(1)
           .for("update");
         return row;
@@ -782,22 +862,23 @@ export class Account {
       if (account.customerId !== null && (await isClosing(tx, account.customerId))) {
         return { kind: "closed" };
       }
-      if (account.email !== email || account.emailAuthoritative !== authoritative) {
+      if (account.email !== email || account.authoritative !== authoritative) {
         await tx
-          .update(googleAccounts)
-          .set({ email, emailAuthoritative: authoritative })
-          .where(eq(googleAccounts.id, account.id));
+          .update(webAccounts)
+          .set({ googleEmail: email, googleAuthoritative: authoritative })
+          .where(eq(webAccounts.id, account.id));
       }
       return {
         kind: "session",
-        secret: await startSession(tx, { googleAccountId: account.id }, now),
+        secret: await startSession(tx, { accountId: account.id, via: "google" }, now),
       };
     });
   }
 
   /**
-   * The step a signed-in Google account with no phone yet is shown, for one load of the page in
-   * the session `sessionId`: its address and a sign-up code made now. The code names the account
+   * The step a signed-in account with no phone yet is shown, whether Google or a mailed code opened
+   * it, for one load of the page in the session `sessionId`: its address (accountAddress) and a
+   * sign-up code made now. The code names the account
    * and that session, works once and lives GOOGLE_CODE_LIFE_MS. An earlier code is left to run its
    * course: a second load, even one another site's link caused, must not end the code on a page
    * the person is reading. Undefined when the account is gone or has a buyer by now (the page then
@@ -811,31 +892,34 @@ export class Account {
    * (expireGoogleCodes), or this read waits for the tie and makes none. The row holds no place, has
    * no network address's hash, and is not counted against the form's limits (signUpAs).
    */
-  async googlePhoneStep(
-    accountId: string,
-    sessionId: string,
-  ): Promise<GooglePhoneStep | undefined> {
+  async phoneStep(accountId: string, sessionId: string): Promise<PhoneStep | undefined> {
     if (!UUID.test(accountId)) {
       return undefined;
     }
     const now = this.deps.clock.now();
-    return systemRun(this.deps.db, async (tx): Promise<GooglePhoneStep | undefined> => {
+    return systemRun(this.deps.db, async (tx): Promise<PhoneStep | undefined> => {
       await lockCap(tx);
-      const [account] = await tx
-        .select({ email: googleAccounts.email, customerId: googleAccounts.customerId })
-        .from(googleAccounts)
-        .where(eq(googleAccounts.id, accountId))
+      const [row] = await tx
+        .select({
+          provedEmail: webAccounts.provedEmail,
+          googleEmail: webAccounts.googleEmail,
+          customerId: webAccounts.customerId,
+        })
+        .from(webAccounts)
+        .where(eq(webAccounts.id, accountId))
         .limit(1)
         .for("share");
-      if (!account || account.customerId !== null) {
+      const email = row ? accountAddress(row) : undefined;
+      if (!row || row.customerId !== null || email === undefined) {
         return undefined;
       }
+      const account = { email };
       const [made] = await tx
         .select({ total: count() })
         .from(signups)
         .where(
           and(
-            eq(signups.googleAccountId, accountId),
+            eq(signups.accountId, accountId),
             gt(signups.createdAt, new Date(now.getTime() - DAY_MS)),
           ),
         );
@@ -846,7 +930,7 @@ export class Account {
         email: account.email,
         addressHash: undefined,
         now,
-        googleAccountId: accountId,
+        accountId,
         webSessionId: UUID.test(sessionId) ? sessionId : undefined,
         lifeMs: GOOGLE_CODE_LIFE_MS,
       });
@@ -897,52 +981,84 @@ export class Account {
       if (!(await isBuyersLiveSession(tx, session, now))) {
         return "no_session";
       }
+      const google = {
+        googleSub: proof.sub,
+        googleEmail: email,
+        googleAuthoritative: authoritative,
+      };
       const [own] = await tx
-        .select({ id: googleAccounts.id })
-        .from(googleAccounts)
-        .where(eq(googleAccounts.customerId, session.customerId))
-        .limit(1);
-      if (own) {
+        .select({ id: webAccounts.id, googleSub: webAccounts.googleSub })
+        .from(webAccounts)
+        .where(eq(webAccounts.customerId, session.customerId))
+        .limit(1)
+        .for("update");
+      if (own && own.googleSub !== null) {
         return "has_google";
       }
       const [holder] = await tx
-        .select({ id: googleAccounts.id, customerId: googleAccounts.customerId })
-        .from(googleAccounts)
-        .where(eq(googleAccounts.sub, proof.sub))
+        .select({
+          id: webAccounts.id,
+          customerId: webAccounts.customerId,
+          provedEmailKey: webAccounts.provedEmailKey,
+        })
+        .from(webAccounts)
+        .where(eq(webAccounts.googleSub, proof.sub))
         .limit(1)
         .for("update");
       if (holder && holder.customerId !== null) {
         return "taken";
       }
+      if (own) {
+        // The buyer's account has a proved address and no Google account: Google is added to it.
+        // A Google account with no buyer yet that holds a proved address of its own cannot join
+        // it, since an account holds one proved address. One that holds only Google is removed
+        // (its codes first, in the order the router takes the two, and its sessions with it by
+        // the foreign key's cascade), as a session of it that was started before this tie must not
+        // come into the buyer's account; its Google account is then the buyer's.
+        if (holder) {
+          if (holder.provedEmailKey !== null) {
+            return "taken";
+          }
+          await tx.delete(signups).where(eq(signups.accountId, holder.id));
+          await tx.delete(webAccounts).where(eq(webAccounts.id, holder.id));
+        }
+        const [added] = await tx
+          .update(webAccounts)
+          .set(google)
+          .where(and(eq(webAccounts.id, own.id), isNull(webAccounts.googleSub)))
+          .returning({ id: webAccounts.id });
+        if (!added) {
+          throw new Error("the buyer's account changed while its row was locked");
+        }
+        return "connected";
+      }
       if (holder) {
-        // A Google account with no buyer yet, read and locked under the lock every tie takes. Its
+        // An account with no buyer yet, read and locked under the lock every tie takes. Its
         // question on a phone, if one is being asked, is over: it is this buyer's now.
         const [adopted] = await tx
-          .update(googleAccounts)
+          .update(webAccounts)
           .set({
             customerId: session.customerId,
             connectedAt: now,
-            email,
-            emailAuthoritative: authoritative,
+            googleEmail: email,
+            googleAuthoritative: authoritative,
             askedCustomerId: null,
             askedUntil: null,
             askedEventId: null,
             askedSessionId: null,
           })
-          .where(and(eq(googleAccounts.id, holder.id), isNull(googleAccounts.customerId)))
-          .returning({ id: googleAccounts.id });
+          .where(and(eq(webAccounts.id, holder.id), isNull(webAccounts.customerId)))
+          .returning({ id: webAccounts.id });
         if (adopted) {
-          await tx.delete(webSessions).where(eq(webSessions.googleAccountId, adopted.id));
+          await tx.delete(webSessions).where(eq(webSessions.accountId, adopted.id));
           await expireGoogleCodes(tx, adopted.id, now);
           return "connected";
         }
         // The row is gone (the sweep took it before this step locked it): made anew below, as for
         // a Google account never seen.
       }
-      await tx.insert(googleAccounts).values({
-        sub: proof.sub,
-        email,
-        emailAuthoritative: authoritative,
+      await tx.insert(webAccounts).values({
+        ...google,
         customerId: session.customerId,
         connectedAt: now,
         createdAt: now,
@@ -952,19 +1068,27 @@ export class Account {
   }
 
   /**
-   * Removes the buyer's Google account that the account page's form names. Every session it
-   * started is deleted with it, in the database itself, the browser's own among them when the
-   * buyer is signed in with it. Its codes go first, in the order the router takes the two
-   * (removeAccountRows says why). The card is never written here. A form that names another
-   * account changes nothing. False when nothing was removed.
+   * Removes the buyer's Google account that the account page's form names. The card is never
+   * written here. A form that names another account, or an account with no Google account,
+   * changes nothing. False when nothing was removed.
+   *
+   * An account that has only Google is removed whole: every session it started is deleted with it,
+   * in the database itself, the browser's own among them when the buyer is signed in with it, and
+   * its codes go first, in the order the router takes the two (removeAccountRows says why). An
+   * account that also has an address a mailed code proved is kept, tied to the buyer as before:
+   * only its Google side is cleared, and the sessions "Continue with Google" started for it are
+   * deleted (sessionVia: a row that names no customer and no via is Google's), while the ones a
+   * code started go on. The row is read FOR UPDATE, so a code that proves an address on it at the
+   * same moment is not lost by removing a row it was read as Google's alone.
    */
   async googleDisconnect(input: { customerId: string; accountId: string }): Promise<boolean> {
     if (!UUID.test(input.customerId) || !UUID.test(input.accountId)) {
       return false;
     }
     const mine = and(
-      eq(googleAccounts.id, input.accountId),
-      eq(googleAccounts.customerId, input.customerId),
+      eq(webAccounts.id, input.accountId),
+      eq(webAccounts.customerId, input.customerId),
+      isNotNull(webAccounts.googleSub),
     );
     return systemRun(this.deps.db, async (tx) => {
       // The cap's lock first, as every step that changes a sign-up's row takes it (CAP_LOCK in
@@ -973,18 +1097,32 @@ export class Account {
       await lockGoogleAccounts(tx);
       await lockCustomer(tx, input.customerId);
       const [account] = await tx
-        .select({ id: googleAccounts.id })
-        .from(googleAccounts)
+        .select({ id: webAccounts.id, provedEmailKey: webAccounts.provedEmailKey })
+        .from(webAccounts)
         .where(mine)
-        .limit(1);
+        .limit(1)
+        .for("update");
       if (!account) {
         return false;
       }
-      await tx.delete(signups).where(eq(signups.googleAccountId, account.id));
-      const [removed] = await tx
-        .delete(googleAccounts)
-        .where(mine)
-        .returning({ id: googleAccounts.id });
+      if (account.provedEmailKey !== null) {
+        const [cleared] = await tx
+          .update(webAccounts)
+          .set({ googleSub: null, googleEmail: null, googleAuthoritative: null })
+          .where(mine)
+          .returning({ id: webAccounts.id });
+        await tx
+          .delete(webSessions)
+          .where(
+            and(
+              eq(webSessions.accountId, account.id),
+              or(eq(webSessions.via, "google"), isNull(webSessions.via)),
+            ),
+          );
+        return cleared !== undefined;
+      }
+      await tx.delete(signups).where(eq(signups.accountId, account.id));
+      const [removed] = await tx.delete(webAccounts).where(mine).returning({ id: webAccounts.id });
       return removed !== undefined;
     });
   }
@@ -1005,15 +1143,17 @@ export class Account {
     const [account] = await systemRun(this.deps.db, (tx) =>
       tx
         .select({
-          id: googleAccounts.id,
-          email: googleAccounts.email,
-          authoritative: googleAccounts.emailAuthoritative,
+          id: webAccounts.id,
+          email: webAccounts.googleEmail,
+          authoritative: webAccounts.googleAuthoritative,
         })
-        .from(googleAccounts)
-        .where(eq(googleAccounts.customerId, customerId))
+        .from(webAccounts)
+        .where(and(eq(webAccounts.customerId, customerId), isNotNull(webAccounts.googleSub)))
         .limit(1),
     );
-    return account
+    // The Google columns are set together (google_accounts_google_together_check), so a row with
+    // Google's id has its address and its authority.
+    return account && account.email !== null && account.authoritative !== null
       ? {
           state: "connected",
           id: account.id,
@@ -1024,10 +1164,222 @@ export class Account {
   }
 
   /**
-   * Who the cookie's value names, if its session is still good: a buyer, or a signed-in Google
-   * account with no buyer yet. One read of the session with its Google account and its buyer,
-   * who is the session's own customer for a texted link's and the Google account's customer for
-   * a Google one's, as tied when it is read. A buyer whose deletion has closed the door opens no
+   * The address a mailed code proved on the session's customer's account, for the account page's
+   * Email row ("Verified") and its Verify button; undefined when none is. Read as the owner, from
+   * the session's customer and from nowhere else: the run role has no right on the table.
+   */
+  async provedAddressOf(customerId: string): Promise<string | undefined> {
+    if (!UUID.test(customerId)) {
+      return undefined;
+    }
+    const [account] = await systemRun(this.deps.db, (tx) =>
+      tx
+        .select({ email: webAccounts.provedEmail })
+        .from(webAccounts)
+        .where(eq(webAccounts.customerId, customerId))
+        .limit(1),
+    );
+    return account?.email ?? undefined;
+  }
+
+  /**
+   * Every way the session's customer signs in on the website, for the Account view while signing
+   * in by email is on, in one read: the address a mailed code proved (undefined when none is), and
+   * their Google account as googleAccountOf answers it ("off" while Google sign-in is off). A
+   * customer has at most one account (google_accounts_customer). Read as the owner, from the
+   * session's customer and from nowhere else: the run role has no right on the table.
+   */
+  async signInWaysOf(
+    customerId: string,
+  ): Promise<{ provedEmail: string | undefined; google: GoogleAccountView }> {
+    const googleOn = this.deps.googleEnabled === true;
+    if (!UUID.test(customerId)) {
+      return { provedEmail: undefined, google: googleOn ? { state: "none" } : { state: "off" } };
+    }
+    const [account] = await systemRun(this.deps.db, (tx) =>
+      tx
+        .select({
+          id: webAccounts.id,
+          sub: webAccounts.googleSub,
+          googleEmail: webAccounts.googleEmail,
+          authoritative: webAccounts.googleAuthoritative,
+          provedEmail: webAccounts.provedEmail,
+        })
+        .from(webAccounts)
+        .where(eq(webAccounts.customerId, customerId))
+        .limit(1),
+    );
+    let google: GoogleAccountView = { state: "off" };
+    if (googleOn) {
+      // The Google columns are set together (google_accounts_google_together_check).
+      google =
+        account &&
+        account.sub !== null &&
+        account.googleEmail !== null &&
+        account.authoritative !== null
+          ? {
+              state: "connected",
+              id: account.id,
+              email: account.googleEmail,
+              authoritative: account.authoritative,
+            }
+          : { state: "none" };
+    }
+    return { provedEmail: account?.provedEmail ?? undefined, google };
+  }
+
+  /**
+   * Signs a browser in by an address a mailed code has just proved: the email sign-in's last step
+   * (docs/account.md, "One account, two ways to prove it"). The code itself, its one use, its
+   * binding to the browser that asked and its limits are the caller's; this is what the proof
+   * does. In one owner transaction it finds or makes the account by the rules of
+   * `accountForProvedAddress` and starts a session for it that records it was started by a code
+   * (`via = 'email'`). A caller that redeems the code in a transaction of its own uses
+   * `signInByProvedAddress` inside it, so that the code is used up and the session made both or
+   * neither.
+   */
+  async emailSignIn(email: string): Promise<EmailSignInAnswer> {
+    const now = this.deps.clock.now();
+    return systemRun(this.deps.db, (tx) => signInByProvedAddress(tx, { email, now }));
+  }
+
+  /**
+   * Proves the address on a signed-in buyer's card for their account (the account page's Verify,
+   * docs/account.md, "One account, two ways to prove it"), once a code mailed to it was typed in
+   * that buyer's session. Both ids come from the session and from nowhere else; the code is the
+   * caller's, as for emailSignIn. A caller that redeems the code in a transaction of its own uses
+   * `proveAddressForBuyer` inside it, as its first step.
+   */
+  async proveForBuyer(session: GoogleConnectSession, email: string): Promise<ProveAnswer> {
+    const now = this.deps.clock.now();
+    return systemRun(this.deps.db, (tx) => proveAddressForBuyer(tx, { session, email, now }));
+  }
+
+  /**
+   * Stores a request for a code mailed to an address that cleanSignUpEmail keeps, under the
+   * limits (storeEmailCode), and commits it before anything is sent: a code to mail, its row at
+   * "sending", or a row whose mail a limit withheld. The network address is kept only as its keyed
+   * hash, as a sign-up's is. Only src/account/email-door.ts calls it.
+   */
+  async askEmailCode(input: {
+    email: string;
+    intent: EmailIntent;
+    address: string | undefined;
+    dailyMax: number;
+  }): Promise<StoredEmailCode> {
+    const now = this.deps.clock.now();
+    const addressHash =
+      input.address === undefined ? undefined : signUpAddressHash(this.deps.vault, input.address);
+    return systemRun(this.deps.db, (tx) =>
+      storeEmailCode(tx, {
+        vault: this.deps.vault,
+        email: provedAddress(input.email),
+        intent: input.intent,
+        addressHash,
+        dailyMax: input.dailyMax,
+        now,
+      }),
+    );
+  }
+
+  /** Writes what became of a code's one mail, once, while its row still says "sending". */
+  async emailCodeMailed(id: string, outcome: BuyerMailOutcome): Promise<void> {
+    if (!UUID.test(id)) {
+      return;
+    }
+    await systemRun(this.deps.db, (tx) =>
+      recordEmailCodeMail(
+        tx,
+        outcome.status === "sent"
+          ? { id, status: "sent", ref: outcome.ref }
+          : { id, status: outcome.status },
+      ),
+    );
+  }
+
+  /** Whether a request for a code is still open for the code page (emailRequestIsOpen). */
+  async emailRequestOpen(id: string): Promise<boolean> {
+    if (!UUID.test(id)) {
+      return false;
+    }
+    const now = this.deps.clock.now();
+    return systemRun(this.deps.db, (tx) => emailRequestIsOpen(tx, { id, now }));
+  }
+
+  /**
+   * One try at a code, and what a right one proves, in one owner transaction, so that a code's use
+   * and what it does happen together or not at all. `id` and `intent` come from the browser's
+   * sealed cookie, and for verify `session` is the route's own live session, the one the cookie
+   * names.
+   *
+   * - "signin": the try (tryEmailCode); a right code for a sign-in request signs the browser in to
+   *   the account its address opens (signInByProvedAddress), or "closed".
+   * - "verify": the locks Connect Google takes, in its order (the cap's, the one lock of all
+   *   accounts, the buyer's), then the session must be the buyer's and live, or nothing is tried
+   *   ("over"); then the try, and a right code for a verify request proves its address on the
+   *   buyer's account (proveAddressForBuyer, which takes the same locks again: they are held).
+   *
+   * A right code whose row says another intent is "over"; it cannot be, since the cookie is sealed
+   * with the row's own intent.
+   */
+  async redeemEmailCode(
+    input:
+      | { intent: "signin"; id: string; typed: unknown }
+      | { intent: "verify"; id: string; typed: unknown; session: GoogleConnectSession },
+  ): Promise<EmailRedeemed> {
+    if (!UUID.test(input.id)) {
+      return { kind: "over" };
+    }
+    const now = this.deps.clock.now();
+    const { vault } = this.deps;
+    return systemRun(this.deps.db, async (tx): Promise<EmailRedeemed> => {
+      if (input.intent === "signin") {
+        const tried = await tryEmailCode(tx, { vault, id: input.id, typed: input.typed, now });
+        if (tried.kind !== "right") {
+          return tried;
+        }
+        if (tried.intent !== "signin") {
+          return { kind: "over" };
+        }
+        return signInByProvedAddress(tx, { email: tried.email, now });
+      }
+      const { session } = input;
+      if (!UUID.test(session.customerId) || !UUID.test(session.sessionId)) {
+        return { kind: "over" };
+      }
+      await lockCap(tx);
+      await lockGoogleAccounts(tx);
+      await lockCustomer(tx, session.customerId);
+      if (!(await isBuyersLiveSession(tx, session, now))) {
+        return { kind: "over" };
+      }
+      const tried = await tryEmailCode(tx, { vault, id: input.id, typed: input.typed, now });
+      if (tried.kind !== "right") {
+        return tried;
+      }
+      if (tried.intent !== "verify") {
+        return { kind: "over" };
+      }
+      const proved = await proveAddressForBuyer(tx, { session, email: tried.email, now });
+      switch (proved) {
+        case "proved":
+        case "already":
+          return { kind: "verified" };
+        case "taken":
+          return { kind: "taken" };
+        case "has_other":
+          return { kind: "has_other" };
+        case "no_session":
+          return { kind: "over" };
+      }
+    });
+  }
+
+  /**
+   * Who the cookie's value names, if its session is still good: a buyer, or a signed-in account
+   * with no buyer yet. One read of the session with its account and its buyer, who is the
+   * session's own customer for a texted link's and the account's customer for one an account
+   * started, as tied when it is read. A buyer whose deletion has closed the door opens no
    * session (their sessions were ended at the door; this holds one a sign-in made at the same
    * moment).
    */
@@ -1042,15 +1394,18 @@ export class Account {
           id: webSessions.id,
           lastUsedAt: webSessions.lastUsedAt,
           createdAt: webSessions.createdAt,
-          googleAccountId: webSessions.googleAccountId,
-          googleEmail: googleAccounts.email,
+          accountId: webSessions.accountId,
+          customerId: webSessions.customerId,
+          via: webSessions.via,
+          provedEmail: webAccounts.provedEmail,
+          googleEmail: webAccounts.googleEmail,
           buyerId: customers.id,
         })
         .from(webSessions)
-        .leftJoin(googleAccounts, eq(googleAccounts.id, webSessions.googleAccountId))
+        .leftJoin(webAccounts, eq(webAccounts.id, webSessions.accountId))
         .leftJoin(
           customers,
-          eq(customers.id, sql`coalesce(${webSessions.customerId}, ${googleAccounts.customerId})`),
+          eq(customers.id, sql`coalesce(${webSessions.customerId}, ${webAccounts.customerId})`),
         )
         .where(
           and(
@@ -1071,6 +1426,7 @@ export class Account {
       return undefined;
     }
     const formToken = formTokenFor(secret);
+    const via = sessionVia(row);
     if (row.buyerId !== null) {
       return {
         kind: "buyer",
@@ -1078,24 +1434,27 @@ export class Account {
           id: row.id,
           customerId: row.buyerId,
           formToken,
-          byTextedLink: row.googleAccountId === null,
+          via,
+          byTextedLink: via === "link",
           signedInAt: row.createdAt,
         },
       };
     }
-    if (row.googleAccountId !== null && row.googleEmail !== null) {
+    const email = accountAddress(row);
+    if (row.accountId !== null && email !== undefined && via !== "link") {
       return {
-        kind: "google",
+        kind: "account",
         sessionId: row.id,
-        accountId: row.googleAccountId,
-        email: row.googleEmail,
+        accountId: row.accountId,
+        email,
         formToken,
+        via,
       };
     }
     return undefined;
   }
 
-  /** The buyer's session a cookie's value names, if it is still good: never a Google account's with no buyer. */
+  /** The buyer's session a cookie's value names, if it is still good: never an account's with no buyer. */
   async session(secret: string | undefined): Promise<Session | undefined> {
     const visitor = await this.visitor(secret);
     return visitor?.kind === "buyer" ? visitor.session : undefined;
@@ -1199,17 +1558,17 @@ export class Account {
         tx
           .select({ id: webSessions.id })
           .from(webSessions)
-          .where(eq(webSessions.googleAccountId, googleAccounts.id)),
+          .where(eq(webSessions.accountId, webAccounts.id)),
       );
       const abandoned = (
         await tx
-          .select({ id: googleAccounts.id })
-          .from(googleAccounts)
+          .select({ id: webAccounts.id })
+          .from(webAccounts)
           .where(
             and(
-              isNull(googleAccounts.customerId),
-              or(isNull(googleAccounts.askedUntil), lt(googleAccounts.askedUntil, now)),
-              lt(googleAccounts.createdAt, new Date(now.getTime() - DAY_MS)),
+              isNull(webAccounts.customerId),
+              or(isNull(webAccounts.askedUntil), lt(webAccounts.askedUntil, now)),
+              lt(webAccounts.createdAt, new Date(now.getTime() - DAY_MS)),
               noSession,
             ),
           )
@@ -1217,16 +1576,15 @@ export class Account {
       ).map((row) => row.id);
       if (abandoned.length > 0) {
         await tx
-          .delete(googleAccounts)
+          .delete(webAccounts)
           .where(
-            and(
-              inArray(googleAccounts.id, abandoned),
-              isNull(googleAccounts.customerId),
-              noSession,
-            ),
+            and(inArray(webAccounts.id, abandoned), isNull(webAccounts.customerId), noSession),
           );
       }
     });
+    // The codes mailed to prove an address, a day after each was asked for. A transaction of its
+    // own: it takes none of the locks above, and a try at a code holds its row only briefly.
+    await systemRun(this.deps.db, (tx) => sweepEmailCodes(tx, now));
   }
 }
 
@@ -1236,25 +1594,359 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /**
  * Starts a session and returns its secret, which goes into the cookie and is stored only as a
  * hash. The one place a session is made, for exactly one of two (a CHECK holds it): a customer, by
- * a texted link's tap; or a Google account, by "Continue with Google", with no customer of its own,
- * so that it opens whichever buyer's page the account is tied to when it is read, and so that
- * removing the account deletes the session (web_sessions.google_account_id, ON DELETE CASCADE).
+ * a texted link's tap (`via = 'link'`); or an account, by "Continue with Google" (`'google'`) or a
+ * mailed code (`'email'`), with no customer of its own, so that it opens whichever buyer's page
+ * the account is tied to when it is read, and so that removing the account deletes the session
+ * (web_sessions.google_account_id, ON DELETE CASCADE). Every session this version makes records
+ * its way in; only the server of the version before it writes none (sessionVia).
  */
 async function startSession(
   tx: Tx,
-  owner: { customerId: string } | { googleAccountId: string },
+  owner: { customerId: string } | { accountId: string; via: "google" | "email" },
   now: Date,
 ): Promise<string> {
   const secret = newToken();
   await tx.insert(webSessions).values({
     customerId: "customerId" in owner ? owner.customerId : null,
-    googleAccountId: "googleAccountId" in owner ? owner.googleAccountId : null,
+    accountId: "accountId" in owner ? owner.accountId : null,
+    via: "accountId" in owner ? owner.via : "link",
     secretHash: sha256Hex(secret),
     expiresAt: new Date(now.getTime() + SESSION_LIFE_MS),
     lastUsedAt: now,
     createdAt: now,
   });
   return secret;
+}
+
+/** The key an address is found by: the whole address in lower case. A cleaned address is ASCII. */
+function addressKey(email: string): string {
+  return email.toLowerCase();
+}
+
+/** An address a caller says a code proved, held to what cleanSignUpEmail keeps, or a fault. */
+function provedAddress(email: string): string {
+  const clean = cleanSignUpEmail(email);
+  if (clean === undefined || clean !== email) {
+    throw new Error("a proved address was not one cleanSignUpEmail keeps");
+  }
+  return clean;
+}
+
+/**
+ * For "Continue with Google" with a Google account not seen before whose address Google is
+ * authoritative for: adds it to the account a mailed code proved that address on, when that
+ * account has no Google account yet (docs/account.md, "One account, two ways to prove it"). The
+ * account's row is read FOR UPDATE and written only while it still has none. Undefined when there
+ * is no such account (or the Google account is not new, which the caller finds by its id); the
+ * account's id when it was joined; "closed", with nothing written, when the account is a buyer's
+ * whose deletion has closed the door.
+ */
+async function joinGoogleToProved(
+  tx: Tx,
+  google: { googleSub: string; googleEmail: string; googleAuthoritative: boolean },
+): Promise<string | "closed" | undefined> {
+  if (!google.googleAuthoritative) {
+    return undefined;
+  }
+  const [known] = await tx
+    .select({ id: webAccounts.id })
+    .from(webAccounts)
+    .where(eq(webAccounts.googleSub, google.googleSub))
+    .limit(1);
+  if (known) {
+    return undefined;
+  }
+  const [proved] = await tx
+    .select({ id: webAccounts.id, customerId: webAccounts.customerId })
+    .from(webAccounts)
+    .where(
+      and(
+        eq(webAccounts.provedEmailKey, addressKey(google.googleEmail)),
+        isNull(webAccounts.googleSub),
+      ),
+    )
+    .limit(1)
+    .for("update");
+  if (!proved) {
+    return undefined;
+  }
+  if (proved.customerId !== null && (await isClosing(tx, proved.customerId))) {
+    return "closed";
+  }
+  const [joined] = await tx
+    .update(webAccounts)
+    .set(google)
+    .where(and(eq(webAccounts.id, proved.id), isNull(webAccounts.googleSub)))
+    .returning({ id: webAccounts.id });
+  return joined?.id;
+}
+
+/** The account an address a mailed code proved signs in to, and how it was found. */
+export type ProvedAddressAccount =
+  | {
+      kind: "account";
+      accountId: string;
+      /** The buyer it is tied to, or null before its phone's YES. */
+      customerId: string | null;
+      /**
+       * "proved": the address was proved on it before; "joined": it is the Google account Google
+       * is authoritative for that address on, and the address is proved on it now; "made": it is
+       * new (or another request made it at the same moment).
+       */
+      how: "proved" | "joined" | "made";
+    }
+  | { kind: "closed" };
+
+/**
+ * Finds or makes the account for an address a mailed code has just proved, in the caller's owner
+ * transaction (docs/account.md, "One account, two ways to prove it"). In this order, and by
+ * nothing else:
+ * 1. the account that has this address proved;
+ * 2. else the one account whose Google address is this address and for which Google is
+ *    authoritative, with no proved address yet: the address is proved on it now, and it is the
+ *    same account Google opens. When two such accounts exist (Google gave one address to two of
+ *    its ids, which a recycled Workspace address can), neither is joined;
+ * 3. else a new account that holds the proved address and nothing else.
+ * An address on a buyer's card, a sign-up's, the waitlist's, and a Google address Google is not
+ * authoritative for are never matched. The row found is read FOR UPDATE. An account tied to a buyer
+ * whose deletion has closed the door answers "closed", and nothing is written. This changes no
+ * buyer, no customer_id and no session: joining a proved address to an account is not a tie.
+ *
+ * Takes no advisory lock: the caller may hold a code's row of its own first. Two requests for one
+ * new address make one account (the insert does nothing on the unique key, and the row is then
+ * read). Known limit: a "Continue with Google" for that address and a code for it at the same
+ * moment can make two accounts, one Google's and one the code's; the code's then answers later
+ * codes, and the unique key keeps the address on one of them.
+ */
+export async function accountForProvedAddress(
+  tx: Tx,
+  input: { email: string; now: Date },
+): Promise<ProvedAddressAccount> {
+  const email = provedAddress(input.email);
+  const key = addressKey(email);
+  const proved = { provedEmail: email, provedEmailKey: key, emailProvedAt: input.now };
+  const answer = async (
+    row: { id: string; customerId: string | null },
+    how: "proved" | "joined" | "made",
+  ): Promise<ProvedAddressAccount> =>
+    row.customerId !== null && (await isClosing(tx, row.customerId))
+      ? { kind: "closed" }
+      : { kind: "account", accountId: row.id, customerId: row.customerId, how };
+  const byKey = async () =>
+    (
+      await tx
+        .select({ id: webAccounts.id, customerId: webAccounts.customerId })
+        .from(webAccounts)
+        .where(eq(webAccounts.provedEmailKey, key))
+        .limit(1)
+        .for("update")
+    )[0];
+  const found = await byKey();
+  if (found) {
+    return answer(found, "proved");
+  }
+  const google = await tx
+    .select({ id: webAccounts.id, customerId: webAccounts.customerId })
+    .from(webAccounts)
+    .where(
+      and(
+        sql`lower(${webAccounts.googleEmail}) = ${key}::text`,
+        eq(webAccounts.googleAuthoritative, true),
+        isNull(webAccounts.provedEmailKey),
+      ),
+    )
+    .limit(2)
+    .for("update");
+  const [only] = google;
+  if (google.length === 1 && only) {
+    if (only.customerId !== null && (await isClosing(tx, only.customerId))) {
+      return { kind: "closed" };
+    }
+    const [joined] = await tx
+      .update(webAccounts)
+      .set(proved)
+      .where(and(eq(webAccounts.id, only.id), isNull(webAccounts.provedEmailKey)))
+      .returning({ id: webAccounts.id, customerId: webAccounts.customerId });
+    if (joined) {
+      return answer(joined, "joined");
+    }
+  }
+  await tx
+    .insert(webAccounts)
+    .values({ ...proved, createdAt: input.now })
+    .onConflictDoNothing({ target: webAccounts.provedEmailKey });
+  const made = await byKey();
+  if (!made) {
+    throw new Error("the account for a proved address was neither made nor found");
+  }
+  return answer(made, "made");
+}
+
+/**
+ * Signs a browser in by an address a mailed code has just proved, in the caller's owner
+ * transaction: the account `accountForProvedAddress` finds or makes, and a session for it started
+ * by a code (`via = 'email'`). The session names the account and no customer, as a Google one
+ * does: it opens the buyer the account is tied to when it is read, or "One step left". "closed"
+ * starts nothing. Earlier sessions of the account are left as they are: this is a sign-in, not a
+ * tie, and nobody new comes into the account by it.
+ */
+export async function signInByProvedAddress(
+  tx: Tx,
+  input: { email: string; now: Date },
+): Promise<EmailSignInAnswer> {
+  const account = await accountForProvedAddress(tx, input);
+  if (account.kind === "closed") {
+    return { kind: "closed" };
+  }
+  return {
+    kind: "session",
+    secret: await startSession(tx, { accountId: account.accountId, via: "email" }, input.now),
+  };
+}
+
+/**
+ * Proves an address on a signed-in buyer's account, in the caller's owner transaction, once a code
+ * mailed to it was typed in that buyer's own session: the account page's Verify (docs/account.md,
+ * "One account, two ways to prove it"). The address is the one on the buyer's card; the caller
+ * reads it from the card and never from a form. The answers are `ProveAnswer`'s.
+ *
+ * - The buyer has an account with this address proved: "already". With another proved: "has_other".
+ * - The address is proved on another account: "taken" when it has a buyer. One with no buyer yet
+ *   is the buyer's from now on when they have no account (adopted); when they have one, it is
+ *   merged into theirs only when it holds nothing but the proved address (it is removed, its codes
+ *   first, and its sessions by the cascade), and is otherwise "taken".
+ * - Else the one account whose Google address it is, Google being authoritative for it: when that
+ *   is the buyer's own, the address is proved on it; one with no buyer yet, when the buyer has no
+ *   account, is adopted and the address proved on it; one that is another buyer's is "taken"; and
+ *   when the buyer has an account and that one has no buyer, it is left alone and the address is
+ *   proved on the buyer's.
+ * - Else the address is proved on the buyer's account, or on one made now and tied to them.
+ *
+ * An account adopted here was opened before this tie, perhaps in another browser: every session
+ * it had is deleted and its waiting codes are ended (expireGoogleCodes), as at the phone's YES and
+ * Connect Google, so that no earlier browser comes into the buyer's account. The buyer's own
+ * session is not an account's session and is not touched.
+ *
+ * Locks, as Connect Google takes them, first in the transaction, before any row of a sign-up, an
+ * account or a code: the cap's lock (an adoption ends codes, CAP_LOCK in src/account/waitlist.ts),
+ * the one lock of all accounts (lockGoogleAccounts), the buyer's lock, then the session's row and
+ * the accounts' rows FOR UPDATE.
+ */
+export async function proveAddressForBuyer(
+  tx: Tx,
+  input: { session: GoogleConnectSession; email: string; now: Date },
+): Promise<ProveAnswer> {
+  const email = provedAddress(input.email);
+  const key = addressKey(email);
+  const { session, now } = input;
+  if (!UUID.test(session.customerId) || !UUID.test(session.sessionId)) {
+    return "no_session";
+  }
+  await lockCap(tx);
+  await lockGoogleAccounts(tx);
+  await lockCustomer(tx, session.customerId);
+  if (!(await isBuyersLiveSession(tx, session, now))) {
+    return "no_session";
+  }
+  const proved = { provedEmail: email, provedEmailKey: key, emailProvedAt: now };
+  const accountColumns = {
+    id: webAccounts.id,
+    customerId: webAccounts.customerId,
+    provedEmailKey: webAccounts.provedEmailKey,
+    googleSub: webAccounts.googleSub,
+  };
+  const [own] = await tx
+    .select(accountColumns)
+    .from(webAccounts)
+    .where(eq(webAccounts.customerId, session.customerId))
+    .limit(1)
+    .for("update");
+  if (own?.provedEmailKey === key) {
+    return "already";
+  }
+  if (own && own.provedEmailKey !== null) {
+    return "has_other";
+  }
+  const proveOnOwn = async (ownId: string): Promise<ProveAnswer> => {
+    const [done] = await tx
+      .update(webAccounts)
+      .set(proved)
+      .where(and(eq(webAccounts.id, ownId), isNull(webAccounts.provedEmailKey)))
+      .returning({ id: webAccounts.id });
+    if (!done) {
+      throw new Error("the buyer's account changed while its row was locked");
+    }
+    return "proved";
+  };
+  const adopt = async (accountId: string, alsoProve: boolean): Promise<ProveAnswer> => {
+    const [adopted] = await tx
+      .update(webAccounts)
+      .set({
+        customerId: session.customerId,
+        connectedAt: now,
+        askedCustomerId: null,
+        askedUntil: null,
+        askedEventId: null,
+        askedSessionId: null,
+        ...(alsoProve ? proved : {}),
+      })
+      .where(and(eq(webAccounts.id, accountId), isNull(webAccounts.customerId)))
+      .returning({ id: webAccounts.id });
+    if (!adopted) {
+      throw new Error("an account with no buyer changed while its row was locked");
+    }
+    await tx.delete(webSessions).where(eq(webSessions.accountId, accountId));
+    await expireGoogleCodes(tx, accountId, now);
+    return "proved";
+  };
+  const [holder] = await tx
+    .select(accountColumns)
+    .from(webAccounts)
+    .where(eq(webAccounts.provedEmailKey, key))
+    .limit(1)
+    .for("update");
+  if (holder) {
+    if (holder.customerId !== null) {
+      return "taken";
+    }
+    if (!own) {
+      return adopt(holder.id, false);
+    }
+    if (holder.googleSub !== null) {
+      return "taken";
+    }
+    await tx.delete(signups).where(eq(signups.accountId, holder.id));
+    await tx.delete(webAccounts).where(eq(webAccounts.id, holder.id));
+    return proveOnOwn(own.id);
+  }
+  const google = await tx
+    .select(accountColumns)
+    .from(webAccounts)
+    .where(
+      and(
+        sql`lower(${webAccounts.googleEmail}) = ${key}::text`,
+        eq(webAccounts.googleAuthoritative, true),
+      ),
+    )
+    .limit(2)
+    .for("update");
+  if (google.some((row) => row.customerId !== null && row.customerId !== session.customerId)) {
+    return "taken";
+  }
+  if (own) {
+    return proveOnOwn(own.id);
+  }
+  const [only] = google;
+  if (google.length === 1 && only && only.provedEmailKey === null) {
+    return adopt(only.id, true);
+  }
+  await tx.insert(webAccounts).values({
+    ...proved,
+    customerId: session.customerId,
+    connectedAt: now,
+    createdAt: now,
+  });
+  return "proved";
 }
 
 /**
@@ -1272,13 +1964,13 @@ async function isBuyersLiveSession(
   const [row] = await tx
     .select({ id: webSessions.id })
     .from(webSessions)
-    .leftJoin(googleAccounts, eq(googleAccounts.id, webSessions.googleAccountId))
+    .leftJoin(webAccounts, eq(webAccounts.id, webSessions.accountId))
     .where(
       and(
         eq(webSessions.id, session.sessionId),
         or(
           eq(webSessions.customerId, session.customerId),
-          eq(googleAccounts.customerId, session.customerId),
+          eq(webAccounts.customerId, session.customerId),
         ),
         isNull(webSessions.endedAt),
         gt(webSessions.expiresAt, now),

@@ -257,8 +257,9 @@ describe("the run role after the migrations", () => {
   });
 
   it("has no right at all, in effect, on the website's tables and the Google accounts behind them", async () => {
-    // AGENTS.md, rule 13: only owner-role code reaches these. google_accounts holds a Google
-    // account that signed in, tied to a buyer or not yet, and its question on a phone.
+    // AGENTS.md, rule 13: only owner-role code reaches these. google_accounts holds an
+    // account on the website, opened by Google or a mailed code, tied to a buyer or not yet, and its
+    // question on a phone.
     const rights = await rightsOf("ambaron_app");
     for (const table of ["google_accounts", "web_sessions", "signups", "signin_links"]) {
       expect(
@@ -2884,6 +2885,52 @@ describe("the owner's faults (docs/owner.md)", () => {
       settledAt: new Date(),
     });
     expect(await refusal(write({ about: "2026-12-07" }))).toContain("owner_faults_once");
+  });
+});
+
+describe('the codes mailed to prove an address (docs/account.md, "Signing in by email")', () => {
+  const RIGHTS = ["SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"];
+
+  it("is closed to the run role: no right in effect, row security on and no policy", async () => {
+    const rights = await rightsOf("ambaron_app");
+    expect(rights.filter((line) => line.includes("email_codes"))).toEqual([]);
+    for (const right of RIGHTS) {
+      const [row] = await rowsOf<{ held: boolean }>(
+        sql.raw(
+          `select has_table_privilege('ambaron_app', 'public.email_codes', '${right}') as held`,
+        ),
+      );
+      expect(row?.held, right).toBe(false);
+    }
+    const [table] = await rowsOf<{ secured: boolean; policies: number }>(sql`
+      select c.relrowsecurity as secured,
+             (select count(*)::int from pg_policies p where p.tablename = 'email_codes') as policies
+        from pg_class c join pg_namespace n on n.oid = c.relnamespace
+       where n.nspname = 'public' and c.relname = 'email_codes'`);
+    expect(table).toEqual({ secured: true, policies: 0 });
+  });
+
+  it("gives the run role nothing on it even where the database's defaults grant every right to PUBLIC", async () => {
+    const local = createDatabase();
+    try {
+      await local.db.execute(sql.raw("alter default privileges grant all on tables to public"));
+      await local.migrate();
+      const result: unknown = await local.db.execute(
+        sql.raw(`
+        select r.right_name as right,
+               has_table_privilege('ambaron_app', 'email_codes', r.right_name) as effective
+          from unnest(array['${RIGHTS.join("','")}']) as r(right_name)
+         order by 1`),
+      );
+      const rows = (Array.isArray(result) ? result : (result as { rows: unknown[] }).rows) as {
+        right: string;
+        effective: boolean;
+      }[];
+      expect(rows.filter((row) => row.effective)).toEqual([]);
+      expect(rows).toHaveLength(RIGHTS.length);
+    } finally {
+      await local.close();
+    }
   });
 });
 

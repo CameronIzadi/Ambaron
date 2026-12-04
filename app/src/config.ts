@@ -861,6 +861,28 @@ const Env = z.object({
    * belongs to someone else). Needed with ses.
    */
   OWNER_ALERTS_FROM: plainAddress().optional(),
+
+  // --- Signing in by email: a code mailed to a person's address (docs/account.md). ---
+  /**
+   * How a sign-in code is mailed: "off", no email way in at all (the pages and routes are as
+   * they were before email sign-in); "ses", one mail for each code through Amazon SES, which
+   * needs SES_REGION, SES_ACCESS_KEY_ID, SES_SECRET_ACCESS_KEY and BUYER_MAIL_FROM, and works
+   * with DEALER_EMAIL off; or "stand-in", which sends nothing and keeps the mails in memory.
+   * Off unless set. Production refuses the stand-in. Set it only after the deploy that carries
+   * email sign-in has finished, so that no server of the version before is still running.
+   */
+  BUYER_MAIL: z.enum(["off", "stand-in", "ses"]).default("off"),
+  /**
+   * The address sign-in mail comes from: one on a verified identity at SES, of its own (such as
+   * signin@mail.ambaron.ai). One plain address, never on ambaron.com or a name under it (that
+   * domain belongs to someone else). Needed with ses, and refused with off.
+   */
+  BUYER_MAIL_FROM: plainAddress().optional(),
+  /**
+   * The most sign-in mails sent in 24 hours, for everyone together, so that a flood cannot spend
+   * the sender's standing with AWS. Past it no mail goes and the page is the same. 1 to 100,000.
+   */
+  BUYER_MAIL_DAILY_MAX: wholeNumber(1, 100_000, 1000),
 });
 
 /**
@@ -1168,6 +1190,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   checkPassSettings(config);
   checkLongDistanceSettings(config);
   checkOwnerSettings(config);
+  checkBuyerMailSettings(config);
   return config;
 }
 
@@ -1349,10 +1372,11 @@ function checkPassSettings(config: Config): void {
     throw new SettingsError("DEALER_EMAIL_DOMAIN must not be ambaron.com or a name under it");
   }
   const sesMissing = SES_TOGETHER.filter((name) => !config[name]);
-  // The owner's alerts send through SES with the three sending settings alone, while the dealer
-  // channel is off (checkOwnerSettings holds them).
-  const ownerSendsAlone = config.OWNER_ALERTS === "ses" && config.DEALER_EMAIL !== "ses";
-  if (!ownerSendsAlone && sesMissing.length > 0 && sesMissing.length < SES_TOGETHER.length) {
+  // The owner's alerts and sign-in mail send through SES with the three sending settings alone,
+  // while the dealer channel is off (checkOwnerSettings and checkBuyerMailSettings hold them).
+  const sendsWithoutDealerMail =
+    (config.OWNER_ALERTS === "ses" || config.BUYER_MAIL === "ses") && config.DEALER_EMAIL !== "ses";
+  if (!sendsWithoutDealerMail && sesMissing.length > 0 && sesMissing.length < SES_TOGETHER.length) {
     // Half a connection: mail out with no way to hear the replies, or the reverse.
     throw new SettingsError(
       `Amazon SES needs all of its settings together. Missing: ${sesMissing.join(", ")}`,
@@ -1376,7 +1400,7 @@ function checkPassSettings(config: Config): void {
         throw new SettingsError(`${name} must be a topic in SES_REGION`);
       }
     }
-  } else if (ownerSendsAlone) {
+  } else if (sendsWithoutDealerMail) {
     const receiving = SES_RECEIVING.filter((name) => config[name]);
     if (receiving.length > 0) {
       throw new SettingsError(
@@ -1470,5 +1494,35 @@ function checkOwnerSettings(config: Config): void {
         throw new SettingsError(`${name} is given, but OWNER_ALERTS is off`);
       }
     }
+  }
+}
+
+/** The SES settings sign-in mail sends with, when BUYER_MAIL is ses. */
+const BUYER_MAIL_SES = ["SES_REGION", "SES_ACCESS_KEY_ID", "SES_SECRET_ACCESS_KEY"] as const;
+
+/** The checks of signing in by email's settings (docs/account.md, "Signing in by email"). */
+function checkBuyerMailSettings(config: Config): void {
+  if (config.AMBARON_ENV === "production" && config.BUYER_MAIL === "stand-in") {
+    // The stand-in sends nothing, so a person would wait for a code that never comes.
+    throw new SettingsError("production needs BUYER_MAIL to be off or ses");
+  }
+  const from = config.BUYER_MAIL_FROM;
+  if (from !== undefined) {
+    const domain = from.slice(from.lastIndexOf("@") + 1).toLowerCase();
+    if (domain === "ambaron.com" || domain.endsWith(".ambaron.com")) {
+      // That domain belongs to someone else: mail from it is never ours.
+      throw new SettingsError("BUYER_MAIL_FROM must not be on ambaron.com or a name under it");
+    }
+  }
+  if (config.BUYER_MAIL === "ses") {
+    const missing = [...BUYER_MAIL_SES, "BUYER_MAIL_FROM"].filter(
+      (name) => !config[name as keyof Config],
+    );
+    if (missing.length > 0) {
+      throw new SettingsError(`BUYER_MAIL=ses needs these settings: ${missing.join(", ")}`);
+    }
+  } else if (config.BUYER_MAIL === "off" && from !== undefined) {
+    // An address with nothing to send from it would be ignored in silence.
+    throw new SettingsError("BUYER_MAIL_FROM is given, but BUYER_MAIL is off");
   }
 }

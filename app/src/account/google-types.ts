@@ -5,9 +5,12 @@
 //
 // The rule everything here keeps: the first "Continue with Google" makes the account and signs
 // that browser in, and every later one signs in. A Google account is found by Google's own id for
-// it and by nothing else: an address Google proves is never matched against anyone's address to
-// find an account. A phone is tied to a Google account by the buyer's own text and their YES on
-// that phone (src/account/google-connect.ts), never by a page.
+// it; a new one joins an account only where both sides prove the same inbox: Google is
+// authoritative for its address, and a mailed code proved that address on the account
+// (docs/account.md, "One account, two ways to prove it"). An address Google proves is never
+// matched against a typed address to find an account. A phone is tied to an account by the
+// buyer's own text and their YES on that phone (src/account/google-connect.ts), never by a page.
+// What every kind of account shares, Google's or not, is src/account/account-types.ts.
 
 /** Which button started the flow. "connect" is the account page's, and needs a buyer's session. */
 export type GoogleIntent = "signin" | "signup" | "connect";
@@ -84,14 +87,6 @@ export type GoogleAccountView =
   | { state: "off" }
   | { state: "none" }
   | { state: "connected"; id: string; email: string; authoritative: boolean };
-
-/**
- * The step a signed-in Google account with no phone yet is shown ("One step left"): the address
- * it is signed in with, and a sign-up code made for this load of the page. The code is kept
- * nowhere but as a hash, works once and lives GOOGLE_CODE_LIFE_MS. `limit` when the account has
- * been shown GOOGLE_CODES_PER_DAY codes in the last day: no code is made, and the page says so.
- */
-export type GooglePhoneStep = { email: string; code: string } | { email: string; limit: true };
 
 export interface GoogleDoor {
   /** False unless both settings are given: no button is drawn and the routes answer 404. */

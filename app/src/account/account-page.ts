@@ -45,10 +45,17 @@ export interface AccountView extends AccountFacts {
   google: GoogleAccountView;
   /**
    * True when the session the page is drawn for was opened by "Continue with Google" (the route's
-   * `!session.byTextedLink`). With a connected Google account the heading line then names the
+   * `session.via === "google"`). With a connected Google account the heading line then names the
    * Google address the browser is signed in with, not the phone.
    */
   signedInByGoogle: boolean;
+  /**
+   * Signing in by email, given only while it is on (BUYER_MAIL), from Account.signInWaysOf for the
+   * session's customer: the address a mailed code proved on the buyer's account (undefined when
+   * none is), and whether a mailed code started the session the page is drawn for. Left out, the
+   * view is what it was before email sign-in existed, byte for byte.
+   */
+  mail?: { provedEmail: string | undefined; signedInByEmail: boolean } | undefined;
   /**
    * Whether the Account view ends with "Your data" and its link to the page where the buyer
    * deletes their account (src/account/delete-pages.ts). The route sets it when the deletion was
@@ -457,7 +464,28 @@ export function verifiedByGoogle(email: string | undefined, google: GoogleAccoun
   );
 }
 
+/**
+ * Whether the email is shown "Verified": exactly when a mailed code proved an address on the
+ * buyer's account and it is the card's, compared without regard to case. Worked out when the page
+ * is read; nothing writes the card's email_verified for it.
+ */
+export function verifiedByCode(
+  email: string | undefined,
+  provedEmail: string | undefined,
+): boolean {
+  return (
+    email !== undefined &&
+    provedEmail !== undefined &&
+    provedEmail.toLowerCase() === email.toLowerCase()
+  );
+}
+
+/** Where the Email row's Verify posts (src/http/email.ts). */
+export const EMAIL_VERIFY_PATH = "/account/email/verify";
+
 /** The marks of the Sign-in card's rows, markup only. */
+const MAIL_MARK =
+  '<svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.6" y="4.4" width="14.8" height="11.2" rx="2.2"/><path d="m3.2 5.4 6.8 5.2 6.8-5.2"/></svg>';
 const PHONE_MARK =
   '<svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.6" y="2.4" width="8.8" height="15.2" rx="2.2"/><path d="M9 14.8h2"/></svg>';
 const BROWSER_MARK =
@@ -506,10 +534,14 @@ ${wayRow(
 }
 
 /**
- * How this browser is signed in. Google's address only when Google opened the session and the
- * account the row shows is connected; the masked phone otherwise.
+ * How this browser is signed in. The proved address when a mailed code opened the session; Google's
+ * address when Google opened it and the account the row shows is connected; the masked phone
+ * otherwise.
  */
 function signedInLine(view: AccountView): string {
+  if (view.mail?.signedInByEmail === true && view.mail.provedEmail !== undefined) {
+    return `Signed in as <span class="kt-account__email">${escapeHtml(view.mail.provedEmail)}</span>`;
+  }
   if (view.signedInByGoogle && view.google.state === "connected") {
     return `Signed in with Google as <span class="kt-account__email">${escapeHtml(view.google.email)}</span>`;
   }
@@ -522,17 +554,42 @@ function signedInLine(view: AccountView): string {
  * under them the ways in as a card of their own, after the rows of WorkOS's account widgets as its
  * documentation pictures them (a mark, a name with a quiet line, one button at the right; the
  * session's own row with Sign out). The Sign-in card carries `id="signin"`, where the Google routes
- * send the buyer back to on this view. The email row has no control: the address cannot be
- * changed here.
+ * send the buyer back to on this view. The address cannot be changed here. While signing in by
+ * email is on (`view.mail`), an address the app has not proved has one control, Verify, which mails
+ * a code to it; "Verified" is said only of an address a code proved, and "Verified by Google" only
+ * by verifiedByGoogle's rule.
  */
 function accountGroup(view: AccountView, token: string): string {
-  const tag = verifiedByGoogle(view.email, view.google)
-    ? '<span class="tagc tagc--good">Verified by Google</span>'
-    : '<span class="tagc">Not verified</span>';
+  const mail = view.mail;
+  const byCode = mail !== undefined && verifiedByCode(view.email, mail.provedEmail);
+  const byGoogle = !byCode && verifiedByGoogle(view.email, view.google);
+  // Not offered when the account already has another proved address: an account holds one, so
+  // the code would only answer "has_other".
+  const verify = mail !== undefined && mail.provedEmail === undefined && !byGoogle;
+  const tag = byCode
+    ? '<span class="tagc tagc--good">Verified</span>'
+    : byGoogle
+      ? '<span class="tagc tagc--good">Verified by Google</span>'
+      : '<span class="tagc">Not verified</span>';
+  const value = `<span class="kt-account__value kt-account__email">${escapeHtml(view.email ?? "")}</span>${tag}`;
+  // A form is not allowed inside a span, so the row's right side is a div when it holds Verify.
   const email =
     view.email === undefined
       ? '<span class="kt-account__value">(no email on file)</span>'
-      : `<span class="kt-account__right"><span class="kt-account__value kt-account__email">${escapeHtml(view.email)}</span>${tag}</span>`;
+      : verify
+        ? `<div class="kt-account__right">${value}<form class="kt-account__actform" method="post" action="${EMAIL_VERIFY_PATH}">
+<input type="hidden" name="form" value="${token}">
+<button class="btn btn--line btn--sm" type="submit">Verify</button>
+</form></div>`
+        : `<span class="kt-account__right">${value}</span>`;
+  // The way a mailed code signs in, first among the ways, only with an address it proved.
+  const byMail =
+    mail?.provedEmail === undefined
+      ? ""
+      : `<div class="kt-account__way">
+${wayRow(MAIL_MARK, "Emailed code", `A code sent to <span class="kt-account__email">${escapeHtml(mail.provedEmail)}</span>`, "")}
+</div>
+`;
   return `<div class="kt-account__card">
 <div class="kt-account__row">
 <p class="kt-account__name">Phone</p>
@@ -546,7 +603,7 @@ ${email}
 <section class="kt-account__sec" aria-labelledby="account-signin">
 <h2 class="kt-account__h" id="account-signin">Sign-in</h2>
 <div class="kt-account__card" id="signin">
-<div class="kt-account__way">
+${byMail}<div class="kt-account__way">
 ${wayRow(PHONE_MARK, "Texted link", SIGNIN_BY_LINK, "")}
 </div>
 ${googleRow(view.google, token)}
