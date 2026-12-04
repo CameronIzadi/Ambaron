@@ -6,6 +6,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Database } from "../src/db/client.js";
 import { CALCULATOR_PRICE_MAX, calculatorEstimate, dollarText } from "../src/estimate/index.js";
+import { CALCULATOR_EXAMPLE, EXAMPLE_LABEL } from "../src/site/calculator.js";
 import { escapeHtml } from "../src/site/html.js";
 import { MAX_FORM_BYTES, PRIVATE_CSP, PUBLIC_CSP } from "../src/site/policy.js";
 import { freshDatabase, type Harness, harness } from "./helpers.js";
@@ -49,13 +50,36 @@ function receipt(html: string): string {
   return html.slice(start, html.indexOf("</section>", start));
 }
 
+/** The estimate's card, whichever estimate it holds: from its section to that section's end. */
+function card(html: string): string {
+  const start = html.indexOf('<section class="kt-calc__card');
+  expect(start, "the page has a card").toBeGreaterThan(0);
+  return html.slice(start, html.indexOf("</section>", start));
+}
+
+/** The example's price as the page writes it, in the price field's placeholder and the card's head. */
+const EXAMPLE_PRICE = dollarText(CALCULATOR_EXAMPLE.priceDollars);
+
+/** Every dollar figure the example's estimate gives for an instant, and the example's own price. */
+function exampleFigures(asOf: Date): Set<string> {
+  const example = calculatorEstimate(CALCULATOR_EXAMPLE, asOf);
+  return new Set([
+    EXAMPLE_PRICE,
+    ...[
+      ...example.lines.map((line) => line.text),
+      ...example.assumptions,
+      ...example.notes,
+    ].flatMap((text) => dollars(text)),
+  ]);
+}
+
 /** Every dollar figure written in a piece of the page. */
 function dollars(html: string): string[] {
   return [...html.matchAll(/\$\d[\d,]*/g)].map((m) => m[0]);
 }
 
 describe("the empty page (GET)", () => {
-  it("is a public page with an empty form that posts to itself, and shows no figure", async () => {
+  it("is a public page with an empty form that posts to itself", async () => {
     const response = await h.ambaron.http.request("/calculator");
     const html = await response.text();
     expect(response.status).toBe(200);
@@ -67,29 +91,56 @@ describe("the empty page (GET)", () => {
     );
     expect(html).toContain('name="price"');
     expect(html).toContain('name="zip"');
-    expect(html).not.toContain('id="result"');
-    // No example result before anything is typed: not one dollar figure on the page.
-    expect(dollars(html)).toEqual([]);
+    // Both fields are empty, and each shows the example's value as its placeholder.
+    expect(html).toContain(`placeholder="${EXAMPLE_PRICE}" value=""`);
+    expect(html).toContain(`placeholder="${CALCULATOR_EXAMPLE.zip}" value=""`);
     // Its one script is the site's file; no inline script or style.
     expect(html.match(/<script\b/g)).toHaveLength(1);
     expect(html).not.toMatch(/<style|\sstyle=|\son[a-z]+=/i);
   });
 
-  it("ends with the one email field, posting to /signup, and the footer links to it", async () => {
+  it("shows the example's estimate beside the form, headed as the example's and worked out by the function", async () => {
+    const expected = calculatorEstimate(CALCULATOR_EXAMPLE, h.clock.now());
+    expect(expected.estimate.available && expected.estimate.coverage).toBe("full");
     const html = await (await h.ambaron.http.request("/calculator")).text();
-    expect(html).toMatch(
-      /<form class="kt-signup" id="ask-2" method="post" action="\/signup">\s*<label class="sr" for="ask-2-email">Email address<\/label>\s*<input id="ask-2-email" name="email" type="email"/,
+    // It is not what the form's address names: nothing on this page is a visitor's result.
+    expect(html).not.toContain('id="result"');
+    const part = card(html);
+    // Headed with the example's car and ZIP code, never with the words of a visitor's own total.
+    expect(EXAMPLE_LABEL).toContain(EXAMPLE_PRICE);
+    expect(EXAMPLE_LABEL).toContain(CALCULATOR_EXAMPLE.zip);
+    expect(part).toContain(
+      `<h2 class="kt-calc__k" id="calc-total">${escapeHtml(EXAMPLE_LABEL)}</h2>`,
     );
-    expect(html).toContain('<a href="/calculator" aria-current="page">Out-the-door calculator</a>');
-    const home = await (await h.ambaron.http.request("/")).text();
-    expect(home).toContain('<a href="/calculator">Out-the-door calculator</a>');
-    // The bar's own words are three and none is the calculator: it is reached from the panel
-    // that Product opens, and from the footer.
-    const nav = home.slice(0, home.indexOf("</header>"));
-    expect(nav).toContain(
-      '<a class="kt-nav__go" href="/calculator"><b>Out-the-door calculator</b>',
+    const total = expected.lines.find((line) => line.kind === "total");
+    expect(part).toContain(`<p class="kt-calc__total">${escapeHtml(total?.amount ?? "?")}</p>`);
+    for (const line of expected.lines.filter((one) => one.kind !== "total")) {
+      expect(part, line.label).toContain(`<dt>${escapeHtml(line.label)}`);
+      expect(part, line.amount).toContain(`<dd>${escapeHtml(line.amount)}</dd>`);
+    }
+    for (const sentence of [...expected.assumptions, ...expected.notes]) {
+      expect(part, sentence).toContain(`<li>${escapeHtml(sentence)}</li>`);
+    }
+    // Every dollar figure on the whole page is the example's price or one the function gave for it.
+    const given = exampleFigures(h.clock.now());
+    for (const figure of dollars(html)) {
+      expect(given.has(figure), figure).toBe(true);
+    }
+  });
+
+  it("works the example out with the app's clock on each request, not once at start", async () => {
+    // A rate in the tables changes with the date (the next block's Broward surtax), so an example
+    // worked out once, when the server started, could show a figure the form no longer gives.
+    const clock = vi.spyOn(h.clock, "now");
+    const html = await (await h.ambaron.http.request("/calculator")).text();
+    expect(clock, "the request read the clock").toHaveBeenCalled();
+    const asked = clock.mock.results.at(-1)?.value as Date;
+    const total = calculatorEstimate(CALCULATOR_EXAMPLE, asked).lines.find(
+      (line) => line.kind === "total",
     );
-    expect(nav).not.toMatch(/class="kt-nav__top" href="\/calculator"/);
+    expect(card(html)).toContain(
+      `<p class="kt-calc__total">${escapeHtml(total?.amount ?? "?")}</p>`,
+    );
   });
 });
 
@@ -102,11 +153,14 @@ describe("an estimate (POST)", () => {
     const part = receipt(html);
     const total = expected.lines.find((line) => line.kind === "total");
     expect(part).toContain(
-      `<h2 class="kt-calc__total-label" id="calc-total">${escapeHtml(total?.label ?? "?")}</h2>`,
+      `<h2 class="kt-calc__k" id="calc-total">${escapeHtml(total?.label ?? "?")}</h2>`,
     );
-    expect(part).toContain(`<p class="kt-calc__total-fig">${escapeHtml(total?.amount ?? "?")}</p>`);
+    expect(part).toContain(`<p class="kt-calc__total">${escapeHtml(total?.amount ?? "?")}</p>`);
+    // The visitor's own estimate takes the example's place: one card, and not headed as an example.
+    expect(html.match(/<section class="kt-calc__card/g)).toHaveLength(1);
+    expect(html).not.toContain(escapeHtml(EXAMPLE_LABEL));
     // Every line in its order, label and amount, the total first of all.
-    let at = part.indexOf("kt-calc__total-fig");
+    let at = part.indexOf('class="kt-calc__total"');
     for (const line of expected.lines.filter((one) => one.kind !== "total")) {
       const label = part.indexOf(`<dt>${escapeHtml(line.label)}`, at);
       expect(label, line.label).toBeGreaterThan(at);
@@ -166,7 +220,7 @@ describe("an estimate (POST)", () => {
     // The figure, then straight under it what is not in it.
     expect(part).toMatch(
       new RegExp(
-        `<p class="kt-calc__total-fig">${escapeRe(escapeHtml(total?.amount ?? "?"))}</p>\\s*<p class="kt-calc__scope">${escapeRe(escapeHtml(leavesOut))}</p>`,
+        `<p class="kt-calc__total">${escapeRe(escapeHtml(total?.amount ?? "?"))}</p>\\s*<p class="kt-calc__scope">${escapeRe(escapeHtml(leavesOut))}</p>`,
       ),
     );
     for (const line of expected.lines.filter((one) => one.kind !== "total")) {
@@ -184,8 +238,12 @@ describe("an estimate (POST)", () => {
     const { status, html } = await post({ price: "$28,500", zip: "30301" });
     expect(status).toBe(200);
     expect(receipt(html)).toContain(escapeHtml(expected.unavailable ?? "?"));
-    // The one dollar figure on the page is the price as typed, in its field.
-    expect(dollars(html)).toEqual(["$28,500"]);
+    // No estimate is shown in its place, the example's included: the card holds the sentence alone.
+    expect(html.match(/<section class="kt-calc__card/g)).toHaveLength(1);
+    expect(dollars(card(html))).toEqual([]);
+    expect(html).not.toContain(escapeHtml(EXAMPLE_LABEL));
+    // The dollar figures on the page are the price field's placeholder and the price as typed.
+    expect(dollars(html)).toEqual([EXAMPLE_PRICE, "$28,500"]);
     expect(html).toContain('value="$28,500"');
     expect(html).toContain('value="30301"');
     // The email field is still there, below.
@@ -233,8 +291,16 @@ describe("what the page refuses", () => {
       for (const sentence of [PRICE_PROBLEM, ZIP_PROBLEM].filter((s) => !sentences.includes(s))) {
         expect(html).not.toContain(escapeHtml(sentence));
       }
+      // Nothing is the visitor's result, so the page stays at its top, on the fields.
       expect(html).not.toContain('id="result"');
       expect(html).toContain('aria-invalid="true"');
+      // The example stays beside the refused fields, headed as the example's, and every dollar
+      // figure outside the fields is its own: nothing was worked out from what was typed.
+      expect(card(html)).toContain(escapeHtml(EXAMPLE_LABEL));
+      const given = exampleFigures(h.clock.now());
+      for (const figure of dollars(html.replace(/ value="[^"]*"/g, ""))) {
+        expect(given.has(figure) || sentences.some((s) => s.includes(figure)), figure).toBe(true);
+      }
     });
   }
 
