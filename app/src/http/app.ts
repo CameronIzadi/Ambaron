@@ -23,7 +23,7 @@ import { readSesNotice, type SendOutcome, type SesInboundOptions } from "../deal
 import { SNS_MAX_BODY_BYTES, type SnsVerifier } from "../dealers/sns.js";
 import type { Router } from "../events/router.js";
 import { InboundEvent, type PassChanged } from "../events/types.js";
-import { registerEveryAnswersHeaders } from "../site/policy.js";
+import { PRIVATE_CSP, registerEveryAnswersHeaders } from "../site/policy.js";
 import { type AccountHttpDeps, registerAccount } from "./account.js";
 import { type DealerPagesDeps, registerDealerPages } from "./dealer-pages.js";
 import { registerDevViewer } from "./dev-viewer.js";
@@ -137,15 +137,16 @@ const DevOutsideReport = z.object({
 /**
  * The headers of every answer under /a/, the approval page behind a buyer's token: a payment's
  * approval, and the plan of first emails to dealers (docs/pass.md, "The plan and the one
- * approval"). The page has an inline style, one form that posts to its own address, and no script.
+ * approval"). The page is a private page of the site: the site's own stylesheets, pictures and
+ * fonts, one form that posts to its own address, and no script. Its policy is the private class's
+ * own, and it adds the older frame header.
  */
 export const APPROVAL_PAGE_HEADERS = {
   "Cache-Control": "no-store",
   "Referrer-Policy": "no-referrer",
   "X-Content-Type-Options": "nosniff",
   "X-Frame-Options": "DENY",
-  "Content-Security-Policy":
-    "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+  "Content-Security-Policy": PRIVATE_CSP,
 } as const;
 
 export function createHttpApp(deps: HttpDeps): Hono {
@@ -181,10 +182,9 @@ export function createHttpApp(deps: HttpDeps): Hono {
   });
 
   // Every answer under /a/ is a page behind a buyer's own token, and the website's header layer
-  // leaves this path to itself (keepsItsOwnHeaders in src/site/policy.ts), because the page draws
-  // itself with an inline style. So its headers are set here, for the page, the tap's answer and
-  // every refusal alike: never kept, no referrer (the token is in the address), no script, no
-  // frame, and a form only to this site.
+  // leaves this path to itself (keepsItsOwnHeaders in src/site/policy.ts). So its headers are set
+  // here, for the page, the tap's answer and every refusal alike: never kept, no referrer (the
+  // token is in the address), no script, no frame, and a form only to this site.
   app.use("/a/*", async (c, next) => {
     await next();
     for (const [name, value] of Object.entries(APPROVAL_PAGE_HEADERS)) {

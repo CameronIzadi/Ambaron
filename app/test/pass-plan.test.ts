@@ -396,7 +396,11 @@ describe("the approval text and page", () => {
     expect(page).toContain(OUTREACH_APPROVAL_TITLE);
     expect(page).toContain(`1. ${one.dealer.name}: 2023 Honda CR-V EX-L`);
     expect(page).toContain(`2. ${two.dealer.name}: 2023 Honda CR-V EX-L`);
-    expect(page).toContain("<pre>Subject: Out-the-door price request: 2023 Honda CR-V EX-L, VIN ");
+    // The email as a letter: its subject in the bar, its text under it, word for word.
+    expect(page).toContain(
+      '<span class="kt-approve__label">Subject</span> <span class="kt-approve__subject">Out-the-door price request: 2023 Honda CR-V EX-L, VIN ',
+    );
+    expect(page).toMatch(/<pre class="kt-approve__text">[^<]*AI assistant/);
     expect(page).toContain(OUTREACH_APPROVE_BUTTON);
     expect(page).toContain(
       "After you approve, I email dealers during their business hours, follow up once with a dealer who doesn&#39;t answer, and reply to dealers&#39; routine emails without asking you again.",

@@ -9,6 +9,7 @@ import { lockCustomer } from "../src/db/queries.js";
 import { actions, approvals, events } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
 import { APPROVAL_PAGE_HEADERS } from "../src/http/app.js";
+import { PRIVATE_CSP } from "../src/site/policy.js";
 import {
   everythingTheModelSaw,
   freshDatabase,
@@ -86,7 +87,7 @@ describe("approval links", () => {
     expect(page.status).toBe(200);
     // The amount and the payee, as stored with the action the buyer's tap will release.
     expect(html).toContain("Pay $45.00 to Halo Nails?");
-    expect(html).toContain('<p class="amount">$45.00</p>');
+    expect(html).toContain('<p class="kt-approve__amount">$45.00</p>');
     expect(html).toContain("To: Halo Nails.");
     expect(html).toContain("For: Deposit for a gel manicure on Thursday.");
   });
@@ -107,8 +108,11 @@ describe("approval links", () => {
       }
       const html = await answer.text();
       expect(html).not.toContain("<script");
-      // The policy lets the page's own inline style through and nothing else.
-      expect(answer.headers.get("Content-Security-Policy")).not.toContain("script-src");
+      expect(html).not.toMatch(/<style|style="/);
+      // The private class's policy: the site's own stylesheets, pictures and fonts, no script and
+      // no inline style.
+      expect(answer.headers.get("Content-Security-Policy")).toBe(PRIVATE_CSP);
+      expect(answer.headers.get("Content-Security-Policy")).not.toMatch(/script-src|unsafe-inline/);
     }
   });
 
