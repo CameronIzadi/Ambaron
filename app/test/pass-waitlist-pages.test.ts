@@ -55,6 +55,18 @@ async function page(
   return { status: response.status, html: await response.text(), response };
 }
 
+/**
+ * What a page holds inside <main>: the site's bar (its Product button, its words on the plans) and
+ * its footer are every page's, so what a waitlist page itself says is counted here alone.
+ */
+function mainOf(html: string): string {
+  const start = html.indexOf("<main>");
+  const end = html.indexOf("</main>");
+  expect(start, "a <main>").toBeGreaterThanOrEqual(0);
+  expect(end, "a </main>").toBeGreaterThan(start);
+  return html.slice(start, end);
+}
+
 function expectPrivate(response: Response, label: string): void {
   expect(response.headers.get("content-security-policy"), label).toBe(PRIVATE_CSP);
   expect(response.headers.get("cache-control"), label).toBe("no-store");
@@ -114,7 +126,7 @@ describe("the form, for a visitor", () => {
     expect(html).toMatch(
       /<input type="email" id="email" name="email" maxlength="254" autocomplete="email" [^>]*required/,
     );
-    expect(html.match(/<button /g)).toHaveLength(1);
+    expect(mainOf(html).match(/<button /g)).toHaveLength(1);
     expect(html).toContain(">Join the waitlist</button>");
     expect(html).toContain(
       '<p class="kt-signin__small">Free and Plus are open in every state now. Your email address is used only to email you about the Buying Pass in your state. <a class="kt-link" href="/waitlist/leave">Leave the waitlist</a></p>',
@@ -231,7 +243,7 @@ describe("with payments off, as in production before Stripe is connected", () =>
       "Ambaron will email you when the Buying Pass opens in Oregon. Free is open to you now.",
     );
     for (const answer of [empty, joined]) {
-      expect(answer.html).not.toContain("Plus");
+      expect(mainOf(answer.html)).not.toContain("Plus");
     }
   });
 });
@@ -359,7 +371,13 @@ describe("a signed-in buyer whose account is being deleted or is gone", () => {
    */
   function siteWithSession(session: { customerId: string; formToken: string }): Hono {
     const account: typeof h.ambaron.account = Object.create(h.ambaron.account);
-    account.session = async () => session;
+    // The account's later pieces added these to a session: any values will do here.
+    account.session = async () => ({
+      ...session,
+      id: "00000000-0000-4000-8000-000000000001",
+      byTextedLink: true,
+      signedInAt: h.clock.now(),
+    });
     const app = new Hono();
     registerEveryAnswersHeaders(app);
     registerPassWaitlist(app, {
@@ -443,7 +461,7 @@ describe("leaving", () => {
     const leave = await page("/waitlist/leave", { headers: { cookie: buyer.cookie } });
     expect(leave.html).not.toContain('name="email"');
     expect(leave.html).toContain(`<input type="hidden" name="form" value="${buyer.token}">`);
-    expect(leave.html.match(/<button /g)).toHaveLength(1);
+    expect(mainOf(leave.html).match(/<button /g)).toHaveLength(1);
     const refused = await page("/waitlist/leave", form({}, { cookie: buyer.cookie }));
     expect(refused.status).toBe(403);
     expect(await rowsOfBuyer(buyer.customerId)).toHaveLength(2);
