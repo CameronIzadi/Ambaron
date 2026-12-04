@@ -1,4 +1,4 @@
-import { type Handler, Hono } from "hono";
+import { type Context, type Handler, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
 import { routePath } from "hono/route";
@@ -23,6 +23,7 @@ import { readSesNotice, type SendOutcome, type SesInboundOptions } from "../deal
 import { SNS_MAX_BODY_BYTES, type SnsVerifier } from "../dealers/sns.js";
 import type { Router } from "../events/router.js";
 import { InboundEvent, type PassChanged } from "../events/types.js";
+import { failedPage, notFoundPage } from "../site/lost-page.js";
 import { PRIVATE_CSP, registerEveryAnswersHeaders } from "../site/policy.js";
 import { type AccountHttpDeps, registerAccount } from "./account.js";
 import { type DealerPagesDeps, registerDealerPages } from "./dealer-pages.js";
@@ -149,6 +150,20 @@ export const APPROVAL_PAGE_HEADERS = {
   "Content-Security-Policy": PRIVATE_CSP,
 } as const;
 
+/**
+ * Whether a request that reached no page, or whose page failed, is a browser's for a page: one of
+ * `methods`, with an Accept header that names HTML, and not for a path whose callers are machines
+ * (the host's check, a provider's webhook, the queue's endpoint). Those, and every caller that
+ * names no HTML, keep the plain answers they always had.
+ */
+function asksForPage(c: Context, methods: readonly string[]): boolean {
+  const path = c.req.path;
+  if (path === "/health" || path.startsWith("/webhooks/") || path.startsWith("/api/")) {
+    return false;
+  }
+  return methods.includes(c.req.method) && (c.req.header("accept") ?? "").includes("text/html");
+}
+
 export function createHttpApp(deps: HttpDeps): Hono {
   const app = new Hono();
 
@@ -157,10 +172,17 @@ export function createHttpApp(deps: HttpDeps): Hono {
   // unless its route set the public class's (src/site/policy.ts).
   registerEveryAnswersHeaders(app);
 
+  // The two pages a browser gets when its request reached no page or its page failed. Both are
+  // fixed words. Built here once, so a missing file of theirs stops the start and not a visitor's
+  // request.
+  const notFound = notFoundPage();
+  const failed = failedPage();
+
   // One place for every failure in a handler. An error from the database carries the row
   // it was writing, which can be the buyer's text and number, and a path can hold an approval
   // token. So the log gets the method, the route as it was registered and the error's
-  // class, and never the error's words, its cause, its stack or the path as requested.
+  // class, and never the error's words, its cause, its stack or the path as requested. The
+  // answer holds none of it either: the site's fixed page for a browser, fixed JSON for the rest.
   app.onError((error, c) => {
     if (error instanceof HTTPException) {
       // Hono's own refusals, such as a body over the limit, carry their fixed answer.
@@ -170,8 +192,16 @@ export function createHttpApp(deps: HttpDeps): Hono {
     console.error(
       `http: ${c.req.method} ${routePath(c, -1)} failed (${/^\w{1,60}$/.test(kind) ? kind : "Error"})`,
     );
-    return c.json({ error: "internal error" }, 500);
+    return asksForPage(c, ["GET", "HEAD", "POST"])
+      ? c.html(failed, 500)
+      : c.json({ error: "internal error" }, 500);
   });
+
+  // An address nobody registered. A browser gets the site's page; anything else gets the plain
+  // words it always got. Either way the status is 404 and nothing of the request is in the answer.
+  app.notFound((c) =>
+    asksForPage(c, ["GET", "HEAD"]) ? c.html(notFound, 404) : c.text("404 Not Found", 404),
+  );
 
   // The host's check (src/http/health.ts). Never kept by anything between: a kept healthy
   // answer would hide a database that has gone.

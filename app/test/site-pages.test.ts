@@ -231,6 +231,72 @@ describe("the headers of each class of page", () => {
     }
   });
 
+  it("answer a browser's request for an address that is not a page with the site's own page, and anyone else in plain words", async () => {
+    const browser = { headers: { accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8" } };
+    for (const path of ["/no-such-page", "/pricing/", "/account/nothing", "/a/"]) {
+      const response = await h.ambaron.http.request(path, browser);
+      expect(response.status, path).toBe(404);
+      expectPrivate(response, path);
+      const html = await response.text();
+      expect(html, path).toContain("<title>Page not found | Ambaron</title>");
+      expect(html, path).toContain("This page does not exist.");
+      expect(html, path).toContain('<a class="btn" href="/">Go to the home page</a>');
+      // Fixed words: nothing of the request is written back, and nothing runs.
+      expect(html, path).not.toContain(path.slice(1));
+      expect(html, path).not.toMatch(/<script|<style|\sstyle="/);
+    }
+    // A HEAD is the same answer with no body.
+    const head = await h.ambaron.http.request("/no-such-page", { ...browser, method: "HEAD" });
+    expect(head.status).toBe(404);
+    expectPrivate(head, "HEAD");
+    expect(await head.text()).toBe("");
+    // A form posted to nobody, and a caller that names no HTML, get the plain words they always got.
+    const posted = await h.ambaron.http.request("/no-such-page", { ...browser, method: "POST" });
+    expect(posted.status).toBe(404);
+    expect(await posted.text()).toBe("404 Not Found");
+    for (const accept of [undefined, "application/json", "*/*"]) {
+      const response = await h.ambaron.http.request(
+        "/no-such-page",
+        accept === undefined ? {} : { headers: { accept } },
+      );
+      expect(response.status, String(accept)).toBe(404);
+      expect(await response.text(), String(accept)).toBe("404 Not Found");
+    }
+    // A machine's path keeps its plain answer whatever it says it accepts.
+    for (const path of ["/webhooks/linq", "/webhooks/nothing", "/api/nothing"]) {
+      const response = await h.ambaron.http.request(path, browser);
+      expect(response.status, path).toBe(404);
+      expect(await response.text(), path).toBe("404 Not Found");
+    }
+  });
+
+  it("answer a browser whose page failed with the site's own page, and anyone else as before", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const signUp = vi
+      .spyOn(h.ambaron.account, "signUp")
+      .mockRejectedValue(new Error("the database is gone, with a@example.com in its words"));
+    const asked = form({ email: "a@example.com" });
+    const browser = await h.ambaron.http.request("/signup", {
+      ...asked,
+      headers: { ...(asked.headers as Record<string, string>), accept: "text/html" },
+    });
+    expect(browser.status).toBe(500);
+    expectPrivate(browser, "a browser's failed form");
+    const html = await browser.text();
+    expect(html).toContain("<title>Something went wrong | Ambaron</title>");
+    expect(html).toContain("Something went wrong.");
+    expect(html).toContain("Please try again in a moment.");
+    // Nothing of the error or of what was typed.
+    expect(html).not.toContain("database");
+    expect(html).not.toContain("a@example.com");
+    expect(html).not.toMatch(/<script|<style|\sstyle="/);
+    const other = await h.ambaron.http.request("/signup", asked);
+    expect(other.status).toBe(500);
+    expect(await other.json()).toEqual({ error: "internal error" });
+    signUp.mockRestore();
+    logged.mockRestore();
+  });
+
   it("go on a HEAD, of a public page with the public class's and of a private one with the private's", async () => {
     for (const path of PUBLIC_PATHS) {
       const response = await h.ambaron.http.request(path, { method: "HEAD" });

@@ -1,0 +1,91 @@
+/* The page for an address that is not a page, and the one for a failure of ours. The structure is
+   Resend's 404 (resend.com, read 4 December 2026): inside the site's own bar and footer, one centred
+   block with a short heading, a line under it and one button back to the home page, and nothing
+   else; theirs stands under a drawing of its own mark. Ours, from no reference: the block stands on
+   a stage of the site's painted dawn, under the veil the texted link's page uses, with the heading
+   in the site's serif at that page's size, and it has no drawing above it. */
+.kt-lost {
+  --sans:
+    "Inter", "Inter Fallback", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial,
+    sans-serif;
+  --stage: clamp(480px, calc(100svh - 104px), 760px);
+  font-family: var(--sans);
+  padding-block: 8px 56px;
+}
+.kt-lost__stage {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  align-content: center;
+  min-height: var(--stage);
+  overflow: hidden;
+  padding: 56px max(24px, env(safe-area-inset-right, 0px)) 64px
+    max(24px, env(safe-area-inset-left, 0px));
+  /* the painting's own mid sky under its shadow, for the moment before the painting is in */
+  background: #56627a;
+  text-align: center;
+}
+.kt-lost__sky {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: url("../img/dawn-notice.jpg") 50% 30% / cover no-repeat;
+}
+.kt-lost__sky {
+  background-image: image-set(
+    url("../img/dawn-notice.avif") type("image/avif"),
+    url("../img/dawn-notice.jpg") type("image/jpeg")
+  );
+}
+/* the veil of the texted link's page: white words keep about 4.5 to 1 over the lightest cloud */
+.kt-lost__sky::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: rgba(24, 30, 48, 0.56);
+}
+.kt-lost__h1 {
+  max-width: 12em;
+  font: 400 clamp(44px, 11.5vw, 76px) / 1 var(--serif);
+  letter-spacing: -0.024em;
+  color: #fdfcfa;
+  text-wrap: balance;
+}
+.kt-lost__lead {
+  max-width: 26em;
+  margin-top: 20px;
+  font-size: 19px;
+  line-height: 1.5;
+  color: rgba(253, 252, 250, 0.92);
+  text-wrap: pretty;
+}
+.kt-lost__act {
+  margin-top: 32px;
+}
+/* squarish, as the notice card's buttons are, and light on the dark ground */
+.kt-lost__act .btn {
+  height: 56px;
+  padding: 0 28px;
+  border-radius: 10px;
+  background: #fdfcfa;
+  color: var(--ink);
+  font-size: 17px;
+}
+.kt-lost__act .btn:hover {
+  background: #ece8e0;
+  color: var(--ink);
+}
+.kt-lost__act .btn:focus-visible {
+  outline: 2px solid #fdfcfa;
+  outline-offset: 3px;
+}
+@media (min-width: 640px) {
+  .kt-lost {
+    padding-inline: 12px;
+  }
+  .kt-lost__stage {
+    border-radius: 28px;
+  }
+}
