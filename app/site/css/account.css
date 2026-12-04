@@ -1,15 +1,16 @@
 /* The account's pages: its three views (Plan, Account, Privacy), the card page and the page before
    "Delete my data". Each stands in one frame (src/account/account-frame.ts): a quiet side panel
-   with who is signed in and the list of the views, and the open view in one column beside it.
+   with the list of the views at its head and who is signed in at its foot, and the open view in
+   one column beside it.
    Each item of the list is a link to a page of its own, and the open one is marked. Plain paper,
    no picture: these are pages a buyer works on, and what there is to look at is the plan and the
    month's use of it.
 
    What each part is drawn after, each read on 2026-12-03:
    - the frame: the two-panel page of Stripe's customer portal (its public demo): a list of three
-     views with a mark and a word each, the open one on a grey rounded ground, and on a phone a
-     bar of three tabs that floats at the foot of the window;
-   - the identity at the head of the panel: Notion's settings list (the picture on its help page);
+     views with a mark and a word each, the open one on a grey rounded ground, who is signed in
+     at the panel's foot, and on a phone a bar of three tabs that floats at the foot of the
+     window (the bar's own colours, the panel's ground with a hairline, are ours);
    - the plan card and its usage tiles: Dub's billing page (its public code; the bar slides in over
      0.4 s on the site's own easing, which is the curve Dub's code names, and keeps one colour);
    - the band for a failed payment: the "Payment failed" banner of Vercel's design documentation;
@@ -99,11 +100,12 @@
   max-width: 460px;
   margin-inline: auto;
   padding: 5px;
+  border: 1px solid var(--line);
   border-radius: 999px;
-  background: var(--ink);
+  background: var(--bg-2);
   box-shadow:
-    0 10px 30px rgba(20, 20, 18, 0.22),
-    0 2px 6px rgba(20, 20, 18, 0.18);
+    0 10px 28px rgba(20, 20, 18, 0.14),
+    0 2px 6px rgba(20, 20, 18, 0.08);
 }
 .kt-account__nav a {
   display: grid;
@@ -112,7 +114,7 @@
   gap: 1px;
   min-height: 50px;
   border-radius: 999px;
-  color: rgba(250, 249, 246, 0.82);
+  color: var(--ink-2);
   font-size: 16px;
   font-weight: 500;
   line-height: 1.2;
@@ -123,17 +125,18 @@
     color 0.15s ease;
 }
 .kt-account__nav a:hover {
-  color: #fff;
+  color: var(--ink);
 }
+/* the open tab stands on the ground the open item of the desktop list stands on */
 .kt-account__nav a[aria-current="page"] {
-  background: rgba(250, 249, 246, 0.2);
-  color: #fff;
+  background: rgba(20, 20, 18, 0.08);
+  color: var(--ink);
 }
 .kt-account__nav svg {
   flex: none;
 }
 .kt-account__nav a:focus-visible {
-  outline: 2px solid #fff;
+  outline: 2px solid var(--ink);
   outline-offset: -4px;
 }
 .kt-account__back:focus-visible,
@@ -878,47 +881,50 @@ html {
     background: var(--bg-2);
     box-shadow: inset -1px 0 0 var(--line);
   }
+  /* The panel is as tall as the column. The list holds to the window's head and who is signed in
+     to its foot while the column scrolls (Stripe's panel fills the window: the list at its head,
+     the identity at its foot), by position alone: these pages have no script. A page with no
+     identity (the card page) lacks only the foot, so the list is where it is on every page. */
   .kt-account__rail,
   .kt-account__rail--bare {
     grid-column: 2;
     grid-row: 1;
-    padding: 52px 28px 52px 0;
+    display: flex;
+    flex-direction: column;
+    padding: 52px 28px 0 0;
     background: none;
     border: 0;
   }
   .kt-account__railin {
-    position: sticky;
-    top: 36px;
-    display: grid;
-    gap: 30px;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
   }
-  /* in the panel the address has the panel's whole width: the initial stands over it */
   .kt-account__me {
-    display: grid;
-    gap: 14px;
-  }
-  .kt-account__avatar {
-    width: 52px;
-    height: 52px;
-    font-size: 21px;
-  }
-  .kt-account__mename {
-    font-size: 17px;
+    position: sticky;
+    bottom: 0;
+    margin-top: auto;
+    padding: 40px 0 32px;
   }
   .kt-account__mesub {
-    margin-top: 2px;
-    line-height: 1.35;
+    margin-top: 1px;
   }
   /* The list: each view a mark and a word on a row 44px tall, the open one on a grey rounded
      ground (Stripe's portal: rows 336 by 40 with 16px words, the open one on rgb(230,230,230)). */
   .kt-account__nav {
-    position: static;
+    position: sticky;
+    top: 28px;
+    bottom: auto;
+    left: auto;
+    right: auto;
+    z-index: auto;
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: 4px;
     max-width: none;
     margin-inline: -14px 0;
     padding: 0;
+    border: 0;
     border-radius: 0;
     background: none;
     box-shadow: none;
@@ -980,6 +986,13 @@ html {
   }
   .kt-account__alertact {
     grid-column: auto;
+  }
+}
+/* a window too short to hold the list and the identity apart: both go with the page */
+@media (min-width: 960px) and (max-height: 440px) {
+  .kt-account__nav,
+  .kt-account__me {
+    position: static;
   }
 }
 @media (min-width: 1200px) {
