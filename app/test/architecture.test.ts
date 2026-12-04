@@ -184,6 +184,15 @@ describe("boundaries in the code", () => {
     ]);
   });
 
+  it("reaches the codes mailed to prove an address only from their own file", () => {
+    // AGENTS.md, rule 13: email_codes is the owner's alone. src/account/email-codes.ts holds every
+    // statement on it, each in a transaction its caller (src/account/service.ts) opened as the owner.
+    const reachers = files
+      .filter((file) => /\bemailCodes\b/.test(file.text))
+      .map((file) => file.name);
+    expect(reachers.sort()).toEqual(["src/account/email-codes.ts", "src/db/schema.ts"]);
+  });
+
   it("renews a run's claim only through the one function that takes the buyer's lock first", () => {
     // One order for the two (AGENTS.md, "Deciding for a customer"; docs/deletion.md, "The door"):
     // the door takes the buyer's lock and then ends the buyer's events, so a writer that renewed
@@ -305,8 +314,11 @@ describe("boundaries in the code", () => {
     // no customer, and only owner-role code in src/dealers/directory.ts reaches them.
     // owner_faults (a fault the owner must act on himself, docs/owner.md) belongs to no customer
     // either, and only owner-role code in src/owner/ reaches it.
+    // email_codes (a code mailed to prove an address, docs/account.md, "Signing in by email") is
+    // nobody's until it is typed, as signups is, and only src/account/email-codes.ts reaches it.
     const closed = [
       "signups",
+      "email_codes",
       "turned_away",
       "waitlist",
       "dealer_invites",

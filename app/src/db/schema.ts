@@ -598,6 +598,54 @@ export const waitlist = pgTable(
   ],
 );
 
+/** What a sign-in code is for: signing in (or up) by its address, or proving a buyer's own. */
+export type EmailCodeIntent = "signin" | "verify";
+
+/**
+ * What became of a code's one mail: "sending" is written and committed before the one request is
+ * made, and an outcome after it; a row left at "sending" is an outcome nobody knows. "withheld":
+ * no mail went, because a limit was reached (src/account/email-codes.ts).
+ */
+export type EmailCodeMail = "sending" | "sent" | "failed" | "unknown" | "withheld";
+
+/**
+ * A six-digit code mailed to an address to prove it (docs/account.md, "Signing in by email"). Nobody's
+ * until it is typed: no customer id and no account. Only a keyed hash of the code over the row's
+ * id is kept (six digits are too few for a plain hash). Ended (`ended_at`) when a newer code goes to
+ * its address or its tries run out, and kept a day either way, so that the limits on asking still
+ * count it; housekeeping deletes it a day after it was made. Never read or written by a run.
+ */
+export const emailCodes = pgTable(
+  "email_codes",
+  {
+    id: id(),
+    /** As cleanSignUpEmail keeps it. */
+    email: text("email").notNull(),
+    /** The whole address in lower case: what the limits and a newer code find an address's rows by. */
+    emailKey: text("email_key").notNull(),
+    /** The code's keyed hash over this row's id. Null for a row whose mail was withheld: no code. */
+    codeHash: text("code_hash"),
+    intent: text("intent").$type<EmailCodeIntent>().notNull(),
+    expiresAt: ts("expires_at").notNull(),
+    /** Tries at the code, right or wrong, each counted in the statement that checks it. */
+    attempts: integer("attempts").notNull().default(0),
+    usedAt: ts("used_at"),
+    /** A newer code went to the address, or the tries ran out. */
+    endedAt: ts("ended_at"),
+    /** As signups.address_hash, for the limit on one network address. Null when it is not known. */
+    addressHash: text("address_hash"),
+    mailStatus: text("mail_status").$type<EmailCodeMail>().notNull(),
+    /** The mail provider's id for the mail it took. */
+    mailRef: text("mail_ref"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("email_codes_email_key_created").on(t.emailKey, t.createdAt),
+    index("email_codes_address_created").on(t.addressHash, t.createdAt),
+    index("email_codes_created").on(t.createdAt),
+  ],
+);
+
 /** One texted sign-in link. Only a hash of its token is kept. Never read or written by a run. */
 export const signinLinks = pgTable(
   "signin_links",
