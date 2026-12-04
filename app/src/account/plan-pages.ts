@@ -2,10 +2,15 @@
 // account page"). Every word is fixed here, and every value that is not (the checkout's address,
 // the card set-up's id and secret, the publishable key) goes through escapeHtml.
 //
-// The panels are private pages drawn as the sign-in pages' panels are, with the signed-in nav, each
-// with one button back to the account page. The card page is the one page of the "card" class
-// (src/site/policy.ts): it loads Stripe.js from Stripe and site/js/card.js, and shows nothing of
-// the buyer's, only what Stripe's fields need and what its form carries back.
+// The answers are private pages drawn as the site's notice is (noticePage in src/account/pages.ts):
+// one card in the foreground with a heading, one sentence and its buttons, with the signed-in nav.
+// A card that says in large words what happened, one line under it and one button back is what
+// Descript shows after a cancellation, seen only in the picture on its help page (2026-12-03).
+// The card page is the one page of the "card" class (src/site/policy.ts): it loads Stripe.js from
+// Stripe and site/js/card.js, and shows nothing of the buyer's, only what Stripe's fields need and
+// what its form carries back. It stands in the account's frame, with its heading, Stripe's fields
+// and one wide button in a column, after the "Add payment method" page of Stripe's customer portal
+// (its public demo, read 2026-12-03).
 //
 // A panel says only what the route knows: whether a request to change anything was sent, and what
 // the provider answered. It never says the plan is as it was, since billing asks the provider
@@ -14,19 +19,20 @@
 import { escapeHtml } from "../site/html.js";
 import { sitePage } from "../site/layout.js";
 import { STRIPE_JS } from "../site/policy.js";
-import { panelPage } from "./pages.js";
+import { accountFrame, BACK_TO_ACCOUNT, railLinks } from "./account-frame.js";
+import { actions, noticePage } from "./pages.js";
 
 /** The one way back from every panel here. */
 const BACK = '<a class="btn btn--lg btn--block" href="/account">Back to your account</a>';
 
 /**
- * One panel, centred on a Dawn card: the sign-in pages' panelPage (src/account/pages.ts) for a
- * buyer who is signed in. Every page here is answered behind a session, so the nav shows Account,
- * as the account page and the card page do, and never "Log in" or "Get started". `heading` is
- * fixed words; `inner` is written as given, and its caller escapes every value in it.
+ * One answer, a card in the foreground: the site's notice (src/account/pages.ts) for a buyer who
+ * is signed in. Every page here is answered behind a session, so the nav shows Account, as the
+ * account page and the card page do, and never "Log in" or "Get started". `heading` is fixed
+ * words; `inner` is written as given, and its caller escapes every value in it.
  */
 function signedInPanel(title: string, heading: string, inner: string): string {
-  return panelPage(title, heading, inner, { signedIn: true });
+  return noticePage(title, heading, inner, { signedIn: true });
 }
 
 /** A panel whose page title follows its heading. */
@@ -35,7 +41,7 @@ function panel(heading: string, sentence: string): string {
     `${heading} | Ambaron`,
     heading,
     `<p class="kt-signin__lead">${sentence}</p>
-${BACK}`,
+${actions(BACK)}`,
   );
 }
 
@@ -48,8 +54,10 @@ export function checkoutPage(url: string, priceDollars: number): string {
     "Ambaron Plus | Ambaron",
     "Ambaron Plus",
     `<p class="kt-signin__lead">$${priceDollars.toLocaleString("en-US")} a month. You pay on Stripe's page, and you can cancel on your account page.</p>
-<a class="btn btn--lg btn--block" href="${escapeHtml(url)}">Continue to payment</a>
-<a class="btn btn--line btn--lg btn--block" href="/account">Back to your account</a>`,
+${actions(
+  `<a class="btn btn--lg btn--block" href="${escapeHtml(url)}">Continue to payment</a>`,
+  '<a class="btn btn--line btn--lg btn--block" href="/account">Back to your account</a>',
+)}`,
   );
 }
 
@@ -159,29 +167,28 @@ export function cardPage(input: CardPageInput): string {
     signedIn: true,
     styles: ["css/account.css"],
     scripts: [STRIPE_JS, "js/card.js"],
-    body: `<section class="kt-account" aria-labelledby="card-title">
-<div class="wrap">
-<div class="kt-account__col">
-<header class="kt-account__head">
-<h1 class="h2" id="card-title">Change your card</h1>
-<p class="kt-account__who">The card fields below are Stripe's. Your card number goes to Stripe and never to Ambaron.</p>
-</header>
-<div class="kt-account__card">
+    body: accountFrame({
+      titleId: "card-title",
+      head: "",
+      links: railLinks("/account", false),
+      main: `<div class="kt-account__sub">
+${BACK_TO_ACCOUNT}
+<h1 class="kt-account__title" id="card-title">Change your card</h1>
+<p class="kt-account__lead">The card fields below are Stripe's. Your card number goes to Stripe and never to Ambaron.</p>
+<div class="kt-account__cardform">
 <div class="kt-account__fieldbox">
 <div class="kt-account__fields" id="card-fields" data-key="${escapeHtml(input.publishableKey)}" data-secret="${escapeHtml(input.clientSecret)}">
 <p class="kt-account__desc" id="card-needs-script">${CARD_NEEDS_SCRIPT}</p>
 </div>
 <p class="kt-account__error" id="card-error" role="alert"></p>
 </div>
-<form class="kt-account__row" id="card-form" method="post" action="/account/card/done">
+<form id="card-form" method="post" action="/account/card/done">
 <input type="hidden" name="form" value="${escapeHtml(input.formToken)}">
 <input type="hidden" name="setup" value="${escapeHtml(input.setupId)}">
-<span><a class="kt-link" href="/account">Back to your account</a></span>
-<span><button class="btn btn--sm" id="card-save" type="submit" disabled>Save card</button></span>
+<button class="btn btn--lg btn--block" id="card-save" type="submit" disabled>Save card</button>
 </form>
 </div>
-</div>
-</div>
-</section>`,
+</div>`,
+    }),
   });
 }
