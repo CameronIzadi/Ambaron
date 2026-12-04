@@ -16,12 +16,14 @@ REVOKE ALL ON pass_waitlist FROM ambaron_app;
 -- 2026-12-01, which truncated the table as the run role on such a database).
 REVOKE ALL ON pass_waitlist FROM PUBLIC;
 --> statement-breakpoint
--- A row is a buyer's (customer_id) or a visitor's address (email), never both and never neither.
+-- A row is a buyer's (customer_id) or a visitor's address (email), never both. A row with neither
+-- is one a visitor's leave emptied: the address is gone, and the row stays for a day as a counted
+-- place under the day's limits, so that leaving frees none (src/billing/pass-waitlist.ts).
 -- email_key is the whole address in lower case, set with it and only with it, so code cannot store
 -- a key that splits one address in two. A state is two capital letters.
 ALTER TABLE pass_waitlist ADD CONSTRAINT pass_waitlist_values_check
   CHECK (
-    ((customer_id IS NULL) <> (email IS NULL))
+    (customer_id IS NULL OR email IS NULL)
     AND ((email IS NULL) = (email_key IS NULL))
     AND (email_key IS NULL OR email_key = lower(email))
     AND state ~ '^[A-Z]{2}$'

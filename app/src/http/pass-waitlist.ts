@@ -167,7 +167,10 @@ export function registerPassWaitlist(
       if (!site.account.formTokenMatches(session, field(body, "form"))) {
         return c.html(refusedPage(PASS_WAITLIST_LEAVE_PATH), 403);
       }
-      if ((await leavePassWaitlist(deps.db, { customerId: session.customerId })) === "no_buyer") {
+      if (
+        (await leavePassWaitlist(deps.db, { customerId: session.customerId }, deps.now())) ===
+        "no_buyer"
+      ) {
         return c.redirect(SIGN_IN_PATH, 303);
       }
       return c.html(passWaitlistLeftPage({ kind: "buyer", formToken: session.formToken }));
@@ -176,7 +179,7 @@ export function registerPassWaitlist(
     if (cleanSignUpEmail(typed) === undefined) {
       return c.html(passWaitlistLeaveForm({ kind: "visitor" }, "email"), 400);
     }
-    await leavePassWaitlist(deps.db, { email: typed });
+    await leavePassWaitlist(deps.db, { email: typed }, deps.now());
     return c.html(passWaitlistLeftPage({ kind: "visitor" }));
   });
 }

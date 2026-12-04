@@ -105,7 +105,6 @@ describe("the table", () => {
     const customerId = await newCustomer();
     const bad = [
       { customerId, email: "both@example.org", emailKey: "both@example.org", state: "GA" },
-      { state: "GA" },
       { email: "Key@Example.org", emailKey: "Key@Example.org", state: "GA" },
       { email: "no.key@example.org", state: "GA" },
       { customerId, emailKey: "lonely@example.org", state: "GA" },
@@ -331,12 +330,77 @@ describe("leaving", () => {
     await join({ email }, "TX");
     await join({ email: other }, "GA");
     await join({ customerId }, "GA");
-    expect(await leavePassWaitlist(database.db, { email: ` ${email.toUpperCase()} ` })).toBe(
-      "done",
-    );
+    expect(
+      await leavePassWaitlist(database.db, { email: ` ${email.toUpperCase()} ` }, new Date()),
+    ).toBe("done");
     expect(await rowsFor({ emailKey: email.toLowerCase() })).toEqual([]);
     expect(await rowsFor({ emailKey: other })).toHaveLength(1);
     expect(await rowsFor({ customerId })).toHaveLength(1);
+  });
+
+  it("frees no place under the day's limits when an address leaves, so a leave says nothing of who was listed", async () => {
+    // The review's probe of 2026-12-04: use up the day's limit in all, leave for a target's
+    // address, and join once more. If the leave freed a place, the join would tell whether the
+    // target had been on the list.
+    const local = await freshDatabase();
+    try {
+      const now = new Date("2026-12-04T15:00:00Z");
+      const target = "target@example.org";
+      const rows = Array.from({ length: SIGNUPS_IN_ALL - 1 }, (_, i) => ({
+        email: `all.${i}@example.org`,
+        emailKey: `all.${i}@example.org`,
+        state: "GA",
+        createdAt: new Date(now.getTime() - 60_000),
+      }));
+      await systemRun(local.db, (tx) =>
+        tx.insert(passWaitlist).values([
+          ...rows,
+          // The target joined an hour ago from a network of their own, and long ago as well.
+          {
+            email: target,
+            emailKey: target,
+            state: "OH",
+            addressHash: "theirs",
+            createdAt: new Date(now.getTime() - 3_600_000),
+          },
+          {
+            email: target,
+            emailKey: target,
+            state: "TX",
+            createdAt: new Date(now.getTime() - 9 * DAY_MS),
+          },
+        ]),
+      );
+      const probe = () =>
+        joinPassWaitlist(local.db, {
+          who: { email: "prober@example.org" },
+          state: "GA",
+          addressHash: "theirs",
+          now,
+          settings: OFF,
+        });
+      expect(await probe()).toBe("limit");
+      expect(await leavePassWaitlist(local.db, { email: "nobody@example.org" }, now)).toBe("done");
+      expect(await probe()).toBe("limit");
+      expect(await leavePassWaitlist(local.db, { email: target.toUpperCase() }, now)).toBe("done");
+      expect(await probe()).toBe("limit");
+      // The address is gone from every row. The row of the last day stays as a counted place,
+      // with its state, its time and the network's hash; the older row is deleted.
+      const all = await systemRun(local.db, (tx) => tx.select().from(passWaitlist));
+      expect(all.filter((row) => row.emailKey === target || row.email === target)).toEqual([]);
+      const emptied = all.filter((row) => row.email === null && row.customerId === null);
+      expect(emptied.map((row) => [row.state, row.addressHash])).toEqual([["OH", "theirs"]]);
+      // It is nobody in the counts, and the sweep removes it once it is a day old.
+      const counts = await passWaitlistCounts(local.db);
+      expect(counts.byState.find((one) => one.state === "OH")).toBeUndefined();
+      expect(await sweepPassWaitlist(local.db, { now, keepDays: 730 })).toBe(0);
+      const later = new Date(now.getTime() + DAY_MS);
+      expect(await sweepPassWaitlist(local.db, { now: later, keepDays: 730 })).toBe(1);
+      const after = await systemRun(local.db, (tx) => tx.select().from(passWaitlist));
+      expect(after.filter((row) => row.email === null)).toEqual([]);
+    } finally {
+      await local.close();
+    }
   });
 
   it("takes every row of a buyer off, and leaves addresses alone", async () => {
@@ -345,15 +409,21 @@ describe("leaving", () => {
     await join({ customerId }, "GA");
     await join({ customerId }, "OR");
     await join({ email }, "OR");
-    expect(await leavePassWaitlist(database.db, { customerId })).toBe("done");
+    expect(await leavePassWaitlist(database.db, { customerId }, new Date())).toBe("done");
     expect(await rowsFor({ customerId })).toEqual([]);
     expect(await rowsFor({ emailKey: email })).toHaveLength(1);
   });
 
   it("answers the same when nothing was there, and for an address that is not one", async () => {
-    expect(await leavePassWaitlist(database.db, { email: address("never") })).toBe("done");
-    expect(await leavePassWaitlist(database.db, { email: "not an address" })).toBe("done");
-    expect(await leavePassWaitlist(database.db, { customerId: await newCustomer() })).toBe("done");
+    expect(await leavePassWaitlist(database.db, { email: address("never") }, new Date())).toBe(
+      "done",
+    );
+    expect(await leavePassWaitlist(database.db, { email: "not an address" }, new Date())).toBe(
+      "done",
+    );
+    expect(
+      await leavePassWaitlist(database.db, { customerId: await newCustomer() }, new Date()),
+    ).toBe("done");
   });
 });
 
@@ -377,7 +447,7 @@ describe("a signed-in buyer whose account is being deleted or is gone", () => {
     expect(await join({ customerId }, "OH")).toBe("no_buyer");
     expect(await passWaitlistOf(database.db, customerId)).toBeUndefined();
     // The leave deletes nothing here: the deletion removes the buyer's rows itself.
-    expect(await leavePassWaitlist(database.db, { customerId })).toBe("no_buyer");
+    expect(await leavePassWaitlist(database.db, { customerId }, new Date())).toBe("no_buyer");
     expect((await rowsFor({ customerId })).map((row) => row.state)).toEqual(["GA"]);
     const fresh = await closingCustomer();
     expect(await join({ customerId: fresh }, "TX")).toBe("no_buyer");
@@ -389,7 +459,7 @@ describe("a signed-in buyer whose account is being deleted or is gone", () => {
     await systemRun(database.db, (tx) => tx.delete(customers).where(eq(customers.id, customerId)));
     expect(await join({ customerId }, "GA")).toBe("no_buyer");
     expect(await passWaitlistOf(database.db, customerId)).toBeUndefined();
-    expect(await leavePassWaitlist(database.db, { customerId })).toBe("no_buyer");
+    expect(await leavePassWaitlist(database.db, { customerId }, new Date())).toBe("no_buyer");
     expect(await rowsFor({ customerId })).toEqual([]);
   });
 });

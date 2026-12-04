@@ -7,7 +7,20 @@
 // Nothing here sends anything. A visitor's address is unproved and never an identity: it is
 // never compared with a buyer's, never put on a card and never said to be known.
 
-import { and, asc, count, desc, eq, gt, inArray, isNotNull, lt, or, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  gt,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  or,
+  sql,
+} from "drizzle-orm";
 import { SIGNUPS_IN_ALL, SIGNUPS_PER_ADDRESS } from "../account/service.js";
 import { cleanSignUpEmail } from "../account/signups.js";
 import { isListedState } from "../account/waitlist.js";
@@ -76,8 +89,8 @@ export function passOpenIn(state: string, settings: PassWaitlistSettings): boole
  * A visitor's every submission is a row of its own, as on the sign-up cap's list
  * (docs/signup-cap.md): if a repeat stored nothing it would use none of the limit, and the limit
  * would then tell a prober whether an address was already listed. Nobody can change another
- * person's row, since nothing is ever updated. A buyer's row stays one for a buyer and a state:
- * the insert does nothing on that unique index, and a buyer's repeat says nothing of anyone else.
+ * person's row: a join never updates one. A buyer's row stays one for a buyer and a state: the
+ * insert does nothing on that unique index, and a buyer's repeat says nothing of anyone else.
  */
 export async function joinPassWaitlist(
   db: Db,
@@ -147,8 +160,20 @@ export async function joinPassWaitlist(
  * caller can say whether a row was there. An address cleanSignUpEmail does not keep finds nothing.
  * `no_buyer`: the signed-in buyer's account is being deleted or is gone, so nothing was deleted
  * here (the deletion removes the rows itself) and the browser is sent to sign in.
+ *
+ * A visitor's leave frees no place under the day's limits. Anyone may leave for any address, so
+ * if a leave freed a place, a prober who had first used up a limit could learn from the next join
+ * whether the address had been on the list (found by the review of 2026-12-04). So an address's
+ * rows of the last day, the only ones the limits count, are emptied and not deleted: the address
+ * goes at once and the row stays as a counted place, with its state, its time and the network
+ * address's hash, until the sweep removes it a day after it was made. Older rows are deleted. A
+ * buyer's leave deletes: the places it frees are the buyer's own, and say nothing of anyone else.
  */
-export async function leavePassWaitlist(db: Db, who: WaitlistPerson): Promise<"done" | "no_buyer"> {
+export async function leavePassWaitlist(
+  db: Db,
+  who: WaitlistPerson,
+  now: Date,
+): Promise<"done" | "no_buyer"> {
   if ("customerId" in who) {
     return systemRun(db, async (tx) => {
       if (!(await buyerStands(tx, who.customerId))) {
@@ -162,9 +187,15 @@ export async function leavePassWaitlist(db: Db, who: WaitlistPerson): Promise<"d
   if (email === undefined) {
     return "done";
   }
-  await systemRun(db, (tx) =>
-    tx.delete(passWaitlist).where(eq(passWaitlist.emailKey, email.toLowerCase())),
-  );
+  const key = email.toLowerCase();
+  const since = new Date(now.getTime() - DAY_MS);
+  await systemRun(db, async (tx) => {
+    await tx
+      .update(passWaitlist)
+      .set({ email: null, emailKey: null, confirmedAt: null, notifiedAt: null })
+      .where(and(eq(passWaitlist.emailKey, key), gt(passWaitlist.createdAt, since)));
+    await tx.delete(passWaitlist).where(eq(passWaitlist.emailKey, key));
+  });
   return "done";
 }
 
@@ -202,6 +233,8 @@ export async function passWaitlistCounts(db: Db): Promise<PassWaitlistCounts> {
     tx
       .select({ state: passWaitlist.state, buyers, visitors })
       .from(passWaitlist)
+      // A row a visitor's leave emptied is a counted place and nobody's.
+      .where(or(isNotNull(passWaitlist.customerId), isNotNull(passWaitlist.emailKey)))
       .groupBy(passWaitlist.state)
       .orderBy(desc(sql`${buyers} + ${visitors}`), asc(passWaitlist.state)),
   );
@@ -215,8 +248,9 @@ export async function passWaitlistCounts(db: Db): Promise<PassWaitlistCounts> {
 }
 
 /**
- * Housekeeping's sweep, as the owner role: deletes a row older than PASS_WAITLIST_KEEP_DAYS, and a
- * row whose notice went out more than NOTIFIED_KEEP_DAYS ago. Returns how many it deleted.
+ * Housekeeping's sweep, as the owner role: deletes a row older than PASS_WAITLIST_KEEP_DAYS, a
+ * row whose notice went out more than NOTIFIED_KEEP_DAYS ago, and a row a visitor's leave emptied
+ * once it is a day old and the limits no longer count it. Returns how many it deleted.
  *
  * It deletes only the expired rows it can lock at once, and skips a row another transaction holds.
  * A leave deletes an address's or a buyer's rows by its index, and a buyer's deletion by the
@@ -232,6 +266,7 @@ export async function sweepPassWaitlist(
 ): Promise<number> {
   const made = new Date(input.now.getTime() - input.keepDays * DAY_MS);
   const told = new Date(input.now.getTime() - NOTIFIED_KEEP_DAYS * DAY_MS);
+  const counted = new Date(input.now.getTime() - DAY_MS);
   const gone = await systemRun(db, (tx) => {
     const free = tx
       .select({ id: passWaitlist.id })
@@ -240,6 +275,11 @@ export async function sweepPassWaitlist(
         or(
           lt(passWaitlist.createdAt, made),
           and(isNotNull(passWaitlist.notifiedAt), lt(passWaitlist.notifiedAt, told)),
+          and(
+            isNull(passWaitlist.customerId),
+            isNull(passWaitlist.emailKey),
+            lt(passWaitlist.createdAt, counted),
+          ),
         ),
       )
       .for("update", { skipLocked: true });

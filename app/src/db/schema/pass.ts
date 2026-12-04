@@ -1227,7 +1227,10 @@ export const passWaitlist = pgTable(
     id: uuid("id").primaryKey().defaultRandom(),
     /** A signed-in buyer's row; null for a visitor's. */
     customerId: uuid("customer_id").references(() => customers.id, { onDelete: "cascade" }),
-    /** A visitor's address as cleanSignUpEmail keeps it. Null for a buyer's row. Not proved. */
+    /**
+     * A visitor's address as cleanSignUpEmail keeps it. Not proved. Null for a buyer's row, and
+     * for a row a visitor's leave emptied, which is a counted place for a day and nobody's.
+     */
     email: text("email"),
     /** The whole address in lower case, which a leave and the counts find an address's rows by. */
     emailKey: text("email_key"),
