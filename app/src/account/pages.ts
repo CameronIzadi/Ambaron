@@ -14,8 +14,8 @@
 // the column alone, with a pale sky behind its top. The notice: one message in one crisp card with
 // its one or two actions, in front of the product out of focus, for a dead link, the day's limit
 // and every page that only says one thing; the page a texted link opens sets its heading beside
-// the card. The older centred panel (panelPage) is kept for the waitlist's pages and the account
-// page's plan panels until their own redesign.
+// the card. The older centred panel (panelPage) is kept for the waitlist's pages until their own
+// redesign.
 
 import { assetPath } from "../site/assets.js";
 import { escapeHtml } from "../site/html.js";
