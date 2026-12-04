@@ -53,8 +53,10 @@
 // app's own routes. `GET /__walk/shown?page=<name>` answers with one page as its own builder
 // writes it from made-up values, under the headers its route gives it: the approval page of a plan
 // of first emails and its notices (a plan needs a paid Buying Pass, which nothing here sells) and
-// a dealer's "Address confirmed" (which needs the confirmation email's link). Those pictures show
-// the page and not its route; the routes are held by their tests.
+// a dealer's "Address confirmed" (which needs the confirmation email's link), the sign-up cap's
+// pages (no cap is set here) and two answers of the Buying Pass waitlist (past its limits, and a
+// state where the pass is on sale). Those pictures show the page and not its route; the routes are
+// held by their tests. The waitlist's form, its answer and the way off it are the app's own routes.
 
 import {
   createHash,
@@ -74,8 +76,15 @@ import { GOOGLE_CALLBACK_PATH, GOOGLE_METADATA, googleRedirectUri } from "../src
 import { normaliseUsPhone } from "../src/account/phone.js";
 import { SIGNIN_LINK_PATH } from "../src/account/service.js";
 import { SIGNUP_CODE_SHAPE, signUpText } from "../src/account/signups.js";
+import {
+  joinPage,
+  stateSavedPage,
+  waitlistDocument,
+  waitlistFullPage,
+} from "../src/account/waitlist-pages.js";
 import { createAmbaron } from "../src/app.js";
 import { renderApprovalPage, renderResultPage } from "../src/approvals/page.js";
+import { passWaitlistLimitPage, passWaitlistOpenPage } from "../src/billing/pass-waitlist-pages.js";
 import { FakePayments, PaymentsError, type StandInPresent } from "../src/billing/payments.js";
 import { loadConfig } from "../src/config.js";
 import { passes } from "../src/db/schema/pass.js";
@@ -85,6 +94,7 @@ import { ensureDealer, makeInvite } from "../src/dealers/directory.js";
 import { confirmedPage } from "../src/dealers/invite-pages.js";
 import { approvalSummary, firstEmail } from "../src/dealers/outreach-wording.js";
 import { APPROVAL_PAGE_HEADERS } from "../src/http/app.js";
+import { failedPage } from "../src/site/lost-page.js";
 import { PRIVATE_CSP } from "../src/site/policy.js";
 
 const HOST = "127.0.0.1";
@@ -433,6 +443,25 @@ const SHOWN: Record<string, { page: () => string; headers: Record<string, string
   },
   "dealer-confirmed": {
     page: () => confirmedPage("Bayside Honda of Tampa"),
+    headers: PRIVATE_HEADERS,
+  },
+  // The page for a failure of ours while answering a page: nothing here fails on request.
+  failed: { page: () => failedPage(), headers: PRIVATE_HEADERS },
+  // The sign-up cap's pages: no cap is set here, so no visitor of this server reaches them.
+  "cap-full": {
+    page: () => waitlistDocument(waitlistFullPage("made-up-state-token")),
+    headers: PRIVATE_HEADERS,
+  },
+  "cap-saved": { page: () => waitlistDocument(stateSavedPage()), headers: PRIVATE_HEADERS },
+  "cap-room": { page: () => waitlistDocument(joinPage()), headers: PRIVATE_HEADERS },
+  // The waitlist's two answers a walk cannot bring about: past the form's limits, and a state
+  // where the pass is on sale (it is sold nowhere here).
+  "waitlist-limit": {
+    page: () => passWaitlistLimitPage({ kind: "visitor" }),
+    headers: PRIVATE_HEADERS,
+  },
+  "waitlist-open": {
+    page: () => passWaitlistOpenPage({ kind: "visitor" }, "FL"),
     headers: PRIVATE_HEADERS,
   },
 };
