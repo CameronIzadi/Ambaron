@@ -19,7 +19,7 @@
 import { escapeHtml } from "../site/html.js";
 import { sitePage } from "../site/layout.js";
 import { STRIPE_JS } from "../site/policy.js";
-import { accountFrame, BACK_TO_ACCOUNT, railLinks } from "./account-frame.js";
+import { accountFrame, backTo } from "./account-frame.js";
 import { actions, noticePage } from "./pages.js";
 
 /** The one way back from every panel here. */
@@ -169,10 +169,10 @@ export function cardPage(input: CardPageInput): string {
     scripts: [STRIPE_JS, "js/card.js"],
     body: accountFrame({
       titleId: "card-title",
+      // Nothing of the buyer's is shown on the card page (docs/site.md), so the panel has no head.
       head: "",
-      links: railLinks("/account", false),
       main: `<div class="kt-account__sub">
-${BACK_TO_ACCOUNT}
+${backTo("plan")}
 <h1 class="kt-account__title" id="card-title">Change your card</h1>
 <p class="kt-account__lead">The card fields below are Stripe's. Your card number goes to Stripe and never to Ambaron.</p>
 <div class="kt-account__cardform">

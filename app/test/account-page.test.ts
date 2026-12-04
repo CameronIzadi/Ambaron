@@ -11,7 +11,6 @@ import {
   BILLING_OFF,
   barStep,
   googleConnectedLine,
-  moreSearchesSentence,
   planDate,
   SIGNIN_BY_LINK,
   verifiedByGoogle,
@@ -322,9 +321,10 @@ describe("the searches the page lists", () => {
     // Then the paused ones, newest first.
     expect(html.indexOf("Paused22")).toBeLessThan(html.indexOf("Paused21"));
     expect(html).not.toContain("Paused3 ");
-    expect(html).toContain(`<p class="kt-account__foot">${moreSearchesSentence(20, 23)}</p>`);
-    expect(moreSearchesSentence(20, 23)).toBe(
-      "This page shows 20 of your 23 searches, the running ones first.",
+    // A pin of the page as it was: the design of 2026-12-04 lists no searches on the account, so
+    // this test fails on the design's branch and is removed when the design is built.
+    expect(html).toContain(
+      '<p class="kt-account__foot">This page shows 20 of your 23 searches, the running ones first.</p>',
     );
   });
 

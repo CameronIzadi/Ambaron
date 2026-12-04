@@ -1,20 +1,23 @@
-// The buyer's account page: the plan and the month's use of it, the searches Ambaron is watching
-// with the cars it has shown, the switch for the use of the buyer's conversations, the account's
-// phone and email, and how the buyer signs in. It stands in the account's frame
-// (src/account/account-frame.ts), and each part says in its own comment which part of another
-// company's product it is drawn after.
+// The buyer's account, as three views, each a page of its own in the account's frame
+// (src/account/account-frame.ts): Plan (the plan, the month's use of it, its card, cancel and keep,
+// a failed payment), Account (the phone and email, how the buyer signs in, signing out, and the way
+// to Delete my data) and Privacy (the switch for the use of the buyer's conversations). The list at
+// the left opens one view at a time, as the account pages of Stripe's customer portal, Clerk, Dub
+// and Notion do; each part says in its own comment which part of another company's product it is
+// drawn after. No view lists the buyer's searches or the cars shown for them: those belong to the
+// page where the agent is used on the web.
 //
-// A private page (src/site/policy.ts): no script, no inline style, nothing from another site.
+// Private pages (src/site/policy.ts): no script, no inline style, nothing from another site.
 // Every word is fixed here, and every value that is not (the number, the email, the address of
-// the connected Google account and its id, the searches and the cars, which came from a listings
-// provider) goes through escapeHtml. The page is a plain function of its view (src/account/account-view.ts), of what
-// billing stored of the buyer's Plus (PlanBilling) and of the buyer's Google account
-// (GoogleAccountView). It changes nothing itself: its forms are the switch, signing out, the
-// plan's buttons (Get Plus, Cancel Plus, Keep Plus), each a plain POST with the session's form
-// token to a route that asks the payment provider (src/http/account.ts), and Disconnect
-// (src/http/google.ts), which names the Google account it acts on. "Change card" is a link to the
-// card page, and "Connect Google" a link to the start of Google's flow, as the forms' "Continue
-// with Google" is. The <details> that opens "Cancel Plus" needs no script.
+// the connected Google account and its id) goes through escapeHtml. Each page is a plain function
+// of its view (src/account/account-view.ts), of what billing stored of the buyer's Plus
+// (PlanBilling) and of the buyer's Google account (GoogleAccountView). It changes nothing itself:
+// its forms are the switch, signing out, the plan's buttons (Get Plus, Cancel Plus, Keep Plus),
+// each a plain POST with the session's form token to a route that asks the payment provider
+// (src/http/account.ts), and Disconnect (src/http/google.ts), which names the Google account it
+// acts on. "Change card" is a link to the card page, and "Connect Google" a link to the start of
+// Google's flow, as the forms' "Continue with Google" is. The <details> that opens "Cancel Plus"
+// needs no script.
 
 import type { PlanBilling } from "../billing/plan-management.js";
 import { storedStatusMeaning } from "../billing/status.js";
@@ -22,8 +25,8 @@ import { escapeHtml } from "../site/html.js";
 import { sitePage } from "../site/layout.js";
 import { PAGE_PATHS } from "../site/parts.js";
 import { DEFAULT_TIMEZONE } from "../timers/settings.js";
-import { accountFrame, railIdentity, railLinks } from "./account-frame.js";
-import type { AccountFacts, PlanFacts, SearchFacts, ShownCar } from "./account-view.js";
+import { type AccountViewId, accountFrame, identityOf } from "./account-frame.js";
+import type { AccountFacts, PlanFacts } from "./account-view.js";
 import { deleteBlock } from "./delete-pages.js";
 import type { GoogleAccountView } from "./google-types.js";
 import { GOOGLE_MARK, GOOGLE_START } from "./pages.js";
@@ -46,9 +49,9 @@ export interface AccountView extends AccountFacts {
    */
   signedInByGoogle: boolean;
   /**
-   * Whether the page ends with "Your data" and its link to the page where the buyer deletes their
-   * account. Left out, the block is not drawn: its route is a later piece, and a page must not
-   * link to an address nothing answers.
+   * Whether the Account view ends with "Your data" and its link to the page where the buyer
+   * deletes their account. Left out, the block is not drawn: its route is a later piece, and a
+   * page must not link to an address nothing answers.
    */
   deleteOffered?: boolean | undefined;
 }
@@ -256,15 +259,16 @@ ${inside}
         pill: "",
         lines: [],
         failed: changeCard === "" ? RETRYING_LINE : RETRYING_LINE_WITH_CARD,
-        // "Change card" is the band's own link here, so the row under the tiles does not repeat it.
-        below: cancelBlock("", CANCEL_AT_ONCE_SENTENCE, token, "/account/plan/cancel-now"),
+        // The row under the tiles is the one every state of Plus has: "Change card", then "Cancel
+        // Plus". The band's own link is the same way to the card page, beside the sentence.
+        below: cancelBlock(changeCard, CANCEL_AT_ONCE_SENTENCE, token, "/account/plan/cancel-now"),
       };
     case "stopped_retrying":
       return {
         pill: "",
         lines: [],
         failed: PAST_DUE_LINE,
-        below: cancelBlock("", CANCEL_AT_ONCE_SENTENCE, token, "/account/plan/cancel-now"),
+        below: cancelBlock(changeCard, CANCEL_AT_ONCE_SENTENCE, token, "/account/plan/cancel-now"),
       };
     case "by_plan":
       break;
@@ -343,10 +347,13 @@ ${changeCard}${changeCard === "" ? "" : "\n"}<details class="kt-account__cancel"
  * The plan and the month's use of it. The block is after the plan card and usage tiles of Dub's
  * billing page (its public code and the picture on its help page, read 2026-12-03): the plan's
  * name and line with its one button at the right, then a row of tiles, each a label, a large
- * figure and a thin bar that slides in. A failed payment is said in a band at the head of the
- * card, after the "Payment failed" banner in Vercel's public design documentation.
+ * figure and a thin bar that slides in. The bar is one colour whether or not it is full: in Dub's
+ * code nothing recolours a full bar, and a full bar here is often the ordinary state (one search
+ * of one on Free). A failed payment is said in a band at the head of the card, after the "Payment
+ * failed" banner in Vercel's public design documentation. `dawn` draws the variant whose head
+ * stands on a cut of the painted dawn.
  */
-function planGroup(view: AccountView, token: string): string {
+function planGroup(view: AccountView, token: string, dawn: boolean): string {
   const plan = view.plan;
   const plus = plan.plan === "plus";
   const controls = planControls(view, token);
@@ -367,15 +374,13 @@ ${WARNING_MARK}
 ${live && view.billing.cardForm ? '<a class="kt-account__alertact" href="/account/card">Change card</a>' : ""}
 </div>
 `;
-  // The plan block is the first thing on the page, so a plan route sends the buyer to /account
+  // The plan is the first view, at /account itself, so a plan route sends the buyer to /account
   // with no fragment. The Buying Pass's block goes after this card once passForAccount is merged:
   // nothing yet.
-  return `<section class="kt-account__sec" id="plan" aria-labelledby="account-plan">
-<h2 class="kt-account__h" id="account-plan">Plan</h2>
-<div class="kt-account__card kt-account__plan">
+  return `<div class="kt-account__card kt-account__plan${dawn ? " kt-account__plan--dawn" : ""}" id="plan">
 ${failed}<div class="kt-account__planhead">
 <div class="kt-account__plantext">
-<h3 class="kt-account__planname">${plus ? "Ambaron Plus" : "Ambaron Free"}</h3>
+<h2 class="kt-account__planname">${plus ? "Ambaron Plus" : "Ambaron Free"}</h2>
 <p class="kt-account__plansub">${escapeHtml(planLine(plan))}</p>
 ${lines.map((line) => `<p class="kt-account__planline">${escapeHtml(line)}</p>\n`).join("")}</div>
 ${controls.pill}
@@ -384,7 +389,7 @@ ${controls.pill}
 <div class="kt-account__tile">
 <p class="kt-account__tlabel">Texts this month</p>
 <p class="kt-account__fig">${figure(used, allowed)}</p>
-<div class="kt-account__bar${used >= allowed && allowed > 0 ? " kt-account__bar--full" : ""}" role="img" aria-label="${used.toLocaleString("en-US")} of ${allowed.toLocaleString("en-US")} texts used this month"><span class="kt-account__w${barStep(used, allowed)}"></span></div>
+<div class="kt-account__bar" role="img" aria-label="${used.toLocaleString("en-US")} of ${allowed.toLocaleString("en-US")} texts used this month"><span class="kt-account__w${barStep(used, allowed)}"></span></div>
 </div>
 <div class="kt-account__tile">
 <p class="kt-account__tlabel">Running searches</p>
@@ -398,91 +403,7 @@ ${controls.pill}
 </div>
 <p class="kt-account__note">Alerts are not counted, and reaching the limit does not stop them.</p>
 ${controls.below}
-</div>
-</section>`;
-}
-
-/**
- * The price against similar cars, drawn: a short scale with its middle marked and one dot, then
- * the card's own words. The dot's place is a class in steps of five, since the page may carry no
- * style attribute.
- */
-function againstBlock(against: NonNullable<ShownCar["against"]>): string {
-  const step = Math.min(100, Math.max(0, Math.round(against.step / 5) * 5));
-  const side = step < 45 ? " kt-account__dot--under" : step > 55 ? " kt-account__dot--over" : "";
-  return `<div class="kt-account__against">
-<span class="kt-account__scale" aria-hidden="true"><span class="kt-account__dot kt-account__p${step}${side}"></span></span>
-<p class="kt-account__carline">${escapeHtml(against.words)}</p>
 </div>`;
-}
-
-function carItem(car: ShownCar): string {
-  const facts =
-    car.against === undefined && car.outTheDoor === undefined
-      ? ""
-      : `<div class="kt-account__carfacts">
-${car.against === undefined ? "" : againstBlock(car.against)}
-${car.outTheDoor === undefined ? "" : `<p class="kt-account__carline kt-account__otd">${escapeHtml(car.outTheDoor)}</p>`}
-</div>`;
-  return `<li class="kt-account__car">
-<div class="kt-account__cartext">
-<p class="kt-account__carname">${escapeHtml(car.name)}</p>
-${car.priceAndMiles === undefined ? "" : `<p class="kt-account__price">${escapeHtml(car.priceAndMiles)}</p>`}
-${car.town === undefined ? "" : `<p class="kt-account__town">${escapeHtml(car.town)}</p>`}
-</div>
-${facts}
-</li>`;
-}
-
-/**
- * One search, a card of its own: what is watched and its state at the head, then the cars shown
- * for it as rows divided by rules, after the entity rows of Vercel's public design documentation
- * (a title and a quiet line at the left, what there is to know at the right).
- */
-function searchBlock(search: SearchFacts): string {
-  const watching = search.state === "watching";
-  // The cars are drawn without their photos: a photo is at the dealer's address on another
-  // host, and this page loads nothing from another site.
-  const cars =
-    search.cars.length > 0
-      ? `<ul class="kt-account__cars" aria-label="Cars shown so far">
-${search.cars.map(carItem).join("\n")}
-</ul>`
-      : `<p class="kt-account__empty">${watching ? "No cars shown yet. Ambaron texts you when one is worth a look." : "No cars shown yet."}</p>`;
-  return `<div class="kt-account__card kt-account__search">
-<div class="kt-account__searchhead">
-<div class="kt-account__text">
-<p class="kt-account__ask">${escapeHtml(search.title)}</p>
-<p class="kt-account__desc">${escapeHtml(search.details)}</p>
-</div>
-<span class="tagc${watching ? " tagc--good" : ""}">${watching ? "Watching" : "Paused"}</span>
-</div>
-${cars}
-</div>`;
-}
-
-/** Said under the list when the buyer keeps more searches than the page lists. */
-export function moreSearchesSentence(shown: number, kept: number): string {
-  return `This page shows ${shown} of your ${kept} searches, the running ones first.`;
-}
-
-function searchesGroup(searches: readonly SearchFacts[], kept: number): string {
-  // The page shows searches and never changes them: only the buyer's own text does.
-  const more =
-    kept > searches.length
-      ? `\n<p class="kt-account__foot">${escapeHtml(moreSearchesSentence(searches.length, kept))}</p>`
-      : "";
-  const inside =
-    searches.length === 0
-      ? '<div class="kt-account__card"><p class="kt-account__none">No searches yet: text Ambaron the car you want, your budget and your ZIP code.</p></div>'
-      : `<div class="kt-account__searches">
-${searches.map(searchBlock).join("\n")}
-</div>${more}
-<p class="kt-account__foot">To change or stop a search, text Ambaron.</p>`;
-  return `<section class="kt-account__sec" id="searches" aria-labelledby="account-cars">
-<h2 class="kt-account__h" id="account-cars">Cars you asked Ambaron to find</h2>
-${inside}
-</section>`;
 }
 
 /**
@@ -492,10 +413,8 @@ ${inside}
  * hears what pressing it does.
  */
 function privacyGroup(on: boolean, token: string): string {
-  // The id is where POST /account/improve sends the buyer back to (IMPROVE_DONE in src/http/account.ts).
-  return `<section class="kt-account__sec" id="privacy" aria-labelledby="account-privacy">
-<h2 class="kt-account__h" id="account-privacy">Privacy</h2>
-<div class="kt-account__card">
+  // POST /account/improve sends the buyer back to this view (IMPROVE_DONE in src/http/account.ts).
+  return `<div class="kt-account__card">
 <form class="kt-account__switchrow" method="post" action="/account/improve">
 <input type="hidden" name="form" value="${token}">
 <input type="hidden" name="use" value="${on ? "off" : "on"}">
@@ -505,8 +424,7 @@ function privacyGroup(on: boolean, token: string): string {
 </div>
 <button class="kt-account__switch${on ? " kt-account__switch--on" : ""}" type="submit" aria-describedby="improve-name improve-desc"><span class="sr">${on ? "Turn off" : "Turn on"}</span><span class="kt-account__state" aria-hidden="true">${on ? "On" : "Off"}</span><span class="kt-account__track" aria-hidden="true"><span class="kt-account__thumb"></span></span></button>
 </form>
-</div>
-</section>`;
+</div>`;
 }
 
 /** The Sign-in card's words for the texted link, the way in every buyer has. */
@@ -597,7 +515,8 @@ function signedInLine(view: AccountView): string {
  * under them the ways in as a card of their own, after the rows of WorkOS's account widgets as its
  * documentation pictures them (a mark, a name with a quiet line, one button at the right; the
  * session's own row with Sign out). The Sign-in card carries `id="signin"`, where the Google routes
- * send the buyer back to. The email row has no control: the address cannot be changed here.
+ * send the buyer back to on this view. The email row has no control: the address cannot be
+ * changed here.
  */
 function accountGroup(view: AccountView, token: string): string {
   const tag = verifiedByGoogle(view.email, view.google)
@@ -607,9 +526,7 @@ function accountGroup(view: AccountView, token: string): string {
     view.email === undefined
       ? '<span class="kt-account__value">(no email on file)</span>'
       : `<span class="kt-account__right"><span class="kt-account__value kt-account__email">${escapeHtml(view.email)}</span>${tag}</span>`;
-  return `<section class="kt-account__sec" id="account" aria-labelledby="account-account">
-<h2 class="kt-account__h" id="account-account">Account</h2>
-<div class="kt-account__card">
+  return `<div class="kt-account__card">
 <div class="kt-account__row">
 <p class="kt-account__name">Phone</p>
 <span class="kt-account__value kt-account__value--mono">${escapeHtml(view.maskedPhone ?? "(no number on file)")}</span>
@@ -619,7 +536,8 @@ function accountGroup(view: AccountView, token: string): string {
 ${email}
 </div>
 </div>
-<h3 class="kt-account__h3" id="account-signin">Sign-in</h3>
+<section class="kt-account__sec" aria-labelledby="account-signin">
+<h2 class="kt-account__h" id="account-signin">Sign-in</h2>
 <div class="kt-account__card" id="signin">
 <div class="kt-account__way">
 ${wayRow(PHONE_MARK, "Texted link", SIGNIN_BY_LINK, "")}
@@ -633,42 +551,65 @@ ${wayRow(BROWSER_MARK, "This browser", signedInLine(view), '<button type="submit
 </section>`;
 }
 
-/**
- * Who is signed in, at the head of the side panel: the sign-up address with the masked number
- * under it, or the number alone. The initial is the address's first letter or digit.
- */
-function identity(view: AccountView): string {
-  const phone = escapeHtml(view.maskedPhone ?? "(no number on file)");
-  if (view.email === undefined) {
-    return railIdentity({ initial: undefined, first: phone });
-  }
-  const initial = /[a-z0-9]/i.exec(view.email)?.[0]?.toUpperCase();
-  return railIdentity({
-    initial: initial === undefined ? undefined : escapeHtml(initial),
-    first: `<span class="kt-account__email">${escapeHtml(view.email)}</span>`,
-    second: `<span class="kt-account__mono">${phone}</span>`,
-  });
-}
-
-export function accountPage(view: AccountView): string {
-  const token = escapeHtml(view.formToken);
-  const withData = view.deleteOffered === true;
+/** One view of the account, in the frame, with the list's item for it marked. */
+function viewPage(
+  view: AccountView,
+  current: AccountViewId,
+  title: string,
+  heading: string,
+  main: string,
+): string {
   return sitePage({
-    title: "Your account | Ambaron",
+    title: `${title} | Ambaron`,
     kind: "private",
     current: "account",
     signedIn: true,
     styles: ["css/account.css"],
     body: accountFrame({
       titleId: "account-title",
-      head: identity(view),
-      links: railLinks("", withData),
-      main: `<h1 class="kt-account__title" id="account-title">Your account</h1>
-${planGroup(view, token)}
-${searchesGroup(view.searches, view.searchesKept)}
-${privacyGroup(view.improvementOn, token)}
-${accountGroup(view, token)}
-${withData ? deleteBlock() : ""}`,
+      head: identityOf(view),
+      current,
+      main: `<h1 class="kt-account__title" id="account-title">${heading}</h1>
+<div class="kt-account__view">
+${main}
+</div>`,
     }),
   });
+}
+
+/**
+ * The Plan view, at /account: the first view, where texts and emails send a buyer and where every
+ * route of the plan sends them back. `look` draws the variant of the plan card offered for a pick.
+ */
+export function accountPage(view: AccountView, look: "plain" | "dawn" = "plain"): string {
+  const token = escapeHtml(view.formToken);
+  return viewPage(view, "plan", "Your plan", "Plan", planGroup(view, token, look === "dawn"));
+}
+
+/**
+ * The Account view, at /account/details: the phone and email, how the buyer signs in, signing
+ * out, and last the way to Delete my data, where the account pages of Clerk, Dub, Notion, Figma
+ * and Fireflies each put theirs.
+ */
+export function accountDetailsPage(view: AccountView): string {
+  const token = escapeHtml(view.formToken);
+  return viewPage(
+    view,
+    "details",
+    "Your account",
+    "Account",
+    `${accountGroup(view, token)}${view.deleteOffered === true ? `\n${deleteBlock()}` : ""}`,
+  );
+}
+
+/** The Privacy view, at /account/privacy: the switch for the use of the buyer's conversations. */
+export function accountPrivacyPage(view: AccountView): string {
+  const token = escapeHtml(view.formToken);
+  return viewPage(
+    view,
+    "privacy",
+    "Privacy settings",
+    "Privacy",
+    privacyGroup(view.improvementOn, token),
+  );
 }

@@ -1,32 +1,78 @@
 // The frame every page of the account stands in (site/css/account.css): a quiet side panel at the
-// left with who is signed in and the page's own sections, and the page's content in one column
-// beside it. Under 960px the panel is a band over the column.
+// left with who is signed in and the list of the account's views, and the open view in one column
+// beside it. Each item of the list is a link to a page of its own, and the open one is marked.
+// Under 960px the panel is a slim band with who is signed in, and the list is a bar of three tabs
+// that floats at the foot of the window.
 //
 // The frame is after the two-panel page of Stripe's customer portal, read from its public demo on
-// 2026-12-03 (a grey panel of about 28% of a 1440 window with the identity in it, a white column
-// with the heading at its top and titled sections under it). The identity at the head of the
-// panel, a round initial with two lines beside it, is after the head of Notion's settings list,
-// seen only in the picture on Notion's help page.
+// 2026-12-03: a grey panel with a list of three views (Overview, Wallet, History), each a link to
+// a page of its own with a mark and a word, the open one on a grey rounded ground; a page under a
+// view (its "Add payment method") keeps the frame, marks no item and has a small Back over its
+// heading; on a phone the list is a floating bar of three tabs at the foot of the window, the
+// open one on a darker ground. The identity at the head of the panel, a round initial with two
+// lines beside it, is after the head of Notion's settings list, seen only in the picture on
+// Notion's help page.
 //
 // Markup only, with no script and no style attribute, so a private page and the card page can both
-// use it. Every value written into it is escaped by the caller.
+// use it. Every value written into it is escaped by the caller, but the identity's two values,
+// which identityOf escapes itself.
 
-/** One link of the panel's list: a section of the account page. */
-export interface RailLink {
-  /** Where it goes: a fragment on the account page itself, a path and fragment elsewhere. */
+import { escapeHtml } from "../site/html.js";
+
+/** The account's views, in the list's order. */
+export type AccountViewId = "plan" | "details" | "privacy";
+
+/** One view of the account: a page of its own under /account. */
+export interface AccountViewLink {
+  id: AccountViewId;
   href: string;
   words: string;
+  /** The view's mark in the list, markup only. */
+  mark: string;
 }
 
-/** The account page's sections, as the panel lists them, for a page at `base`. */
-export function railLinks(base: "" | "/account", withData: boolean): RailLink[] {
-  const links: RailLink[] = [
-    { href: `${base}#plan`, words: "Plan" },
-    { href: `${base}#searches`, words: "Searches" },
-    { href: `${base}#privacy`, words: "Privacy" },
-    { href: `${base}#account`, words: "Account" },
-  ];
-  return withData ? [...links, { href: `${base}#delete`, words: "Your data" }] : links;
+const MARK = (inside: string): string =>
+  `<svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${inside}</svg>`;
+
+/**
+ * The views. /account is the first, because texts and emails link to it and the plan's routes send
+ * the buyer back to it. No view lists the buyer's searches or cars: those belong to the page where
+ * the agent is used on the web.
+ */
+export const ACCOUNT_VIEWS: readonly AccountViewLink[] = [
+  {
+    id: "plan",
+    href: "/account",
+    words: "Plan",
+    mark: MARK(
+      '<rect x="2.6" y="4.4" width="14.8" height="11.2" rx="2.4"/><path d="M2.6 8.2h14.8"/>',
+    ),
+  },
+  {
+    id: "details",
+    href: "/account/details",
+    words: "Account",
+    mark: MARK(
+      '<circle cx="10" cy="10" r="7.4"/><circle cx="10" cy="8.2" r="2.5"/><path d="M5.3 15.6c1-2 2.7-3 4.7-3s3.7 1 4.7 3"/>',
+    ),
+  },
+  {
+    id: "privacy",
+    href: "/account/privacy",
+    words: "Privacy",
+    mark: MARK(
+      '<path d="M10 2.6 16 5v4.6c0 3.6-2.4 6.5-6 7.8-3.6-1.3-6-4.2-6-7.8V5l6-2.4z"/><path d="m7.4 10 1.9 1.9 3.4-3.6"/>',
+    ),
+  },
+];
+
+/** Where a view lives. */
+export function viewPath(id: AccountViewId): string {
+  const view = ACCOUNT_VIEWS.find((one) => one.id === id);
+  if (view === undefined) {
+    throw new Error(`the account has no view ${String(id)}`);
+  }
+  return view.href;
 }
 
 /** The mark drawn for a buyer with no email on file: a plain figure, markup only. */
@@ -51,31 +97,61 @@ ${input.second === undefined ? "" : `<p class="kt-account__mesub">${input.second
 </div>`;
 }
 
+/**
+ * Who is signed in, for the head of the panel: the sign-up address with the masked number under
+ * it, or the number alone. The initial is the address's first letter or digit.
+ */
+export function identityOf(who: {
+  email: string | undefined;
+  maskedPhone: string | undefined;
+}): string {
+  const phone = escapeHtml(who.maskedPhone ?? "(no number on file)");
+  if (who.email === undefined) {
+    return railIdentity({ initial: undefined, first: phone });
+  }
+  const initial = /[a-z0-9]/i.exec(who.email)?.[0]?.toUpperCase();
+  return railIdentity({
+    initial: initial === undefined ? undefined : escapeHtml(initial),
+    first: `<span class="kt-account__email">${escapeHtml(who.email)}</span>`,
+    second: `<span class="kt-account__mono">${phone}</span>`,
+  });
+}
+
 /** The arrow of a way back, markup only. */
 const BACK_ARROW =
   '<svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 9H3.5"/><path d="M8 4.2 3.2 9 8 13.8"/></svg>';
 
-/** The one way back to the account page from a page under it: over the page's heading. */
-export const BACK_TO_ACCOUNT = `<a class="kt-account__back" href="/account">${BACK_ARROW}Back to your account</a>`;
+/**
+ * The one way back from a page under a view (the card page under Plan, the page before the button
+ * under Account): over the page's heading, to the view it was opened from.
+ */
+export function backTo(view: AccountViewId): string {
+  return `<a class="kt-account__back" href="${viewPath(view)}">${BACK_ARROW}Back to your account</a>`;
+}
 
 /**
  * The frame. `head` is what stands at the head of the panel (the identity, or nothing on a page
- * that shows nothing of the buyer's), `links` its list, and `main` the column's content, which
- * begins with the page's own h1 carrying `titleId`.
+ * that shows nothing of the buyer's), `current` the view that is open (left out on a page under a
+ * view, which marks none, as Stripe's does), and `main` the column's content, which begins with
+ * the page's own h1 carrying `titleId`.
  */
 export function accountFrame(input: {
   titleId: string;
   head: string;
-  links: readonly RailLink[];
+  current?: AccountViewId | undefined;
   main: string;
 }): string {
+  const links = ACCOUNT_VIEWS.map(
+    (view) =>
+      `<a href="${view.href}"${view.id === input.current ? ' aria-current="page"' : ""}>${view.mark}<span>${view.words}</span></a>`,
+  ).join("\n");
   return `<section class="kt-account" aria-labelledby="${input.titleId}">
 <div class="kt-account__frame">
-<aside class="kt-account__rail">
+<aside class="kt-account__rail${input.head === "" ? " kt-account__rail--bare" : ""}">
 <div class="kt-account__railin">
 ${input.head}
 <nav class="kt-account__nav" aria-label="Your account">
-${input.links.map((link) => `<a href="${link.href}">${link.words}</a>`).join("\n")}
+${links}
 </nav>
 </div>
 </aside>

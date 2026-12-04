@@ -1,18 +1,20 @@
-/* The account's pages: the account page, the card page and the page before "Delete my data".
-   Each stands in one frame (src/account/account-frame.ts): a quiet side panel with who is signed in
-   and the page's sections, and the content in one column beside it. Plain paper, no picture: these
-   are pages a buyer works on, and what there is to look at is the plan, the month's use of it and
-   the searches themselves.
+/* The account's pages: its three views (Plan, Account, Privacy), the card page and the page before
+   "Delete my data". Each stands in one frame (src/account/account-frame.ts): a quiet side panel
+   with who is signed in and the list of the views, and the open view in one column beside it.
+   Each item of the list is a link to a page of its own, and the open one is marked. Plain paper,
+   no picture: these are pages a buyer works on, and what there is to look at is the plan and the
+   month's use of it.
 
    What each part is drawn after, each read on 2026-12-03:
-   - the frame: the two-panel page of Stripe's customer portal (its public demo);
+   - the frame: the two-panel page of Stripe's customer portal (its public demo): a list of three
+     views with a mark and a word each, the open one on a grey rounded ground, and on a phone a
+     bar of three tabs that floats at the foot of the window;
    - the identity at the head of the panel: Notion's settings list (the picture on its help page);
    - the plan card and its usage tiles: Dub's billing page (its public code; the bar slides in over
-     0.4 s on the site's own easing, which is the curve Dub's code names);
+     0.4 s on the site's own easing, which is the curve Dub's code names, and keeps one colour);
    - the band for a failed payment: the "Payment failed" banner of Vercel's design documentation;
    - "Cancel Plus", which opens its confirmation in place: Clerk's account component (the section
      grows in 250 ms, ease-in-out, and its card fades in over 375 ms);
-   - a search and its cars: the entity rows of Vercel's design documentation;
    - the switch, which says its state in a word beside it: the toggle of GitHub's design system
      (80 ms, cubic-bezier(0.5, 1, 0.89, 1));
    - the rows of a name, a value and its tag: Clerk's account component;
@@ -30,48 +32,51 @@
   display: block;
 }
 
-/* ---------- the side panel ---------- */
+/* ---------- the side panel ----------
+   On a phone: a slim band with who is signed in, and the list as a bar of three tabs fixed over
+   the foot of the window (Stripe's portal at 390: a pill 358 by 46 that floats 16px from the
+   edges, a mark over a word in each tab, the open tab on a darker ground). */
 .kt-account__rail {
   background: var(--bg-2);
   border-bottom: 1px solid var(--line);
-  padding: 22px max(var(--gut), env(safe-area-inset-right, 0px)) 14px
+  padding: 12px max(var(--gut), env(safe-area-inset-right, 0px)) 12px
     max(var(--gut), env(safe-area-inset-left, 0px));
 }
-.kt-account__railin {
-  display: grid;
-  gap: 12px;
+/* a page that shows nothing of the buyer's (the card page) has no band: only the tabs */
+.kt-account__rail--bare {
+  padding: 0;
+  border: 0;
 }
 .kt-account__me {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 12px;
   min-width: 0;
 }
 .kt-account__avatar {
   flex: none;
   display: grid;
   place-items: center;
-  width: 48px;
-  height: 48px;
+  width: 40px;
+  height: 40px;
   border-radius: 50%;
   background: linear-gradient(140deg, var(--dawn-sun-3), var(--dawn-rose) 62%, var(--dawn-sky));
   color: var(--ink);
-  font: 500 20px / 1 var(--sans);
+  font: 500 18px / 1 var(--sans);
 }
 .kt-account__meid {
   min-width: 0;
 }
 .kt-account__mename {
-  font-size: 17px;
+  font-size: 16px;
   font-weight: 600;
   line-height: 1.3;
   letter-spacing: -0.012em;
   color: var(--ink);
 }
 .kt-account__mesub {
-  margin-top: 2px;
   font-size: 16px;
-  line-height: 1.35;
+  line-height: 1.3;
   color: var(--ink-3);
 }
 .kt-account__email {
@@ -82,37 +87,65 @@
   font-size: 1em;
   letter-spacing: 0;
 }
-/* the panel's list: on a phone a row of words under the identity, each 44px tall to a thumb */
 .kt-account__nav {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 4px;
-  margin-inline: -12px;
+  position: fixed;
+  z-index: 40;
+  left: max(16px, env(safe-area-inset-left, 0px));
+  right: max(16px, env(safe-area-inset-right, 0px));
+  bottom: max(16px, env(safe-area-inset-bottom, 0px));
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  max-width: 460px;
+  margin-inline: auto;
+  padding: 5px;
+  border-radius: 999px;
+  background: var(--ink);
+  box-shadow:
+    0 10px 30px rgba(20, 20, 18, 0.22),
+    0 2px 6px rgba(20, 20, 18, 0.18);
 }
 .kt-account__nav a {
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
-  padding: 0 12px;
-  border-radius: 10px;
-  color: var(--ink-2);
-  font-size: 16.5px;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 1px;
+  min-height: 50px;
+  border-radius: 999px;
+  color: rgba(250, 249, 246, 0.82);
+  font-size: 16px;
   font-weight: 500;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
   text-decoration: none;
   transition:
     background-color 0.15s ease,
     color 0.15s ease;
 }
 .kt-account__nav a:hover {
-  background: rgba(20, 20, 18, 0.06);
-  color: var(--ink);
+  color: #fff;
 }
-.kt-account__nav a:focus-visible,
+.kt-account__nav a[aria-current="page"] {
+  background: rgba(250, 249, 246, 0.2);
+  color: #fff;
+}
+.kt-account__nav svg {
+  flex: none;
+}
+.kt-account__nav a:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: -4px;
+}
 .kt-account__back:focus-visible,
 .kt-account__keep:focus-visible,
 .kt-account__alertact:focus-visible {
   outline: 2px solid var(--ink);
   outline-offset: 2px;
+}
+/* room under the page's last line for the tabs that float over the foot of the window */
+.kt-account ~ footer,
+main:has(.kt-account) ~ footer {
+  padding-bottom: 104px;
 }
 
 /* ---------- the column ---------- */
@@ -126,32 +159,31 @@
   letter-spacing: -0.017em;
   text-wrap: balance;
 }
+/* what a view holds, under its heading */
+.kt-account__view {
+  margin-top: 28px;
+}
 .kt-account__sec {
-  margin-top: 52px;
+  margin-top: 36px;
   scroll-margin-top: 28px;
 }
-/* The bar does not follow the page here (these pages have no script), so a jump to a section
-   needs none of the room base.css keeps under a bar that does. */
+/* The bar does not follow the page here (these pages have no script), so a jump to a place on a
+   view needs none of the room base.css keeps under a bar that does. */
 html {
   scroll-padding-top: 0;
 }
 .kt-account__sec--tight {
   margin-top: 36px;
 }
-.kt-account__h {
-  margin-bottom: 18px;
-  font: 400 clamp(27px, 2.1vw, 31px) / 1.15 var(--serif);
-  letter-spacing: -0.012em;
-}
+/* A heading inside a view: the view's own name is the page's large one (Stripe's portal sets a
+   20px semibold heading under a 32px one). */
+.kt-account__h,
 .kt-account__h3 {
-  margin: 30px 0 14px;
+  margin: 0 0 14px;
   font-size: 19px;
   font-weight: 600;
   line-height: 1.3;
   letter-spacing: -0.014em;
-}
-.kt-account__sec--tight > .kt-account__h3 {
-  margin-top: 0;
 }
 .kt-account__card {
   background: var(--card);
@@ -283,7 +315,8 @@ html {
   letter-spacing: -0.018em;
   line-height: 30px;
 }
-/* The bar: 6px, and what is used slides in from the left over 0.4 s, once, as Dub's does. */
+/* The bar: 6px, and what is used slides in from the left over 0.4 s, once, as Dub's does. One
+   colour whether or not it is full, as Dub's is. */
 .kt-account__bar {
   height: 6px;
   margin-top: 6px;
@@ -297,11 +330,6 @@ html {
   border-radius: inherit;
   background: var(--accent);
   animation: kt-account-bar 0.4s var(--ease) both;
-}
-/* at the allowance the texts' bar turns, as Dub's does near its limit; the limit is a soft one, so
-   it turns to the site's warm orange and not to red */
-.kt-account__bar--full > span {
-  background: #c2571b;
 }
 @keyframes kt-account-bar {
   from {
@@ -512,178 +540,6 @@ html {
   }
 }
 
-/* ---------- the searches ---------- */
-.kt-account__searches {
-  display: grid;
-  gap: 16px;
-}
-.kt-account__searchhead {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 12px;
-  padding: 20px 24px;
-}
-.kt-account__ask {
-  font-size: 19px;
-  font-weight: 600;
-  line-height: 1.3;
-  letter-spacing: -0.015em;
-}
-.kt-account .tagc {
-  flex: none;
-  margin-top: 2px;
-  padding: 5px 12px;
-  font-size: 16px;
-}
-.kt-account__cars {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.kt-account__car {
-  display: grid;
-  gap: 12px;
-  padding: 16px 24px 18px;
-  border-top: 1px solid var(--line);
-}
-.kt-account__carname {
-  font-size: 17px;
-  font-weight: 600;
-  line-height: 1.35;
-  letter-spacing: -0.012em;
-}
-.kt-account__price {
-  margin-top: 2px;
-  font-size: 17px;
-  line-height: 1.4;
-  color: var(--ink-2);
-  font-variant-numeric: tabular-nums;
-}
-.kt-account__town {
-  font-size: 16px;
-  line-height: 1.4;
-  color: var(--ink-3);
-}
-.kt-account__carfacts {
-  display: grid;
-  gap: 6px;
-  min-width: 0;
-}
-.kt-account__carline {
-  font-size: 16px;
-  line-height: 1.4;
-  color: var(--ink-2);
-  font-variant-numeric: tabular-nums;
-}
-.kt-account__otd {
-  color: var(--ink-3);
-}
-/* The price against similar cars: a short scale, its middle marked, and one dot. */
-.kt-account__against {
-  display: grid;
-  gap: 10px;
-}
-.kt-account__scale {
-  position: relative;
-  display: block;
-  height: 6px;
-  max-width: 280px;
-  margin: 6px 7px 0;
-  border-radius: 999px;
-  background: var(--bg-3);
-}
-.kt-account__scale::before {
-  content: "";
-  position: absolute;
-  left: 50%;
-  top: -5px;
-  width: 2px;
-  height: 16px;
-  margin-left: -1px;
-  border-radius: 1px;
-  background: var(--line-2);
-}
-.kt-account__dot {
-  position: absolute;
-  top: 50%;
-  width: 14px;
-  height: 14px;
-  margin: -7px 0 0 -7px;
-  border-radius: 50%;
-  background: var(--ink);
-  box-shadow: 0 0 0 3px var(--card);
-}
-.kt-account__dot--under {
-  background: var(--accent);
-}
-.kt-account__dot--over {
-  background: #c2571b;
-}
-.kt-account__p0 {
-  left: 0;
-}
-.kt-account__p5 {
-  left: 5%;
-}
-.kt-account__p10 {
-  left: 10%;
-}
-.kt-account__p15 {
-  left: 15%;
-}
-.kt-account__p20 {
-  left: 20%;
-}
-.kt-account__p25 {
-  left: 25%;
-}
-.kt-account__p30 {
-  left: 30%;
-}
-.kt-account__p35 {
-  left: 35%;
-}
-.kt-account__p40 {
-  left: 40%;
-}
-.kt-account__p45 {
-  left: 45%;
-}
-.kt-account__p50 {
-  left: 50%;
-}
-.kt-account__p55 {
-  left: 55%;
-}
-.kt-account__p60 {
-  left: 60%;
-}
-.kt-account__p65 {
-  left: 65%;
-}
-.kt-account__p70 {
-  left: 70%;
-}
-.kt-account__p75 {
-  left: 75%;
-}
-.kt-account__p80 {
-  left: 80%;
-}
-.kt-account__p85 {
-  left: 85%;
-}
-.kt-account__p90 {
-  left: 90%;
-}
-.kt-account__p95 {
-  left: 95%;
-}
-.kt-account__p100 {
-  left: 100%;
-}
-
 /* ---------- the switch ---------- */
 .kt-account__switchrow {
   display: grid;
@@ -853,7 +709,6 @@ html {
   font-size: clamp(18px, 1.36vw, 20px);
   line-height: 1.45;
   color: var(--ink-2);
-  text-wrap: pretty;
 }
 .kt-account__cardform {
   display: grid;
@@ -969,15 +824,6 @@ html {
 }
 
 /* ---------- from 640px: the tiles side by side, the rows in columns ---------- */
-/* The search's state stands beside its words once there is room for both on a line. */
-@media (min-width: 440px) {
-  .kt-account__searchhead {
-    flex-direction: row;
-    justify-content: space-between;
-    gap: 16px;
-  }
-}
-
 @media (min-width: 640px) {
   .kt-account__tiles {
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -985,11 +831,6 @@ html {
   .kt-account__tile + .kt-account__tile {
     border-top: 0;
     border-left: 1px solid var(--line);
-  }
-  .kt-account__car {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    align-items: center;
-    gap: 8px 32px;
   }
   .kt-account__switchrow {
     grid-template-columns: minmax(0, 1fr) auto;
@@ -1037,7 +878,8 @@ html {
     background: var(--bg-2);
     box-shadow: inset -1px 0 0 var(--line);
   }
-  .kt-account__rail {
+  .kt-account__rail,
+  .kt-account__rail--bare {
     grid-column: 2;
     grid-row: 1;
     padding: 52px 28px 52px 0;
@@ -1047,6 +889,7 @@ html {
   .kt-account__railin {
     position: sticky;
     top: 36px;
+    display: grid;
     gap: 30px;
   }
   /* in the panel the address has the panel's whole width: the initial stands over it */
@@ -1059,14 +902,53 @@ html {
     height: 52px;
     font-size: 21px;
   }
+  .kt-account__mename {
+    font-size: 17px;
+  }
+  .kt-account__mesub {
+    margin-top: 2px;
+    line-height: 1.35;
+  }
+  /* The list: each view a mark and a word on a row 44px tall, the open one on a grey rounded
+     ground (Stripe's portal: rows 336 by 40 with 16px words, the open one on rgb(230,230,230)). */
   .kt-account__nav {
+    position: static;
     display: grid;
-    gap: 2px;
-    margin-inline: -14px;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+    max-width: none;
+    margin-inline: -14px 0;
+    padding: 0;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
   }
   .kt-account__nav a {
+    grid-template-columns: auto minmax(0, 1fr);
+    justify-items: start;
+    align-items: center;
+    gap: 12px;
+    min-height: 44px;
     padding: 0 14px;
+    border-radius: 10px;
+    color: var(--ink-2);
     font-size: 17px;
+  }
+  .kt-account__nav a:hover {
+    background: rgba(20, 20, 18, 0.05);
+    color: var(--ink);
+  }
+  .kt-account__nav a[aria-current="page"] {
+    background: rgba(20, 20, 18, 0.08);
+    color: var(--ink);
+  }
+  .kt-account__nav a:focus-visible {
+    outline: 2px solid var(--ink);
+    outline-offset: 2px;
+  }
+  .kt-account ~ footer,
+  main:has(.kt-account) ~ footer {
+    padding-bottom: 0;
   }
   .kt-account__main {
     grid-column: 3;
@@ -1078,8 +960,6 @@ html {
   .kt-account__note,
   .kt-account__manage,
   .kt-account__alert,
-  .kt-account__searchhead,
-  .kt-account__car,
   .kt-account__switchrow,
   .kt-account__row,
   .kt-account__way,
@@ -1123,13 +1003,11 @@ html {
 }
 @media (forced-colors: active) {
   .kt-account__bar,
-  .kt-account__track,
-  .kt-account__scale {
+  .kt-account__track {
     border: 1px solid CanvasText;
   }
   .kt-account__bar > span,
-  .kt-account__thumb,
-  .kt-account__dot {
+  .kt-account__thumb {
     background: CanvasText;
   }
 }

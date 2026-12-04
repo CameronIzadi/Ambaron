@@ -22,7 +22,7 @@
 import { escapeHtml } from "../site/html.js";
 import { sitePage } from "../site/layout.js";
 import { PAGE_PATHS } from "../site/parts.js";
-import { accountFrame, BACK_TO_ACCOUNT, railLinks } from "./account-frame.js";
+import { accountFrame, backTo, identityOf, viewPath } from "./account-frame.js";
 import { actions, noticePage } from "./pages.js";
 import { LINK_LIFE_MINUTES } from "./service.js";
 
@@ -35,14 +35,20 @@ export const DELETE_SIGN_IN_PATH = "/account/delete/sign-in";
 /** How long ago a session may have been made for the buyer to delete with it, in minutes. */
 export const DELETE_FRESH_MINUTES = 15;
 
-/** The one way back to the account page from a panel. */
-const BACK = '<a class="btn btn--lg btn--block" href="/account">Back to your account</a>';
+/**
+ * The Account view, where "Delete my data" is offered: the page before the button and every panel
+ * here send the buyer back to it.
+ */
+const ACCOUNT_VIEW = viewPath("details");
 
-/** The account page's block: one sentence and a plain link to the page before the button. */
+/** The one way back to the account from a panel. */
+const BACK = `<a class="btn btn--lg btn--block" href="${ACCOUNT_VIEW}">Back to your account</a>`;
+
+/** The Account view's last block: one sentence and a plain link to the page before the button. */
 export const DELETE_BLOCK_SENTENCE =
   "Deletes your account, your searches and your conversations with Ambaron. You confirm on the next page, and it cannot be undone.";
 
-/** The block for the account page, last on it. It deletes nothing: its button is a link. */
+/** The block for the Account view, last on it. It deletes nothing: its button is a link. */
 export function deleteBlock(): string {
   return `<section class="kt-account__sec" id="delete" aria-labelledby="account-delete">
 <h2 class="kt-account__h" id="account-delete">Your data</h2>
@@ -106,6 +112,11 @@ export interface DeletePageInput {
   plan: "free" | "plus";
   /** Whether the last form came back without the word, so the page says nothing was deleted. */
   wrongWord?: boolean | undefined;
+  /**
+   * Who is signed in, for the head of the panel, as every view of the account shows it. Left out,
+   * the panel has no head.
+   */
+  who?: { email: string | undefined; maskedPhone: string | undefined } | undefined;
 }
 
 /** The page before the button, for a buyer who may be deleted and signed in within the minutes. */
@@ -130,10 +141,9 @@ export function deletePage(input: DeletePageInput): string {
     styles: ["css/account.css"],
     body: accountFrame({
       titleId: "delete-title",
-      head: "",
-      links: railLinks("/account", true),
+      head: input.who === undefined ? "" : identityOf(input.who),
       main: `<div class="kt-account__sub">
-${BACK_TO_ACCOUNT}
+${backTo("details")}
 <h1 class="kt-account__title" id="delete-title">Delete my data</h1>
 <p class="kt-account__lead">${DELETE_LEAD}</p>
 <section class="kt-account__sec kt-account__sec--tight" aria-labelledby="delete-happens">
@@ -160,7 +170,7 @@ ${happens.map((line) => `<li>${escapeHtml(line)}</li>`).join("\n")}
 <input type="text" id="confirm-word" name="confirm" maxlength="40" autocomplete="off" autocapitalize="characters" spellcheck="false" required${described}>
 </div>
 ${problem}<button class="btn btn--lg btn--block kt-account__del" type="submit">Delete everything</button>
-<a class="kt-account__keep" href="/account">Keep my account</a>
+<a class="kt-account__keep" href="${ACCOUNT_VIEW}">Keep my account</a>
 </form>
 </div>
 </section>
@@ -200,7 +210,7 @@ export function freshSignInPage(formToken: string): string {
 <form class="kt-signin__acts" method="post" action="${DELETE_SIGN_IN_PATH}">
 <input type="hidden" name="form" value="${escapeHtml(formToken)}">
 <button class="btn btn--lg btn--block" type="submit">Text me a sign-in link</button>
-<a class="btn btn--line btn--lg btn--block" href="/account">Back to your account</a>
+<a class="btn btn--line btn--lg btn--block" href="${ACCOUNT_VIEW}">Back to your account</a>
 </form>`,
   );
 }
@@ -233,7 +243,7 @@ export function linkNotSentPage(): string {
     `<p class="kt-signin__lead">${LINK_NOT_SENT_SENTENCE}</p>
 ${actions(
   `<a class="btn btn--lg btn--block" href="${DELETE_PATH}">Try again</a>`,
-  '<a class="btn btn--line btn--lg btn--block" href="/account">Back to your account</a>',
+  `<a class="btn btn--line btn--lg btn--block" href="${ACCOUNT_VIEW}">Back to your account</a>`,
 )}`,
   );
 }
@@ -275,7 +285,7 @@ export function deleteFailedPage(): string {
     `<p class="kt-signin__lead">${DELETE_FAILED_SENTENCE}</p>
 ${actions(
   `<a class="btn btn--lg btn--block" href="${DELETE_PATH}">Try again</a>`,
-  '<a class="btn btn--line btn--lg btn--block" href="/account">Back to your account</a>',
+  `<a class="btn btn--line btn--lg btn--block" href="${ACCOUNT_VIEW}">Back to your account</a>`,
 )}`,
   );
 }
