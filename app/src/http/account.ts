@@ -21,6 +21,7 @@ import {
   accountPage,
   accountPrivacyPage,
   BILLING_OFF,
+  EMAIL_VERIFY_PATH,
 } from "../account/account-page.js";
 import {
   DELETE_FRESH_MINUTES,
@@ -36,6 +37,7 @@ import {
   linkNotSentPage,
   linkOnItsWayPage,
 } from "../account/delete-pages.js";
+import type { EmailDoor } from "../account/email-types.js";
 import type { GoogleAccountView, GoogleDoor } from "../account/google-types.js";
 import {
   deadLinkPage,
@@ -78,6 +80,7 @@ import { signUpText } from "../account/signups.js";
 import { waitlistDocument, waitlistFullPage } from "../account/waitlist-pages.js";
 import type { PlanChangeOutcome, PlanManagement } from "../billing/plan-management.js";
 import { CARD_CSP, fromThisSite, PRIVATE_CSP, registerPagePath } from "../site/policy.js";
+import { type EmailRoutes, registerEmail } from "./email.js";
 import {
   clearGoogleCookie,
   GOOGLE_DISCONNECT_PATH,
@@ -110,6 +113,12 @@ export interface AccountHttpDeps {
    * not enabled, no button or Connect Google is drawn and the Google routes answer 404.
    */
   google?: GoogleDoor | undefined;
+  /**
+   * Signing in by email (src/http/email.ts; docs/account.md, "Signing in by email"): the door to
+   * mailed codes. Absent or not enabled, the sign-up and sign-in forms are what they were before it
+   * existed, byte for byte, and its paths are not registered, so each answers the app's 404.
+   */
+  email?: EmailDoor | undefined;
   /**
    * "Delete my data": the buyer's deletion (docs/deletion.md), handed in by src/app.ts, which is
    * the one file that reaches src/deletion/. The app always gives it; a test of other pages may
@@ -198,6 +207,18 @@ const PATHS: readonly (readonly [path: string, back: string])[] = [
   ["/account/*", PLAN_DONE],
   [SIGNOUT_PATH, DETAILS_PATH],
 ];
+
+/**
+ * PATHS, with the Account view's Verify (src/http/email.ts) before "/account/*" while signing in by
+ * email is on, so that its refusal goes back to the view it is on. Off, PATHS exactly.
+ */
+function pathsOf(mail: boolean): readonly (readonly [path: string, back: string])[] {
+  if (!mail) {
+    return PATHS;
+  }
+  const at = PATHS.findIndex(([path]) => path === "/account/*");
+  return [...PATHS.slice(0, at), [EMAIL_VERIFY_PATH, DETAILS_PATH], ...PATHS.slice(at)];
+}
 
 /**
  * The card page: the one path of the card class (src/site/policy.ts). The page is answered only
@@ -464,6 +485,8 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
 
   const google = deps.google ?? GOOGLE_OFF;
   const forms = { google: google.enabled };
+  /** Signing in by email: on only with a door that says so. */
+  const mail = deps.email?.enabled === true ? deps.email : undefined;
 
   /** A typed sign-up that was accepted or held: "One step left", the waitlist's page, or the limit's page. */
   const answerSignUp = (
@@ -484,7 +507,7 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
 
   // The pages' stylesheet is found now, so a missing file stops the start.
   signInStylesheet();
-  for (const [path, back] of PATHS) {
+  for (const [path, back] of pathsOf(mail !== undefined)) {
     registerPagePath(app, path, "private", {
       baseUrl: deps.baseUrl,
       refused: () => refusedPage(back),
@@ -497,11 +520,29 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
     refused: () => refusedPage(PLAN_DONE),
   });
 
+  // Signing in by email's own routes (src/http/email.ts), only while its door is on.
+  const emailRoutes: EmailRoutes | undefined = mail
+    ? registerEmail(app, {
+        door: mail,
+        account: deps.account,
+        baseUrl: deps.baseUrl,
+        secure,
+        sessionOf,
+        buyerOr,
+        setSession,
+        addressOf: (c) => clientAddress(c, deps.clientAddressHeader, unread),
+      })
+    : undefined;
+
   app.get("/signup", (c) => c.html(signUpForm(undefined, forms)));
 
   app.post("/signup", async (c) => {
     // The typed address is handed on and never logged or written into the answer.
     const typed = await formField(c, "email");
+    if (emailRoutes) {
+      // One step signs up a new address and signs in a known one: a code, mailed to it.
+      return emailRoutes.ask(c, typed, () => signUpForm("email", forms));
+    }
     const result = await deps.account.signUp(
       typed,
       clientAddress(c, deps.clientAddressHeader, unread),
@@ -514,18 +555,25 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
 
   // One fixed sentence above the form after a Google account's own session disconnected it
   // (GOOGLE_DISCONNECTED in src/http/google.ts): chosen by this exact query and nothing else, and
-  // nothing of the query is written into the page.
+  // nothing of the query is written into the page. While signing in by email is on, its field is the
+  // email address and the texted link has its own page (/signin/phone, src/http/email.ts).
+  const signInForms = mail ? { ...forms, mail: true } : forms;
   app.get("/signin", (c) =>
     c.html(
       signInForm(
         c.req.query("google") === "disconnected"
-          ? { ...forms, notice: "google_disconnected" }
-          : forms,
+          ? { ...signInForms, notice: "google_disconnected" }
+          : signInForms,
       ),
     ),
   );
 
   app.post("/signin", async (c) => {
+    if (emailRoutes) {
+      // The typed address is handed on and never logged or written into the answer.
+      const typed = await formField(c, "email");
+      return emailRoutes.ask(c, typed, () => signInForm({ ...signInForms, problem: "email" }));
+    }
     const phone = normaliseUsPhone(await formField(c, "phone"));
     if (phone !== undefined) {
       // Not waited for. The answer below is the same page, sent as fast, whether or not
@@ -578,7 +626,18 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
       }
     }
     let googleAccount: GoogleAccountView = { state: "off" };
-    if (reads.google && google.enabled) {
+    let byMail: AccountView["mail"];
+    if (reads.google && mail) {
+      // Every way in, in one read, while signing in by email is on. If it cannot be read the view
+      // offers only the texted link and nothing to press, and says nothing is verified by a code.
+      try {
+        const ways = await deps.account.signInWaysOf(session.customerId);
+        googleAccount = ways.google;
+        byMail = { provedEmail: ways.provedEmail, signedInByEmail: session.via === "email" };
+      } catch (error) {
+        console.error(planRouteFailedLine(route, error));
+      }
+    } else if (reads.google && google.enabled) {
       try {
         googleAccount = await deps.account.googleAccountOf(session.customerId);
       } catch (error) {
@@ -591,6 +650,7 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
       google: googleAccount,
       // "This browser" names the Google account when Google signed this browser in.
       signedInByGoogle: session.via === "google",
+      ...(byMail ? { mail: byMail } : {}),
       // "Your data", last on the Account view, only while the page it links to is served.
       deleteOffered: deps.deletions !== undefined,
       formToken: session.formToken,
@@ -651,14 +711,18 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
     if (step === undefined) {
       return c.redirect("/account", 303);
     }
+    // "Signed in as" for a session a mailed code started, "Signed in with Google as" for Google's.
     if ("limit" in step) {
-      return c.html(googleCodeLimitPage({ email: step.email, formToken: visitor.formToken }));
+      return c.html(
+        googleCodeLimitPage({ email: step.email, formToken: visitor.formToken, via: visitor.via }),
+      );
     }
     return c.html(
       googlePhoneStepPage({
         ...signUpDoneFor(c, deps, step.code),
         email: step.email,
         formToken: visitor.formToken,
+        via: visitor.via,
       }),
     );
   };
@@ -891,6 +955,8 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
       // A Google flow this browser started ends with its session: its return finds no cookie.
       clearGoogleCookie(c, deps.baseUrl);
     }
+    // A code this browser asked for ends with its session too: the code page finds no request.
+    emailRoutes?.clear(c);
     return c.redirect("/", 303);
   });
 

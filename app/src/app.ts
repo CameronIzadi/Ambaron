@@ -1329,6 +1329,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       lineNumber: linq?.fromNumber ?? overrides.lineNumber,
       clientAddressHeader: config.CLIENT_ADDRESS_HEADER,
       google,
+      // Signing in by email (docs/account.md, "Signing in by email"): off unless BUYER_MAIL is set.
+      email,
     },
     waitlist: {
       db,

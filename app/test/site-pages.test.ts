@@ -648,6 +648,77 @@ describe("a form refused as from another site", () => {
   });
 });
 
+// Signing in by email's paths (src/http/email.ts), registered only while BUYER_MAIL is on: with it
+// off (the harness above) each answers 404. Each is a private page, held here as the lists above
+// hold the rest, on an app with the stand-in mail.
+describe("signing in by email's pages", () => {
+  const mailGets = ["/signin", "/signin/phone", "/signin/code"];
+  /** Each form's answer to an empty form with no session or cookie, and where a 303 goes. */
+  const mailPosts: Record<string, [status: number, goes: string | null]> = {
+    "/signup": [400, null],
+    "/signin": [400, null],
+    "/signin/phone": [200, null],
+    "/signin/code": [410, null],
+    "/signin/code/again": [410, null],
+    "/account/email/verify": [303, "/signin"],
+  };
+  /** Where each one's refusal of a form from another site goes back to. */
+  const mailBack: Record<string, string> = {
+    "/signin": "/signin",
+    "/signin/phone": "/signin",
+    "/signin/code": "/signin",
+    "/signin/code/again": "/signin",
+    "/account/email/verify": "/account/details",
+  };
+  const mailOn = () => harness(database, { settings: { BUYER_MAIL: "stand-in" } });
+
+  it("are not served with mail off", async () => {
+    for (const path of ["/signin/phone", "/signin/code"]) {
+      expect((await page(path)).status, path).toBe(404);
+    }
+    for (const path of ["/signin/phone", "/signin/code", "/signin/code/again"]) {
+      expect((await page(path, form({}))).status, path).toBe(404);
+    }
+  });
+
+  it("answer every GET and form with the private class's headers, and no script or inline style", async () => {
+    const on = mailOn();
+    const answers: [string, Response][] = [];
+    for (const path of mailGets) {
+      answers.push([`GET ${path}`, await on.ambaron.http.request(path)]);
+    }
+    for (const [path, [status, goes]] of Object.entries(mailPosts)) {
+      const response = await on.ambaron.http.request(path, form({}));
+      expect(response.status, path).toBe(status);
+      expect(response.headers.get("location"), path).toBe(goes);
+      answers.push([`POST ${path}`, response]);
+    }
+    for (const [label, response] of answers) {
+      expectPrivate(response, label);
+      const html = await response.text();
+      expect(html, label).not.toMatch(/<script/i);
+      expect(html, label).not.toMatch(/<style|\sstyle=/i);
+    }
+  });
+
+  it("refuse a form from another site, back to the page it is on", async () => {
+    const on = mailOn();
+    for (const [path, back] of Object.entries(mailBack)) {
+      const response = await on.ambaron.http.request(path, {
+        ...form({}),
+        headers: {
+          "content-type": "application/x-www-form-urlencoded",
+          "sec-fetch-site": "cross-site",
+        },
+      });
+      expect(response.status, path).toBe(403);
+      const html = await response.text();
+      const links = [...html.matchAll(/href="([^"]*)">Go back and try again</g)].map((m) => m[1]);
+      expect(links, path).toEqual([back]);
+    }
+  });
+});
+
 // The footer calls what a page shows illustrative examples only on a page that shows made-up
 // listings, quotes or deal sheets; the copyright line is on every page.
 describe("the footer's line about examples", () => {
