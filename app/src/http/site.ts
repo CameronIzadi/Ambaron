@@ -45,12 +45,15 @@ export function registerSite(app: Hono, deps: SiteHttpDeps): void {
     app.get(page.path, (c) => c.html(page.html, 200, page.headers));
   }
 
-  // The out-the-door calculator (docs/site.md). Its GET is a public page; the answer to its form
-  // holds what a visitor typed, so every answer to a POST, a refusal and an error among them, leaves
-  // with the private class's headers. This runs around the path's own policy, which is public: it
-  // rewrites the two headers on the finished answer.
-  const calculator = calculatorPage();
+  // The out-the-door calculator (docs/site.md). Its GET is a public page, built for each request so
+  // that the example's estimate on it is the clock's own; the answer to its form holds what a
+  // visitor typed, so every answer to a POST, a refusal and an error among them, leaves with the
+  // private class's headers. This runs around the path's own policy, which is public: it rewrites
+  // the two headers on the finished answer.
   const now = deps.now ?? (() => new Date());
+  // Built once here too, and thrown away: a file the page names that does not exist stops the
+  // start, as it does for every page built at start, and never fails a visitor's request.
+  calculatorPage(now());
   app.use("/calculator", async (c, next) => {
     await next();
     if (c.req.method === "POST") {
@@ -62,7 +65,7 @@ export function registerSite(app: Hono, deps: SiteHttpDeps): void {
     ...policy,
     refused: () => refusedPage("/calculator"),
   });
-  app.get("/calculator", (c) => c.html(calculator));
+  app.get("/calculator", (c) => c.html(calculatorPage(now())));
   app.post("/calculator", async (c) => {
     // What was typed is read here and written only into the answer, escaped: never logged.
     const fields = await c.req.parseBody().catch(() => ({}) as Record<string, unknown>);

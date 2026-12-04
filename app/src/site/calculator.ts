@@ -92,37 +92,65 @@ function problemLine(id: string, words: string): string {
   return `<p class="kt-calc__problem" id="${id}">${escapeHtml(words)}</p>`;
 }
 
-/** The form, with what was typed written back, escaped, and the sentence for each field refused. */
-function formCard(typed: CalculatorTyped, problems: { price: boolean; zip: boolean }): string {
+/**
+ * The car the page works out before anything is typed: the pricing page's example. Its figures are
+ * the estimate's own for that price and ZIP code, never typed here.
+ */
+export const CALCULATOR_EXAMPLE = { priceDollars: 25_480, zip: "33130" } as const;
+/**
+ * What the example's card is headed with. It says "Example" outright, so that it is never read as
+ * the visitor's own total: beside a refused field it may show the very price and ZIP code they
+ * meant ("$25,480.00" is refused, and the example is a $25,480 car).
+ */
+export const EXAMPLE_LABEL = `Example estimate for a ${dollarText(CALCULATOR_EXAMPLE.priceDollars)} car in ${CALCULATOR_EXAMPLE.zip}`;
+
+/**
+ * The left column: the head, its line, and the form with what was typed written back, escaped,
+ * and the sentence for each field refused.
+ */
+function askColumn(typed: CalculatorTyped, problems: { price: boolean; zip: boolean }): string {
   const priceProblem = problems.price ? problemLine("calc-price-problem", PRICE_PROBLEM) : "";
   const zipProblem = problems.zip ? problemLine("calc-zip-problem", ZIP_PROBLEM) : "";
   const described = (on: boolean, id: string) =>
     on ? ` aria-invalid="true" aria-describedby="${id}"` : "";
-  // The answer's id: the browser scrolls to it, so a small phone sees the total and not the form.
-  // Nothing typed goes into the address.
-  return `<form class="kt-calc__form" method="post" action="/calculator#result">
+  // Nothing typed goes into the address: the form posts, and the address names only the answer.
+  return `<section class="kt-calc__ask" aria-labelledby="calc-h">
+        <h1 class="h1" id="calc-h">${escapeHtml(HEAD)}</h1>
+        <p class="lead">${escapeHtml(LEAD)}</p>
+        <form class="kt-calc__form" method="post" action="/calculator#result">
           <div class="kt-calc__fields">
             <div class="kt-field">
               <label for="calc-price">Price</label>
-              <input id="calc-price" name="price" type="text" inputmode="numeric" autocomplete="off" maxlength="${PRICE_MAX_LENGTH}" required value="${escapeHtml(typed.price)}"${described(problems.price, "calc-price-problem")}>
+              <input id="calc-price" name="price" type="text" inputmode="numeric" autocomplete="off" maxlength="${PRICE_MAX_LENGTH}" required placeholder="${escapeHtml(dollarText(CALCULATOR_EXAMPLE.priceDollars))}" value="${escapeHtml(typed.price)}"${described(problems.price, "calc-price-problem")}>
               ${priceProblem}
             </div>
             <div class="kt-field">
               <label for="calc-zip">ZIP code</label>
-              <input id="calc-zip" name="zip" type="text" inputmode="numeric" autocomplete="postal-code" maxlength="5" required value="${escapeHtml(typed.zip)}"${described(problems.zip, "calc-zip-problem")}>
+              <input id="calc-zip" name="zip" type="text" inputmode="numeric" autocomplete="postal-code" maxlength="5" required placeholder="${CALCULATOR_EXAMPLE.zip}" value="${escapeHtml(typed.zip)}"${described(problems.zip, "calc-zip-problem")}>
               ${zipProblem}
             </div>
           </div>
-          <button class="btn btn--lg btn--block" type="submit">Estimate</button>
-        </form>`;
+          <button class="btn btn--lg" type="submit">Estimate</button>
+        </form>
+      </section>`;
 }
 
-/** The estimate as a receipt: the total first, then each line, then what it assumed and left out. */
-function resultCard(result: CalculatorResult): string {
+/** The two layers of the card's ground (site/css/base.css, "A Dawn card"). */
+const GROUND = `<span class="kt-dawn__wash" aria-hidden="true"></span>
+        <span class="kt-dawn__sun" aria-hidden="true"></span>`;
+
+/**
+ * The right column: the estimate as a receipt, the total first, then each line, then what it
+ * assumed and left out. `example` is true for the card shown before a visitor's own estimate: it
+ * is headed with the example's car and ZIP code, and it is not what the address's #result names,
+ * so a page that refuses a field stays at its top, on the fields.
+ */
+function resultCard(result: CalculatorResult, example: boolean): string {
   if (result.unavailable !== null) {
-    return `<section class="kt-calc__result kt-calc__result--none" id="result" aria-label="Estimate">
-          <p class="kt-calc__none">${escapeHtml(result.unavailable)}</p>
-        </section>`;
+    return `<section class="kt-calc__card kt-calc__card--none kt-dawn" id="result" aria-label="Estimate">
+        ${GROUND}
+        <p class="kt-calc__none">${escapeHtml(result.unavailable)}</p>
+      </section>`;
   }
   const total = result.lines.find((line) => line.kind === "total");
   const lines = result.lines.filter((line) => line.kind !== "total");
@@ -142,92 +170,86 @@ function resultCard(result: CalculatorResult): string {
           ? `<span class="kt-calc__more">${escapeHtml(line.text.slice(line.label.length + 2))}</span>`
           : "";
       return `<div class="kt-calc__line">
-              <dt>${escapeHtml(line.label)}${more}</dt>
-              <dd>${escapeHtml(line.amount)}</dd>
-            </div>`;
+            <dt>${escapeHtml(line.label)}${more}</dt>
+            <dd>${escapeHtml(line.amount)}</dd>
+          </div>`;
     })
-    .join("\n            ");
-  return `<section class="kt-calc__result" id="result" aria-labelledby="calc-total">
-          <div class="kt-calc__total">
-            <h2 class="kt-calc__total-label" id="calc-total">${escapeHtml(total?.label ?? "")}</h2>
-            <p class="kt-calc__total-fig">${escapeHtml(total?.amount ?? "")}</p>
-            ${underTotal}
-          </div>
-          <dl class="kt-calc__lines">
-            ${rows}
-          </dl>
-          <ul class="kt-calc__notes">
-            ${notes.map((note) => `<li>${escapeHtml(note)}</li>`).join("\n            ")}
-          </ul>
-        </section>`;
+    .join("\n          ");
+  const label = example ? EXAMPLE_LABEL : (total?.label ?? "");
+  return `<section class="kt-calc__card kt-dawn"${example ? "" : ' id="result"'} aria-labelledby="calc-total">
+        ${GROUND}
+        <h2 class="kt-calc__k" id="calc-total">${escapeHtml(label)}</h2>
+        <p class="kt-calc__total">${escapeHtml(total?.amount ?? "")}</p>
+        ${underTotal}
+        <dl class="kt-calc__lines">
+          ${rows}
+        </dl>
+        <ul class="kt-calc__notes">
+          ${notes.map((note) => `<li>${escapeHtml(note)}</li>`).join("\n          ")}
+        </ul>
+      </section>`;
 }
 
-function body(form: string, result: string): string {
+/** The example's card: the estimate's own figures for the example's price and ZIP code. */
+function exampleCard(asOf: Date): string {
+  return resultCard(calculatorEstimate(CALCULATOR_EXAMPLE, asOf), true);
+}
+
+function body(ask: string, card: string): string {
   return `<div class="kt-calc">
-  <section class="kt-calc__head" aria-labelledby="calc-h">
-    <div class="wrap">
-      <div class="kt-calc__in kt-calc__intro">
-        <h1 class="h1" id="calc-h">${escapeHtml(HEAD)}</h1>
-        <p class="lead">${escapeHtml(LEAD)}</p>
-      </div>
+  <div class="wrap">
+    <div class="kt-calc__frame">
+      ${ask}
+      ${card}
     </div>
-  </section>
-  <section class="kt-calc__main" aria-label="Calculator">
-    <div class="wrap">
-      <div class="kt-calc__in kt-calc__col">
-        <div class="kt-calc__card">
-        ${form}
-        </div>
-        ${result}
-      </div>
-    </div>
-  </section>
+  </div>
 </div>`;
 }
 
 const TITLE = "Out-the-door calculator | Ambaron";
 
 /**
- * The empty page, for GET. A public page: it holds nothing of anyone's and loads the site's one
- * script, for the nav. Built once, when the server starts.
+ * The empty page, for GET, with the example's estimate beside the form. A public page: it holds
+ * nothing of anyone's and loads the site's one script, for the nav. Built for each request with
+ * the app's clock, so the example's figures are never those of a rate that has since changed.
  */
-export function calculatorPage(): string {
+export function calculatorPage(asOf: Date): string {
   return sitePage({
     title: TITLE,
     kind: "public",
     current: "calculator",
     closing: true,
-    body: body(formCard({ price: "", zip: "" }, { price: false, zip: false }), ""),
+    body: body(askColumn({ price: "", zip: "" }, { price: false, zip: false }), exampleCard(asOf)),
     styles: ["css/calculator.css"],
   });
 }
 
 /**
  * The answer to a posted form: the same page with what was typed written back and the estimate,
- * or the sentence for each field it cannot take (status 400, and nothing worked out). It holds
- * what a visitor typed, so it is built as a private page: no script, and the route sends the
- * private class's headers with it.
+ * or the sentence for each field it cannot take beside the example (status 400, and nothing worked
+ * out for the visitor). It holds what a visitor typed, so it is built as a private page: no script,
+ * and the route sends the private class's headers with it.
  */
 export function calculatorAnswer(
   fields: Record<string, unknown>,
   asOf: Date,
 ): { status: 200 | 400; html: string } {
   const form = readCalculatorForm(fields);
-  const page = (inner: string, result: string) =>
+  const page = (ask: string, card: string) =>
     sitePage({
       title: TITLE,
       kind: "private",
       current: "calculator",
       closing: true,
-      body: body(inner, result),
+      body: body(ask, card),
       styles: ["css/calculator.css"],
     });
   if (!form.ok) {
-    return { status: 400, html: page(formCard(form.typed, form), "") };
+    return { status: 400, html: page(askColumn(form.typed, form), exampleCard(asOf)) };
   }
   const result = calculatorEstimate({ priceDollars: form.priceDollars, zip: form.zip }, asOf);
   return {
     status: 200,
-    html: page(formCard(form.typed, { price: false, zip: false }), resultCard(result)),
+    html: page(askColumn(form.typed, { price: false, zip: false }), resultCard(result, false)),
   };
 }
