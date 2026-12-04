@@ -6,7 +6,12 @@ import { readdirSync, readFileSync } from "node:fs";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import type { GoogleConnectAnswer, GoogleDoor, GoogleReturn } from "../src/account/google-types.js";
+import type {
+  GoogleAccountView,
+  GoogleConnectAnswer,
+  GoogleDoor,
+  GoogleReturn,
+} from "../src/account/google-types.js";
 import type { PlanManagement } from "../src/billing/plan-management.js";
 import type { Database } from "../src/db/client.js";
 import { registerAccount } from "../src/http/account.js";
@@ -43,6 +48,8 @@ const COMING_PATHS: string[] = [];
 
 /** Every private page that answers a GET, and the class's pages that only answer a form. */
 const PRIVATE_GETS = ["/signup", "/signin", `/sign-in-link/${"x".repeat(43)}`, "/account"];
+// The account's two other views, Account and Privacy: each a page of its own, as /account is.
+PRIVATE_GETS.push("/account/details", "/account/privacy");
 PRIVATE_GETS.push(`/dealer-invite/${"x".repeat(43)}`, `/dealer-confirm/${"x".repeat(43)}`);
 PRIVATE_GETS.push(`/join/${"x".repeat(43)}`);
 // The plan's two GETs. Without a session the card page is an ordinary private answer (a redirect
@@ -65,6 +72,7 @@ const PRIVATE_POSTS = [
   `/dealer-confirm/${"x".repeat(43)}`,
   "/calculator",
   "/account/plan/cancel",
+  "/account/plan/cancel-now",
   "/account/plan/resume",
   "/account/plus",
   "/account/card/done",
@@ -173,6 +181,8 @@ describe("the headers of each class of page", () => {
       "/pricing/",
       "/signup/",
       "/account/",
+      "/account/details/",
+      "/account/privacy/",
       "/assets/",
       // Google sign-in is off here, so its routes are nobody's.
       "/auth/google/start?for=signin",
@@ -212,6 +222,10 @@ describe("the headers of each class of page", () => {
       ["PUT", "/signup"],
       ["DELETE", "/account"],
       ["POST", "/account"],
+      ["DELETE", "/account/details"],
+      ["POST", "/account/details"],
+      ["PUT", "/account/privacy"],
+      ["POST", "/account/privacy"],
       ["PUT", "/waitlist/state"],
     ] as const) {
       const response = await h.ambaron.http.request(path, { method });
@@ -425,19 +439,22 @@ describe("a private page as served", () => {
 });
 
 // "Nothing was changed" (refusedPage) goes back to the page the refused form was on, which the route
-// names itself; nothing in the request chooses it.
+// names itself; nothing in the request chooses it. A form of the account goes back to the view it is
+// on: the switch to Privacy, Sign out and Disconnect to Account, and the plan's forms to Plan.
 describe("a form refused as from another site", () => {
+  const ACCOUNT_VIEWS = ["/account", "/account/details", "/account/privacy"];
   const BACK: Record<string, string> = {
     "/signup": "/signup",
     "/signin": "/signin",
     [`/sign-in-link/${"x".repeat(43)}`]: "/signin",
-    "/account/improve": "/account",
-    "/signout": "/account",
+    "/account/improve": "/account/privacy",
+    "/signout": "/account/details",
     "/account/plan/cancel": "/account",
+    "/account/plan/cancel-now": "/account",
     "/account/plan/resume": "/account",
     "/account/plus": "/account",
     "/account/card/done": "/account",
-    "/account/google/disconnect": "/account",
+    "/account/google/disconnect": "/account/details",
     "/waitlist/state": "/",
     [`/join/${"x".repeat(43)}`]: "/",
     "/calculator": "/calculator",
@@ -460,9 +477,9 @@ describe("a form refused as from another site", () => {
       const links = [...html.matchAll(/href="([^"]*)">Go back and try again</g)].map((m) => m[1]);
       expect(links, path).toEqual([back]);
       expect(html, path).not.toContain("elsewhere");
-      // Sent back to the account page, the page is a signed-in buyer's, and its nav says so;
+      // Sent back to a view of the account, the page is a signed-in buyer's, and its nav says so;
       // every other refusal keeps the signed-out nav.
-      if (back === "/account") {
+      if (ACCOUNT_VIEWS.includes(back)) {
         expect(html, path).toContain(
           '<a class="kt-nav__login" href="/account" aria-current="page">Account</a>',
         );
@@ -896,12 +913,21 @@ describe("the card page", () => {
 
   it("is the only page behind a session with a script: two, deferred, Stripe's then ours", async () => {
     const { app, cookie, phone } = await signedIn();
-    const account = await app.request("/account", { headers: { cookie } });
-    const accountHtml = await account.text();
-    expect(accountHtml).toContain("Honda CR-V");
-    expect(accountHtml).not.toMatch(/<script/i);
-    expect(account.headers.get("content-security-policy")).toBe(PRIVATE_CSP);
-    const token = String(/name="form" value="([0-9a-f]{64})"/.exec(accountHtml)?.[1]);
+    // The account's three views, for a buyer with a search: private pages with no script, and
+    // none of them shows a search or a car (those belong to the page where the agent is used).
+    const views: Record<string, string> = {};
+    for (const path of ["/account", "/account/details", "/account/privacy"]) {
+      const view = await app.request(path, { headers: { cookie } });
+      expect(view.status, path).toBe(200);
+      expect(view.headers.get("content-security-policy"), path).toBe(PRIVATE_CSP);
+      const html = await view.text();
+      expect(html, path).not.toMatch(/<script/i);
+      expect(html, path).not.toMatch(/Honda|CR-V|33101/);
+      views[path] = html;
+    }
+    // The plan says in one line how a search is changed, since the buyer has one.
+    expect(views["/account"]).toContain("To change or stop a search, text Ambaron.");
+    const token = String(/name="form" value="([0-9a-f]{64})"/.exec(String(views["/account"]))?.[1]);
 
     // Every answer of the plan's forms, signed in, is a private page with no script.
     for (const [path, fields] of [
@@ -1048,6 +1074,8 @@ describe("the Google sign-in pages", () => {
       path: string;
       status: number;
       cookie?: string;
+      /** What the account's Google account is read as for this answer alone. */
+      googleAccount?: GoogleAccountView;
     }[] = [
       { label: "sign-in form", google: door({}), path: "/signin", status: 200 },
       { label: "sign-up form", google: door({}), path: "/signup", status: 200 },
@@ -1081,15 +1109,20 @@ describe("the Google sign-in pages", () => {
       { state: "none" },
       { state: "connected", id, email: "maya@gmail.com", authoritative: true },
     ] as const) {
-      accountOf.mockResolvedValueOnce(state);
+      // The Sign-in card, with Connect Google or Disconnect, is on the Account view.
       answers.push({
         label: `account, ${state.state}`,
         google: door({}),
-        path: "/account",
+        path: "/account/details",
         status: 200,
+        googleAccount: state,
       });
     }
     for (const answer of answers) {
+      // Set just before the one request it is for: the start of a connect reads it too.
+      if (answer.googleAccount !== undefined) {
+        accountOf.mockResolvedValueOnce(answer.googleAccount);
+      }
       const response = await app(answer.google).request(answer.path, {
         headers: { cookie: answer.cookie ?? cookie },
       });
@@ -1106,6 +1139,12 @@ describe("the Google sign-in pages", () => {
           "https://accounts.example/auth?s=1",
         );
       }
+      if (answer.label === "account, none") {
+        expect(html).toContain('href="/auth/google/start?for=connect"');
+      }
+      if (answer.label === "account, connected") {
+        expect(html).toContain('action="/account/google/disconnect"');
+      }
       if (answer.label === "one step left") {
         expect(html).toContain("One step left.");
         expect(html).toContain("Signed in with Google as");
@@ -1119,16 +1158,19 @@ describe("the Google sign-in pages", () => {
       }
     }
 
-    // Disconnect, the row's one form, answers with a redirect back to the row, under the private
-    // header.
-    const page = await (await app(door({})).request("/account", { headers: { cookie } })).text();
+    // Disconnect, the row's one form, answers with a redirect back to the row on the Account view,
+    // under the private header. The token is the Account view's, which carries it whatever the plan.
+    const page = await (
+      await app(door({})).request("/account/details", { headers: { cookie } })
+    ).text();
     const token = String(/name="form" value="([0-9a-f]{64})"/.exec(page)?.[1]);
+    expect(token).toMatch(/^[0-9a-f]{64}$/);
     const response = await app(door({})).request("/account/google/disconnect", {
       ...form({ form: token, account: id }),
       headers: { "content-type": "application/x-www-form-urlencoded", cookie },
     });
     expect(response.status).toBe(303);
-    expect(response.headers.get("location")).toBe("/account#signin");
+    expect(response.headers.get("location")).toBe("/account/details#signin");
     expect(response.headers.get("content-security-policy")).toBe(PRIVATE_CSP);
     accountOf.mockRestore();
   });

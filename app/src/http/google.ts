@@ -1,5 +1,5 @@
 // "Continue with Google": the routes that start Google's flow, take the browser back from it, and
-// disconnect a buyer's Google account from the account page (docs/account.md, "Signing in with
+// disconnect a buyer's Google account from the account's Account view (docs/account.md, "Signing in with
 // Google"). They reach the flow and the account's side of it only through GoogleDoor
 // (src/account/google-types.ts), and are registered from src/http/account.ts, which hands them the
 // session and the session's cookie, so that each is the same code the texted link uses.
@@ -14,6 +14,7 @@
 
 import type { Context, Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import { viewPath } from "../account/account-frame.js";
 import { GOOGLE_COOKIE_LIFE_MS, googleCookieName } from "../account/google.js";
 import { googleFailedPage, googleTakenPage } from "../account/google-pages.js";
 import type {
@@ -36,8 +37,11 @@ export const GOOGLE_OFF: GoogleDoor = {
   disconnect: () => Promise.resolve(false),
 };
 
-/** Where connecting and disconnecting send the buyer back to: the account page's Sign-in row. */
-export const GOOGLE_DONE = "/account#signin";
+/** The Account view (src/account/account-page.ts), where the Sign-in card and Disconnect are. */
+const ACCOUNT_VIEW = viewPath("details");
+
+/** Where connecting and disconnecting send the buyer back to: the Account view's Sign-in card. */
+export const GOOGLE_DONE = `${ACCOUNT_VIEW}#signin`;
 
 /**
  * Where Disconnect sends a browser whose own session went with the Google account: the sign-in
@@ -45,7 +49,7 @@ export const GOOGLE_DONE = "/account#signin";
  */
 export const GOOGLE_DISCONNECTED = "/signin?google=disconnected";
 
-/** The account page's POST that disconnects the buyer's Google account. */
+/** The Account view's POST that disconnects the buyer's Google account. */
 export const GOOGLE_DISCONNECT_PATH = "/account/google/disconnect";
 
 /** A Google account's id as the Disconnect form carries it. Anything else changes nothing. */
@@ -255,7 +259,7 @@ export function registerGoogle(app: Hono, deps: GoogleHttpDeps): void {
     }
     const body = await c.req.parseBody().catch(() => ({}) as Record<string, unknown>);
     if (!deps.account.formTokenMatches(session, body.form)) {
-      return c.html(refusedPage("/account"), 403);
+      return c.html(refusedPage(ACCOUNT_VIEW), 403);
     }
     const accountId = body.account;
     if (typeof accountId !== "string" || !ACCOUNT_ID.test(accountId)) {

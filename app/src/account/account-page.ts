@@ -1,7 +1,8 @@
 // The buyer's account, as three views, each a page of its own in the account's frame
 // (src/account/account-frame.ts): Plan (the plan, the month's use of it, its card, cancel and keep,
-// a failed payment), Account (the phone and email, how the buyer signs in, signing out, and the way
-// to Delete my data) and Privacy (the switch for the use of the buyer's conversations). The list at
+// a failed payment, and one line on how a search is started or changed), Account (the phone and
+// email, how the buyer signs in, signing out, and the way to Delete my data once its page is
+// served) and Privacy (the switch for the use of the buyer's conversations). The list at
 // the left opens one view at a time, as the account pages of Stripe's customer portal, Clerk, Dub
 // and Notion do; each part says in its own comment which part of another company's product it is
 // drawn after. No view lists the buyer's searches or the cars shown for them: those belong to the
@@ -50,8 +51,8 @@ export interface AccountView extends AccountFacts {
   signedInByGoogle: boolean;
   /**
    * Whether the Account view ends with "Your data" and its link to the page where the buyer
-   * deletes their account. Left out, the block is not drawn: its route is a later piece, and a
-   * page must not link to an address nothing answers.
+   * deletes their account. Left out, the block is not drawn: no route serves that page yet
+   * (src/account/delete-pages.ts), and a page must not link to an address nothing answers.
    */
   deleteOffered?: boolean | undefined;
 }
@@ -94,6 +95,16 @@ export const CANCEL_AT_ONCE_SENTENCE =
 /** Said under the plan's lines while an ask of the provider is owed (PlanBilling.checking). */
 export const CHECKING_LINE =
   "Ambaron is checking your plan with Stripe, so this page may be a few minutes behind.";
+
+/**
+ * The one line under the plan card, which says how a search is started or changed: no page of the
+ * account lists a search or edits one, and only the buyer's own text does either. Chosen by a
+ * count (AccountFacts.searchesKept): the first for a buyer with no search read back, the second
+ * for a buyer with one or more, running or paused.
+ */
+export const NO_SEARCHES_LINE =
+  "No searches yet: text Ambaron the car you want, your budget and your ZIP code.";
+export const CHANGE_SEARCH_LINE = "To change or stop a search, text Ambaron.";
 
 /** The plan's dates and the controls' sentences, each with its date or in its words without one. */
 export function renewsLine(date: string): string {
@@ -199,7 +210,7 @@ function pillForm(action: string, words: string, token: string): string {
 </form>`;
 }
 
-/** "Keep Plus": a form of one button in the row under the tiles, in Change card's style. */
+/** "Keep Plus": a form of one button in the row under the tiles, the row's one filled button. */
 function keepPlusForm(token: string): string {
   return `<form class="kt-account__actform" method="post" action="/account/plan/resume">
 <input type="hidden" name="form" value="${token}">
@@ -350,10 +361,9 @@ ${changeCard}${changeCard === "" ? "" : "\n"}<details class="kt-account__cancel"
  * figure and a thin bar that slides in. The bar is one colour whether or not it is full: in Dub's
  * code nothing recolours a full bar, and a full bar here is often the ordinary state (one search
  * of one on Free). A failed payment is said in a band at the head of the card, after the "Payment
- * failed" banner in Vercel's public design documentation. `dawn` draws the variant whose head
- * stands on a cut of the painted dawn.
+ * failed" banner in Vercel's public design documentation.
  */
-function planGroup(view: AccountView, token: string, dawn: boolean): string {
+function planGroup(view: AccountView, token: string): string {
   const plan = view.plan;
   const plus = plan.plan === "plus";
   const controls = planControls(view, token);
@@ -377,7 +387,7 @@ ${live && view.billing.cardForm ? '<a class="kt-account__alertact" href="/accoun
   // The plan is the first view, at /account itself, so a plan route sends the buyer to /account
   // with no fragment. The Buying Pass's block goes after this card once passForAccount is merged:
   // nothing yet.
-  return `<div class="kt-account__card kt-account__plan${dawn ? " kt-account__plan--dawn" : ""}" id="plan">
+  return `<div class="kt-account__card kt-account__plan" id="plan">
 ${failed}<div class="kt-account__planhead">
 <div class="kt-account__plantext">
 <h2 class="kt-account__planname">${plus ? "Ambaron Plus" : "Ambaron Free"}</h2>
@@ -403,7 +413,8 @@ ${controls.pill}
 </div>
 <p class="kt-account__note">Alerts are not counted, and reaching the limit does not stop them.</p>
 ${controls.below}
-</div>`;
+</div>
+<p class="kt-account__under">${view.searchesKept === 0 ? NO_SEARCHES_LINE : CHANGE_SEARCH_LINE}</p>`;
 }
 
 /**
@@ -429,11 +440,6 @@ function privacyGroup(on: boolean, token: string): string {
 
 /** The Sign-in card's words for the texted link, the way in every buyer has. */
 export const SIGNIN_BY_LINK = "A link texted to your phone";
-
-/** The connected Google account's words, the address escaped by the caller. */
-export function googleConnectedLine(email: string): string {
-  return `Google (${email}), or a link texted to your phone`;
-}
 
 /**
  * Whether the email is shown "Verified by Google", worked out when the page is read and stored
@@ -579,11 +585,11 @@ ${main}
 
 /**
  * The Plan view, at /account: the first view, where texts and emails send a buyer and where every
- * route of the plan sends them back. `look` draws the variant of the plan card offered for a pick.
+ * route of the plan sends them back.
  */
-export function accountPage(view: AccountView, look: "plain" | "dawn" = "plain"): string {
+export function accountPage(view: AccountView): string {
   const token = escapeHtml(view.formToken);
-  return viewPage(view, "plan", "Your plan", "Plan", planGroup(view, token, look === "dawn"));
+  return viewPage(view, "plan", "Your plan", "Plan", planGroup(view, token));
 }
 
 /**

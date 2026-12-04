@@ -244,18 +244,13 @@ html {
   color: var(--ink-3);
   text-wrap: pretty;
 }
-/* A variant shown beside the plain card: the plan's name stands on a cut of the painted dawn the
-   sign-in pages' pictures stand on, under a wash of the card's white so the words keep their
-   contrast. */
-.kt-account__plan--dawn .kt-account__planhead {
-  background:
-    linear-gradient(
-      90deg,
-      rgba(255, 255, 255, 0.92) 0%,
-      rgba(255, 255, 255, 0.78) 46%,
-      rgba(255, 255, 255, 0.1) 100%
-    ),
-    url("../img/dawn-in.jpg") 100% 38% / cover no-repeat;
+/* One quiet line under the plan card: how a search is started or changed. */
+.kt-account__under {
+  margin-top: 16px;
+  padding: 0 4px;
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--ink-3);
 }
 .kt-account__pill {
   height: 48px;

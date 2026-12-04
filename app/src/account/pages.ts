@@ -21,6 +21,7 @@ import { assetPath } from "../site/assets.js";
 import { escapeHtml } from "../site/html.js";
 import type { CurrentPage } from "../site/layout.js";
 import { sitePage } from "../site/layout.js";
+import { ACCOUNT_VIEWS } from "./account-frame.js";
 import { GOOGLE_CODE_LIFE_MS } from "./google-store.js";
 import { type Picture, picture } from "./pictures.js";
 import { qrSvg } from "./qr.js";
@@ -617,7 +618,7 @@ ${actions('<a class="btn btn--lg btn--block" href="/signin">Ask for a new one</a
 /**
  * For a form that came without its token, or from another site. Nothing was changed. `back` is the
  * page the button returns to: the caller's own fixed path, never an address read from the request.
- * Sent back to the account page, the visitor is a signed-in buyer, and the nav says so.
+ * Sent back to a view of the account, the visitor is a signed-in buyer, and the nav says so.
  */
 export function refusedPage(back = "/"): string {
   return noticePage(
@@ -625,6 +626,6 @@ export function refusedPage(back = "/"): string {
     "Nothing was changed",
     `<p class="kt-signin__lead">That request could not be checked, so nothing was changed.</p>
 ${actions(`<a class="btn btn--lg btn--block" href="${escapeHtml(back)}">Go back and try again</a>`)}`,
-    { signedIn: back === "/account" },
+    { signedIn: ACCOUNT_VIEWS.some((view) => view.href === back) },
   );
 }
