@@ -1054,11 +1054,14 @@ describe("the buyer's email on their card", () => {
       '{"field":"email address","value":"someone.else@example.com"}',
       '{"field":"email_verified","value":"true"}',
       '{"field":"Email Verified","value":"false"}',
+      '{"field":"verified email","value":"yes"}',
+      '{"field":"is_email_verified","value":"true"}',
+      '{"field":"buyer e-mail","value":"someone.else@example.com"}',
     ]) {
       expect(await executeTool(ctx, "update_card", args), args).toEqual({
         ok: false,
         error:
-          "the buyer's email address is set on the Ambaron website and cannot be set or changed in the chat. Do not store it here. If the buyer asks, tell them it is set on the Ambaron website.",
+          "the buyer's email address comes from their sign-up on the Ambaron website and cannot be set or changed in the chat. Do not store it here. If the buyer asks to change it, say that it cannot be changed yet.",
       });
     }
   });

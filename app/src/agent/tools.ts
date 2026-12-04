@@ -922,26 +922,27 @@ const NAME_MAX = 40;
 
 /** The answer when the model tries to write the buyer's email. Fixed words. */
 export const EMAIL_NOT_ON_CARD_ERROR =
-  "the buyer's email address is set on the Ambaron website and cannot be set or changed in the chat. Do not store it here. If the buyer asks, tell them it is set on the Ambaron website.";
+  "the buyer's email address comes from their sign-up on the Ambaron website and cannot be set or changed in the chat. Do not store it here. If the buyer asks to change it, say that it cannot be changed yet.";
 
 /**
- * Whether a field names the buyer's email or whether it is verified. Read loosely ("Email",
- * "e-mail", "email address", "email_verified"), because the card's email comes only from
- * the sign-up on the website and a near spelling would put a second, model-written one
- * beside it.
+ * Whether a field names the buyer's email or whether it is verified. Read loosely: any field with
+ * the word email in it ("Email", "e-mail", "email address", "email_verified", "verified email"),
+ * because the card's email comes only from the sign-up on the website, and a near spelling would
+ * put a second, model-written address, or a model-written "verified", beside it for the next run
+ * to read.
  */
 function namesTheEmail(field: string): boolean {
   const key = field
     .trim()
     .toLowerCase()
     .replace(/[\s_-]+/g, "_");
-  return /^e_?mails?(_|$)/.test(key);
+  return /(^|_)e_?mails?(_|$)/.test(key);
 }
 
 const updateCard = tool({
   name: "update_card",
   description:
-    "Save a fact the buyer has just told you about themselves, such as their name, a size, a shade or a budget. Use only for what the buyer said in their own message. Never for payment details, a password, a date of birth or an identity number such as a driver's licence. Never for their email address, which is set on the Ambaron website.",
+    "Save a fact the buyer has just told you about themselves, such as their name, a size, a shade or a budget. Use only for what the buyer said in their own message. Never for payment details, a password, a date of birth or an identity number such as a driver's licence. Never for their email address or whether it is verified: the address comes from their sign-up on the Ambaron website and cannot be changed in the chat.",
   args: z.object({ field: shortText(60), value: shortText(500) }),
   trust: BUYER_WORDS_ONLY,
   label: "remembering",
