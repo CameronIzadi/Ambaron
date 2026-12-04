@@ -574,7 +574,7 @@ describe("the footer's line about examples", () => {
       const photos = html.match(/<img [^>]*\/assets\/p-1[123]\.[^>]*>/g) ?? [];
       expect(photos.length).toBeGreaterThan(0);
       for (const tag of photos) {
-        expect(tag).toContain('loading="lazy"');
+        expect(tag).toMatch(/\sloading="lazy"/);
       }
     }
     for (const html of [signUp, signIn]) {

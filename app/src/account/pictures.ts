@@ -10,8 +10,11 @@ import { assetPath } from "../site/assets.js";
 /** The pictures, by the page each belongs to. */
 export type Picture = "watch" | "back" | "mail" | "text";
 
-// A phone draws no picture (the panel is not displayed there), and a lazy image that is not
-// displayed is never fetched: without it a phone downloaded every photograph for nothing.
+// On the forms a phone draws no picture (the panel is not displayed there), and a lazy image that
+// is not displayed is never fetched: without it a phone downloaded every photograph for nothing.
+// Two cases still fetch them, and are meant to or cannot be helped: a notice shows the picture out
+// of focus as its ground at every width, so the photographs in view there are fetched; and a
+// browser whose owner has turned scripting off ignores lazy loading, as the HTML standard says.
 function photo(name: string): string {
   return `<img src="${assetPath(`img/${name}.jpg`)}" alt="" width="960" height="640" loading="lazy" decoding="async">`;
 }
