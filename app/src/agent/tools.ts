@@ -922,7 +922,7 @@ const NAME_MAX = 40;
 
 /** The answer when the model tries to write the buyer's email. Fixed words. */
 export const EMAIL_NOT_ON_CARD_ERROR =
-  "the buyer's email address is set on the Ambaron website and cannot be set or changed in the chat. Do not store it here. If the buyer asks, tell them it is set on the Ambaron website.";
+  "the buyer's email address comes from their sign-up on the Ambaron website and cannot be set or changed in the chat. Do not store it here. If the buyer asks to change it, say that it cannot be changed yet.";
 
 /**
  * Whether a field names the buyer's email or whether it is verified. Read loosely ("Email",

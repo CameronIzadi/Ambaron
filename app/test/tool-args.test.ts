@@ -1058,7 +1058,7 @@ describe("the buyer's email on their card", () => {
       expect(await executeTool(ctx, "update_card", args), args).toEqual({
         ok: false,
         error:
-          "the buyer's email address is set on the Ambaron website and cannot be set or changed in the chat. Do not store it here. If the buyer asks, tell them it is set on the Ambaron website.",
+          "the buyer's email address comes from their sign-up on the Ambaron website and cannot be set or changed in the chat. Do not store it here. If the buyer asks to change it, say that it cannot be changed yet.",
       });
     }
   });

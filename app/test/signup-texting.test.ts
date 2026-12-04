@@ -612,7 +612,7 @@ describe("the buyer's name and the welcome (rules 17 and 19)", () => {
       expect(output).toEqual({
         ok: false,
         error:
-          "the buyer's email address is set on the Ambaron website and cannot be set or changed in the chat. Do not store it here. If the buyer asks, tell them it is set on the Ambaron website.",
+          "the buyer's email address comes from their sign-up on the Ambaron website and cannot be set or changed in the chat. Do not store it here. If the buyer asks to change it, say that it cannot be changed yet.",
       });
     }
     expect(await cardOf(h, phone)).toEqual(before);
