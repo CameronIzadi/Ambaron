@@ -304,7 +304,11 @@ describe("a Buying Pass from the payment to the closing notes", () => {
     for (const name of names) {
       expect(page).toContain(name);
     }
-    expect(page).toContain(`Subject: ${firstEntry?.subject}`);
+    // The email is set as a letter: its subject in the bar, and its text under it, word for word.
+    expect(page).toContain(
+      `<span class="kt-approve__label">Subject</span> <span class="kt-approve__subject">${firstEntry?.subject}</span>`,
+    );
+    expect(page).toContain(`<pre class="kt-approve__text">${firstEntry?.text.split("\n")[0]}`);
     expect(page).not.toContain("<script");
     const [stillWaiting] = await systemRun(db, (tx) =>
       tx
