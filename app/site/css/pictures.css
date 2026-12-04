@@ -579,8 +579,8 @@
    in a box with a gradient edge, and a quiet line with a clock. Theirs stands in front of a block of
    sky and a block of colour on a flat ground; ours stands on the painting alone, in the calm band of
    sky through its middle, like the other four pictures (the blocks made this the weak one of the
-   family: a corner of painting on flat colour). The six digits are an example, the same for every
-   visitor. */
+   family: a corner of painting on flat colour). The code is six marks and never digits: the form
+   beside it asks for six digits. */
 .pc-mail__letter {
   left: 50%;
   top: 50%;
@@ -640,20 +640,25 @@
   margin-top: 20px;
 }
 .pc-mail__code i {
-  display: grid;
-  place-items: center;
+  position: relative;
   flex: 0 1 58px;
   min-width: 0;
   height: 68px;
   border-radius: 10px;
   background: var(--bg-2);
   box-shadow: inset 0 0 0 1px var(--line);
-  font-size: 32px;
-  font-style: normal;
-  font-weight: 500;
-  line-height: 1;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: -0.01em;
+}
+/* a mark in each box and never a digit: nothing in the picture can be typed into the form */
+.pc-mail__code i::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 14px;
+  height: 14px;
+  translate: -50% -50%;
+  border-radius: 50%;
+  background: var(--ink);
 }
 .pc-mail__code b {
   flex: none;

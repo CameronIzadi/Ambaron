@@ -62,7 +62,7 @@ describe("the page where an emailed code is typed", () => {
     }
   });
 
-  it("draws a fixed example beside the form: six digits that are no run and no repeat, whatever was typed", () => {
+  it("draws the code beside the form as six marks and never as digits, whatever was typed", () => {
     const pictureOf = (html: string) =>
       html.slice(html.indexOf('<div class="pc pc--mail"'), html.indexOf("</section>"));
     const one = pictureOf(emailCodePage(INPUT));
@@ -74,8 +74,13 @@ describe("the page where an emailed code is typed", () => {
       }),
     );
     expect(one).toContain(
-      '<p class="pc-mail__code"><i>4</i><i>8</i><i>2</i><b></b><i>9</i><i>1</i><i>6</i></p>',
+      '<p class="pc-mail__code"><i></i><i></i><i></i><b></b><i></i><i></i><i></i></p>',
     );
+    // The form asks for six digits, so the picture holds none a visitor could type: the only
+    // number in its words is how long the code lasts.
+    const words = one.replace(/<[^>]*>/g, " ");
+    expect(words).toContain("10 minutes");
+    expect(words.replace(/10 minutes/g, "")).not.toMatch(/\d/);
     expect(other).toBe(one);
     expect(one).not.toMatch(/maya|example\.com/);
   });
