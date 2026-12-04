@@ -107,6 +107,36 @@ describe("the two policy pages", () => {
     }
   });
 
+  it("list the two documents beside the text, each page marking itself and linking to the other", async () => {
+    const DOCUMENTS: [string, string][] = [
+      ["/terms", "Terms of service"],
+      ["/privacy", "Privacy policy"],
+    ];
+    for (const path of PATHS) {
+      const html = await page(path);
+      const list = /<nav class="kt-legal__docs" aria-label="Policies">[\s\S]*?<\/nav>/.exec(
+        html,
+      )?.[0];
+      expect(list, path).toBeDefined();
+      const links = [
+        ...(list ?? "").matchAll(
+          /<a class="kt-legal__doc" href="([^"]+)"( aria-current="page")?>([^<]+)<\/a>/g,
+        ),
+      ];
+      expect(
+        links.map((m) => [m[1], m[3]]),
+        path,
+      ).toEqual(DOCUMENTS);
+      // The open document is the one marked, and the only one.
+      expect(
+        links.filter((m) => m[2] !== undefined).map((m) => m[1]),
+        path,
+      ).toEqual([path]);
+      // The list comes before the title in the page's order, as it is first on a phone.
+      expect(html.indexOf("kt-legal__docs"), path).toBeLessThan(html.indexOf('id="legal-h"'));
+    }
+  });
+
   it("have every section their list names, and nothing the list leaves out", async () => {
     for (const path of PATHS) {
       const html = await page(path);

@@ -1,88 +1,215 @@
-/* The privacy policy and the terms. A long text page in the pricing page's language: the head as the
-   pricing head (a serif claim and one line), set to the left over a single reading column of about 65
-   characters; sentence-case section headings in the serif; hairline rules between sections, as the
-   pricing table's rows. Nothing moves and nothing here needs the script. */
+/* The privacy policy and the terms. Their frame is Vercel's legal pages (vercel.com/legal, read
+   4 December 2026): the documents as a list at the left with the open one marked, the text in the
+   middle under its title and the date it last changed, and "On this page" as a quiet ruled list at
+   the right that stays in view; on a phone the documents are reached from a row under the bar and
+   the text is one column. Ours has two documents, so on a narrow window they are two links in a
+   row, and "On this page" stays, open, under the head (Vercel's phone page drops it). The type is
+   the pricing page's: a serif title and section headings, the sans for the text. Nothing moves and
+   nothing here needs the script. */
 .kt-legal {
   --sans:
     "Inter", "Inter Fallback", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial,
     sans-serif;
   font-family: var(--sans);
 }
+.kt-legal__frame {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas:
+    "docs"
+    "head"
+    "toc"
+    "body";
+  padding-block: clamp(28px, 4.6vw, 72px) clamp(72px, 7.5vw, 116px);
+}
+.kt-legal__frame > * {
+  min-width: 0;
+}
+.kt-legal__docs {
+  grid-area: docs;
+}
+.kt-legal__head {
+  grid-area: head;
+}
+.kt-legal__toc {
+  grid-area: toc;
+}
+.kt-legal__body {
+  grid-area: body;
+}
+@media (min-width: 900px) {
+  .kt-legal__frame {
+    grid-template-columns: minmax(0, 1fr) 216px;
+    grid-template-areas:
+      "docs docs"
+      "head toc"
+      "body toc";
+    column-gap: clamp(40px, 5vw, 64px);
+  }
+}
+@media (min-width: 1180px) {
+  .kt-legal__frame {
+    grid-template-columns: 176px minmax(0, 1fr) 216px;
+    grid-template-areas:
+      "docs head toc"
+      "docs body toc";
+    column-gap: clamp(48px, 4.4vw, 64px);
+  }
+}
 
-/* One column, about 65 characters of the body's 17px type */
-.kt-legal__in {
-  font-size: 17px;
-  max-width: 34em;
-  margin-inline: auto;
+/* The documents: two links in a row, and from 1180 a list at the left that stays in view. The open
+   one is on a grey rounded ground (Vercel's: the open document on a grey row in its list). */
+.kt-legal__docs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 -12px clamp(28px, 4vw, 44px);
+}
+.kt-legal__doc {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 12px;
+  font-size: 16.5px;
+  line-height: 1.3;
+  color: var(--ink-2);
+  text-decoration: none;
+  transition:
+    background-color 0.2s ease,
+    color 0.2s ease;
+}
+.kt-legal__doc:hover {
+  background: rgba(20, 20, 18, 0.045);
+  color: var(--ink);
+}
+.kt-legal__doc[aria-current="page"] {
+  background: rgba(20, 20, 18, 0.075);
+  font-weight: 500;
+  color: var(--ink);
+}
+.kt-legal__doc:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+@media (min-width: 1180px) {
+  .kt-legal__docs {
+    position: sticky;
+    top: 104px;
+    align-self: start;
+    flex-direction: column;
+    flex-wrap: nowrap;
+    gap: 4px;
+    /* the first word of the list stands on the title's line */
+    margin: clamp(10px, 1.1vw, 16px) 0 0 -14px;
+  }
 }
 
 /* Head */
 .kt-legal__head {
-  padding-top: clamp(56px, 7.2vw, 104px);
-}
-.kt-legal__head .kt-legal__in {
   display: grid;
   gap: 20px;
+  justify-items: start;
 }
 .kt-legal__head .h1 {
-  font-size: clamp(40px, 4.4vw, 60px);
+  font-size: clamp(40px, 4.4vw, 62px);
 }
-
-/* The draft notice: one quiet line on the sand tint, under the head */
+.kt-legal__head .lead {
+  max-width: 32em;
+}
+/* The notice of the date: one quiet line on the sand tint, under the head */
 .kt-legal__notice {
-  justify-self: start;
   margin-top: 4px;
-  padding: 8px 14px;
+  padding: 9px 15px;
   border-radius: 10px;
   background: var(--tint-sand);
   color: var(--tone-sand);
-  font-size: 14.5px;
+  font-size: 15.5px;
   line-height: 1.45;
 }
 
-.kt-legal__body {
-  padding-block: clamp(40px, 5vw, 64px) clamp(72px, 7.5vw, 116px);
-  line-height: 1.6;
-  color: var(--ink-2);
-}
-
-/* On this page: the sections as links, two columns where there is room */
+/* On this page: the sections as links. Under the head, in two columns where there is room; from
+   900 a ruled list at the right that stays in view and scrolls by itself when it is too tall. */
 .kt-legal__toc {
-  padding: 24px 0 32px;
+  margin-top: clamp(32px, 4vw, 48px);
+  padding: 22px 0 8px;
   border-top: 1px solid var(--line);
 }
 .kt-legal__toc-h {
-  margin-bottom: 12px;
-  font: 500 14.5px / 1.4 var(--sans);
-  color: var(--ink-3);
+  margin-bottom: 10px;
+  font: 500 15px / 1.4 var(--sans);
+  color: var(--ink);
 }
 .kt-legal__toc ul {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 0 32px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
-@media (min-width: 640px) {
+@media (min-width: 560px) and (max-width: 899px) {
   .kt-legal__toc ul {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
-.kt-legal__toc a {
-  display: inline-block;
+.kt-legal__toc .kt-link {
+  display: block;
   padding-block: 10px;
   font-size: 16px;
-  line-height: 1.5;
+  line-height: 1.4;
+  color: var(--ink-2);
+  text-decoration: none;
+  transition: color 0.2s ease;
+}
+.kt-legal__toc .kt-link:hover {
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-color: var(--line-2);
+  text-underline-offset: 3px;
+}
+@media (min-width: 900px) {
+  .kt-legal__toc {
+    position: sticky;
+    top: 104px;
+    align-self: start;
+    max-height: calc(100vh - 136px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    margin-top: clamp(12px, 1.2vw, 18px);
+    padding: 2px 0 2px 20px;
+    border-top: 0;
+    border-left: 1px solid var(--line);
+  }
+  .kt-legal__toc .kt-link {
+    padding-block: 7px;
+    font-size: 15.5px;
+  }
 }
 
-/* Sections */
+/* The text: one column of about 68 characters */
+.kt-legal__body {
+  margin-top: clamp(28px, 3.6vw, 48px);
+  font-size: 18px;
+  line-height: 1.62;
+  color: var(--ink-2);
+}
+@media (max-width: 899px) {
+  .kt-legal__body {
+    margin-top: 8px;
+  }
+}
 .kt-legal__sec {
   display: grid;
   gap: 16px;
-  padding-block: 36px;
+  padding-block: clamp(32px, 3.2vw, 44px);
   border-top: 1px solid var(--line);
+  /* a link from the list lands with the heading clear of the bar */
+  scroll-margin-top: 88px;
 }
 .kt-legal__h {
-  font: 400 clamp(26px, 2.4vw, 32px) / 1.15 var(--serif);
-  letter-spacing: -0.012em;
+  font: 400 clamp(27px, 2.4vw, 34px) / 1.14 var(--serif);
+  letter-spacing: -0.014em;
   color: var(--ink);
   text-wrap: balance;
 }
@@ -99,17 +226,20 @@
 .kt-legal__list {
   display: grid;
   gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 .kt-legal__list li {
   position: relative;
-  padding-left: 22px;
+  padding-left: 24px;
 }
 .kt-legal__list li::before {
   content: "";
   position: absolute;
   left: 2px;
   top: 0.8em;
-  width: 9px;
+  width: 10px;
   height: 1px;
   background: var(--ink-3);
 }

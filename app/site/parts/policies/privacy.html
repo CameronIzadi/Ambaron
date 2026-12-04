@@ -1,17 +1,18 @@
 <div class="kt-legal">
 
-  <section class="kt-legal__head" aria-labelledby="legal-h">
-    <div class="wrap">
-      <div class="kt-legal__in">
+  <div class="wrap">
+    <div class="kt-legal__frame">
+
+      <nav class="kt-legal__docs" aria-label="Policies">
+        <a class="kt-legal__doc" href="@@href:terms@@">Terms of service</a>
+        <a class="kt-legal__doc" href="@@href:privacy@@" aria-current="page">Privacy policy</a>
+      </nav>
+
+      <header class="kt-legal__head">
         <h1 class="h1" id="legal-h">Privacy policy</h1>
         <p class="lead">What Ambaron keeps about you, who else receives it, and for how long.</p>
         <p class="kt-legal__notice">{{notice}}</p>
-      </div>
-    </div>
-  </section>
-
-  <div class="wrap">
-    <div class="kt-legal__in kt-legal__body">
+      </header>
 
       <nav class="kt-legal__toc" aria-labelledby="toc-h">
         <h2 class="kt-legal__toc-h" id="toc-h">On this page</h2>
@@ -31,6 +32,8 @@
           <li><a class="kt-link" href="#contact">Contact</a></li>
         </ul>
       </nav>
+
+      <div class="kt-legal__body">
 
       <section class="kt-legal__sec" id="short" aria-labelledby="short-h">
         <h2 class="kt-legal__h" id="short-h">In short</h2>
@@ -164,6 +167,8 @@
         <p class="kt-legal__todo">A contact address for questions about privacy will be listed here before launch.</p>
         <p>The terms of using Ambaron are on the <a class="kt-link" href="@@href:terms@@">terms page</a>.</p>
       </section>
+
+      </div>
 
     </div>
   </div>
