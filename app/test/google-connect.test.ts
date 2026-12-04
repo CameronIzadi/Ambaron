@@ -261,15 +261,15 @@ describe("a text that carries a Google account's code", () => {
     expect(row.askedUntil?.getTime()).toBe(h.clock.now().getTime() + GOOGLE_QUESTION_LIFE_MS);
   });
 
-  it("writes the question in fixed words that name the account", () => {
+  it("writes the question in fixed words that name the account, one wording for either kind", () => {
     expect(googleQuestionText("dana@gmail.com")).toBe(
-      "Reply YES to connect the Google account dana@gmail.com to this number, so that you can open your Ambaron account on the website with it. If that is not your Google account, do not reply YES.",
+      "Reply YES to connect the Ambaron account signed in as dana@gmail.com to this number, so that you can open your account on the website. If that is not your address, do not reply YES.",
     );
     expect(GOOGLE_CONNECTED_TEXT).toBe(
-      "Connected. You can now sign in on the Ambaron website with Google.",
+      "Connected. You can now open your Ambaron account on the website.",
     );
     expect(GOOGLE_ALREADY_TEXT).toBe(
-      "This number's Ambaron account already signs in with another Google account. To change it, sign in on the website and disconnect that one first.",
+      "This number's Ambaron account already has a sign-in on the website. Sign in there to add another way.",
     );
   });
 

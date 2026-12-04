@@ -35,25 +35,27 @@ import { lockCap } from "./waitlist.js";
 import { isSignUpTextOnly, welcomeKey } from "./welcome.js";
 
 /**
- * The question on the phone, with the Google account's address put in by code from the account's
- * row and never from the text. It names the account so that a person who was handed someone
- * else's code can see it is not theirs. Fixed wording, for the owner to approve.
+ * The question on the phone, with the account's address (accountAddress: the address a mailed
+ * code proved, else the Google account's) put in by code from the account's row and never from the
+ * text. One wording for an account opened by Google and one opened by a mailed code. It names the
+ * account so that a person who was handed someone else's code can see it is not theirs. Fixed
+ * wording, for the owner to approve. The name keeps "google" because the stored action keys do.
  */
 export function googleQuestionText(email: string): string {
-  return `Reply YES to connect the Google account ${email} to this number, so that you can open your Ambaron account on the website with it. If that is not your Google account, do not reply YES.`;
+  return `Reply YES to connect the Ambaron account signed in as ${email} to this number, so that you can open your account on the website. If that is not your address, do not reply YES.`;
 }
 
-/** The answer to a YES that tied the Google account. Fixed wording, for the owner to approve. */
+/** The answer to a YES that tied the account. Fixed wording, for the owner to approve. */
 export const GOOGLE_CONNECTED_TEXT =
-  "Connected. You can now sign in on the Ambaron website with Google.";
+  "Connected. You can now open your Ambaron account on the website.";
 
 /**
  * Sent in place of the question, or in answer to the YES, when this number's account already
- * has a Google account: one customer has one Google account (google_accounts_customer). Fixed
- * wording, for the owner to approve.
+ * has a sign-in on the website: one customer has one web account (google_accounts_customer).
+ * Fixed wording, for the owner to approve.
  */
 export const GOOGLE_ALREADY_TEXT =
-  "This number's Ambaron account already signs in with another Google account. To change it, sign in on the website and disconnect that one first.";
+  "This number's Ambaron account already has a sign-in on the website. Sign in there to add another way.";
 
 /** Why a try of the gate failed: the question was still being sent by another worker. */
 export const GOOGLE_QUESTION_IN_FLIGHT =
@@ -303,9 +305,7 @@ async function askFor(
         ),
       )
       .limit(1);
-    // The account's address as every page names it (accountAddress). The question's words still
-    // say "the Google account": the email sign-in's next step rewords them for both kinds of
-    // account, and until then only a Google account is ever shown a code.
+    // The account's address as every page names it (accountAddress), for either kind of account.
     const email = account ? accountAddress(account) : undefined;
     if (!account || email === undefined) {
       return undefined;

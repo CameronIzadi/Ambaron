@@ -386,13 +386,13 @@ The Sign-in card's words, and the email's tag (`{email}` is the connected Google
 
 > Sign out
 
-The texts on the phone (`src/account/google-connect.ts`; `{email}` is put in by code from the Google account's row, never from the text):
+The texts on the phone (`src/account/google-connect.ts`), one wording for an account opened by Google and one opened by a mailed code. `{email}` is the account's address (`accountAddress`: the address a code proved, else the Google account's), put in by code from the account's row, never from the text. The names and the stored action keys (`google.question`, `google.connected`, `google.already`) are older than email sign-in and keep "google":
 
-> Reply YES to connect the Google account {email} to this number, so that you can open your Ambaron account on the website with it. If that is not your Google account, do not reply YES. (`googleQuestionText`)
+> Reply YES to connect the Ambaron account signed in as {email} to this number, so that you can open your account on the website. If that is not your address, do not reply YES. (`googleQuestionText`)
 
-> Connected. You can now sign in on the Ambaron website with Google. (`GOOGLE_CONNECTED_TEXT`)
+> Connected. You can now open your Ambaron account on the website. (`GOOGLE_CONNECTED_TEXT`)
 
-> This number's Ambaron account already signs in with another Google account. To change it, sign in on the website and disconnect that one first. (`GOOGLE_ALREADY_TEXT`)
+> This number's Ambaron account already has a sign-in on the website. Sign in there to add another way. (`GOOGLE_ALREADY_TEXT`)
 
 The two pages the return from Google answers with when it does not send the browser on (heading, then sentence, then the buttons):
 
