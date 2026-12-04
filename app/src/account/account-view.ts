@@ -56,18 +56,6 @@ export interface ShownCar {
   priceAndMiles: string | undefined;
   /** "Miami, FL", or undefined when the row has no town. */
   town: string | undefined;
-  /**
-   * The price against similar cars for sale, in the card's own words ("About $1,100 under similar
-   * cars"), and where the price stands on the page's scale: 0 to 100 in steps of 5, with 50 at the
-   * middle price of the similar cars. The design draws it; readAccountView does not read it yet
-   * (the stored figure is on the listing's row), so a page built from a real buyer shows none.
-   */
-  against?: { words: string; step: number } | undefined;
-  /**
-   * The card's out-the-door line ("Out the door: about $30,300 to $30,600"). The design draws it;
-   * readAccountView does not work it out yet, so a page built from a real buyer shows none.
-   */
-  outTheDoor?: string | undefined;
 }
 
 /** One of the buyer's searches, as Ambaron read it back to them. */
