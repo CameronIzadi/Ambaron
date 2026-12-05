@@ -51,7 +51,7 @@ export interface SendResult {
    * Set when the provider definitely refused the text with its pictures, so that nothing of it
    * was queued, and then took the text's words alone in a second request (src/channels/linq.ts).
    * The text went out without its pictures. What the first refusal was: the HTTP status, the
-   * provider's own code and, when it gave one in a plain form, its id for the request. Never the
+   * provider's own code and, when it gave one that isProviderTraceId keeps, its id for the request. Never the
    * provider's words.
    */
   picturesLeftOut?: ProviderRefusal | undefined;
@@ -76,12 +76,13 @@ export interface ProviderRefusal {
 }
 
 /**
- * True for a provider's id of a request that is safe to store and print: 1 to 64 letters, digits,
- * dashes and underscores, the form of a W3C trace id (32 hexadecimal characters) or a UUID. Any
- * other value is dropped, never stored.
+ * True for a provider's id of a request in the one shape it is kept in: exactly 32 hexadecimal
+ * characters, the W3C trace id that Linq's API contract names ("W3C Trace Context") and the shape
+ * of every id Linq gave on 2026-12-04. Nothing wider, so that no word, key or number of anyone's
+ * can pass as one. Any other value is dropped, never stored.
  */
 export function isProviderTraceId(value: unknown): value is string {
-  return typeof value === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(value);
+  return typeof value === "string" && /^[0-9a-f]{32}$/i.test(value);
 }
 
 /**

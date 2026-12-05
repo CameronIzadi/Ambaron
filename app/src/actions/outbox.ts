@@ -390,8 +390,8 @@ interface Sent {
 /**
  * Kept on a text recorded as sent whose pictures the provider refused, so that it went out as
  * its words alone (SendResult.picturesLeftOut): fixed words, the two numbers of the refusal and
- * the provider's id for the refused request when it is in the plain form isProviderTraceId
- * takes, so that the refusal can be looked up with the provider; never the provider's words. The
+ * the provider's id for the refused request when it is in the one shape isProviderTraceId
+ * takes (32 hexadecimal characters), so that the refusal can be looked up with the provider; never the provider's words. The
  * status stays "sent", which is what every reader of an action goes by; the note is for a person
  * reading the record.
  */
