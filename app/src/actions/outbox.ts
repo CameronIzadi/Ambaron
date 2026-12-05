@@ -67,6 +67,7 @@ import {
 import { type DealerOutreach, noOutreach } from "../dealers/outreach.js";
 import { dealerById, isSuppressed, reachOfDealer } from "../dealers/reach.js";
 import { isDealershipSender } from "../dealers/sender.js";
+import { stopLinkSecrets } from "../dealers/stop-link.js";
 import { threadById } from "../dealers/threads.js";
 import { CLOSING_NOT_SENT, closingTextKey, isClosing } from "../deletion/closing.js";
 import { storedCarCardLines } from "../estimate/listing.js";
@@ -2087,7 +2088,10 @@ export class Outbox {
         dealerId: thread.dealerId,
       }),
     );
-    const sent = await atProvider([], () => adapter.send(email, action.idempotencyKey));
+    // The stop link went into this send's words and headers: an error that echoes it keeps none.
+    const sent = await atProvider(stopLinkSecrets(email.unsubscribeUrl), () =>
+      adapter.send(email, action.idempotencyKey),
+    );
     // The provider's name with its reference, as a text's is kept, since two providers can hand
     // out the same one.
     const providerRef = `${adapter.name}:${sent.providerRef}`;

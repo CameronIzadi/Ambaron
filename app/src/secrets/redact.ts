@@ -24,6 +24,20 @@ const DEALER_CONFIRM_LINK = /\/dealer-confirm\/[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-]
 // not kept in a stored email or shown to a dealer's run.
 const DEALER_STOP_LINK =
   /\/dealer-stop\/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\.[0-9a-fA-F]{32}(?![A-Za-z0-9_-])/g;
+// The stop link's token by its shape alone, wherever it stands: a mail gateway rewrites a link
+// into its own address with ours percent-encoded in a query ("?url=https%3A%2F%2F...%2Fdealer-
+// stop%2F<token>"), sometimes twice, so neither the path nor the token's own characters can be
+// counted on to stand as written. A hexadecimal digit, a dash and the dot are each taken as
+// written or percent-encoded, once or twice (%2E, %252E), in any case. What stands before it is
+// no letter or digit, or the end of an encoded "/" (%2F, %252F); nothing of a token's kind
+// follows it.
+const STOP_HEX = "(?:[0-9a-fA-F]|%(?:25)?(?:3[0-9]|[46][1-6]))";
+const STOP_DASH = "(?:-|%(?:25)?2[dD])";
+const STOP_DOT = "(?:\\.|%(?:25)?2[eE])";
+const DEALER_STOP_TOKEN = new RegExp(
+  `(?:(?<=%(?:25)?2[fF])|(?<![A-Za-z0-9]))${STOP_HEX}{8}${STOP_DASH}${STOP_HEX}{4}${STOP_DASH}${STOP_HEX}{4}${STOP_DASH}${STOP_HEX}{4}${STOP_DASH}${STOP_HEX}{12}${STOP_DOT}${STOP_HEX}{32}(?![A-Za-z0-9_-])`,
+  "g",
+);
 // A link to pay for Plus or to change the plan, on the payment provider's own pages
 // (docs/billing.md, rule 5). Whoever holds a checkout link can pay on the buyer's account, so one
 // pasted back into the chat is not kept. The whole address goes, from the host to the first
@@ -344,6 +358,7 @@ export function redactInbound(text: string): string {
       .replace(DEALER_INVITE_LINK, "/dealer-invite/[link removed]")
       .replace(DEALER_CONFIRM_LINK, "/dealer-confirm/[link removed]")
       .replace(DEALER_STOP_LINK, "/dealer-stop/[link removed]")
+      .replace(DEALER_STOP_TOKEN, "[link removed]")
       .replace(PAYMENT_LINK, PAYMENT_LINK_REMOVED)
       .replace(CHECKOUT_SESSION, PAYMENT_LINK_REMOVED),
   );

@@ -42,6 +42,18 @@ export function dealerStopUrl(baseUrl: string, vault: Vault, dealerId: string): 
 }
 
 /**
+ * What of a stop link a provider's error must not keep: the whole link and its token, for the
+ * outbox's scrub of the error (safeErrorText), beside redactInbound's shape. Empty for no link.
+ */
+export function stopLinkSecrets(link: string | undefined): string[] {
+  if (link === undefined) {
+    return [];
+  }
+  const at = link.indexOf(DEALER_STOP_PATH);
+  return at < 0 ? [link] : [link, link.slice(at + DEALER_STOP_PATH.length)];
+}
+
+/**
  * The dealer a stop link's token names, when its mac checks, compared in constant time; else
  * undefined. Says nothing of whether the dealer is on the list: the caller asks that.
  */
