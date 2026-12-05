@@ -66,6 +66,8 @@ function optionalsOf(parameters: Record<string, unknown>): [string, Record<strin
 describe("how an optional argument is declared to the model", () => {
   it("requires every argument and lets an optional one be null, for every tool", () => {
     expect(ALL.map((spec) => spec.name).sort()).toEqual([
+      "answer_dealer",
+      "ask_dealer",
       "car_details",
       "change_search",
       "compare_cars",
@@ -304,6 +306,9 @@ describe("every tool's arguments go through that one step", () => {
     // new optional id is tried here the day it is added. The search tools' fields are each
     // optional, and each is tried.
     expect(seen.sort()).toEqual([
+      "answer_dealer.payment",
+      "answer_dealer.programs",
+      "answer_dealer.trade_in",
       "change_search.body_types",
       "change_search.clear_fields",
       "change_search.colors",
@@ -348,10 +353,11 @@ describe("every tool's arguments go through that one step", () => {
       "show_quotes.thread",
       "start_buying_pass.search",
     ]);
-    // Null for each, a blank and spaces as well for the seven that are text (out_the_door's plate
-    // among them: a list of allowed words is text to the model), and the all-zeros id for the two
-    // optional ids, start_buying_pass's search and show_quotes's thread.
-    expect(checked).toBe(seen.length + 2 * 7 + 2);
+    // Null for each, a blank and spaces as well for the nine that are text (out_the_door's plate
+    // and answer_dealer's payment and trade_in among them: a list of allowed words is text to the
+    // model), and the all-zeros id for the two optional ids, start_buying_pass's search and
+    // show_quotes's thread.
+    expect(checked).toBe(seen.length + 2 * 9 + 2);
   });
 
   it("refuses the all-zeros id for every required id of every tool, before the tool runs", async () => {
@@ -377,6 +383,8 @@ describe("every tool's arguments go through that one step", () => {
     // The search tools each take a required id. The ids of send_alert are a list,
     // checked under "ids inside a list" below.
     expect(checked.sort()).toEqual([
+      "answer_dealer.thread",
+      "ask_dealer.thread",
       "car_details.listing_id",
       "change_search.search_id",
       "end_search.search_id",
@@ -915,7 +923,13 @@ describe("ids inside a list", () => {
         (property) => property.type === "array",
       ),
     ).map((spec) => spec.name);
-    expect(names.sort()).toEqual(["change_search", "compare_cars", "save_search", "send_alert"]);
+    expect(names.sort()).toEqual([
+      "answer_dealer",
+      "change_search",
+      "compare_cars",
+      "save_search",
+      "send_alert",
+    ]);
   });
 
   it("refuses the all-zeros id among the listing ids of send_alert, before the tool runs", async () => {

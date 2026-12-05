@@ -7,6 +7,7 @@ import { alertTools } from "../alerts/tools.js";
 import type { AlertFacts, UnaskedTextsSwitch } from "../alerts/types.js";
 import type { ApprovalSummary, Approvals } from "../approvals/service.js";
 import type { PlanSettings } from "../billing/entitlements.js";
+import { passMoveTools } from "../billing/pass-move-tools.js";
 import type { PassLinks } from "../billing/pass-service.js";
 import { passTools } from "../billing/pass-tools.js";
 import { billingTools } from "../billing/tools.js";
@@ -1114,6 +1115,9 @@ const ALL_TOOLS: ToolDef<any>[] = [
   ...billingTools(KIT),
   // The Buying Pass's purchase (docs/pass.md).
   ...passTools(KIT),
+  // The buyer's own moves with a dealer, each an email that waits for their YES (docs/dealers.md,
+  // "Negotiation").
+  ...passMoveTools(KIT),
   ...alertTools(KIT),
   // The buyer's own run's way to turn unasked texts off for a stop in words the opt-out gate does
   // not read (docs/alerts.md, rule 11).

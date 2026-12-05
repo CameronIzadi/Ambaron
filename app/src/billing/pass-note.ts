@@ -12,6 +12,7 @@
 // is given in code's words too: where it stands, and the dealers it names that have no thread yet.
 
 import { and, asc, countDistinct, desc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
+import type { DealerAskKind } from "../actions/payloads.js";
 import { cleanLabel } from "../core/clean.js";
 import type { Tx } from "../db/client.js";
 import {
@@ -27,7 +28,10 @@ import {
   passPlans,
 } from "../db/schema/pass.js";
 import { actions, approvals, listings } from "../db/schema.js";
-import { type PassThreadForNote, passThreadsForNote } from "../dealers/news.js";
+import { movesOfThread, movesOpenFor } from "../dealers/moves.js";
+import type { DealerAskMove } from "../dealers/negotiation-wording.js";
+import { type PassThreadForNote, passThreadsForNote, threadNames } from "../dealers/news.js";
+import { waitingAskOf } from "../dealers/reply-asks.js";
 import { carName } from "../listings/wording.js";
 import { noDealerTextKey } from "./pass-plan.js";
 import type { PassNoteSettings } from "./pass-service.js";
@@ -183,6 +187,11 @@ export interface DealerForModel {
     checked: (typeof QUOTE_CHECKED)[keyof typeof QUOTE_CHECKED];
   };
   not_yet_texted?: string[];
+  /**
+   * The requests to this dealer the stored quotes support now (supportedAsks), which ask_dealer
+   * takes: only for an open thread of the live pass. No figure.
+   */
+  can_ask?: DealerAskMove[];
 }
 
 /** One dealer of the plan with no thread yet, as the note gives it. */
@@ -209,6 +218,11 @@ export interface PassForModel {
   /** The plan of first emails, for a live pass. */
   plan?: PlanForModel;
   waiting_for_buyer?: string;
+  /**
+   * The email to a dealer whose question waits for the buyer's whole-message YES or NO: the dealer
+   * and what kind of email it is, never its words.
+   */
+  waiting_for_yes?: { dealer: string; email: string };
   ended_because?: string;
   /** Where the pass's refund stands, in fixed labels (refundLabelOf): for an ended pass. */
   refund?: RefundLabel;
@@ -281,10 +295,55 @@ async function dealersForModel(
       ),
     );
   const left = new Set(shippers.map((row) => row.id));
-  return threads
+  const shown = threads
     .filter((thread) => !left.has(thread.threadId))
-    .filter((thread) => passLive || thread.unsentNews.length > 0)
-    .map((thread) => dealerForModel(thread, !(passLive && thread.livePass)));
+    .filter((thread) => passLive || thread.unsentNews.length > 0);
+  const out: DealerForModel[] = [];
+  for (const thread of shown) {
+    const ended = !(passLive && thread.livePass);
+    const dealer = dealerForModel(thread, ended);
+    const asks =
+      ended || thread.status === "closed" ? [] : await canAskOf(tx, customerId, thread.threadId);
+    out.push(asks.length > 0 ? { ...dealer, can_ask: asks } : dealer);
+  }
+  return out;
+}
+
+/** The asks the stored quotes support for an open thread of the live pass, while moves are open. */
+async function canAskOf(tx: Tx, customerId: string, threadId: string): Promise<DealerAskMove[]> {
+  const moves = await movesOfThread(tx, customerId, threadId);
+  if (
+    !moves?.thread.passId ||
+    moves.thread.status !== "open" ||
+    !(await movesOpenFor(tx, { customerId, passId: moves.thread.passId }))
+  ) {
+    return [];
+  }
+  return moves.support.asks;
+}
+
+/** What the note calls each kind of email that waits for the buyer's YES. */
+export const WAITING_EMAIL: Record<DealerAskKind, string> = {
+  counter: "a request the buyer chose, such as to beat another quote",
+  answer: "the buyer's answer to the dealer's question",
+  accept: "the buyer's acceptance of the dealer's quote",
+  draft: "a reply to the dealer's email",
+};
+
+/** The email whose question waits for the buyer's YES, as the note gives it, or none. */
+async function waitingForYes(
+  tx: Tx,
+  customerId: string,
+): Promise<{ dealer: string; email: string } | undefined> {
+  const waiting = await waitingAskOf(tx, customerId);
+  if (!waiting) {
+    return undefined;
+  }
+  const named = cleanLabel((await threadNames(tx, customerId, waiting.threadId)).dealer, 80);
+  return {
+    dealer: named === "" || named === "The dealer" ? NO_DEALER_NAME : named,
+    email: WAITING_EMAIL[waiting.kind],
+  };
 }
 
 /**
@@ -357,7 +416,11 @@ export async function passForModel(
         ),
       );
     const dealers = written?.count ?? 0;
+    const yesWaits = await waitingForYes(tx, input.customerId);
     return {
+      // First, so the run reads it before anything else of the pass: the buyer's next text may be
+      // the YES or NO it waits for.
+      ...(yesWaits ? { waiting_for_yes: yesWaits } : {}),
       on_sale: input.onSale,
       status: "live",
       live_until: passEndDate(row.endsAt, input.timezone, input.settings),
