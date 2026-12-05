@@ -1460,6 +1460,7 @@ describe("tools offered by kind of run", () => {
           .map((tool) => tool.name)
           .sort(),
       ).toEqual([
+        "draft_reply",
         "finish",
         "note_for_buyer",
         "record_dealer_reply",
