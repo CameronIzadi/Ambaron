@@ -1028,6 +1028,71 @@ export const dealerNews = pgTable(
   ],
 );
 
+// Emails to a dealer that wait for the buyer's YES (docs/dealers.md, "Negotiation").
+
+/**
+ * What an email waiting for the buyer's YES is: a counter the buyer chose (ask_dealer), an answer to
+ * a dealer's question (answer_dealer), an acceptance of a quote, or a reply drafted in a model's
+ * words. The same four words as DealerEmailPayload.askKind (src/actions/payloads.ts).
+ */
+export type ReplyAskKind = "counter" | "answer" | "accept" | "draft";
+
+/**
+ * Where an ask stands: waiting for the buyer's YES or NO; yes, the email approved; no, the email
+ * withdrawn; void, withdrawn by code (replaced, or the dealer's side changed before the YES);
+ * expired, unanswered for PASS_REPLY_APPROVAL_HOURS after its question went.
+ */
+export type ReplyAskState = "waiting" | "yes" | "no" | "void" | "expired";
+
+/**
+ * One email to a dealer that waits for the buyer's whole-message YES (docs/dealers.md,
+ * "Negotiation"): the buyer's pass and thread, the email.send action that waits, its kind, the
+ * dealer's latest email in the thread when it was written, every quote it names, and the text
+ * that put the question to the buyer. Written by the owner only (src/dealers/reply-asks.ts); a
+ * run may read its own and write none. At most one waits for a buyer at a time (the partial
+ * unique index). It goes with its thread and with the buyer's customers row.
+ */
+export const dealerReplyAsks = pgTable(
+  "dealer_reply_asks",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    customerId: uuid("customer_id")
+      .notNull()
+      .references(() => customers.id, { onDelete: "cascade" }),
+    passId: uuid("pass_id")
+      .notNull()
+      .references(() => passes.id, { onDelete: "cascade" }),
+    threadId: uuid("thread_id")
+      .notNull()
+      .references(() => dealerThreads.id, { onDelete: "cascade" }),
+    /** The email.send that waits, with its askKind. */
+    actionId: uuid("action_id")
+      .notNull()
+      .references(() => actions.id),
+    kind: text("kind").$type<ReplyAskKind>().notNull(),
+    /** The latest email from the dealer in the thread when the email was written; null for none. */
+    basisEmailId: uuid("basis_email_id").references(() => dealerEmails.id),
+    /** Every stored quote the email names: this thread's, and for a counter the other dealer's. */
+    quoteIds: uuid("quote_ids").array().notNull().default(sql`'{}'::uuid[]`),
+    /**
+     * The text that asks the buyer YES or NO, showing the email word for word: the latest one, as
+     * a question sent again replaces it. Null until one is recorded (a draft waits for news).
+     */
+    questionActionId: uuid("question_action_id").references(() => actions.id),
+    state: text("state").$type<ReplyAskState>().notNull().default("waiting"),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    /** When it left "waiting". */
+    settledAt: ts("settled_at"),
+  },
+  (t) => [
+    uniqueIndex("dealer_reply_asks_action").on(t.actionId),
+    uniqueIndex("dealer_reply_asks_one_waiting")
+      .on(t.customerId)
+      .where(sql`${t.state} = 'waiting'`),
+    index("dealer_reply_asks_thread").on(t.threadId),
+  ],
+);
+
 // Who asked for the pass (docs/pass.md, "Who asked, and the waitlist by state").
 
 /** What came of a buyer's latest ask for the pass. */

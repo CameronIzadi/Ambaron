@@ -197,6 +197,7 @@ const SCOPED_TABLES = [
   "dealer_optins",
   "dealer_quote_lines",
   "dealer_quotes",
+  "dealer_reply_asks",
   "dealer_send_receipts",
   "dealer_suppression_sources",
   "dealer_threads",

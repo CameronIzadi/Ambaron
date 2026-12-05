@@ -204,41 +204,68 @@ export const RefundPayload = z.strictObject({
 export type RefundPayload = z.infer<typeof RefundPayload>;
 
 /**
+ * The four kinds of email to a dealer that wait for the buyer's YES (docs/dealers.md,
+ * "Negotiation"): a counter the buyer chose, an answer to a dealer's question, an acceptance of a
+ * quote, and a reply drafted in a model's words. The same words as dealer_reply_asks.kind.
+ */
+export const DEALER_ASK_KINDS = ["counter", "answer", "accept", "draft"] as const;
+
+/**
  * An email to a dealer or a shipper, in one of the buyer's threads (docs/dealers.md). No address
  * is here, and none may be: the object is strict, so an extra field is refused. When the outbox
  * sends it, code reads the thread's row and writes the From and To addresses and the threading
  * headers itself, from the thread and its stored emails.
  */
-export const DealerEmailPayload = z.strictObject({
-  threadId: z.uuid(),
-  /** One line. */
-  subject: z.string().min(1).max(200),
-  /** Plain text. */
-  text: z.string().min(1).max(20_000),
-  /** The stored email of the same thread this one answers, when it answers one. */
-  answers: z.uuid().optional(),
-  /**
-   * For a dealer's run's reply: which of code's fixed replies it is (src/dealers/reply-wording.ts),
-   * so the buyer's news says "I've asked them again" only after that reply was sent.
-   */
-  replyKind: z.enum(DEALER_REPLY_KINDS).optional(),
-  /**
-   * For an email code starts and writes in its own fixed words (src/dealers/outreach-wording.ts):
-   * the first email of a plan the buyer approved, a follow-up, or the closing note when the pass
-   * ends. Each is recorded only with its own grant (src/agent/policy.ts). A dealer's run's reply
-   * never carries one: recordDealerEmail has no way to set it.
-   */
-  codeKind: z.enum(["first", "follow_up", "closing"]).optional(),
-  /**
-   * Set by code when this reply carries the one question whether future requests may come to
-   * this address (FUTURE_REQUESTS_PARAGRAPH). Code decides it where the reply is recorded; once
-   * the email is sent, the question is marked asked for its dealer.
-   */
-  asksFuture: z.literal(true).optional(),
-  /** For a first email: the row of the buyer's approved plan it was recorded for. */
-  planDealerId: z.uuid().optional(),
-});
+export const DealerEmailPayload = z
+  .strictObject({
+    threadId: z.uuid(),
+    /** One line. */
+    subject: z.string().min(1).max(200),
+    /** Plain text. */
+    text: z.string().min(1).max(20_000),
+    /** The stored email of the same thread this one answers, when it answers one. */
+    answers: z.uuid().optional(),
+    /**
+     * For a dealer's run's reply: which of code's fixed replies it is (src/dealers/reply-wording.ts),
+     * so the buyer's news says "I've asked them again" only after that reply was sent.
+     */
+    replyKind: z.enum(DEALER_REPLY_KINDS).optional(),
+    /**
+     * For an email code starts and writes in its own fixed words (src/dealers/outreach-wording.ts):
+     * the first email of a plan the buyer approved, a follow-up, or the closing note when the pass
+     * ends. Each is recorded only with its own grant (src/agent/policy.ts). A dealer's run's reply
+     * never carries one: recordDealerEmail has no way to set it.
+     */
+    codeKind: z.enum(["first", "follow_up", "closing"]).optional(),
+    /**
+     * Set by code when this reply carries the one question whether future requests may come to
+     * this address (FUTURE_REQUESTS_PARAGRAPH). Code decides it where the reply is recorded; once
+     * the email is sent, the question is marked asked for its dealer.
+     */
+    asksFuture: z.literal(true).optional(),
+    /** For a first email: the row of the buyer's approved plan it was recorded for. */
+    planDealerId: z.uuid().optional(),
+    /**
+     * For an email that waits for the buyer's whole-message YES (docs/dealers.md, "Negotiation"):
+     * what it is. Recorded by the owner alone, waiting, beside its ask (src/dealers/reply-asks.ts),
+     * and approved only with the grant made from that ask answered yes. Never with a replyKind, a
+     * codeKind or a plan's row.
+     */
+    askKind: z.enum(DEALER_ASK_KINDS).optional(),
+  })
+  .refine(
+    (payload) =>
+      payload.askKind === undefined ||
+      (payload.replyKind === undefined &&
+        payload.codeKind === undefined &&
+        payload.planDealerId === undefined &&
+        payload.asksFuture === undefined),
+    { message: "an email that waits for the buyer's YES is no fixed reply and none of code's own" },
+  );
 export type DealerEmailPayload = z.infer<typeof DealerEmailPayload>;
+
+/** The kinds of email to a dealer that wait for the buyer's YES (DealerEmailPayload.askKind). */
+export type DealerAskKind = NonNullable<DealerEmailPayload["askKind"]>;
 
 /** Code's kinds of email to a dealer, each with a grant of its own (DealerEmailPayload.codeKind). */
 export type DealerEmailCodeKind = NonNullable<DealerEmailPayload["codeKind"]>;
