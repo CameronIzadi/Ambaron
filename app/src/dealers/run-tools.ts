@@ -114,6 +114,14 @@ const AFTER_NO = refused(
 const FIXED_ONLY = refused(
   "an email of this class is answered by code's fixed reply or by none, never by a draft. Nothing was stored.",
 );
+/**
+ * A quote email is never answered with a draft (the lead's decision of 2026-12-05): in a real-model
+ * run every first itemised quote drew a draft asking the dealer to confirm the VIN, which texted
+ * the buyer a needless question and kept the quote's offer line back.
+ */
+export const DRAFT_AFTER_QUOTE = refused(
+  "this email holds a quote recorded with record_quote, and a quote is never answered with a draft. Reply quote_received when code found it itemised and adding up, ask_again when it did not, or send nothing. Code matches the quote to the car itself: never ask the dealer to confirm a VIN or which car the quote is for. Nothing was stored.",
+);
 const UNCONFIRMED = refused(
   "a text to the buyer could not be confirmed, so nothing more is started for this email. Nothing was sent.",
 );
@@ -383,7 +391,7 @@ export function dealerRunTools(kit: ToolKit): ToolDef<any>[] {
   const draftReply: ToolDef<DraftArgs> = {
     name: "draft_reply",
     description:
-      "Write the dealer a reply in your own words, only when none of code's fixed replies answers this email. It is not sent: code shows it to the buyer word for word, and it goes only if they say yes. Write the body alone: code adds the greeting, the stop line and the sign-off. Write no digit, currency sign, @, link or bracket, and name neither the buyer nor any other dealer: every amount, the car, the VIN, the stock number and the ZIP code go in only as the slots listed in known.slots, each written as its name in double braces, as {{quote_total}}. Never accept, agree to a price, promise a visit or a call, give a deadline, or say what the buyer will do or pay. Only after record_dealer_reply. It is the run's one reply, so never with reply_to_dealer, and never for an email classed opt_out or asked_about_ambaron.",
+      'Write the dealer a reply in your own words, only when none of code\'s fixed replies answers this email. It is not sent: code shows it to the buyer word for word, and it goes only if they say yes. Write the body alone: code adds the greeting, the stop line and the sign-off. Write as "I", never "we". Write no digit, currency sign, @, link or bracket, and name neither the buyer nor any other dealer: every amount, the car, the VIN, the stock number and the ZIP code go in only as the slots listed in known.slots, each written as its name in double braces, as {{quote_total}}. Never accept, agree to a price, promise a visit or a call, give a deadline, or say what the buyer will do or pay. Only after record_dealer_reply. It is the run\'s one reply, so never with reply_to_dealer, and never for an email classed opt_out or asked_about_ambaron.',
     args: z.strictObject({
       body: z
         .string()
@@ -414,15 +422,23 @@ export function dealerRunTools(kit: ToolKit): ToolDef<any>[] {
       if (ctx.textUnconfirmed) {
         return UNCONFIRMED;
       }
-      // Every slot's value and every name the draft may not hold, from stored rows.
-      const { facts, banned } = await ctx.scope.run(async (tx) => ({
+      // Every slot's value and every name the draft may not hold, from stored rows; and whether a
+      // quote was recorded from this run's own email (by this try or an earlier one), whatever
+      // code made of it: such an email is answered by a fixed reply or by none.
+      const { facts, banned, quoted } = await ctx.scope.run(async (tx) => ({
         facts: await draftFactsOf(tx, {
           customerId: ctx.scope.customerId,
           threadId: state.threadId,
           withZip: true,
         }),
         banned: await draftBannedNames(tx, { threadId: state.threadId }),
+        quoted: (await threadQuotes(tx, state.threadId)).some(
+          (quote) => quote.emailId === state.emailId,
+        ),
       }));
+      if (quoted) {
+        return DRAFT_AFTER_QUOTE;
+      }
       const checked = checkDraft(args.body, draftSlots(facts), banned, {
         maxChars: state.deps.draftMaxChars ?? DRAFT_MAX_CHARS_DEFAULT,
       });

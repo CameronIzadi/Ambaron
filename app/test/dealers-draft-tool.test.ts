@@ -32,6 +32,7 @@ import { ASK_ANSWERS, askQuestionText } from "../src/dealers/negotiation-wording
 import { QuoteStore } from "../src/dealers/quote-store.js";
 import type { QuoteLine } from "../src/dealers/quotes.js";
 import { DEALER_STOP_MARKER } from "../src/dealers/reply-wording.js";
+import { DRAFT_AFTER_QUOTE } from "../src/dealers/run-tools.js";
 import { openThread } from "../src/dealers/threads.js";
 import { finishEvent, givePass } from "./dealer-run-fixtures.js";
 import {
@@ -52,6 +53,7 @@ import {
   PRINTED_TOTAL,
   QUOTE_TEXT,
   unique,
+  VIN,
 } from "./quote-fixtures.js";
 
 let database: Database;
@@ -79,14 +81,17 @@ const QUESTION = "Does the car come with the protection package, or is it option
 const DRAFT = "Thank you for your note about the {{car}}. Is the protection package optional?";
 const FILLED = `Thank you for your note about the ${CAR}. Is the protection package optional?`;
 
+/** The calls of a dealer's run's first step, given the request (for the email's id). */
+type Turns = Record<string, (request: Parameters<Turn>[0]) => ReturnType<typeof call>[]>;
+
 /** A script that answers a dealer's run by a phrase of the dealer's email, on its first step. */
-function byDealerEmail(turns: Record<string, () => ReturnType<typeof call>[]>): Script {
+function byDealerEmail(turns: Turns): Script {
   return (request) => {
     const last = [...request.messages].reverse().find((message) => message.role === "user");
     const text = last && "content" in last ? String(last.content) : "";
     const key = Object.keys(turns).find((phrase) => text.includes(phrase));
     const turn: Turn | undefined = key
-      ? (_request, outputs) => (outputs.length === 0 ? turns[key]?.() : undefined)
+      ? (asked, outputs) => (outputs.length === 0 ? turns[key]?.(asked) : undefined)
       : undefined;
     return { toolCalls: turn?.(request, toolOutputs(request)) ?? [] };
   };
@@ -153,7 +158,7 @@ async function openPassThread(scope: Scope, passId: string, name: string): Promi
 }
 
 /** A greeted buyer named on their card, with a live pass and threads with two dealers. */
-async function setUp(turns: Record<string, () => ReturnType<typeof call>[]>): Promise<Setup> {
+async function setUp(turns: Turns): Promise<Setup> {
   const h = harness(database, {
     script: byDealerEmail(turns),
     settings: { DEALER_EMAIL: "stand-in" },
@@ -278,6 +283,26 @@ const questionsTo = (s: Setup) =>
   s.h.messaging.bodies(s.phone).filter((body) => body.includes("I'd send"));
 const refusal = (error: string) => ({ ok: false, error });
 
+/** The id of the email the run is about, from code's line in front of it. */
+function emailIdOf(request: Parameters<Turn>[0]): string {
+  const last = [...request.messages].reverse().find((message) => message.role === "user");
+  const text = last && "content" in last ? String(last.content) : "";
+  return /email ([0-9a-f-]{36})/.exec(text)?.[1] ?? "";
+}
+
+/** The example quote's lines as the model copies them from the email. */
+const QUOTE_LINES = [
+  { kind: "price", label: "Selling price", amount: "28,500.00" },
+  { kind: "dealer_fee", label: "Dealer fee", amount: "999.00" },
+  { kind: "add_on", label: "Protection package", amount: "495.00" },
+  { kind: "tax", label: "Sales tax", amount: "1,849.00" },
+  { kind: "state_fee", label: "Tag and title", amount: "338.00" },
+];
+
+/** The VIN question every first quote drew from the real model on 2026-12-05. */
+const VIN_DRAFT =
+  "Thanks for the itemized quote. Could you confirm that it applies to the {{car}} with VIN {{vin}}?";
+
 /** The script of a run that classes the question and drafts DRAFT. */
 const drafting = (body = DRAFT) => ({
   [QUESTION.slice(0, 20)]: () => [
@@ -336,6 +361,72 @@ describe("draft_reply in a dealer's run", () => {
         "an email of this class is answered by code's fixed reply or by none, never by a draft. Nothing was stored.",
       ),
     );
+  });
+
+  it("never answers an email whose quote the run recorded, as the real model sends the calls", async () => {
+    const noVin = QUOTE_TEXT.replace(` for VIN ${VIN}`, "");
+    const quoting = (total: string, vin: string | null) => (request: Parameters<Turn>[0]) => [
+      call("record_dealer_reply", { kind: "partial_price" }),
+      call("record_quote", {
+        email_id: emailIdOf(request),
+        attachment: null,
+        stated_total: total,
+        vin,
+        lines: QUOTE_LINES,
+      }),
+      call("draft_reply", { body: VIN_DRAFT }),
+      call("reply_to_dealer", { kind: "quote_received" }),
+      call("finish", { reason: "quote recorded" }),
+    ];
+    // An itemised quote that adds up, its VIN not repeated, every optional argument null.
+    const s = await setUp({ "Thanks for asking": quoting("32,181.00", null) });
+    await deliver(s, noVin);
+    const outputs = await outputsOf(s);
+    expect(outputs[1]).toMatchObject({ ok: true, status: "recorded", car_matched: false });
+    expect(String(outputs[1]?.note)).toContain(
+      "No car was matched: the email's own words hold no VIN. This needs no question to the dealer: the thread is about one car.",
+    );
+    expect(outputs[2]).toEqual(DRAFT_AFTER_QUOTE);
+    expect(outputs[3]).toMatchObject({ ok: true, status: "sent" });
+    expect(await asksOf(s)).toEqual([]);
+    expect(questionsTo(s)).toEqual([]);
+    expect(s.h.ambaron.fakeDealerEmail?.sent ?? []).toHaveLength(1);
+
+    // A total that is not in the email (not raised to a full quote), with the all-zeros id the
+    // real model gives for the VIN: the draft is still refused, and nothing is stored or sent.
+    const d = await setUp({
+      "Thanks for asking": quoting("32,999.00", "00000000-0000-0000-0000-000000000000"),
+    });
+    await deliver(d, noVin);
+    const later = await outputsOf(d);
+    expect(later[1]).toMatchObject({ ok: true, status: "recorded", source_check: "not_checked" });
+    expect(later[2]).toEqual(DRAFT_AFTER_QUOTE);
+    expect(await asksOf(d)).toEqual([]);
+    expect(questionsTo(d)).toEqual([]);
+    expect((await emailActionsOf(d)).filter((email) => email.payload.askKind)).toEqual([]);
+  });
+
+  it("still drafts for a later email with no quote of its own, in a thread that has one", async () => {
+    const s = await setUp({
+      "Thanks for asking": (request) => [
+        call("record_dealer_reply", { kind: "partial_price" }),
+        call("record_quote", {
+          email_id: emailIdOf(request),
+          attachment: null,
+          stated_total: "32,181.00",
+          vin: null,
+          lines: QUOTE_LINES,
+        }),
+        call("finish", { reason: "quote recorded" }),
+      ],
+      ...drafting(),
+    });
+    await deliver(s, QUOTE_TEXT);
+    await deliver(s, QUESTION);
+    const outputs = await outputsOf(s);
+    expect(outputs).toContainEqual(STORED);
+    const asks = await asksOf(s);
+    expect(asks.map((ask) => [ask.kind, ask.state])).toEqual([["draft", "waiting"]]);
   });
 
   it("is the run's one reply: never after a fixed reply, and nothing after it, a second draft or a fixed reply", async () => {
