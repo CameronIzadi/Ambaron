@@ -27,9 +27,24 @@ import {
   logReply,
   reachCounts,
 } from "../src/dealers/directory.js";
-import { firstLineOf, isOptOutReply, OPT_OUT_LINES } from "../src/dealers/no.js";
+import {
+  firstLineOf,
+  holdsOptOutPhrase,
+  isOptOutReply,
+  OPT_OUT_LINES,
+  OPT_OUT_PHRASES,
+} from "../src/dealers/no.js";
 import { recordDealerEmail } from "../src/dealers/outgoing.js";
+import { closingNote, firstEmail, followUpEmail } from "../src/dealers/outreach-wording.js";
 import { reachOfDealer } from "../src/dealers/reach.js";
+import {
+  DEALER_REPLY_KINDS,
+  DEALER_STOP_MARKER,
+  dealerReplyText,
+  FUTURE_REQUESTS_PARAGRAPH,
+  REPLY_OPT_OUT,
+  REPLY_OPT_OUT_NO_LINK,
+} from "../src/dealers/reply-wording.js";
 import {
   listApp,
   listedDealer,
@@ -105,6 +120,58 @@ describe("the reply's own first line", () => {
       "Pat Example | Sunfield Honda\nstop",
     ]) {
       expect(isOptOutReply(text), text).toBe(false);
+    }
+  });
+});
+
+describe("both readers of a no", () => {
+  it("take an ordinary sentence with stop or unsubscribe in it for no no", () => {
+    for (const text of [
+      "The buyer has to stop by the location.",
+      "Stop in anytime this week.",
+      "We can't stop the sale for one customer.",
+      "To unsubscribe from these emails, click here.",
+    ]) {
+      expect(isOptOutReply(text), text).toBe(false);
+      expect(holdsOptOutPhrase(text), text).toBe(false);
+    }
+  });
+
+  it("still take a first line that is a no, and a phrase that is one", () => {
+    for (const text of ["Stop", "STOP.", "unsubscribe", "Stop\n\nOn Monday Ambaron wrote:"]) {
+      expect(isOptOutReply(text), text).toBe(true);
+    }
+    expect(holdsOptOutPhrase("Thanks. Please take us off your list.")).toBe(true);
+    // The bare word is not a phrase: a whole first line "unsubscribe" is still a no.
+    expect(OPT_OUT_PHRASES).not.toContain("unsubscribe");
+    expect(OPT_OUT_PHRASES).toEqual(expect.arrayContaining(["unsubscribe me", "unsubscribe us"]));
+  });
+
+  it("find no no in any email code can send, with its stop link written in", () => {
+    const facts = { car: "2023 Honda CR-V EX-L", vin: "1HGRS4H79PA012345", zip: "33139" };
+    const first = { ...facts, stockNumber: "H12345" };
+    const link =
+      "https://ambaron.test/dealer-stop/0f8e6c2a-1b3d-4e5f-8a9b-0c1d2e3f4a5b.9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c";
+    const texts = [
+      firstEmail(first).text,
+      firstEmail({ ...first, stockNumber: null }).text,
+      followUpEmail({ ...first, firstSubject: "Out-the-door price request" }).text,
+      closingNote({ ...first, firstSubject: "Out-the-door price request" }).text,
+      ...DEALER_REPLY_KINDS.flatMap((kind) => [
+        dealerReplyText(kind, facts),
+        dealerReplyText(kind, facts, true),
+      ]),
+      FUTURE_REQUESTS_PARAGRAPH,
+      REPLY_OPT_OUT,
+      REPLY_OPT_OUT_NO_LINK,
+    ].map((text) => text.replaceAll(DEALER_STOP_MARKER, link));
+    for (const text of texts) {
+      expect(text).not.toContain(DEALER_STOP_MARKER);
+      expect(holdsOptOutPhrase(text), text).toBe(false);
+      // Quoted back with no marks, every line of it could be a reply's first line.
+      for (const line of text.split("\n")) {
+        expect(isOptOutReply(line), line).toBe(false);
+      }
     }
   });
 });
