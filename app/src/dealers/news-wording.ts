@@ -41,6 +41,11 @@ export interface NewsFacts {
   replySent: boolean;
   /** For quote_arrived: piece 8's one-quote card of the quote this news is bound to. */
   quoteCard?: string | undefined;
+  /**
+   * For quote_arrived: the one line that offers the move the stored quotes support (offerLine in
+   * src/dealers/negotiation-wording.ts), when there is one.
+   */
+  offer?: string | undefined;
   /** For second_wave: the numbers its sentence states, from the plan's rows and the setting. */
   secondWave?: SecondWaveNumbers | undefined;
 }
@@ -148,7 +153,10 @@ export function newsText(facts: NewsFacts): string {
         ...ifSent(NEWS_SENTENCES.askedAgainInWriting),
       ].join(" ");
     case "quote_arrived":
-      return [NEWS_SENTENCES.quoteArrived(dealer), facts.quoteCard ?? ""].join("\n").trim();
+      return [
+        [NEWS_SENTENCES.quoteArrived(dealer), facts.quoteCard ?? ""].join("\n").trim(),
+        ...(facts.offer ? [facts.offer] : []),
+      ].join("\n\n");
     case "quote_in_attachment":
       return [
         NEWS_SENTENCES.quoteInAttachment(dealer, car),

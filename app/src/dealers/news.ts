@@ -41,6 +41,7 @@ import { carName } from "../listings/wording.js";
 import { DEFAULT_PACING, type PacingSettings, pacingNow, storedPacing } from "../timers/pacing.js";
 import { DEFAULT_TIMEZONE, mustWait, type TimerSettings } from "../timers/settings.js";
 import { passNewsToday } from "../timers/unasked.js";
+import { offerLineFor } from "./moves.js";
 import {
   NEWS_PER_TEXT,
   type NewsFacts,
@@ -184,6 +185,15 @@ export async function threadNames(tx: Tx, customerId: string, threadId: string) 
     car,
     pageUrl: row?.pageUrl ?? null,
   };
+}
+
+/** The offer line for a quote's news, as NewsFacts carries it, or nothing. */
+async function offerOf(
+  tx: Tx,
+  input: { customerId: string; threadId: string; quoteId: string },
+): Promise<{ offer?: string }> {
+  const offer = await offerLineFor(tx, input);
+  return offer ? { offer } : {};
 }
 
 /** The quote of an email that a quote's news is about: the latest reading that passes from its words. */
@@ -361,6 +371,10 @@ export class DealerNewsDesk {
         replySent: await replySent(tx, email?.eventId ?? null, MATCHING_REPLY[row.kind]),
         ...(quote
           ? { quoteCard: quoteText({ dealer: names.dealer, car: names.car, quote }, now) }
+          : {}),
+        // "Ambaron offers, buyer says go": the one move the stored quotes support, if any.
+        ...(quote && row.kind === "quote_arrived"
+          ? await offerOf(tx, { customerId, threadId: row.threadId, quoteId: quote.id })
           : {}),
         ...(secondWave ? { secondWave } : {}),
       });

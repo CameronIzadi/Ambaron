@@ -27,6 +27,7 @@ import {
   logReply,
   reachCounts,
 } from "../src/dealers/directory.js";
+import { negotiationEmailText } from "../src/dealers/negotiation-wording.js";
 import {
   firstLineOf,
   holdsOptOutPhrase,
@@ -164,6 +165,42 @@ describe("both readers of a no", () => {
       FUTURE_REQUESTS_PARAGRAPH,
       REPLY_OPT_OUT,
       REPLY_OPT_OUT_NO_LINK,
+      // The buyer's moves in a negotiation, every kind and shape.
+      negotiationEmailText({ kind: "beat_best_quote", car: facts.car, otherTotalCents: 3_100_000 }),
+      negotiationEmailText({
+        kind: "remove_add_ons",
+        car: facts.car,
+        addOns: [{ label: "Protection package", cents: 49_500 }],
+      }),
+      negotiationEmailText({
+        kind: "remove_add_ons",
+        car: facts.car,
+        addOns: [
+          { label: "Protection package", cents: 49_500 },
+          { label: "Nitrogen tires", cents: 19_900 },
+        ],
+      }),
+      negotiationEmailText({
+        kind: "lower_dealer_fee",
+        car: facts.car,
+        fees: [{ label: "Dealer fee", cents: 99_900 }],
+      }),
+      negotiationEmailText({
+        kind: "lower_dealer_fee",
+        car: facts.car,
+        fees: [
+          { label: "Dealer fee", cents: 99_900 },
+          { label: "Electronic filing", cents: 19_900 },
+        ],
+      }),
+      negotiationEmailText({ kind: "best_price", car: facts.car }),
+      negotiationEmailText({
+        kind: "answer",
+        car: facts.car,
+        payment: "cash",
+        tradeIn: "no",
+        programs: ["military", "owns_same_make"],
+      }),
     ].map((text) => text.replaceAll(DEALER_STOP_MARKER, link));
     for (const text of texts) {
       expect(text).not.toContain(DEALER_STOP_MARKER);
