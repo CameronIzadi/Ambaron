@@ -84,26 +84,48 @@ const notification = (over: Record<string, string> = {}) => ({
 const bytes = (value: unknown) => new Uint8Array(Buffer.from(JSON.stringify(value), "utf8"));
 
 describe("a message signed as SNS signs one", () => {
-  it("passes in each signature version, with and without a subject", async () => {
+  it("passes in signature version 2, with and without a subject", async () => {
     const { fetch } = certFetch();
-    for (const version of ["1", "2"] as const) {
-      const signed = signSnsMessage(notification(), { version });
-      const check = await verifier(fetch).check(bytes(signed));
-      expect(check, version).toEqual({
-        ok: true,
-        message: {
-          type: "Notification",
-          messageId: signed.MessageId,
-          topicArn: TOPIC,
-          timestamp: NOW.toISOString(),
-          message: signed.Message,
-        },
+    const signed = signSnsMessage(notification(), { version: "2" });
+    const check = await verifier(fetch).check(bytes(signed));
+    expect(check).toEqual({
+      ok: true,
+      message: {
+        type: "Notification",
+        messageId: signed.MessageId,
+        topicArn: TOPIC,
+        timestamp: NOW.toISOString(),
+        message: signed.Message,
+      },
+    });
+    const { Subject: _left, ...without } = notification();
+    expect((await verifier(fetch).check(bytes(signSnsMessage(without)))).ok).toBe(true);
+  });
+
+  it("refuses signature version 1 for every type, though its SHA1 signature is good", async () => {
+    const { fetch, asked } = certFetch();
+    const confirmation = {
+      Type: "SubscriptionConfirmation",
+      MessageId: "165545c9-2a5c-472c-8df2-7ff2be2b3b1b",
+      Token: "2336412f37fb687f5d51e6e241d09c805a5a57b30d712f794cc5f6a988666d92768dd60a747ba6f3",
+      TopicArn: TOPIC,
+      Message: "You have chosen to subscribe to the topic.",
+      SubscribeURL: `https://sns.us-east-1.amazonaws.com/?Action=ConfirmSubscription&TopicArn=${TOPIC}&Token=2336412f`,
+      Timestamp: NOW.toISOString(),
+    };
+    for (const message of [
+      notification(),
+      confirmation,
+      { ...confirmation, Type: "UnsubscribeConfirmation" },
+    ]) {
+      const check = await verifier(fetch).check(bytes(signSnsMessage(message, { version: "1" })));
+      expect(check, message.Type).toEqual({
+        ok: false,
+        reason: "the signature's version is not 2",
       });
-      const { Subject: _left, ...without } = notification();
-      expect((await verifier(fetch).check(bytes(signSnsMessage(without, { version })))).ok).toBe(
-        true,
-      );
     }
+    // Refused before any certificate is fetched.
+    expect(asked).toHaveLength(0);
   });
 
   it("builds the string to sign the way AWS's page shows it", async () => {
@@ -371,7 +393,7 @@ describe("a message that is refused", () => {
       "the message is of no type SNS signs",
     );
     expect(await refusedFor({ ...signSnsMessage(notification()), SignatureVersion: "3" })).toBe(
-      "the signature's version is not 1 or 2",
+      "the signature's version is not 2",
     );
     const { Message: _gone, ...noMessage } = signSnsMessage(notification());
     expect(await refusedFor(noMessage)).toBe("a field the signature covers is missing or not text");

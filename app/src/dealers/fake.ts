@@ -63,8 +63,9 @@ const COVERED: Readonly<Record<string, readonly string[]>> = {
 
 /**
  * An SNS message signed as SNS signs one: the covered fields' names and values, each followed by
- * a newline, signed with RSA over SHA1 (version 1) or SHA256 (version 2). For the stand-in and
- * for tests, which pass their own key and certificate address.
+ * a newline, signed with RSA over SHA256 (version 2), as every topic of ours is set to sign. For
+ * the stand-in and for tests, which pass their own key and certificate address. Version 1 (SHA1)
+ * is there only so that a test can show the verifier refuses it.
  */
 export function signSnsMessage(
   fields: Record<string, string>,
