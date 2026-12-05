@@ -425,6 +425,7 @@ export const PICTURE_LEFT_OUT_WORDS: Readonly<Record<PictureLeftOutCause, string
   timed_out: "not ready in time",
   upload_refused: "its upload was refused",
   upload_unknown: "its upload's outcome is not known",
+  too_many: "more pictures than one text prepares",
 };
 
 /**

@@ -59,7 +59,8 @@ export type PictureLeftOutCause =
   | "not_a_type"
   | "timed_out"
   | "upload_refused"
-  | "upload_unknown";
+  | "upload_unknown"
+  | "too_many";
 
 /**
  * One picture left out before sending, with what is kept of why: its cause and, as they apply,

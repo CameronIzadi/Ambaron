@@ -572,6 +572,79 @@ type WirePart =
 /** How long the pictures of one text may take to fetch and upload, together. */
 export const LINQ_PREPARE_MS = 15_000;
 
+/** How many pictures of one text are fetched and uploaded at once. */
+export const LINQ_PICTURES_AT_ONCE = 3;
+
+/**
+ * The most pictures one text prepares: a text with cars carries at most ten of them
+ * (MessagePayload.cars, src/actions/payloads.ts) and each card at most one photo. A picture past
+ * these is left out, never fetched or uploaded ("too_many").
+ */
+export const LINQ_PICTURES_PER_TEXT = 10;
+
+/** The most of Linq's answer to a pre-upload that is read; its documented answer is a few hundred bytes. */
+const UPLOAD_ANSWER_MAX = 16 * 1024;
+
+/**
+ * An answer's body as text, read up to `max` bytes, or undefined when it is longer or came
+ * compressed. One that says it is longer is not read at all; one that
+ * says nothing is read only up to the limit, and the rest is cancelled. Decoded as response.text()
+ * decodes it. A failure while reading is thrown, as response.text() throws it.
+ */
+async function readAnswer(response: Response, max: number): Promise<string | undefined> {
+  const encoding = (response.headers.get("content-encoding") ?? "").trim().toLowerCase();
+  const length = Number(response.headers.get("content-length") ?? Number.NaN);
+  if ((encoding !== "" && encoding !== "identity") || length > max) {
+    await response.body?.cancel().catch(() => {});
+    return undefined;
+  }
+  const reader = response.body?.getReader();
+  if (reader === undefined) {
+    return "";
+  }
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) {
+      break;
+    }
+    total += value.byteLength;
+    if (total > max) {
+      await reader.cancel().catch(() => {});
+      return undefined;
+    }
+    chunks.push(value);
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks));
+}
+
+/**
+ * Runs work at most `most` at a time, in the order it was asked for. A finished piece of work
+ * hands its place straight to the next waiting one.
+ */
+function atMost(most: number) {
+  let running = 0;
+  const waiting: (() => void)[] = [];
+  return async <T>(work: () => Promise<T>): Promise<T> => {
+    if (running < most) {
+      running += 1;
+    } else {
+      await new Promise<void>((resolve) => waiting.push(resolve));
+    }
+    try {
+      return await work();
+    } finally {
+      const next = waiting.shift();
+      if (next) {
+        next();
+      } else {
+        running -= 1;
+      }
+    }
+  };
+}
+
 /**
  * Linq's pre-upload, from its published API contract read on 2026-12-04 (POST /v3/attachments,
  * RequestUploadRequest and RequestUploadResult): JSON with the file's name, its content type and
@@ -826,6 +899,8 @@ export class LinqMessaging implements MessagingAdapter {
           signal,
         }).then(
           async (response) =>
+            // Read whole, not through readAnswer: the tests that pin how an answer is classified
+            // hand over answers that are only a status and text(), which readAnswer cannot read.
             [response.status, await response.text(), traceHeaderOf(response)] as const,
         ),
         tooLong,
@@ -920,10 +995,11 @@ export class LinqMessaging implements MessagingAdapter {
   /**
    * The parts as they go to Linq, and the pictures left out before the send. Words go as they
    * are. A picture by address goes as its address unless a picture source was given; then it is
-   * fetched by that source and uploaded. A picture given as bytes is uploaded. Every picture to be
-   * fetched or uploaded is worked on side by side with the others, inside one limit of
-   * `prepareMs` (and the send's own signal): one not ready by then is left out as timed out, and
-   * its work is aborted. A picture left out is taken out of the text with its words kept, joined
+   * fetched by that source and uploaded. A picture given as bytes is uploaded. The pictures to be
+   * fetched or uploaded are worked on LINQ_PICTURES_AT_ONCE at a time, at most
+   * LINQ_PICTURES_PER_TEXT of them (any after those is left out as "too_many"), inside one limit
+   * of `prepareMs` (and the send's own signal): one not ready by then is left out as timed out,
+   * and its work is aborted or never started. A picture left out is taken out of the text with its words kept, joined
    * to their neighbours (dropPictures). Each picture is fetched once and uploaded once, never
    * again, whatever came of it. Nothing of a picture outlives the send: its bytes are held in
    * memory only until its upload ends.
@@ -958,6 +1034,7 @@ export class LinqMessaging implements MessagingAdapter {
     });
     type Ready = { ok: true; part: WirePart } | { ok: false; leftOut: PictureLeftOut };
     let number = 0;
+    const limit = atMost(LINQ_PICTURES_AT_ONCE);
     try {
       const ready = await Promise.all(
         parts.map(async (part): Promise<Ready | undefined> => {
@@ -969,9 +1046,17 @@ export class LinqMessaging implements MessagingAdapter {
           }
           number += 1;
           const host = part.type === "media" ? hostOf(part.url) : undefined;
-          const task = this.pictureFor(part, number, source, stop.signal).catch(
-            (): Ready => ({ ok: false, leftOut: { cause: "upload_unknown" } }),
-          );
+          if (number > LINQ_PICTURES_PER_TEXT) {
+            return { ok: false, leftOut: { cause: "too_many", ...(host ? { host } : {}) } };
+          }
+          const nth = number;
+          // A picture whose turn comes after the limit has passed is not started.
+          const task = limit(
+            (): Promise<Ready> =>
+              stop.signal.aborted
+                ? Promise.resolve({ ok: false, leftOut: { cause: "timed_out" } })
+                : this.pictureFor(part, nth, source, stop.signal),
+          ).catch((): Ready => ({ ok: false, leftOut: { cause: "upload_unknown" } }));
           const outcome = await Promise.race([task, late]);
           if (outcome === "late" || stop.signal.aborted) {
             return { ok: false, leftOut: { cause: "timed_out", ...(host ? { host } : {}) } };
@@ -1069,7 +1154,7 @@ export class LinqMessaging implements MessagingAdapter {
       size_bytes: bytes.byteLength,
     });
     let status: number;
-    let text: string;
+    let text: string | undefined;
     let traceHeader: string | null;
     try {
       [status, text, traceHeader] = await this.fetch(`${this.base}/v3/attachments`, {
@@ -1077,16 +1162,26 @@ export class LinqMessaging implements MessagingAdapter {
         headers: {
           Authorization: `Bearer ${this.options.apiKey}`,
           "Content-Type": "application/json",
+          // A compressed answer is not read: its size is not the size of what it holds.
+          "Accept-Encoding": "identity",
         },
         body: request,
         redirect: "error",
         signal,
       }).then(
         async (response) =>
-          [response.status, await response.text(), traceHeaderOf(response)] as const,
+          [
+            response.status,
+            await readAnswer(response, UPLOAD_ANSWER_MAX),
+            traceHeaderOf(response),
+          ] as const,
       );
     } catch {
       return unknown();
+    }
+    if (text === undefined) {
+      // Too long to read, or compressed: nothing in it is taken for an answer.
+      return unknown(status);
     }
     let body: unknown;
     try {

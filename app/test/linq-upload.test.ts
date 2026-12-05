@@ -467,6 +467,73 @@ describe("a picture given as bytes", () => {
     ]);
   });
 
+  it("is worked on three at a time, and a text prepares at most ten pictures", async () => {
+    let waiting = 0;
+    let most = 0;
+    const linq = fakeLinq({
+      upload: async (call, nth) => {
+        waiting += 1;
+        most = Math.max(most, waiting);
+        await new Promise((resolve) => setTimeout(resolve, 3));
+        waiting -= 1;
+        return uploadAnswer(call, nth);
+      },
+    });
+    const parts: OutboundPart[] = [];
+    for (let n = 1; n <= 12; n += 1) {
+      parts.push(picture(JPEG, `p${n}.jpg`), { type: "text", value: `Card ${n}` });
+    }
+    const sent = await adapter(linq).send(message(parts), "key-1");
+    expect(most).toBe(3);
+    expect(linq.counts).toMatchObject({ upload: 10, put: 10, send: 1 });
+    expect(sent.picturesNotSent).toEqual([{ cause: "too_many" }, { cause: "too_many" }]);
+    const wire = sentParts(linq.calls) as { attachment_id?: string; value?: string }[];
+    expect(wire.filter((part) => part.attachment_id !== undefined)).toHaveLength(10);
+    expect(wire.at(-1)).toEqual({ type: "text", value: "Card 10\n\nCard 11\n\nCard 12" });
+  });
+
+  it("reads Linq's answer to a pre-upload only up to a small cap, and never a compressed one", async () => {
+    const big = JSON.stringify({ padding: "x".repeat(20_000) });
+    const answers: Answer[] = [
+      // Too long, said or not.
+      () => new Response(big, { status: 200, headers: { "content-length": String(big.length) } }),
+      () =>
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue(new TextEncoder().encode(big));
+              controller.close();
+            },
+          }),
+          { status: 200 },
+        ),
+      // A refusal too long to read is not a refusal.
+      () =>
+        new Response(
+          JSON.stringify({
+            success: false,
+            error: { status: 400, code: 1005, message: "x".repeat(20_000), doc_url: "x" },
+          }),
+          { status: 400 },
+        ),
+      // Compressed, whatever it holds.
+      (call, nth) => {
+        const plain = uploadAnswer(call, nth);
+        return new Response(plain.body, { status: 200, headers: { "content-encoding": "gzip" } });
+      },
+    ];
+    for (const upload of answers) {
+      const linq = fakeLinq({ upload });
+      const sent = await adapter(linq).send(
+        message([picture(JPEG), { type: "text", value: "Card" }]),
+        "key-1",
+      );
+      expect(sent.picturesNotSent?.map((left) => left.cause)).toEqual(["upload_unknown"]);
+      expect(linq.counts).toMatchObject({ upload: 1, put: 0, send: 1 });
+      expect(linq.calls[0]?.headers["Accept-Encoding"]).toBe("identity");
+    }
+  });
+
   it("is left out as not ready in time when the preparation's limit passes, and the text still goes", async () => {
     const linq = fakeLinq({
       upload: (_, nth) => (nth === 1 ? new Promise<Response>(() => {}) : json(500, {})),
