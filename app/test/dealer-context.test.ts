@@ -6,15 +6,25 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildContext, STATE_NOTE_HEAD, TRUST_NOTE } from "../src/agent/context.js";
-import { DEALER_EMAIL_AS_DATA } from "../src/agent/dealer-context.js";
+import { DEALER_EMAIL_AS_DATA, ZIP_SLOT_SHOWN } from "../src/agent/dealer-context.js";
 import { DEALER_RUN_RULES } from "../src/agent/rules/dealer-run.js";
 import type { Database } from "../src/db/client.js";
 import { dealers, dealerThreads } from "../src/db/schema/pass.js";
 import { customerCards, listings } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
-import { dealerBuyer } from "./dealer-run-fixtures.js";
+import { QuoteStore } from "../src/dealers/quote-store.js";
+import { openThread } from "../src/dealers/threads.js";
+import { dealerBuyer, finishEvent } from "./dealer-run-fixtures.js";
 import { freshDatabase, harness, replyOnce, setCard } from "./helpers.js";
-import { addInbound, addListing, NOW, unique } from "./quote-fixtures.js";
+import {
+  addInbound,
+  addListing,
+  NOW,
+  PRINTED,
+  PRINTED_TOTAL,
+  QUOTE_TEXT,
+  unique,
+} from "./quote-fixtures.js";
 
 let database: Database;
 beforeAll(async () => {
@@ -62,7 +72,8 @@ describe("a dealer's run's context", () => {
     expect(note?.content.startsWith(STATE_NOTE_HEAD)).toBe(true);
     // No file name a dealer gave is in code's line, and nothing of the buyer's is in the note.
     expect(email?.content).not.toContain("quote.pdf");
-    expect(note?.content).not.toContain("zip");
+    // The ZIP code's slot is named, never filled: the buyer's ZIP code is not in the note.
+    expect(note?.content).not.toContain("33101");
     const known = JSON.parse(note?.content.split("What you know, as JSON:\n")[1] ?? "{}");
     expect(known).toMatchObject({
       car: {
@@ -78,6 +89,12 @@ describe("a dealer's run's context", () => {
       this_email_id: buyer.emailId,
       quotes_so_far: [],
       emails_this_thread_may_still_send_today: 3,
+    });
+    // With no quote yet, the slots are the car's and the ZIP code's, named and never filled.
+    expect(known.slots).toEqual({
+      car: "2023 Honda CR-V EX-L",
+      vin: "1HGCV1F30PA000123",
+      zip: ZIP_SLOT_SHOWN,
     });
   });
 
@@ -216,5 +233,112 @@ describe("a dealer's run's context", () => {
       dealer: { threadId: buyer.threadId, emailId: buyer.emailId, emailsPerDay: 3 },
     });
     expect(JSON.stringify(built.messages.at(-1))).toContain("stored listing has run out");
+  });
+
+  it("gives the draft's slots: this thread's quote, and another dealer's best total without its name", async () => {
+    const h = harness(database, { script: replyOnce("Hello.") });
+    const buyer = await dealerBuyer(h, database, { text: QUOTE_TEXT });
+    const store = new QuoteStore({
+      db: database.db,
+      clock: { now: () => NOW },
+      toleranceCents: 500,
+    });
+    const quote = (claim: typeof buyer.claim, emailId: string, priceCents: number, total: number) =>
+      store.record({
+        customerId: buyer.customerId,
+        claim,
+        emailId,
+        attachmentNumber: null,
+        vinHint: null,
+        statedTotalCents: total,
+        lines: PRINTED.map((line) =>
+          line.kind === "price" ? { ...line, cents: priceCents } : line,
+        ),
+      });
+    expect(await quote(buyer.claim, buyer.emailId, 2_850_000, PRINTED_TOTAL)).toMatchObject({
+      status: "recorded",
+    });
+    await finishEvent(database, buyer.eventId);
+
+    // Another dealer of the same pass, whose current quote passes and is a thousand dollars lower.
+    const rival = "sales@kendall-toyota-rival.example";
+    const [other] = await systemRun(database.db, (tx) =>
+      tx
+        .insert(dealers)
+        .values({ provider: "stand-in", providerRef: unique("d"), name: "Kendall Toyota Rival" })
+        .returning(),
+    );
+    const { listingId } = await addListing(database, buyer.customerId, {
+      dealerName: "Kendall Toyota Rival",
+    });
+    const thread = await systemRun(database.db, async (tx) => {
+      const opened = await openThread(tx, {
+        customerId: buyer.customerId,
+        counterparty: "dealer",
+        theirAddress: rival,
+        domain: "deals.example.org",
+      });
+      await tx
+        .update(dealerThreads)
+        .set({
+          passId: buyer.passId,
+          listingId,
+          dealerId: other?.id ?? null,
+          wave: 1,
+          reachedBy: "published_sales_address",
+        })
+        .where(eq(dealerThreads.id, opened.id));
+      return opened;
+    });
+    const lower = QUOTE_TEXT.replace("$28,500.00", "$27,500.00").replace(
+      "$32,181.00",
+      "$31,181.00",
+    );
+    const theirs = await addInbound(database, buyer.scope, thread.id, thread.ourAddress, {
+      text: lower,
+      from: rival,
+      theirAddress: rival,
+    });
+    expect(
+      await quote(
+        { eventId: theirs.eventId, attempt: 1, now: () => NOW },
+        theirs.emailId,
+        2_750_000,
+        PRINTED_TOTAL - 100_000,
+      ),
+    ).toMatchObject({ status: "recorded" });
+    await finishEvent(database, theirs.eventId);
+
+    const built = await buildContext(buyer.scope, {
+      trust: "dealer",
+      clock: { now: () => NOW },
+      conversationId: "00000000-0000-4000-8000-000000000001",
+      dealer: { threadId: buyer.threadId, emailId: buyer.emailId, emailsPerDay: 3 },
+    });
+    const note = built.messages.at(-1) as { content: string };
+    const known = JSON.parse(note.content.split("What you know, as JSON:\n")[1] ?? "{}");
+    expect(known.slots).toEqual({
+      car: "2023 Honda CR-V EX-L",
+      vin: "1HGCV1F30PA000123",
+      zip: ZIP_SLOT_SHOWN,
+      quote_total: "$32,181",
+      line_1_label: "Selling price",
+      line_1_amount: "$28,500",
+      line_2_label: "Dealer fee",
+      line_2_amount: "$999",
+      line_3_label: "Protection package",
+      line_3_amount: "$495",
+      line_4_label: "Sales tax",
+      line_4_amount: "$1,849",
+      line_5_label: "Tag and title",
+      line_5_amount: "$338",
+      other_best_total: "$31,181",
+    });
+    // Of the other dealer, the figure alone: no name, address or email of theirs.
+    const everything = JSON.stringify(built);
+    expect(everything).not.toContain("Kendall");
+    expect(everything).not.toContain(rival);
+    expect(everything).not.toContain(thread.ourAddress);
+    expect(everything).not.toContain("$27,500");
   });
 });
