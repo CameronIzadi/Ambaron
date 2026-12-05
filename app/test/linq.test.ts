@@ -892,7 +892,8 @@ describe("the Linq adapter", () => {
     }
     expect(calls).toHaveLength(0);
 
-    // The most of each that is allowed still goes.
+    // The most of each that is allowed still goes: words that, joined by a blank line as a
+    // picture left out joins them, are exactly 10,000 characters.
     await linq.send(
       {
         ...hello,
@@ -900,7 +901,7 @@ describe("the Linq adapter", () => {
           ...Array.from({ length: 20 }, (_, i) => photo(i)),
           words("a".repeat(5_000)),
           ...Array.from({ length: 20 }, (_, i) => photo(i + 20)),
-          words("b".repeat(5_000)),
+          words("b".repeat(4_998)),
         ],
       },
       "k",
@@ -1238,6 +1239,8 @@ describe("a chat's health, as Linq gives it", () => {
       kind: "ignored",
       reason: LINQ_FAILED_REASON,
       failed: { messageId: uuid(3), code: 4005 },
+      // A failure that is final settles the text, whose pictures are then deleted at Linq.
+      settled: uuid(3),
     });
   });
 
@@ -1314,6 +1317,9 @@ const linqEnv = {
   LINQ_API_KEY: API_KEY,
   LINQ_WEBHOOK_SECRET: SECRET,
   LINQ_FROM_NUMBER: OUR_NUMBER,
+  // These tests are of a picture handed to Linq by its address, which Linq fetches. Uploading
+  // the bytes, the default with Linq's settings, is tested in test/photo-upload-app.test.ts.
+  PHOTO_DELIVERY: "link",
 } as NodeJS.ProcessEnv;
 
 function linqApp(fetchFn: typeof fetch, reply: string | Script = "Got it.") {

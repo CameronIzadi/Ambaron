@@ -11,7 +11,7 @@ import { failureText } from "../src/config.js";
 import { createDatabase, type Database } from "../src/db/client.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
 import { RunRoleRefused } from "../src/db/run-role.js";
-import { deletions, ownerFaults } from "../src/db/schema/live.js";
+import { deletions, ownerFaults, pictureUploads } from "../src/db/schema/live.js";
 import { dealerEmails, dealerThreads, passes, passNotices } from "../src/db/schema/pass.js";
 import {
   type ActionKind,
@@ -2785,6 +2785,61 @@ describe("an email to a dealer, as the run role writes it", () => {
   });
 });
 
+describe('the pictures uploaded to the texting provider (docs/listings.md, "Photos sent as bytes")', () => {
+  it("are closed to the run role, and hold their outcome to its words even for the owner", async () => {
+    const scope = await newScope();
+    const attachmentId = "aaaaaaaa-bbbb-4ccc-8eee-000000000001";
+    const actionId = "00000000-0000-4000-8000-0000000000e1";
+    await systemRun(database.db, (tx) =>
+      tx.insert(pictureUploads).values({ attachmentId, actionId, dueAt: new Date() }),
+    );
+    const attempts = [
+      () => scope.run((tx) => tx.select().from(pictureUploads)),
+      () =>
+        scope.run((tx) =>
+          tx.insert(pictureUploads).values({
+            attachmentId: "aaaaaaaa-bbbb-4ccc-8eee-000000000002",
+            actionId,
+            dueAt: new Date(),
+          }),
+        ),
+      () => scope.run((tx) => tx.update(pictureUploads).set({ dueAt: new Date() })),
+      () => scope.run((tx) => tx.delete(pictureUploads)),
+    ];
+    for (const attempt of attempts) {
+      expect(await refusal(attempt())).toContain("permission denied");
+    }
+    const rights = await rightsOf("ambaron_app");
+    expect(rights.filter((line) => line.includes("picture_uploads"))).toEqual([]);
+    const [table] = await rowsOf<{ secured: boolean; policies: number }>(sql`
+      select c.relrowsecurity as secured,
+             (select count(*)::int from pg_policies p where p.tablename = 'picture_uploads') as policies
+        from pg_class c join pg_namespace n on n.oid = c.relnamespace
+       where n.nspname = 'public' and c.relname = 'picture_uploads'`);
+    expect(table).toEqual({ secured: true, policies: 0 });
+    // An outcome only with its claim and its note, and only one of the two words.
+    const write = (values: Partial<typeof pictureUploads.$inferInsert>) =>
+      refusal(
+        systemRun(database.db, (tx) =>
+          tx
+            .update(pictureUploads)
+            .set(values)
+            .where(eq(pictureUploads.attachmentId, attachmentId)),
+        ),
+      );
+    expect(await write({ outcome: "refused" })).toContain("picture_uploads_values_check");
+    expect(
+      await write({ outcome: "lost" as "refused", note: "x", claimedAt: new Date() }),
+    ).toContain("picture_uploads_values_check");
+    expect(await write({ outcome: "refused", note: "x" })).toContain(
+      "picture_uploads_values_check",
+    );
+    expect(await write({ outcome: "unknown", note: "x", claimedAt: new Date() })).toBe(
+      "nothing was refused",
+    );
+    await systemRun(database.db, (tx) => tx.delete(pictureUploads));
+  });
+});
 describe("the owner's faults (docs/owner.md)", () => {
   it("are closed to the run role: it can neither read nor write one, and has no right on the table", async () => {
     const scope = await newScope();

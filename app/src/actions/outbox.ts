@@ -1,4 +1,4 @@
-import { and, eq, gt, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNotNull, isNull, lt, lte, ne, or, sql } from "drizzle-orm";
 import {
   allowContactCard,
   allowMessageToCustomer,
@@ -17,12 +17,19 @@ import {
   DefiniteFailure,
   isProviderTraceId,
   type OutboundPart,
+  type PictureLeftOut,
+  type PictureLeftOutCause,
   type ProviderRefusal,
   RecipientOptedOut,
+  type SendResult,
+  type SendUploads,
+  type UploadDeletion,
+  uploadsOf,
+  withUploads,
 } from "../channels/types.js";
 import type { Clock } from "../core/clock.js";
 import { idempotencyKey } from "../core/ids.js";
-import { eachWithProgress } from "../core/progress.js";
+import { eachWithProgress, tellProgress } from "../core/progress.js";
 import type { Db, Tx } from "../db/client.js";
 import {
   customerPhone,
@@ -30,6 +37,7 @@ import {
   lockCustomer,
   threadHasOurText,
 } from "../db/queries.js";
+import { pictureUploads } from "../db/schema/live.js";
 import { dealerEmails, passes } from "../db/schema/pass.js";
 import {
   type ActionKind,
@@ -385,6 +393,8 @@ interface Sent {
   finalize?: (tx: Tx) => Promise<ActionRow | undefined>;
   /** The chat's health the provider's answer carried, with the buyer's thread the text was for. */
   chatHealth?: { conversationId: string; health: ChatHealth } | undefined;
+  /** The pictures the send uploaded to the provider, to be deleted there (SendResult.uploads). */
+  uploads?: SendUploads | undefined;
 }
 
 /**
@@ -407,6 +417,116 @@ export function picturesLeftOutNote(refusal: ProviderRefusal): string {
 /** The fixed start of picturesLeftOutNote, and the words of its one log line. */
 export const PICTURES_LEFT_OUT =
   "sent without its pictures, which the texting provider refused; the words went out alone";
+
+/** The fixed start of picturesNotSentNote. */
+export const PICTURES_NOT_SENT = "sent with pictures left out before sending, their words kept";
+
+/** Our fixed words for each cause of a picture left out before sending. */
+export const PICTURE_LEFT_OUT_WORDS: Readonly<Record<PictureLeftOutCause, string>> = {
+  not_https: "not a plain https address",
+  private_address: "its address is not on the public internet",
+  unreachable: "its host could not be reached",
+  host_refused: "refused by its host",
+  too_large: "too large",
+  not_a_type: "not a picture type the texting provider takes",
+  timed_out: "not ready in time",
+  upload_refused: "its upload was refused",
+  upload_unknown: "its upload's outcome is not known",
+  too_many: "more pictures than one text prepares",
+};
+
+/**
+ * A host name cut to its last two labels ("vehicle-images.dealer.com" is "dealer.com"), or
+ * undefined for anything that is not a plain host name.
+ */
+function siteOf(host: string | undefined): string | undefined {
+  if (typeof host !== "string" || !/^[a-z0-9.-]{1,253}$/.test(host)) {
+    return undefined;
+  }
+  const labels = host.split(".").filter((label) => label !== "");
+  return labels.length > 0 ? labels.slice(-2).join(".") : undefined;
+}
+
+/**
+ * Kept on a text recorded as sent with pictures left out before it was sent
+ * (SendResult.picturesNotSent): fixed words, then for each picture in the text's order its
+ * cause in fixed words, the last two labels of its address's host when there was one (never the
+ * whole host name or the rest of the address), and its numbers: the HTTP status, the provider's code and the provider's id for its
+ * request when it passes isProviderTraceId. Never anyone's words.
+ */
+export function picturesNotSentNote(leftOut: readonly PictureLeftOut[]): string {
+  const each = leftOut.map((picture) => {
+    const words = PICTURE_LEFT_OUT_WORDS[picture.cause] ?? PICTURE_LEFT_OUT_WORDS.upload_unknown;
+    const numbers = [
+      ...(smallWhole(picture.status) ? [`HTTP ${picture.status}`] : []),
+      ...(smallWhole(picture.code) ? [`code ${picture.code}`] : []),
+      ...(isProviderTraceId(picture.traceId) ? [`trace ${picture.traceId}`] : []),
+    ];
+    const site = siteOf(picture.host);
+    const host = site ? `${site}: ` : "";
+    return `${host}${words}${numbers.length > 0 ? ` (${numbers.join(", ")})` : ""}`;
+  });
+  return `${PICTURES_NOT_SENT}: ${each.join("; ")}`;
+}
+
+/** The note of a sent text, from what its send reported about its pictures, or undefined. */
+export function picturesNote(
+  result: Pick<SendResult, "picturesLeftOut" | "picturesNotSent">,
+): string | undefined {
+  const notes = [
+    ...(result.picturesNotSent && result.picturesNotSent.length > 0
+      ? [picturesNotSentNote(result.picturesNotSent)]
+      : []),
+    ...(result.picturesLeftOut ? [picturesLeftOutNote(result.picturesLeftOut)] : []),
+  ];
+  return notes.length > 0 ? notes.join(". ") : undefined;
+}
+
+/**
+ * The longest a picture uploaded for a text that went out, or may have, is kept at the texting
+ * provider when no report of the text's delivery comes: a report comes only for iMessage with
+ * delivery receipts. Linq's own short-lived tier removes an upload within 24 to 48 hours of it.
+ */
+export const PICTURE_UPLOAD_KEEP_HOURS = 48;
+
+/** How long a row whose picture the one request did not delete is kept for the owner to read. */
+export const PICTURE_UPLOAD_RECORD_DAYS = 7;
+
+/** The most pictures one pass of housekeeping deletes at the provider, and how many at once. */
+export const PICTURE_DELETES_PER_PASS = 30;
+const PICTURE_DELETES_AT_ONCE = 3;
+
+/**
+ * Our fixed words for a picture whose one delete request did not delete it, with the provider's
+ * status, code and id for the request (isProviderTraceId), kept on its row and in the log line.
+ * Never the provider's words. It is never asked again.
+ */
+export function pictureDeleteNote(
+  result: Extract<UploadDeletion, { outcome: "refused" | "unknown" }>,
+): string {
+  const numbers = [
+    ...(smallWhole(result.status) ? [`HTTP ${result.status}`] : []),
+    ...(smallWhole(result.code) ? [`code ${result.code}`] : []),
+    ...(isProviderTraceId(result.traceId) ? [`trace ${result.traceId}`] : []),
+  ];
+  return `${PICTURE_DELETE_WORDS[result.outcome]}${
+    numbers.length > 0 ? ` (${numbers.join(", ")})` : ""
+  }`;
+}
+
+/** The log lines when what became of the pictures could not be written down. Fixed words. */
+export const PICTURE_UPLOADS_NOT_KEPT =
+  "the pictures its send uploaded could not be written down, so they are not deleted at the texting provider";
+export const PICTURE_UPLOADS_NOT_CLAIMED =
+  "the pictures due for deletion at the texting provider could not be claimed; the next pass asks again";
+export const PICTURE_OUTCOME_NOT_KEPT =
+  "what became of its one delete request could not be written down; it is not asked again";
+
+/** The fixed start of pictureDeleteNote for each outcome. */
+export const PICTURE_DELETE_WORDS = {
+  refused: "the texting provider refused to delete it; it is not asked again",
+  unknown: "it is not known whether the texting provider deleted it; it is not asked again",
+} as const;
 
 /**
  * The one line logged when the texting provider refuses a text because the buyer opted out with
@@ -552,14 +672,18 @@ async function atProvider<T>(secrets: string[], work: () => Promise<T>): Promise
     const text = safeErrorText(error, secrets);
     // A refusal because the recipient opted out keeps its kind, so the outbox can tell it apart,
     // and a definite failure keeps the adapter's word that it was ours.
-    throw error instanceof RecipientOptedOut
-      ? new RecipientOptedOut(text, error.status, error.code)
-      : error instanceof DefiniteFailure
-        ? new DefiniteFailure(text, {
-            failureCode: error.failureCode,
-            accountRefused: error.accountRefused,
-          })
-        : new Error(text);
+    // The pictures the send uploaded go with it, so that the outbox deletes them.
+    throw withUploads(
+      error instanceof RecipientOptedOut
+        ? new RecipientOptedOut(text, error.status, error.code)
+        : error instanceof DefiniteFailure
+          ? new DefiniteFailure(text, {
+              failureCode: error.failureCode,
+              accountRefused: error.accountRefused,
+            })
+          : new Error(text),
+      uploadsOf(error),
+    );
   } finally {
     clearTimeout(timer);
   }
@@ -821,6 +945,10 @@ export class Outbox {
     } catch (error) {
       const message = safeErrorText(error);
       const status = error instanceof DefiniteFailure ? "failed" : "unknown";
+      // Written down before the outcome is marked, so that no picture the send uploaded is lost
+      // to a crash between the two (docs/listings.md, "Photos sent as bytes").
+      const uploads = uploadsOf(error);
+      await this.keepUploads(claimed.id, uploads, undefined);
       if (claimed.kind === "email.send") {
         // Its receipt says what became of it; one left sending is taken as unknown later.
         await settleEmailReceipt(this.deps.db, { actionId: claimed.id, state: status }).catch(
@@ -857,6 +985,8 @@ export class Outbox {
           offHere: Boolean(buyer?.offAt),
         };
       });
+      // The pictures in no request that went out are deleted now that the outcome is known.
+      await this.deleteUnusedUploads(uploads);
       if (status === "failed" && error instanceof DefiniteFailure && error.failureCode) {
         // The adapter's own word that the failure is ours, beside the words for an email to a
         // dealer, written by the owner (docs/pass.md); and, when the provider refused the whole
@@ -888,6 +1018,8 @@ export class Outbox {
       };
     }
 
+    // Written down before the mark, as after a failure above, with the provider's id for the text.
+    await this.keepUploads(claimed.id, sent.uploads, sent.providerRef);
     // One step: the mark "sent", what the send changed and the text that tells the buyer.
     // The mark goes first, so that what the send changed can rest on it: a search is made
     // active only once its read-back is recorded as sent, and the database checks that.
@@ -908,6 +1040,7 @@ export class Outbox {
       // The action's own id and the fixed note: nothing the provider or the buyer wrote.
       console.warn(`outbox: text ${claimed.id} ${sent.note}`);
     }
+    await this.deleteUnusedUploads(sent.uploads);
     if (sent.chatHealth && this.deps.onChatHealth) {
       // After the mark: the reading is about the chat, and a send that went out stays sent
       // whatever becomes of it. The next reading, by webhook or send, brings it up to date.
@@ -986,6 +1119,168 @@ export class Outbox {
         .returning({ id: actions.id }),
     );
     return marked.length > 0;
+  }
+
+  /**
+   * Writes down the pictures a send uploaded to the texting provider (docs/listings.md, "Photos
+   * sent as bytes"), as the owner: those in no request that went out are due at once; those in
+   * the request that went out, or may have, with the provider's id for the text when it took it,
+   * are due PICTURE_UPLOAD_KEEP_HOURS from now, or earlier when the provider reports the text
+   * delivered or failed (markPicturesDue). An id already written is left as it is. Never throws:
+   * a failure is logged in fixed words, and the pictures it names are then kept at the provider.
+   */
+  private async keepUploads(
+    actionId: string,
+    uploads: SendUploads | undefined,
+    messageRef: string | undefined,
+  ): Promise<void> {
+    if (!uploads || uploads.used.length + uploads.unused.length === 0) {
+      return;
+    }
+    const now = this.deps.clock.now();
+    const later = new Date(now.getTime() + PICTURE_UPLOAD_KEEP_HOURS * 3_600_000);
+    const rows = [
+      ...uploads.used.map((attachmentId) => ({
+        attachmentId,
+        actionId,
+        messageRef: messageRef ?? null,
+        dueAt: later,
+      })),
+      ...uploads.unused.map((attachmentId) => ({ attachmentId, actionId, dueAt: now })),
+    ];
+    try {
+      await systemRun(this.deps.db, (tx) =>
+        tx.insert(pictureUploads).values(rows).onConflictDoNothing(),
+      );
+    } catch {
+      console.warn(`outbox: text ${actionId}: ${PICTURE_UPLOADS_NOT_KEPT}`);
+    }
+  }
+
+  /** Deletes now the pictures of a send that went out in no request (keepUploads wrote them). */
+  private async deleteUnusedUploads(uploads: SendUploads | undefined): Promise<void> {
+    if (uploads && uploads.unused.length > 0) {
+      await this.deletePictureUploads({ only: uploads.unused });
+    }
+  }
+
+  /**
+   * Makes due now the pictures of the text the texting provider has this id for, once it reports
+   * the text delivered or failed for good (src/http/app.ts, onMessageSettled), and deletes them.
+   * Says how many were deleted. A report that comes before the pictures were written down finds
+   * none, and they wait for their PICTURE_UPLOAD_KEEP_HOURS.
+   */
+  async markPicturesDue(messageRef: string): Promise<number> {
+    const due = await systemRun(this.deps.db, (tx) =>
+      tx
+        .update(pictureUploads)
+        .set({ dueAt: this.deps.clock.now() })
+        .where(and(eq(pictureUploads.messageRef, messageRef), isNull(pictureUploads.claimedAt)))
+        .returning({ attachmentId: pictureUploads.attachmentId }),
+    );
+    if (due.length === 0) {
+      return 0;
+    }
+    return this.deletePictureUploads({ only: due.map((row) => row.attachmentId) });
+  }
+
+  /**
+   * Deletes at the texting provider the pictures that are due: those named in `only`, or else the
+   * oldest due, at most PICTURE_DELETES_PER_PASS. Each row is claimed in one statement before its
+   * one request, so no two servers ask about one picture and none is ever asked twice, whatever
+   * came of it: deleted, or found gone already, removes its row; refused or unknown keeps the row
+   * with its outcome and our fixed words (pictureDeleteNote) for PICTURE_UPLOAD_RECORD_DAYS and logs
+   * one line for the owner. Without `only`, it also removes the rows kept that long. Says how
+   * many pictures were deleted or found gone. Never throws.
+   */
+  async deletePictureUploads(
+    options: { only?: readonly string[]; onProgress?: () => void } = {},
+  ): Promise<number> {
+    const adapter = this.deps.adapters.messaging;
+    if (!adapter.deleteUpload) {
+      return 0;
+    }
+    if (options.only !== undefined && options.only.length === 0) {
+      return 0;
+    }
+    const remove = adapter.deleteUpload.bind(adapter);
+    const now = this.deps.clock.now();
+    let claimed: string[];
+    try {
+      claimed = await systemRun(this.deps.db, async (tx) => {
+        if (options.only === undefined) {
+          await tx
+            .delete(pictureUploads)
+            .where(
+              and(
+                isNotNull(pictureUploads.claimedAt),
+                lt(
+                  pictureUploads.claimedAt,
+                  new Date(now.getTime() - PICTURE_UPLOAD_RECORD_DAYS * 86_400_000),
+                ),
+              ),
+            );
+        }
+        const candidates = tx
+          .select({ attachmentId: pictureUploads.attachmentId })
+          .from(pictureUploads)
+          .where(
+            and(
+              isNull(pictureUploads.claimedAt),
+              lte(pictureUploads.dueAt, now),
+              ...(options.only !== undefined
+                ? [inArray(pictureUploads.attachmentId, [...options.only])]
+                : []),
+            ),
+          )
+          .orderBy(asc(pictureUploads.dueAt))
+          .limit(PICTURE_DELETES_PER_PASS)
+          .for("update", { skipLocked: true });
+        const rows = await tx
+          .update(pictureUploads)
+          .set({ claimedAt: now })
+          .where(
+            and(inArray(pictureUploads.attachmentId, candidates), isNull(pictureUploads.claimedAt)),
+          )
+          .returning({ attachmentId: pictureUploads.attachmentId });
+        return rows.map((row) => row.attachmentId);
+      });
+    } catch {
+      console.warn(`outbox: ${PICTURE_UPLOADS_NOT_CLAIMED}`);
+      return 0;
+    }
+    let done = 0;
+    const queue = [...claimed];
+    const worker = async () => {
+      for (let id = queue.shift(); id !== undefined; id = queue.shift()) {
+        const result = await remove(id).catch((): UploadDeletion => ({ outcome: "unknown" }));
+        try {
+          if (result.outcome === "deleted" || result.outcome === "gone") {
+            await systemRun(this.deps.db, (tx) =>
+              tx.delete(pictureUploads).where(eq(pictureUploads.attachmentId, id)),
+            );
+            done += 1;
+          } else {
+            const note = pictureDeleteNote(result);
+            await systemRun(this.deps.db, (tx) =>
+              tx
+                .update(pictureUploads)
+                .set({ outcome: result.outcome, note })
+                .where(eq(pictureUploads.attachmentId, id)),
+            );
+            // The provider's id for the picture and our fixed words: nothing of a buyer's.
+            console.warn(`outbox: picture ${id} at the texting provider: ${note}`);
+          }
+        } catch {
+          console.warn(`outbox: picture ${id}: ${PICTURE_OUTCOME_NOT_KEPT}`);
+        }
+        tellProgress(options.onProgress);
+      }
+    };
+    await Promise.all(
+      Array.from({ length: Math.min(PICTURE_DELETES_AT_ONCE, claimed.length) }, worker),
+    );
+    return done;
   }
 
   /**
@@ -1963,16 +2258,18 @@ export class Outbox {
         stored: cars ? inCarOrder(cars.cards, payload.body, wordsFirst) : payload.body,
       };
     });
-    const { providerRef, picturesLeftOut, chatHealth } = await atProvider(outgoing.secrets, () =>
-      this.deps.adapters.messaging.send(outgoing.message, action.idempotencyKey),
+    const { providerRef, picturesLeftOut, picturesNotSent, chatHealth, uploads } = await atProvider(
+      outgoing.secrets,
+      () => this.deps.adapters.messaging.send(outgoing.message, action.idempotencyKey),
     );
     return {
       providerRef,
       ...(chatHealth
         ? { chatHealth: { conversationId: payload.conversationId, health: chatHealth } }
         : {}),
+      ...(uploads ? { uploads } : {}),
       // The cars are still marked shown below: the buyer read their cards, if not their photos.
-      note: picturesLeftOut ? picturesLeftOutNote(picturesLeftOut) : undefined,
+      note: picturesNote({ picturesLeftOut, picturesNotSent }),
       finalize: async (tx) => {
         if (payload.approval) {
           // The provider has taken the text. The link's time is counted again from now, in

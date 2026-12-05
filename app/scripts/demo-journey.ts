@@ -165,7 +165,11 @@ async function journey(
           })),
         ]
       ).flatMap((piece) =>
-        piece.type === "media" ? [`[photo: ${piece.url}]`] : withoutLinks(payments, piece.value),
+        piece.type === "media"
+          ? [`[photo: ${piece.url}]`]
+          : piece.type === "picture"
+            ? [`[picture: ${piece.filename}]`]
+            : withoutLinks(payments, piece.value),
       );
       show("ambaron", lines);
     }

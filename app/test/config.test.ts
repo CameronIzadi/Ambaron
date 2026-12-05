@@ -74,6 +74,27 @@ describe("settings", () => {
     expect(config.LINQ_FROM_NUMBER).toBe("+15550109999");
   });
 
+  it("uploads photos wherever Linq is set, unless PHOTO_DELIVERY says link, and links on the stand-in", () => {
+    const linq = {
+      LINQ_API_KEY: "k",
+      LINQ_WEBHOOK_SECRET: SIGNING,
+      LINQ_FROM_NUMBER: "+15550109999",
+    };
+    // On by default where Linq is connected (the owner's decision of 4 December 2026).
+    expect(loadConfig(env(linq)).PHOTO_DELIVERY).toBe("upload");
+    expect(loadConfig(env({ ...linq, PHOTO_DELIVERY: "link" })).PHOTO_DELIVERY).toBe("link");
+    // The stand-in fetches no photo, so the default there is the address, and it starts.
+    expect(loadConfig(env({})).PHOTO_DELIVERY).toBe("link");
+    expect(loadConfig(env({ PHOTO_DELIVERY: "link" })).PHOTO_DELIVERY).toBe("link");
+    expect(loadConfig(env({ ...linq, PHOTO_DELIVERY: "upload" })).PHOTO_DELIVERY).toBe("upload");
+    expect(whatItSays(() => loadConfig(env({ PHOTO_DELIVERY: "upload" })))).toContain(
+      "PHOTO_DELIVERY=upload needs Linq's settings",
+    );
+    expect(whatItSays(() => loadConfig(env({ ...linq, PHOTO_DELIVERY: "bytes" })))).toContain(
+      "PHOTO_DELIVERY",
+    );
+  });
+
   it("refuses part of the Linq settings, naming what is missing and no value", () => {
     const all = {
       LINQ_API_KEY: LOOKS_SECRET,

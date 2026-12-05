@@ -20,10 +20,16 @@ export interface ResolvedAddress {
 /** Looks a name up. Tests pass their own, so nothing reaches the network. */
 export type SiteLookup = (hostname: string) => Promise<readonly ResolvedAddress[]>;
 
-/** What one request sends besides its address: its headers and the signal that ends it. */
+/**
+ * What one request sends besides its address: its headers and the signal that ends it, and for
+ * the one PUT made through this path (a picture's bytes to the texting provider's presigned
+ * address, src/channels/linq.ts) its method and body. A GET when no method is given.
+ */
 export interface SiteRequestInit {
   headers: Record<string, string>;
   signal: AbortSignal;
+  method?: "GET" | "PUT";
+  body?: Uint8Array;
 }
 
 /** One answer, its body not yet read. */
@@ -207,10 +213,10 @@ export function pinnedConnector(
 }
 
 /**
- * The real transport: one GET through undici's `request`, which dispatches once and follows no
- * redirect (undici's fetch sends a GET again after a 421, which is why it is not used), over a
- * connection made by `pinnedConnector` to the checked address. Its own Agent per request, one
- * connection, released on every way out.
+ * The real transport: one request (a GET unless the init says PUT) through undici's `request`,
+ * which dispatches once and follows no redirect (undici's fetch sends a request again after a
+ * 421, which is why it is not used), over a connection made by `pinnedConnector` to the checked
+ * address. Its own Agent per request, one connection, released on every way out.
  */
 export function pinnedTransport(connect: TlsConnect = tlsConnect): SiteFetch {
   return async (url, init, pinned) => {
@@ -237,7 +243,8 @@ export function pinnedTransport(connect: TlsConnect = tlsConnect): SiteFetch {
     };
     try {
       const answer = await undiciRequest(url, {
-        method: "GET",
+        method: init.method ?? "GET",
+        ...(init.body !== undefined ? { body: init.body } : {}),
         headers: init.headers,
         signal: init.signal,
         dispatcher: agent,

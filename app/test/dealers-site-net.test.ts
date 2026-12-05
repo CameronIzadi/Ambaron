@@ -269,6 +269,36 @@ describe("the real transport, on a connection that dials nothing", () => {
     expect(site.asked).toHaveLength(1);
   });
 
+  it("makes a PUT with its body once, when one is asked for, to the checked address", async () => {
+    const bytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
+    const site = noDial((written, theirs) => {
+      const check = () => {
+        // The answer comes once the whole body has arrived after the headers.
+        if (written().endsWith(Buffer.from(bytes).toString("latin1"))) {
+          theirs.off("data", check);
+          theirs.write("HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n");
+        }
+      };
+      theirs.on("data", check);
+    });
+    const answer = await pinnedTransport(site.connect)(
+      "https://uploads.example/attachments/1?X-Amz-Signature=abc",
+      {
+        headers: { "Content-Type": "image/jpeg" },
+        signal: new AbortController().signal,
+        method: "PUT",
+        body: bytes,
+      },
+      PINNED,
+    );
+    await answer.release();
+    expect(answer.status).toBe(200);
+    expect(site.asked.map((options) => options.host)).toEqual([PINNED.address]);
+    expect(site.written()).toContain("PUT /attachments/1?X-Amz-Signature=abc HTTP/1.1\r\n");
+    expect(site.written().toLowerCase()).toContain(`content-length: ${bytes.byteLength}\r\n`);
+    expect(site.written().split("PUT ").length - 1).toBe(1);
+  });
+
   it("fails without dialling when the address cannot be reached, having asked only for it", async () => {
     const site = noDial();
     await expect(

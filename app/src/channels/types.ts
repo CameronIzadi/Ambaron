@@ -13,11 +13,83 @@ import type { DealerEmailAdapter } from "../dealers/types.js";
 export type OutboundMedia = { url: string };
 
 /**
- * One part of a text made of ordered parts: words, or a picture by its public address. A car
- * card is a photo followed by its words, and an alert can hold several (docs/listings.md,
- * "The card").
+ * The picture types a picture given as bytes may be, decided from its first bytes
+ * (pictureTypeOf in src/channels/pictures.ts) and never from an address or a header.
  */
-export type OutboundPart = { type: "text"; value: string } | { type: "media"; url: string };
+export type PictureType = "image/jpeg" | "image/png" | "image/gif" | "image/heic";
+
+/**
+ * A picture given as its bytes, held in memory for the one send it is part of. The adapter hands
+ * it to the provider itself (Linq's pre-upload); nothing of it is written to disk or the database.
+ */
+export interface PictureBytes {
+  bytes: Uint8Array;
+  contentType: PictureType;
+  /** Our own name for the file, made by code (never one a host or a dealer chose). */
+  filename: string;
+}
+
+/**
+ * One part of a text made of ordered parts: words, a picture by its public address, or a picture
+ * given as bytes. A car card is a photo followed by its words, and an alert can hold several
+ * (docs/listings.md, "The card"). A picture by address is fetched by the provider, or, with
+ * PHOTO_DELIVERY=upload, by our own fetch and then given to the provider as bytes
+ * (src/channels/linq.ts); a picture as bytes comes from code that has the bytes already.
+ */
+export type OutboundPart =
+  | { type: "text"; value: string }
+  | { type: "media"; url: string }
+  | ({ type: "picture" } & PictureBytes);
+
+/** Whether a part is a picture, by address or as bytes. */
+export function isPicturePart(part: OutboundPart): boolean {
+  return part.type === "media" || part.type === "picture";
+}
+
+/**
+ * Why a picture was left out of a text before it was sent, in our own closed list. The text went
+ * out with its other parts, the picture's words among them; the text is never refused for one.
+ */
+export type PictureLeftOutCause =
+  | "not_https"
+  | "private_address"
+  | "unreachable"
+  | "host_refused"
+  | "too_large"
+  | "not_a_type"
+  | "timed_out"
+  | "upload_refused"
+  | "upload_unknown"
+  | "too_many";
+
+/**
+ * One picture left out before sending, with what is kept of why: its cause and, as they apply,
+ * the host name of the picture's address (never the rest of it), the HTTP status of the host's
+ * or the provider's answer, the provider's code and the provider's id for its request (the same
+ * tests as a refusal's, isProviderTraceId). Never anyone's words.
+ */
+export interface PictureLeftOut {
+  cause: PictureLeftOutCause;
+  host?: string | undefined;
+  status?: number | undefined;
+  code?: number | undefined;
+  traceId?: string | undefined;
+}
+
+/**
+ * Where the bytes of a picture by address come from when the adapter is to upload it: one fetch,
+ * made with every safeguard the source owns, ended by `signal`. Never throws: every way it fails
+ * is a cause.
+ */
+export interface PictureSource {
+  bytesOf(
+    url: string,
+    signal: AbortSignal,
+  ): Promise<
+    | { ok: true; bytes: Uint8Array; contentType: PictureType }
+    | { ok: false; leftOut: PictureLeftOut }
+  >;
+}
 
 export interface OutboundMessage {
   to: string;
@@ -56,12 +128,75 @@ export interface SendResult {
    */
   picturesLeftOut?: ProviderRefusal | undefined;
   /**
+   * The pictures left out before the text was sent, in the text's order: a picture the adapter
+   * could not fetch or hand to the provider. The text went out with the rest of its parts.
+   */
+  picturesNotSent?: PictureLeftOut[] | undefined;
+  /**
    * The provider's word on the chat's health, when its answer carried one in a form the adapter
    * could read whole (Linq's chat.health_status, read strictly by readLinqHealth). Never a
    * reason to fail a send: an answer without one, or with one that cannot be read, leaves it out.
    */
   chatHealth?: ChatHealth | undefined;
+  /**
+   * The pictures this send uploaded to the provider, by the provider's ids for them, so that each
+   * is deleted there once its text is settled (docs/listings.md, "Photos sent as bytes"). Left out
+   * when the send uploaded none.
+   */
+  uploads?: SendUploads | undefined;
 }
+
+/**
+ * The provider's ids of the pictures one send uploaded. `used`: those in the request that went
+ * out, or whose outcome is not known, which are deleted once the provider reports the text
+ * delivered or failed, or after a while. `unused`: those in no request that can have gone out
+ * (a request the provider definitely refused, or none made), which are deleted at once.
+ */
+export interface SendUploads {
+  used: string[];
+  unused: string[];
+}
+
+// The uploads of a send that ended in an error, kept beside the error and read by the outbox.
+const errorUploads = new WeakMap<object, SendUploads>();
+
+/**
+ * Gives an error the uploads of the send it ended, and hands the error back. Nothing is kept
+ * for an error that is not an object or for a send that uploaded nothing.
+ */
+export function withUploads<E>(error: E, uploads: SendUploads | undefined): E {
+  if (
+    uploads !== undefined &&
+    uploads.used.length + uploads.unused.length > 0 &&
+    typeof error === "object" &&
+    error !== null
+  ) {
+    errorUploads.set(error, uploads);
+  }
+  return error;
+}
+
+/** The uploads of the send an error ended (withUploads), or undefined. */
+export function uploadsOf(error: unknown): SendUploads | undefined {
+  return typeof error === "object" && error !== null ? errorUploads.get(error) : undefined;
+}
+
+/**
+ * What became of the one request to delete a picture uploaded to the provider. `deleted`: the
+ * provider deleted it. `gone`: the provider refused because it has no such picture, so it is
+ * gone already. `refused`: any other clear refusal. `unknown`: no clear answer. Only numbers and
+ * the provider's id for the request are kept (isProviderTraceId), never its words.
+ */
+export type UploadDeletion =
+  | { outcome: "deleted" }
+  | { outcome: "gone" }
+  | { outcome: "refused"; status: number; code?: number | undefined; traceId?: string | undefined }
+  | {
+      outcome: "unknown";
+      status?: number | undefined;
+      code?: number | undefined;
+      traceId?: string | undefined;
+    };
 
 /**
  * What is kept of a provider's definite refusal: two numbers and, when the provider gave one that
@@ -110,6 +245,11 @@ export interface MessagingAdapter {
    * DefiniteFailure means the provider clearly refused. Any other error means "unknown".
    */
   shareContactCard(chatId: string): Promise<void>;
+  /**
+   * Deletes one picture this adapter uploaded, by the provider's id for it: one request and never
+   * a second, whatever came of it. Never throws. Left out by a provider that keeps no uploads.
+   */
+  deleteUpload?(attachmentId: string): Promise<UploadDeletion>;
 }
 
 export interface Adapters {

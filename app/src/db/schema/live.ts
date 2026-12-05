@@ -52,6 +52,50 @@ export const ownerFaults = pgTable(
 );
 
 /**
+ * What became of the one request to delete a picture at the texting provider (UploadDeletion in
+ * src/channels/types.ts): "refused" or "unknown". A row whose picture was deleted, or found gone
+ * already, is removed; one of these is kept a while for the owner to read, then removed. A CHECK
+ * in the picture uploads' rights migration holds the column to these words.
+ */
+export type PictureUploadOutcome = "refused" | "unknown";
+
+/**
+ * One row for each picture uploaded to the texting provider for a text (docs/listings.md, "Photos
+ * sent as bytes"), so that it is deleted there once and never kept: at once when no request that
+ * went out used it, when the provider reports its text delivered or failed, or else at `due_at`,
+ * 48 hours after the send. It holds the provider's ids and the text's action id, a plain uuid
+ * with no foreign key, and nothing of a buyer: no customer id, so it outlives a buyer's deletion,
+ * whose pictures are still deleted at the provider. Only owner-role code in src/actions/outbox.ts
+ * reaches it; the run role has no right on it at all.
+ */
+export const pictureUploads = pgTable(
+  "picture_uploads",
+  {
+    /** The provider's id for the picture (Linq's attachment_id, a UUID). */
+    attachmentId: uuid("attachment_id").primaryKey(),
+    /** The text it was uploaded for. */
+    actionId: uuid("action_id").notNull(),
+    /** The provider's id for the text that carried it, once the provider took that text. */
+    messageRef: text("message_ref"),
+    /** When it is to be deleted, at the latest. */
+    dueAt: ts("due_at").notNull(),
+    /** When a pass claimed it for its one delete request: it is never asked again. */
+    claimedAt: ts("claimed_at"),
+    /** Why the one delete request did not delete it, or null. */
+    outcome: text("outcome").$type<PictureUploadOutcome>(),
+    /** Our fixed words for that, with the provider's status, code and trace id. */
+    note: text("note"),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (table) => [
+    // The pass looks for unclaimed rows that are due, and the webhook for a text's rows.
+    index("picture_uploads_due").on(table.dueAt).where(sql`${table.claimedAt} is null`),
+    index("picture_uploads_message").on(table.messageRef),
+    index("picture_uploads_action").on(table.actionId),
+  ],
+);
+
+/**
  * Where a buyer's deletion stands (docs/deletion.md): the step it is to carry on from, in order
  * "provider", "last_text", "rows", then "done". A CHECK in the deletions' rights migration holds
  * the column to these words.

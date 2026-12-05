@@ -40,7 +40,7 @@ import { StripePayments } from "./billing/stripe.js";
 import type { PlanLinks, ProviderChange } from "./billing/types.js";
 import { FakeMessaging } from "./channels/fake.js";
 import { type LinqHealthReading, LinqMessaging } from "./channels/linq.js";
-import type { Adapters } from "./channels/types.js";
+import type { Adapters, PictureSource } from "./channels/types.js";
 import {
   type Config,
   googleSignInOn,
@@ -74,6 +74,7 @@ import { QuoteStore } from "./dealers/quote-store.js";
 import { S3MailStore, SesDealerEmail } from "./dealers/ses.js";
 import type { SesInboundOptions } from "./dealers/ses-inbound.js";
 import { agentNameFault, type DealerSiteReader } from "./dealers/site.js";
+import type { SiteFetch, SiteLookup } from "./dealers/site-net.js";
 import { SnsVerifier } from "./dealers/sns.js";
 import { type DeletionPass, Deletions } from "./deletion/deletions.js";
 import { PASS_REFUSAL_TEXT } from "./deletion/wording.js";
@@ -84,6 +85,7 @@ import { databaseHealth } from "./http/health.js";
 import { ListingCalls } from "./listings/calls.js";
 import { ListingDesk } from "./listings/desk.js";
 import { FakeListings } from "./listings/fake.js";
+import { DealerPhotoSource } from "./listings/photo-fetch.js";
 import { ListingSweep } from "./listings/sweep.js";
 import type { ListingProvider } from "./listings/types.js";
 import { VisorListings } from "./listings/visor.js";
@@ -149,6 +151,16 @@ export interface Overrides {
   welcome?: boolean;
   /** What the Linq adapter and the OpenAI client send their requests with. Tests pass their own, so nothing reaches the network. */
   fetch?: typeof fetch;
+  /**
+   * Where the Linq adapter reads a photo with PHOTO_DELIVERY=upload. Tests pass one built on their
+   * own lookup and transport, so no photo host is asked.
+   */
+  photoSource?: PictureSource;
+  /**
+   * The lookup and the transport of the one PUT of a picture's bytes to Linq's presigned address.
+   * Tests pass their own, so no upload host is asked.
+   */
+  uploadTransport?: { lookup: SiteLookup; fetch: SiteFetch };
   /**
    * The gates a buyer's text passes before any model is asked, in place of the ones wired
    * here. Only for tests of the runner's seam. Nothing else may pass it.
@@ -430,6 +442,16 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
             fromNumber: linq.fromNumber,
             baseUrl: config.LINQ_BASE_URL,
             ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
+            ...(overrides.uploadTransport
+              ? {
+                  uploadLookup: overrides.uploadTransport.lookup,
+                  uploadFetch: overrides.uploadTransport.fetch,
+                }
+              : {}),
+            // PHOTO_DELIVERY=upload: the app reads each photo and hands Linq the bytes.
+            ...(config.PHOTO_DELIVERY === "upload"
+              ? { pictures: overrides.photoSource ?? new DealerPhotoSource() }
+              : {}),
           }),
         }
       : (fakes as Adapters));
@@ -1030,6 +1052,9 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     await router?.sweepTurnedAway().finally(beat);
     // And the stored cars whose time is up (docs/listings.md, rule 4).
     await listingSweep.run().finally(beat);
+    // And the pictures uploaded to the texting provider that are due for deletion there, each
+    // asked about once (docs/listings.md, "Photos sent as bytes"). It never throws.
+    await outbox.deletePictureUploads({ onProgress: beat }).finally(beat);
     // And the trace's steps past TRACE_KEPT_DAYS, a batch a pass.
     await tracePass().finally(beat);
     // The dealer list (docs/dealers.md): the confirmation emails recorded and not sent, which
@@ -1345,6 +1370,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     passWaitlist: { db, now: () => clock.now(), settings: config, vault },
     dealerPages: dealerInvitePage,
     onDeliveryFailed: (providerRef) => outbox.markUndelivered("linq", providerRef),
+    // The pictures a text carried are deleted at Linq once it is delivered or has failed for good.
+    onMessageSettled: (providerRef) => outbox.markPicturesDue(providerRef),
     onChatHealth: chatHealthFromWebhook,
     // A bounce or a complaint is recorded on the stored email and acted on: the dealer list's
     // no (docs/dealers.md). One that matches no stored email yet is held and applied later.

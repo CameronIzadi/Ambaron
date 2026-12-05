@@ -193,7 +193,8 @@ const WORDS_ONLY_KEY = `${KEY}:without-pictures`;
 
 /** The `message` of a request's body. */
 const messageOf = (call: Call | undefined) =>
-  (call?.body as { message?: { idempotency_key?: string } } | undefined)?.message;
+  (call?.body as { message?: { idempotency_key?: string; parts?: unknown[] } } | undefined)
+    ?.message;
 
 /** A Linq that refuses every message with a picture in it, and answers words alone with `then`. */
 function refusesPictures(status: number, code: number, then: Answer = () => sentOk()) {
@@ -321,22 +322,34 @@ describe("a text whose pictures Linq refuses", () => {
     expect(tooLong.calls).toHaveLength(1);
   });
 
-  it("makes no second request when the words joined would pass the limit on length", async () => {
-    const linq = refusesPictures(400, 1005);
-    const half = "w".repeat(5_000);
-    const full: OutboundMessage = {
+  it("refuses before sending a text whose words, joined without its pictures, would pass the limit on length", async () => {
+    const around = (each: number): OutboundMessage => ({
       ...CARDS,
       parts: [
-        { type: "text", value: half },
+        { type: "text", value: "w".repeat(each) },
         { type: "media", url: "https://dealer-a.example/crv.jpg" },
-        { type: "text", value: half },
+        { type: "text", value: "w".repeat(each) },
       ],
-    };
-    // 10,000 characters in two parts pass; joined by a blank line they are 10,002.
-    const error = await failure(adapter(linq.fn).send(full, KEY));
+    });
+    // 10,000 characters in two parts would pass on their own; joined by a blank line, as a
+    // picture left out joins them, they are 10,002, so the text is refused and nothing is sent.
+    const over = refusesPictures(400, 1005);
+    const error = await failure(adapter(over.fn).send(around(5_000), KEY));
     expect(error).toBeInstanceOf(DefiniteFailure);
-    expect(error.message).toContain("Linq code 1005");
-    expect(linq.calls).toHaveLength(1);
+    expect(error.message).toBe(
+      "not sent to Linq: the text's words, joined without its pictures, are longer than 10,000 characters",
+    );
+    expect(over.calls).toHaveLength(0);
+
+    // 9,998 characters joined by a blank line are exactly 10,000: the text goes, and after Linq
+    // refuses its picture the words go alone.
+    const fits = refusesPictures(400, 1005);
+    const sent = await adapter(fits.fn).send(around(4_999), KEY);
+    expect(sent.picturesLeftOut).toEqual({ status: 400, code: 1005 });
+    expect(fits.calls).toHaveLength(2);
+    expect(messageOf(fits.calls[1])?.parts).toEqual([
+      { type: "text", value: `${"w".repeat(4_999)}\n\n${"w".repeat(4_999)}` },
+    ]);
   });
 
   it("reports a refusal of the second request as that refusal, and makes no third", async () => {

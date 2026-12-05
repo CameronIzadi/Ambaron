@@ -135,7 +135,7 @@ export function cleanListingAddress(value: unknown): string | null {
  * reached. The parser writes every form of an IPv4 number as four decimal parts and an IPv6
  * one in brackets.
  */
-function isPublicHost(hostname: string): boolean {
+export function isPublicHost(hostname: string): boolean {
   if (hostname.startsWith("[") || /^\d+\.\d+\.\d+\.\d+$/.test(hostname)) {
     return false;
   }
@@ -186,8 +186,8 @@ export function countPhotos(photos: readonly unknown[]): number {
  * the photo is the first of its first five whose address passes rule 5, holds no stock
  * marker, and ends in a type the texting provider lists (isSendablePicture). A dealer's photo
  * in another type, such as .webp, is passed over: Linq refused a whole text that held one. That
- * is not the whole of the cause, since Linq also refused a text whose photos all ended in .jpg,
- * and the cause is open (docs/listings.md, rule 10).
+ * is not the whole of the cause, since Linq also refused a text whose photos all ended in .jpg:
+ * some dealers' photo hosts refuse Linq's fetcher (docs/listings.md, "Photos sent as bytes").
  */
 export function choosePhoto(photos: readonly unknown[], minForReal: number): string | null {
   if (countPhotos(photos) < minForReal) {

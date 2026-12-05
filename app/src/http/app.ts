@@ -87,6 +87,12 @@ export interface HttpDeps {
    */
   onDeliveryFailed?: ((providerRef: string) => Promise<unknown>) | undefined;
   /**
+   * Told when the texting provider reports, in a delivery that passed its signature check, that a
+   * text of ours was delivered or will not arrive (readLinqEvent's `settled`), with the provider's
+   * id for it: the pictures it carried are then deleted at the provider.
+   */
+  onMessageSettled?: ((providerRef: string) => Promise<unknown>) | undefined;
+  /**
    * Told the chat's health that a delivery which passed its signature check carried, whatever its
    * event type (readLinqEvent's `health`), after the delivery's event, if any, was handed to the
    * router. The app wires it to recordChatHealth (src/alerts/store.ts) and says what became of it.
@@ -371,6 +377,15 @@ export function createHttpApp(deps: HttpDeps): Hono {
               `linq: message.failed for message ${read.failed.messageId}, code ${read.failed.code}`,
             );
             await deps.onDeliveryFailed?.(read.failed.messageId);
+          }
+          if (read.settled && deps.onMessageSettled) {
+            // The pictures the text carried are deleted at Linq. If this fails, the delivery is
+            // still acknowledged: housekeeping deletes them when their 48 hours are up.
+            try {
+              await deps.onMessageSettled(read.settled);
+            } catch {
+              console.warn("linq: the pictures of a settled text were left to housekeeping");
+            }
           }
           await recordHealth();
           // Acknowledged, so that Linq does not send it again. The reason is fixed words.

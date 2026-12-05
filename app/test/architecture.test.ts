@@ -317,9 +317,13 @@ describe("boundaries in the code", () => {
     // either, and only owner-role code in src/owner/ reaches it.
     // email_codes (a code mailed to prove an address, docs/account.md, "Signing in by email") is
     // nobody's until it is typed, as signups is, and only src/account/email-codes.ts reaches it.
+    // picture_uploads (a picture uploaded to the texting provider for a text, docs/listings.md,
+    // "Photos sent as bytes") names the text's action by a plain uuid and no buyer, so that it is
+    // still deleted at the provider after a buyer's deletion; only owner-role code reaches it.
     const closed = [
       "signups",
       "email_codes",
+      "picture_uploads",
       "turned_away",
       "waitlist",
       "dealer_invites",
