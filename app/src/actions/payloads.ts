@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { DealerAskMove } from "../dealers/negotiation-wording.js";
 import { DEALER_REPLY_KINDS } from "../dealers/reply-wording.js";
 
 /** A text to the customer. The body may hold {{secret:name}} placeholders, filled at send time. */
@@ -211,6 +212,17 @@ export type RefundPayload = z.infer<typeof RefundPayload>;
 export const DEALER_ASK_KINDS = ["counter", "answer", "accept", "draft"] as const;
 
 /**
+ * The buyer's moves a counter may be (DEALER_ASK_MOVES in src/dealers/negotiation-wording.ts, which
+ * this module does not import at run time: test/dealers-negotiation.test.ts holds the two equal).
+ */
+export const DEALER_ASK_MOVE_NAMES = [
+  "beat_best_quote",
+  "remove_add_ons",
+  "lower_dealer_fee",
+  "best_price",
+] as const satisfies readonly DealerAskMove[];
+
+/**
  * An email to a dealer or a shipper, in one of the buyer's threads (docs/dealers.md). No address
  * is here, and none may be: the object is strict, so an extra field is refused. When the outbox
  * sends it, code reads the thread's row and writes the From and To addresses and the threading
@@ -252,6 +264,11 @@ export const DealerEmailPayload = z
      * codeKind or a plan's row.
      */
     askKind: z.enum(DEALER_ASK_KINDS).optional(),
+    /**
+     * For a counter (askKind "counter"): which of the buyer's moves it is, so the offer line after
+     * a quote never offers again a move the buyer already said YES to with that dealer.
+     */
+    askMove: z.enum(DEALER_ASK_MOVE_NAMES).optional(),
   })
   .refine(
     (payload) =>
@@ -261,7 +278,10 @@ export const DealerEmailPayload = z
         payload.planDealerId === undefined &&
         payload.asksFuture === undefined),
     { message: "an email that waits for the buyer's YES is no fixed reply and none of code's own" },
-  );
+  )
+  .refine((payload) => payload.askMove === undefined || payload.askKind === "counter", {
+    message: "only a counter names a move",
+  });
 export type DealerEmailPayload = z.infer<typeof DealerEmailPayload>;
 
 /** The kinds of email to a dealer that wait for the buyer's YES (DealerEmailPayload.askKind). */

@@ -4,9 +4,11 @@
 // supported, the note lists the supported ones (can_ask), and the text that reports a quote offers
 // the first in the offer order.
 
-import { and, eq, ne } from "drizzle-orm";
+import { and, eq, inArray, ne } from "drizzle-orm";
+import { DealerEmailPayload } from "../actions/payloads.js";
 import type { Tx } from "../db/client.js";
 import { dealerReplyAsks, dealerThreads, passes as passesTable } from "../db/schema/pass.js";
+import { type ActionStatus, actions } from "../db/schema.js";
 import { passLocked } from "./acceptances.js";
 import {
   type DealerAskMove,
@@ -111,14 +113,24 @@ export function checkedQuote(quote: Pick<StoredQuote, "sourceCheck">): boolean {
   return quote.sourceCheck === "amounts_in_text";
 }
 
-/** The one move the offer line names: the first supported in OFFER_ORDER, or none. */
-export function offeredMoveOf(support: MoveSupport): DealerAskMove | undefined {
-  return OFFER_ORDER.find((move) => support.asks.includes(move));
+/**
+ * The one move the offer line names: the first in OFFER_ORDER that is supported and that the buyer
+ * has not already made with this dealer (`made`, movesMade), or none.
+ */
+export function offeredMoveOf(
+  support: MoveSupport,
+  made: readonly DealerAskMove[] = [],
+): DealerAskMove | undefined {
+  return OFFER_ORDER.find((move) => support.asks.includes(move) && !made.includes(move));
 }
 
 /** The figures the offer line names for its move, with the other dealer's name for a counter. */
-export function offeredFigures(support: MoveSupport, otherDealer: string): OfferedMove | undefined {
-  switch (offeredMoveOf(support)) {
+export function offeredFigures(
+  support: MoveSupport,
+  otherDealer: string,
+  made: readonly DealerAskMove[] = [],
+): OfferedMove | undefined {
+  switch (offeredMoveOf(support, made)) {
     case "beat_best_quote":
       return support.beat
         ? { move: "beat_best_quote", otherDealer, otherTotalCents: support.beat.totalCents }
@@ -141,7 +153,8 @@ export function offeredFigures(support: MoveSupport, otherDealer: string): Offer
 
 /**
  * The offer line for the text that reports a quote of this thread (docs/dealers.md, "Negotiation"):
- * the one move the stored quotes support, by OFFER_ORDER, named with its stored figures; none when
+ * the first move the stored quotes support, by OFFER_ORDER, that the buyer has not already made
+ * with this dealer (movesMade), named with its stored figures; none when
  * the quote is no longer the thread's current one, the thread is closed, its pass is not live, an
  * accepted quote locks the pass (passLocked: the buyer's own moves on an open thread still work,
  * but none is offered), an email waits for the buyer's YES, or nothing is supported. Read in the
@@ -187,12 +200,55 @@ export async function offerLineFor(
   const other = moves.support.beat
     ? (await threadNames(tx, input.customerId, moves.support.beat.threadId)).dealer
     : "";
-  const figures = offeredFigures(moves.support, other);
+  // A move the buyer already made with this dealer is not offered again: offered after every
+  // answer, it would put the same question to them each time. They can still ask in their words.
+  const made = await movesMade(tx, input.customerId, moves.thread.id);
+  const figures = offeredFigures(moves.support, other, made);
   if (!figures) {
     return undefined;
   }
   const names = await threadNames(tx, input.customerId, moves.thread.id);
   return offerLine(names.dealer, figures);
+}
+
+/** The states of an email the buyer said YES to that count as the move made: it went or may go. */
+const MADE_STATUSES: ActionStatus[] = ["approved", "sending", "sent", "unknown"];
+
+/**
+ * The moves the buyer has made with a thread's dealer (a thread is one dealer of one pass, by
+ * dealer_threads_pass_dealer): a counter whose ask they answered YES and whose email is approved,
+ * being sent, sent or of unknown outcome. A NO, a void or an expired ask, and an email that
+ * definitely did not go (failed, cancelled), make no move. Read in the buyer's scope or the owner's.
+ */
+export async function movesMade(
+  tx: Tx,
+  customerId: string,
+  threadId: string,
+): Promise<DealerAskMove[]> {
+  const rows = await tx
+    .select({ payload: actions.payload })
+    .from(dealerReplyAsks)
+    .innerJoin(
+      actions,
+      and(eq(actions.id, dealerReplyAsks.actionId), eq(actions.customerId, customerId)),
+    )
+    .where(
+      and(
+        eq(dealerReplyAsks.customerId, customerId),
+        eq(dealerReplyAsks.threadId, threadId),
+        eq(dealerReplyAsks.kind, "counter"),
+        eq(dealerReplyAsks.state, "yes"),
+        inArray(actions.status, MADE_STATUSES),
+      ),
+    );
+  const made: DealerAskMove[] = [];
+  for (const row of rows) {
+    const move = DealerEmailPayload.safeParse(row.payload).data?.askMove;
+    if (move !== undefined && !made.includes(move)) {
+      made.push(move);
+    }
+  }
+  return made;
 }
 
 /** A thread with its current quote and what the stored quotes support for it. */

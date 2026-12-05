@@ -134,6 +134,8 @@ export function passMoveTools(kit: ToolKit): ToolDef<never>[] {
     input: {
       threadId: string;
       kind: "counter" | "answer";
+      /** For a counter: the buyer's move, kept on the email (askMove) for the offer line. */
+      move?: DealerAskMove | undefined;
       write: (moves: NonNullable<Awaited<ReturnType<typeof movesOfThread>>>, car: string) => Chosen;
       label: string;
     },
@@ -163,6 +165,7 @@ export function passMoveTools(kit: ToolKit): ToolDef<never>[] {
       runId: ctx.runId,
       threadId: input.threadId,
       kind: input.kind,
+      move: input.move,
       emailKey: ctx.nextKey(`${input.label}_email`),
       text: negotiationEmailText(chosen.email),
       quoteIds: chosen.quoteIds,
@@ -198,6 +201,7 @@ export function passMoveTools(kit: ToolKit): ToolDef<never>[] {
       ask(ctx, {
         threadId: args.thread,
         kind: "counter",
+        move: args.ask,
         label: "ask_dealer",
         write: (moves, car) => {
           const support = moves.support;

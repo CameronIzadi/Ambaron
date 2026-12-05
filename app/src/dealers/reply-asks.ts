@@ -45,7 +45,12 @@ import {
 } from "./acceptances.js";
 import { askStillAsShown, type StillGo } from "./ask-still.js";
 import { lockDealerKeys } from "./locks.js";
-import { ACCEPT_WORDS, ASK_ANSWERS, askQuestionText } from "./negotiation-wording.js";
+import {
+  ACCEPT_WORDS,
+  ASK_ANSWERS,
+  askQuestionText,
+  type DealerAskMove,
+} from "./negotiation-wording.js";
 import { threadNames } from "./news.js";
 import { firstSubjectOf, openThreadFacts } from "./outgoing.js";
 import type { DealerOutreach } from "./outreach.js";
@@ -93,6 +98,8 @@ export interface ReplyAskRequest {
   runId?: string | undefined;
   threadId: string;
   kind: DealerAskKind;
+  /** For a counter: which of the buyer's moves it is, kept on the email's payload (askMove). */
+  move?: DealerAskMove | undefined;
   /** The email's key: one email, and one ask, for it. */
   emailKey: string;
   /** The email's whole text, greeting to sign-off, with DEALER_STOP_MARKER where the link goes. */
@@ -277,6 +284,7 @@ export class ReplyAsks {
         subject,
         text: input.text,
         askKind: input.kind,
+        ...(input.move !== undefined ? { askMove: input.move } : {}),
       });
       if (!payload.success) {
         return { status: "refused", reason: "shape" };

@@ -5,9 +5,11 @@
 // the database holds the asks to, the offer line after a quote, and the note. Every buyer, dealer,
 // address and car here is invented; nothing reaches the network.
 
+import { randomUUID } from "node:crypto";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { DEALER_EMAIL_HELD } from "../src/actions/outbox.js";
+import { DEALER_ASK_MOVE_NAMES, DealerEmailPayload } from "../src/actions/payloads.js";
 import { call } from "../src/agent/models/scripted.js";
 import {
   allowBuyerApprovedEmail,
@@ -27,6 +29,7 @@ import {
   ASK_ANSWERS,
   ASK_CLOSING,
   askQuestionText,
+  DEALER_ASK_MOVES,
   negotiationEmailText,
   offerLine,
 } from "../src/dealers/negotiation-wording.js";
@@ -40,7 +43,15 @@ import { openThread } from "../src/dealers/threads.js";
 import { anotherEmail, type DealerBuyer, dealerBuyer, finishEvent } from "./dealer-run-fixtures.js";
 import { rowsOf } from "./deletion-fixtures.js";
 import { byBuyerText, freshDatabase, type Harness, harness, refusal } from "./helpers.js";
-import { addInbound, addListing, NOW, PRINTED, PRINTED_TOTAL, unique } from "./quote-fixtures.js";
+import {
+  addInbound,
+  addListing,
+  NOW,
+  PRINTED,
+  PRINTED_TOTAL,
+  QUOTE_TEXT,
+  unique,
+} from "./quote-fixtures.js";
 
 let database: Database;
 let store: QuoteStore;
@@ -1036,6 +1047,151 @@ describe("the offer line after a quote", () => {
         .where(eq(dealerThreads.id, buyer.threadId)),
     );
     expect(await line()).toBeUndefined();
+  });
+});
+
+describe("the offer line after a move the buyer made", () => {
+  const ADD_ONS = "I can ask Coral Springs Honda to take off the add-ons, $495 in all. Want me to?";
+  const FEE = "I can ask Coral Springs Honda to lower their $999 dealer fee. Want me to?";
+
+  /** The buyer asks the dealer for a move through ask_dealer, and the question goes out. */
+  async function move(h: Harness, buyer: DealerBuyer, ask: string) {
+    next = { name: "ask_dealer", args: { thread: buyer.threadId, ask } };
+    h.clock.advanceMinutes(1);
+    await h.text(buyer.phone, "ask them for that");
+    next = undefined;
+    const [row] = await systemRun(database.db, (tx) =>
+      tx
+        .select()
+        .from(dealerReplyAsks)
+        .where(eq(dealerReplyAsks.customerId, buyer.customerId))
+        .orderBy(desc(dealerReplyAsks.createdAt))
+        .limit(1),
+    );
+    if (!row) {
+      throw new Error("no ask was made");
+    }
+    return row;
+  }
+
+  const lineOf = (buyer: DealerBuyer, quoteId: string) =>
+    systemRun(database.db, (tx) =>
+      offerLineFor(tx, { customerId: buyer.customerId, threadId: buyer.threadId, quoteId }),
+    );
+
+  it("names the same moves on the email's payload as ask_dealer offers", () => {
+    expect([...DEALER_ASK_MOVE_NAMES]).toEqual([...DEALER_ASK_MOVES]);
+    const payload = { threadId: randomUUID(), subject: "s", text: "t" };
+    expect(
+      DealerEmailPayload.safeParse({ ...payload, askKind: "counter", askMove: "best_price" })
+        .success,
+    ).toBe(true);
+    // Only a counter names a move.
+    expect(
+      DealerEmailPayload.safeParse({ ...payload, askKind: "answer", askMove: "best_price" })
+        .success,
+    ).toBe(false);
+    expect(DealerEmailPayload.safeParse({ ...payload, askMove: "best_price" }).success).toBe(false);
+  });
+
+  it("keeps the move on the email, and offers the next supported move once the buyer said YES, then none", async () => {
+    const h = app();
+    const { buyer, quote } = await quoted(h);
+    expect(await lineOf(buyer, quote.id)).toBe(ADD_ONS);
+    const first = await move(h, buyer, "remove_add_ons");
+    expect((await actionOf(first.actionId))?.payload).toMatchObject({
+      askKind: "counter",
+      askMove: "remove_add_ons",
+    });
+    h.clock.advanceMinutes(1);
+    await h.text(buyer.phone, "YES");
+    expect((await actionOf(first.actionId))?.status).toBe("sent");
+    // The add-ons were asked about: the dealer fee is offered next, not the same move again.
+    expect(await lineOf(buyer, quote.id)).toBe(FEE);
+    const second = await move(h, buyer, "lower_dealer_fee");
+    h.clock.advanceMinutes(1);
+    await h.text(buyer.phone, "YES");
+    expect((await actionOf(second.actionId))?.status).toBe("sent");
+    // Both made: best_price is never offered unasked, so there is no line at all.
+    expect(await lineOf(buyer, quote.id)).toBeUndefined();
+    // The dealer answers the fee ask with a lower fee: its quote's news carries no offer to lower
+    // the fee again.
+    const answer = await anotherEmail(
+      database,
+      buyer,
+      QUOTE_TEXT.replace("$999.00", "$499.00").replace("$28,500.00", "$29,000.00"),
+    );
+    const lower = await record(
+      buyer.customerId,
+      answer,
+      PRINTED.map((line) =>
+        line.kind === "dealer_fee"
+          ? { ...line, cents: 49_900 }
+          : line.kind === "price"
+            ? { ...line, cents: 2_900_000 }
+            : line,
+      ),
+      PRINTED_TOTAL,
+    );
+    await finishEvent(database, answer.eventId);
+    expect(await lineOf(buyer, lower.id)).toBeUndefined();
+    // The buyer can still ask for it in their own words.
+    const again = await move(h, buyer, "lower_dealer_fee");
+    expect(again).toMatchObject({ kind: "counter", state: "waiting" });
+  });
+
+  it("still offers the move after a NO, a void, an expiry or an email that did not go", async () => {
+    // NO.
+    const h = app();
+    const declined = await quoted(h);
+    await move(h, declined.buyer, "remove_add_ons");
+    h.clock.advanceMinutes(1);
+    await h.text(declined.buyer.phone, "no");
+    expect(await lineOf(declined.buyer, declined.quote.id)).toBe(ADD_ONS);
+
+    // Voided by code (replaced, or the dealer's side changed before the YES).
+    const voided = await quoted(h);
+    const ask = await move(h, voided.buyer, "remove_add_ons");
+    await systemRun(database.db, (tx) =>
+      tx
+        .update(dealerReplyAsks)
+        .set({ state: "void", settledAt: new Date() })
+        .where(eq(dealerReplyAsks.id, ask.id)),
+    );
+    expect(await lineOf(voided.buyer, voided.quote.id)).toBe(ADD_ONS);
+
+    // Expired: a YES past the hours approves nothing.
+    const late = await quoted(h);
+    const expiring = await move(h, late.buyer, "remove_add_ons");
+    h.clock.advanceMinutes(25 * 60);
+    await h.text(late.buyer.phone, "YES");
+    expect(await askState(expiring.id)).toMatchObject({ state: "expired" });
+    expect(await lineOf(late.buyer, late.quote.id)).toBe(ADD_ONS);
+
+    // YES, and the provider refused the email: nothing went, so nothing was asked.
+    const refused = await quoted(h);
+    const fake = h.ambaron.fakeDealerEmail;
+    if (!fake) {
+      throw new Error("the stand-in should be on");
+    }
+    const failing = await move(h, refused.buyer, "remove_add_ons");
+    fake.mode = "refuse";
+    h.clock.advanceMinutes(1);
+    await h.text(refused.buyer.phone, "YES");
+    fake.mode = "ok";
+    expect(await askState(failing.id)).toMatchObject({ state: "yes" });
+    expect((await actionOf(failing.actionId))?.status).toBe("failed");
+    expect(await lineOf(refused.buyer, refused.quote.id)).toBe(ADD_ONS);
+
+    // YES, and the outcome is unknown: it may have gone, so it counts as made.
+    const unsure = await quoted(h);
+    const maybe = await move(h, unsure.buyer, "remove_add_ons");
+    fake.mode = "unknown";
+    h.clock.advanceMinutes(1);
+    await h.text(unsure.buyer.phone, "YES");
+    fake.mode = "ok";
+    expect((await actionOf(maybe.actionId))?.status).toBe("unknown");
+    expect(await lineOf(unsure.buyer, unsure.quote.id)).toBe(FEE);
   });
 });
 
