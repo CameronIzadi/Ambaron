@@ -68,7 +68,17 @@ import {
   storePlan,
   threadOf,
 } from "./pass-plan-fixtures.js";
-import { addInbound, DEALER, NOW, PRINTED, PRINTED_TOTAL, unique, VIN } from "./quote-fixtures.js";
+import {
+  addInbound,
+  addListing,
+  DEALER,
+  NOW,
+  PRINTED,
+  PRINTED_TOTAL,
+  QUOTE_TEXT,
+  unique,
+  VIN,
+} from "./quote-fixtures.js";
 
 let database: Database;
 let store: QuoteStore;
@@ -471,11 +481,15 @@ describe("accept_quote and the YES", () => {
     await setCard(buyer.scope, { name: NAME });
     await calls(h, buyer, "accept_quote", { thread: buyer.threadId });
     expect(seen).toEqual([QUOTE_NOT_CHECKED]);
-    // A checked quote whose email names no car of the thread's.
+    // A checked quote code matched to a stored car that is not the thread's.
     const other = await quoted(h);
+    expect(other.quote.listingId).toBe(other.buyer.listingId);
+    const { listingId: elsewhere } = await addListing(database, other.buyer.customerId, {
+      vin: OTHER_VIN,
+    });
     await systemRun(database.db, (tx) =>
       tx.execute(
-        sql`update dealer_threads set listing_id = null where id = ${other.buyer.threadId}`,
+        sql`update dealer_threads set listing_id = ${elsewhere} where id = ${other.buyer.threadId}`,
       ),
     );
     await calls(h, other.buyer, "accept_quote", { thread: other.buyer.threadId });
@@ -486,6 +500,35 @@ describe("accept_quote and the YES", () => {
       );
       expect(asks).toEqual([]);
     }
+  });
+
+  it("takes a checked quote that names no car as the thread's car, and its email states that car and VIN", async () => {
+    const h = app();
+    // The dealer's reply does not repeat the VIN: the common case. The thread is about one car.
+    const buyer = await dealerBuyer(h, database, {
+      text: QUOTE_TEXT.replace(` for VIN ${VIN}`, ""),
+    });
+    const quote = await record(buyer.customerId, buyer, PRINTED, PRINTED_TOTAL);
+    expect(quote.listingId).toBeNull();
+    expect(quote.sourceCheck).toBe("amounts_in_text");
+    await finishEvent(database, buyer.eventId);
+    await setCard(buyer.scope, { name: NAME });
+    await calls(h, buyer, "accept_quote", { thread: buyer.threadId });
+    const email = await acceptEmail(buyer);
+    expect(email).toContain(`${CAR} (VIN ${VIN})`);
+    expect(lastText(h, buyer)).toBe(
+      askQuestionText({
+        dealer: DEALER_NAME,
+        car: CAR,
+        emailText: email,
+        closing: ACCEPT_WORDS.closing(DEALER_NAME),
+      }),
+    );
+    await says(h, buyer, "YES");
+    expect(lastText(h, buyer)).toBe(ACCEPT_WORDS.sent(DEALER_NAME));
+    const rows = await acceptancesOf(buyer.customerId);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ threadId: buyer.threadId, quoteId: quote.id, ordinal: 1 });
   });
 
   it("sends nothing when the dealer wrote again before the YES", async () => {

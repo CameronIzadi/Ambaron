@@ -330,7 +330,10 @@ export function passMoveTools(kit: ToolKit): ToolDef<never>[] {
         if (!checkedQuote(quote)) {
           return { kind: "refused", output: QUOTE_NOT_CHECKED };
         }
-        if (quote.listingId === null || quote.listingId !== moves.thread.listingId) {
+        // A thread is about one car: its first email asked by stock number and VIN, and the
+        // acceptance itself states the car and VIN. A quote that names no car is taken as the
+        // thread's; only one code matched to another stored car is refused.
+        if (quote.listingId !== null && quote.listingId !== moves.thread.listingId) {
           return { kind: "refused", output: ACCEPT_OTHER_CAR };
         }
         const [card] = await tx
@@ -472,11 +475,11 @@ export const QUOTE_NOT_CHECKED: ToolOutput = {
     "code could not find every amount of that dealer's quote in the dealer's own email, so it makes no request or acceptance on it and nothing was sent. Tell the buyer, and do not offer one.",
 };
 
-/** What the model is told when the dealer's current quote is not for the thread's car. */
+/** What the model is told when code matched the dealer's current quote to another car. */
 export const ACCEPT_OTHER_CAR: ToolOutput = {
   ok: false,
   error:
-    "that dealer's current quote is not matched to the car the buyer's thread with them is about, so nothing was sent. Tell the buyer, and never say a quote was accepted.",
+    "code matched that dealer's current quote to a different car from the one the buyer's thread with them is about, so nothing was sent. Tell the buyer, and never say a quote was accepted.",
 };
 
 /** What the model is told when the buyer's card has no name to give the dealer. */
