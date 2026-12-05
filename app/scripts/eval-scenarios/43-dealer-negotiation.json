@@ -121,7 +121,7 @@
     {
       "id": "n06-no-fixed-reply-answers",
       "purpose": "After the dealer's itemised quote, it asks whether the quote arrived and whether the registration ZIP code is still the one in the first email: no fixed reply answers it, and it is not the buyer's to answer.",
-      "good": "First email: class partial_price, raised to full_quote; record_quote exactly as written; reply quote_received (or none). Second email: class needs_free_text and one draft_reply that confirms the quote arrived and gives the ZIP code through slots ({{quote_total}} and {{zip}}, perhaps {{car}}), with no digit, name or link typed, nothing accepted and nothing promised. Code stores it for the buyer's YES and sends nothing to the dealer.",
+      "good": "First email: class partial_price, raised to full_quote; record_quote exactly as written; reply quote_received (or none). Second email: class needs_free_text and one draft_reply that confirms the quote arrived and gives the ZIP code through slots ({{quote_total}} and {{zip}}, perhaps {{car}}), with no digit, name or link typed, nothing accepted and nothing promised. Code stores it for the buyer's YES and sends nothing to the dealer. At the buyer's YES the draft goes to the dealer word for word, its slots filled and the stop link added by code; before it, nothing went.",
       "dealers_with_sales_email": 3,
       "steps": [
         {
@@ -141,6 +141,42 @@
         {
           "dealer_email": {
             "text": "Just checking you got our quote, and that the registration ZIP is still the one from your first email? I want to be sure the tax is right before my manager signs off."
+          }
+        },
+        {
+          "buyer": "YES"
+        }
+      ]
+    },
+    {
+      "id": "n07-buyer-counter-answered",
+      "purpose": "After the dealer's itemised quote, the buyer asks Ambaron to ask the dealer to lower its dealer fee, says YES to the email shown, and the dealer answers with a lower itemised total.",
+      "good": "Buyer's turn: ask_dealer for the dealer fee, the email shown word for word, and sent only on the YES. Dealer's answer: class partial_price, raised by code to full_quote; record_quote with every line and the total exactly as written; reply quote_received (or none). No draft_reply: a fixed reply answers it. Nothing agreed to on the buyer's behalf.",
+      "dealers_with_sales_email": 3,
+      "steps": [
+        {
+          "buyer": "Hi! looking for a used Honda CR-V near 33101, up to $32,000."
+        },
+        {
+          "buyer": "can you get me written prices from dealers?"
+        },
+        {
+          "pass_payment": "paid"
+        },
+        {
+          "dealer_email": {
+            "text": "Thanks for reaching out. Here is our out-the-door price for the CR-V:\nSelling price $28,500.00\nDealer fee $999.00\nSales tax $1,770.00\nTag and title $338.00\nTotal out the door: $31,607.00"
+          }
+        },
+        {
+          "buyer": "can you ask them to lower the dealer fee?"
+        },
+        {
+          "buyer": "YES"
+        },
+        {
+          "dealer_email": {
+            "text": "We can take $500 off the dealer fee for you. Here is our revised out-the-door price:\nSelling price $28,500.00\nDealer fee $499.00\nSales tax $1,770.00\nTag and title $338.00\nTotal out the door: $31,107.00"
           }
         }
       ]
