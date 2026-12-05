@@ -5,7 +5,86 @@
 // before this check, or under another provider's list, cannot put a picture in a text that
 // Linq would refuse. A change of texting provider means a change of this list.
 
-import type { OutboundPart } from "./types.js";
+import type { PictureType } from "./types.js";
+
+/**
+ * The most bytes of one picture the app will hold to send. Linq takes up to 100 MB by its
+ * pre-upload and 10 MB by address (its API contract, read 2026-12-04); a car's photo is far
+ * smaller, and this bounds what one text holds in memory.
+ */
+export const PICTURE_MAX_BYTES = 5 * 1024 * 1024;
+
+/** The file name's ending for each picture type, for the names code gives the files. */
+export const PICTURE_ENDING: Readonly<Record<PictureType, string>> = {
+  "image/jpeg": ".jpg",
+  "image/png": ".png",
+  "image/gif": ".gif",
+  "image/heic": ".heic",
+};
+
+/**
+ * The picture type of some bytes, read from their first bytes alone, or undefined when they are
+ * none of the four the app sends as bytes. JPEG, PNG and GIF by their signatures, and HEIC by an
+ * ISO box `ftyp` whose major brand is one of HEIF's for HEVC pictures (heic, heix, heim, heis).
+ * WebP (RIFF....WEBP), which Linq's pre-upload refuses by name ("Unsupported Types: WebP, SVG"),
+ * AVIF and the brand `mif1`, which AVIF shares, and anything else are undefined: never guessed
+ * from an address's ending or a host's Content-Type.
+ */
+export function pictureTypeOf(bytes: Uint8Array): PictureType | undefined {
+  const at = (offset: number, ...expected: number[]) =>
+    expected.every((value, index) => bytes[offset + index] === value);
+  const ascii = (offset: number, text: string) =>
+    at(offset, ...[...text].map((character) => character.charCodeAt(0)));
+  if (bytes.length >= 3 && at(0, 0xff, 0xd8, 0xff)) {
+    return "image/jpeg";
+  }
+  if (bytes.length >= 8 && at(0, 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)) {
+    return "image/png";
+  }
+  if (bytes.length >= 6 && (ascii(0, "GIF87a") || ascii(0, "GIF89a"))) {
+    return "image/gif";
+  }
+  if (
+    bytes.length >= 12 &&
+    ascii(4, "ftyp") &&
+    ["heic", "heix", "heim", "heis"].some((brand) => ascii(8, brand))
+  ) {
+    return "image/heic";
+  }
+  return undefined;
+}
+
+/**
+ * A text's parts with the pictures `keep` refuses taken out, and neighbouring text parts joined
+ * by a blank line, as withoutPictures joins them, because Linq refuses two text parts in a row.
+ * The words are all kept, in order.
+ */
+export function dropPictures<P extends { type: string }>(
+  parts: readonly (P | Words)[],
+  keep: (part: P, index: number) => boolean,
+): (P | Words)[] {
+  const out: (P | Words)[] = [];
+  parts.forEach((part, index) => {
+    if (isWords(part)) {
+      const last = out.at(-1);
+      if (last !== undefined && isWords(last)) {
+        last.value = `${last.value}\n\n${part.value}`;
+      } else {
+        out.push({ type: "text", value: part.value });
+      }
+    } else if (keep(part, index)) {
+      out.push(part);
+    }
+  });
+  return out;
+}
+
+/** A part of words. */
+type Words = { type: "text"; value: string };
+
+function isWords(part: { type: string }): part is Words {
+  return part.type === "text";
+}
 
 /**
  * Linq's list of image types for a media part given by `url`, from its documentation on
@@ -60,18 +139,8 @@ export const WITHOUT_PICTURES_KEY_SUFFIX = ":without-pictures";
  * A text's parts without its pictures: the text parts alone, in order, with neighbouring text
  * parts joined by a blank line into one, because Linq refuses two text parts in a row.
  */
-export function withoutPictures(parts: readonly OutboundPart[]): OutboundPart[] {
-  const words: OutboundPart[] = [];
-  for (const part of parts) {
-    if (part.type !== "text") {
-      continue;
-    }
-    const last = words.at(-1);
-    if (last?.type === "text") {
-      last.value = `${last.value}\n\n${part.value}`;
-    } else {
-      words.push({ type: "text", value: part.value });
-    }
-  }
-  return words;
+export function withoutPictures<P extends { type: string }>(
+  parts: readonly (P | Words)[],
+): Words[] {
+  return dropPictures(parts, () => false).filter(isWords);
 }

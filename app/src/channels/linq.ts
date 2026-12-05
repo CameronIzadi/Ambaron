@@ -82,14 +82,25 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import type { ProviderHealth } from "../db/schema.js";
 import { MessageReceived } from "../events/types.js";
-import { WITHOUT_PICTURES_KEY_SUFFIX, withoutPictures } from "./pictures.js";
+import {
+  dropPictures,
+  PICTURE_ENDING,
+  PICTURE_MAX_BYTES,
+  pictureTypeOf,
+  WITHOUT_PICTURES_KEY_SUFFIX,
+  withoutPictures,
+} from "./pictures.js";
 import {
   type ChatHealth,
   DefiniteFailure,
+  isPicturePart,
   isProviderTraceId,
   type MessagingAdapter,
   type OutboundMessage,
   type OutboundPart,
+  type PictureLeftOut,
+  type PictureSource,
+  type PictureType,
   type ProviderRefusal,
   RecipientOptedOut,
   type SendResult,
@@ -439,10 +450,11 @@ function refuseBeforeSending(
 ): void {
   const texts = parts.flatMap((part) => (part.type === "text" ? [part.value] : []));
   const media = parts.flatMap((part) => (part.type === "media" ? [part.url] : []));
+  const pictures = parts.filter(isPicturePart).length;
   if (idempotencyKey.length === 0 || idempotencyKey.length > MAX_KEY_LENGTH) {
     throw new DefiniteFailure("not sent to Linq: the idempotency key must be 1 to 255 characters");
   }
-  if (parts.some((part) => part.type !== "text" && part.type !== "media")) {
+  if (parts.some((part) => part.type !== "text" && !isPicturePart(part))) {
     throw new DefiniteFailure("not sent to Linq: a part is neither words nor a picture");
   }
   // Linq refuses these with 1004 or 1005, which are taken as definite only when Linq says
@@ -471,7 +483,7 @@ function refuseBeforeSending(
   if (texts.reduce((total, value) => total + value.length, 0) > MAX_BODY_LENGTH) {
     throw new DefiniteFailure("not sent to Linq: the text is longer than 10,000 characters");
   }
-  if (media.length > MAX_MEDIA) {
+  if (pictures > MAX_MEDIA) {
     throw new DefiniteFailure("not sent to Linq: more than 40 attachments");
   }
   if (media.some((url) => !url.startsWith("https://"))) {
@@ -489,7 +501,7 @@ function refuseBeforeSending(
  * twice for one opt-out. The confirmation it is for is words alone.
  */
 function refuseOverrideWithPictures(parts: readonly OutboundPart[], override: boolean): void {
-  if (override && parts.some((part) => part.type === "media")) {
+  if (override && parts.some(isPicturePart)) {
     throw new DefiniteFailure(
       "not sent to Linq: a text that answers an opt-out may not carry a picture",
     );
@@ -504,10 +516,10 @@ function refuseOverrideWithPictures(parts: readonly OutboundPart[], override: bo
  */
 function wordsOnlyRetry(
   error: unknown,
-  parts: readonly OutboundPart[],
+  parts: readonly WirePart[],
   idempotencyKey: string,
   to: string,
-): { parts: OutboundPart[]; key: string; refusal: ProviderRefusal } | undefined {
+): { parts: WirePart[]; key: string; refusal: ProviderRefusal } | undefined {
   if (
     // A recipient's opt-out is final for the send: nothing follows it, as words or otherwise.
     error instanceof RecipientOptedOut ||
@@ -536,6 +548,56 @@ function wordsOnlyRetry(
   };
 }
 
+/**
+ * A part as it goes to Linq: words, a picture by address, or a picture Linq already holds from
+ * its pre-upload, named by the attachment id Linq gave it.
+ */
+type WirePart =
+  | { type: "text"; value: string }
+  | { type: "media"; url: string }
+  | { type: "media"; attachmentId: string };
+
+/** How long the pictures of one text may take to fetch and upload, together. */
+export const LINQ_PREPARE_MS = 15_000;
+
+/**
+ * Linq's pre-upload, from its published API contract read on 2026-12-04 (POST /v3/attachments,
+ * RequestUploadRequest and RequestUploadResult): JSON with the file's name, its content type and
+ * its size, answered with an attachment id (a UUID), a presigned `upload_url` the bytes are PUT
+ * to with `required_headers` "exactly as returned", for 15 minutes, and `http_method` always PUT.
+ * Its errors are 400, 401 and 500, and no idempotency key is documented for it. Only the fields
+ * read here are read.
+ */
+const UploadAnswer = z.object({
+  attachment_id: z.string().regex(UUID),
+  upload_url: z.string(),
+  http_method: z.literal("PUT"),
+  required_headers: z.record(z.string(), z.string()),
+});
+
+/**
+ * The headers of Linq's `required_headers` this file will send, lower-cased: the two its contract
+ * shows, and the S3 headers a presigned request can be signed with. Any other name is not sent
+ * and the picture is left out. Content-Length is never set here: the transport sets it from the
+ * body, whose length is checked against Linq's value first.
+ */
+function uploadHeaderAllowed(name: string): boolean {
+  return /^(content-type|content-length|x-amz-[a-z0-9-]{1,64})$/.test(name.toLowerCase());
+}
+
+/** A file name code may give Linq for a picture: our own, plain, with no path in it. */
+const PICTURE_FILENAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
+
+/** The host name of a picture's address, or undefined when it has none to keep. */
+function hostOf(url: string): string | undefined {
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    return /^[a-z0-9.-]{1,253}$/.test(host) ? host : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** A request Linq took, as the send reports it: the message's id, and the chat's health if read. */
 function taken(answer: { id: string; health: ChatHealth | undefined }): SendResult {
   return { providerRef: answer.id, ...(answer.health ? { chatHealth: answer.health } : {}) };
@@ -555,6 +617,15 @@ export interface LinqMessagingOptions {
    * performance.now. Tests pass their own.
    */
   now?: () => number;
+  /**
+   * Set (PHOTO_DELIVERY=upload), every picture by address is fetched by this source and handed
+   * to Linq through its pre-upload, and Linq never fetches an address of ours. Left out
+   * (PHOTO_DELIVERY=link, the default), a picture by address goes to Linq as its address, as it
+   * always did. A picture given as bytes is uploaded either way.
+   */
+  pictures?: PictureSource | undefined;
+  /** How long the pictures of one text may take, together. Defaults to LINQ_PREPARE_MS. */
+  prepareMs?: number;
 }
 
 export class LinqMessaging implements MessagingAdapter {
@@ -583,7 +654,10 @@ export class LinqMessaging implements MessagingAdapter {
     this.timeoutMs = options.timeoutMs ?? 55_000;
     this.fetch = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
     this.now = options.now ?? (() => performance.now());
+    this.prepareMs = options.prepareMs ?? LINQ_PREPARE_MS;
   }
+
+  private readonly prepareMs: number;
 
   /**
    * One message request, and a second only in one case: Linq definitely refused the first,
@@ -637,14 +711,20 @@ export class LinqMessaging implements MessagingAdapter {
     // Every body this send has made, so that a trace id in the second request's answer is
     // checked against the first request's body as well as its own (traceIdOf).
     const bodies: string[] = [];
-    const post = (sent: OutboundPart[], key: string, withOverride: boolean) =>
+    const post = (sent: WirePart[], key: string, withOverride: boolean) =>
       this.post(message.to, sent, key, withOverride, abort.signal, tooLong, bodies);
     try {
+      // Before the one message request: each picture to be uploaded is fetched and handed to
+      // Linq, side by side, inside one limit; one that cannot be is left out, with its words
+      // kept, and never tried again. A text is never refused for a picture.
+      const prepared = await this.prepare(parts, abort.signal);
+      const notSent = prepared.leftOut.length > 0 ? { picturesNotSent: prepared.leftOut } : {};
+      const wire = prepared.parts;
       try {
         // The override, when asked for, goes on this first request and on no other.
-        return taken(await post(parts, idempotencyKey, override));
+        return { ...taken(await post(wire, idempotencyKey, override)), ...notSent };
       } catch (error) {
-        const words = wordsOnlyRetry(error, parts, idempotencyKey, message.to);
+        const words = wordsOnlyRetry(error, wire, idempotencyKey, message.to);
         // Past the limit already, a second request could not be answered, and it is not
         // made: the first refusal stands, and nothing went out. The clock is read as well as
         // the timer's flag, because a late event loop can bring this line past the limit
@@ -657,6 +737,7 @@ export class LinqMessaging implements MessagingAdapter {
         return {
           ...taken(await post(words.parts, words.key, false)),
           picturesLeftOut: words.refusal,
+          ...notSent,
         };
       }
     } finally {
@@ -670,7 +751,7 @@ export class LinqMessaging implements MessagingAdapter {
    */
   private async post(
     to: string,
-    parts: OutboundPart[],
+    parts: WirePart[],
     idempotencyKey: string,
     overrideOptOut: boolean,
     signal: AbortSignal,
@@ -688,10 +769,14 @@ export class LinqMessaging implements MessagingAdapter {
       // Each part rebuilt with only the fields Linq reads, so nothing else a caller put on
       // one is sent.
       message: {
+        // A picture is its address or the attachment id Linq gave it, never both (MediaPart:
+        // "Either `url` or `attachment_id` must be provided, but not both").
         parts: parts.map((part) =>
           part.type === "text"
             ? { type: "text", value: part.value }
-            : { type: "media", url: part.url },
+            : "attachmentId" in part
+              ? { type: "media", attachment_id: part.attachmentId }
+              : { type: "media", url: part.url },
         ),
         idempotency_key: idempotencyKey,
       },
@@ -804,6 +889,251 @@ export class LinqMessaging implements MessagingAdapter {
         numbers.length > 0 ? ` (${numbers.join(", ")})` : ""
       }`,
     );
+  }
+
+  /**
+   * The parts as they go to Linq, and the pictures left out before the send. Words go as they
+   * are. A picture by address goes as its address unless a picture source was given; then it is
+   * fetched by that source and uploaded. A picture given as bytes is uploaded. Every picture to be
+   * fetched or uploaded is worked on side by side with the others, inside one limit of
+   * `prepareMs` (and the send's own signal): one not ready by then is left out as timed out, and
+   * its work is aborted. A picture left out is taken out of the text with its words kept, joined
+   * to their neighbours (dropPictures). Each picture is fetched once and uploaded once, never
+   * again, whatever came of it. Nothing of a picture outlives the send: its bytes are held in
+   * memory only until its upload ends.
+   */
+  private async prepare(
+    parts: readonly OutboundPart[],
+    signal: AbortSignal,
+  ): Promise<{ parts: WirePart[]; leftOut: PictureLeftOut[] }> {
+    const source = this.options.pictures;
+    const work = parts.some(
+      (part) => part.type === "picture" || (part.type === "media" && source !== undefined),
+    );
+    if (!work) {
+      return {
+        parts: parts.map((part) =>
+          part.type === "text"
+            ? { type: "text", value: part.value }
+            : { type: "media", url: (part as { url: string }).url },
+        ),
+        leftOut: [],
+      };
+    }
+    const stop = new AbortController();
+    const onAbort = () => stop.abort();
+    signal.addEventListener("abort", onAbort, { once: true });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<"late">((resolve) => {
+      timer = setTimeout(() => {
+        stop.abort();
+        resolve("late");
+      }, this.prepareMs);
+    });
+    type Ready = { ok: true; part: WirePart } | { ok: false; leftOut: PictureLeftOut };
+    let number = 0;
+    try {
+      const ready = await Promise.all(
+        parts.map(async (part): Promise<Ready | undefined> => {
+          if (part.type === "text") {
+            return undefined;
+          }
+          if (part.type === "media" && source === undefined) {
+            return { ok: true, part: { type: "media", url: part.url } };
+          }
+          number += 1;
+          const host = part.type === "media" ? hostOf(part.url) : undefined;
+          const task = this.pictureFor(part, number, source, stop.signal).catch(
+            (): Ready => ({ ok: false, leftOut: { cause: "upload_unknown" } }),
+          );
+          const outcome = await Promise.race([task, late]);
+          if (outcome === "late" || stop.signal.aborted) {
+            return { ok: false, leftOut: { cause: "timed_out", ...(host ? { host } : {}) } };
+          }
+          return outcome.ok || !host || outcome.leftOut.host
+            ? outcome
+            : { ok: false, leftOut: { ...outcome.leftOut, host } };
+        }),
+      );
+      const leftOut: PictureLeftOut[] = [];
+      const wire = parts.map((part, index): WirePart => {
+        const outcome = ready[index];
+        if (part.type === "text" || outcome === undefined) {
+          return { type: "text", value: (part as { value: string }).value };
+        }
+        if (!outcome.ok) {
+          leftOut.push(outcome.leftOut);
+        }
+        return outcome.ok ? outcome.part : { type: "media", url: "" };
+      });
+      return {
+        parts: dropPictures(wire, (_, index) => ready[index]?.ok === true),
+        leftOut,
+      };
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", onAbort);
+    }
+  }
+
+  /**
+   * One picture made ready for Linq: fetched by the source when it is a picture by address, held
+   * to the type its own bytes say and to PICTURE_MAX_BYTES, and uploaded. Never throws for
+   * anything a host or Linq does.
+   */
+  private async pictureFor(
+    part: Exclude<OutboundPart, { type: "text" }>,
+    number: number,
+    source: PictureSource | undefined,
+    signal: AbortSignal,
+  ): Promise<{ ok: true; part: WirePart } | { ok: false; leftOut: PictureLeftOut }> {
+    let bytes: Uint8Array;
+    let filename: string;
+    if (part.type === "media") {
+      if (!source) {
+        return { ok: true, part: { type: "media", url: part.url } };
+      }
+      const fetched = await source.bytesOf(part.url, signal);
+      if (!fetched.ok) {
+        return fetched;
+      }
+      bytes = fetched.bytes;
+      filename = `photo-${number}${PICTURE_ENDING[fetched.contentType]}`;
+    } else {
+      bytes = part.bytes;
+      filename = PICTURE_FILENAME.test(part.filename)
+        ? part.filename
+        : `picture-${number}${PICTURE_ENDING[part.contentType] ?? ""}`;
+    }
+    if (bytes.byteLength === 0 || bytes.byteLength > PICTURE_MAX_BYTES) {
+      return { ok: false, leftOut: { cause: "too_large" } };
+    }
+    // The type is the bytes' own, whatever the caller or the host said.
+    const contentType = pictureTypeOf(bytes);
+    if (contentType === undefined) {
+      return { ok: false, leftOut: { cause: "not_a_type" } };
+    }
+    const uploaded = await this.upload(bytes, contentType, filename, signal);
+    return uploaded.ok
+      ? { ok: true, part: { type: "media", attachmentId: uploaded.attachmentId } }
+      : uploaded;
+  }
+
+  /**
+   * Linq's pre-upload of one picture: POST /v3/attachments with its name, type and size, then one
+   * PUT of its bytes to the presigned address Linq gave, with the headers Linq requires. Each is
+   * made once: Linq documents no idempotency key for the first, and a picture whose upload was
+   * refused or whose outcome is not known is left out, never uploaded again. A refusal is Linq's
+   * error body with the same status (400 or 401), kept as its status, its code and its trace id by
+   * the same tests as a text's refusal; everything else is unknown. NEVER RUN against Linq.
+   */
+  private async upload(
+    bytes: Uint8Array,
+    contentType: PictureType,
+    filename: string,
+    signal: AbortSignal,
+  ): Promise<{ ok: true; attachmentId: string } | { ok: false; leftOut: PictureLeftOut }> {
+    const unknown = (status?: number): { ok: false; leftOut: PictureLeftOut } => ({
+      ok: false,
+      leftOut: { cause: "upload_unknown", ...(status !== undefined ? { status } : {}) },
+    });
+    const request = JSON.stringify({
+      filename,
+      content_type: contentType,
+      size_bytes: bytes.byteLength,
+    });
+    let status: number;
+    let text: string;
+    let traceHeader: string | null;
+    try {
+      [status, text, traceHeader] = await this.fetch(`${this.base}/v3/attachments`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${this.options.apiKey}`,
+          "Content-Type": "application/json",
+        },
+        body: request,
+        redirect: "error",
+        signal,
+      }).then(
+        async (response) =>
+          [response.status, await response.text(), traceHeaderOf(response)] as const,
+      );
+    } catch {
+      return unknown();
+    }
+    let body: unknown;
+    try {
+      body = JSON.parse(text);
+    } catch {
+      body = undefined;
+    }
+    if (status < 200 || status >= 300) {
+      const refusal = Refusal.safeParse(body);
+      const code = linqCodeOf(body);
+      if (
+        refusal.success &&
+        refusal.data.error.status === status &&
+        (status === 400 || status === 401) &&
+        code !== undefined
+      ) {
+        const traceId = traceIdOf(body, traceHeader, [request], this.options.apiKey);
+        return {
+          ok: false,
+          leftOut: { cause: "upload_refused", status, code, ...(traceId ? { traceId } : {}) },
+        };
+      }
+      return unknown(status);
+    }
+    const answer = UploadAnswer.safeParse(body);
+    if (!answer.success || !isHttpsWithHost(answer.data.upload_url)) {
+      return unknown(status);
+    }
+    const target = new URL(answer.data.upload_url);
+    if (target.username !== "" || target.password !== "") {
+      return unknown(status);
+    }
+    // The headers exactly as Linq requires them, but only of the kinds a presigned PUT is signed
+    // with, and only when they say what this picture is.
+    const headers: Record<string, string> = {};
+    for (const [name, value] of Object.entries(answer.data.required_headers)) {
+      const lower = name.toLowerCase();
+      if (!uploadHeaderAllowed(lower) || /[\r\n]/.test(value)) {
+        return unknown(status);
+      }
+      if (lower === "content-type" && value !== contentType) {
+        return unknown(status);
+      }
+      if (lower === "content-length") {
+        if (value !== String(bytes.byteLength)) {
+          return unknown(status);
+        }
+        continue;
+      }
+      headers[name] = value;
+    }
+    let putStatus: number;
+    try {
+      putStatus = await this.fetch(target.href, {
+        method: "PUT",
+        headers,
+        body: bytes,
+        redirect: "error",
+        signal,
+      }).then(async (response) => {
+        // The answer's words are not read for anything; reading lets the connection go.
+        await response.text().catch(() => "");
+        return response.status;
+      });
+    } catch {
+      return unknown();
+    }
+    if (putStatus >= 200 && putStatus < 300) {
+      return { ok: true, attachmentId: answer.data.attachment_id.toLowerCase() };
+    }
+    return putStatus >= 400 && putStatus < 500
+      ? { ok: false, leftOut: { cause: "upload_refused", status: putStatus } }
+      : unknown(putStatus);
   }
 
   /**

@@ -4,6 +4,7 @@ import { WITHOUT_PICTURES_KEY_SUFFIX, withoutPictures } from "./pictures.js";
 import {
   type ChatHealth,
   DefiniteFailure,
+  isPicturePart,
   type MessagingAdapter,
   type OutboundMessage,
   type OutboundPart,
@@ -101,7 +102,7 @@ export class FakeMessaging implements MessagingAdapter {
       ...(message.media ?? []).map((entry) => ({ type: "media" as const, url: entry.url })),
     ];
     // As the Linq adapter does: the override is for one request of words alone.
-    if (message.confirmsOptOut === true && parts.some((part) => part.type === "media")) {
+    if (message.confirmsOptOut === true && parts.some(isPicturePart)) {
       throw new DefiniteFailure("a text that answers an opt-out may not carry a picture");
     }
     if (message.confirmsOptOut === true) {
@@ -118,7 +119,7 @@ export class FakeMessaging implements MessagingAdapter {
       );
     }
     const refusal = this.refusePictures;
-    if (refusal && parts.some((part) => part.type === "media")) {
+    if (refusal && parts.some(isPicturePart)) {
       this.attempts += 1;
       this.refusedForPictures.push({ message, idempotencyKey });
       const words = withoutPictures(parts);

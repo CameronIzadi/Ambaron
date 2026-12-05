@@ -13,11 +13,82 @@ import type { DealerEmailAdapter } from "../dealers/types.js";
 export type OutboundMedia = { url: string };
 
 /**
- * One part of a text made of ordered parts: words, or a picture by its public address. A car
- * card is a photo followed by its words, and an alert can hold several (docs/listings.md,
- * "The card").
+ * The picture types a picture given as bytes may be, decided from its first bytes
+ * (pictureTypeOf in src/channels/pictures.ts) and never from an address or a header.
  */
-export type OutboundPart = { type: "text"; value: string } | { type: "media"; url: string };
+export type PictureType = "image/jpeg" | "image/png" | "image/gif" | "image/heic";
+
+/**
+ * A picture given as its bytes, held in memory for the one send it is part of. The adapter hands
+ * it to the provider itself (Linq's pre-upload); nothing of it is written to disk or the database.
+ */
+export interface PictureBytes {
+  bytes: Uint8Array;
+  contentType: PictureType;
+  /** Our own name for the file, made by code (never one a host or a dealer chose). */
+  filename: string;
+}
+
+/**
+ * One part of a text made of ordered parts: words, a picture by its public address, or a picture
+ * given as bytes. A car card is a photo followed by its words, and an alert can hold several
+ * (docs/listings.md, "The card"). A picture by address is fetched by the provider, or, with
+ * PHOTO_DELIVERY=upload, by our own fetch and then given to the provider as bytes
+ * (src/channels/linq.ts); a picture as bytes comes from code that has the bytes already.
+ */
+export type OutboundPart =
+  | { type: "text"; value: string }
+  | { type: "media"; url: string }
+  | ({ type: "picture" } & PictureBytes);
+
+/** Whether a part is a picture, by address or as bytes. */
+export function isPicturePart(part: OutboundPart): boolean {
+  return part.type === "media" || part.type === "picture";
+}
+
+/**
+ * Why a picture was left out of a text before it was sent, in our own closed list. The text went
+ * out with its other parts, the picture's words among them; the text is never refused for one.
+ */
+export type PictureLeftOutCause =
+  | "not_https"
+  | "private_address"
+  | "unreachable"
+  | "host_refused"
+  | "too_large"
+  | "not_a_type"
+  | "timed_out"
+  | "upload_refused"
+  | "upload_unknown";
+
+/**
+ * One picture left out before sending, with what is kept of why: its cause and, as they apply,
+ * the host name of the picture's address (never the rest of it), the HTTP status of the host's
+ * or the provider's answer, the provider's code and the provider's id for its request (the same
+ * tests as a refusal's, isProviderTraceId). Never anyone's words.
+ */
+export interface PictureLeftOut {
+  cause: PictureLeftOutCause;
+  host?: string | undefined;
+  status?: number | undefined;
+  code?: number | undefined;
+  traceId?: string | undefined;
+}
+
+/**
+ * Where the bytes of a picture by address come from when the adapter is to upload it: one fetch,
+ * made with every safeguard the source owns, ended by `signal`. Never throws: every way it fails
+ * is a cause.
+ */
+export interface PictureSource {
+  bytesOf(
+    url: string,
+    signal: AbortSignal,
+  ): Promise<
+    | { ok: true; bytes: Uint8Array; contentType: PictureType }
+    | { ok: false; leftOut: PictureLeftOut }
+  >;
+}
 
 export interface OutboundMessage {
   to: string;
@@ -55,6 +126,11 @@ export interface SendResult {
    * provider's words.
    */
   picturesLeftOut?: ProviderRefusal | undefined;
+  /**
+   * The pictures left out before the text was sent, in the text's order: a picture the adapter
+   * could not fetch or hand to the provider. The text went out with the rest of its parts.
+   */
+  picturesNotSent?: PictureLeftOut[] | undefined;
   /**
    * The provider's word on the chat's health, when its answer carried one in a form the adapter
    * could read whole (Linq's chat.health_status, read strictly by readLinqHealth). Never a

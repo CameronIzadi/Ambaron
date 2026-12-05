@@ -17,8 +17,11 @@ import {
   DefiniteFailure,
   isProviderTraceId,
   type OutboundPart,
+  type PictureLeftOut,
+  type PictureLeftOutCause,
   type ProviderRefusal,
   RecipientOptedOut,
+  type SendResult,
 } from "../channels/types.js";
 import type { Clock } from "../core/clock.js";
 import { idempotencyKey } from "../core/ids.js";
@@ -407,6 +410,59 @@ export function picturesLeftOutNote(refusal: ProviderRefusal): string {
 /** The fixed start of picturesLeftOutNote, and the words of its one log line. */
 export const PICTURES_LEFT_OUT =
   "sent without its pictures, which the texting provider refused; the words went out alone";
+
+/** The fixed start of picturesNotSentNote. */
+export const PICTURES_NOT_SENT = "sent with pictures left out before sending, their words kept";
+
+/** Our fixed words for each cause of a picture left out before sending. */
+export const PICTURE_LEFT_OUT_WORDS: Readonly<Record<PictureLeftOutCause, string>> = {
+  not_https: "not a plain https address",
+  private_address: "its address is not on the public internet",
+  unreachable: "its host could not be reached",
+  host_refused: "refused by its host",
+  too_large: "too large",
+  not_a_type: "not a picture type the texting provider takes",
+  timed_out: "not ready in time",
+  upload_refused: "its upload was refused",
+  upload_unknown: "its upload's outcome is not known",
+};
+
+/**
+ * Kept on a text recorded as sent with pictures left out before it was sent
+ * (SendResult.picturesNotSent): fixed words, then for each picture in the text's order its
+ * cause in fixed words, the host name of its address when there was one (never the rest of the
+ * address), and its numbers: the HTTP status, the provider's code and the provider's id for its
+ * request when it passes isProviderTraceId. Never anyone's words.
+ */
+export function picturesNotSentNote(leftOut: readonly PictureLeftOut[]): string {
+  const each = leftOut.map((picture) => {
+    const words = PICTURE_LEFT_OUT_WORDS[picture.cause] ?? PICTURE_LEFT_OUT_WORDS.upload_unknown;
+    const numbers = [
+      ...(smallWhole(picture.status) ? [`HTTP ${picture.status}`] : []),
+      ...(smallWhole(picture.code) ? [`code ${picture.code}`] : []),
+      ...(isProviderTraceId(picture.traceId) ? [`trace ${picture.traceId}`] : []),
+    ];
+    const host =
+      typeof picture.host === "string" && /^[a-z0-9.-]{1,253}$/.test(picture.host)
+        ? `${picture.host}: `
+        : "";
+    return `${host}${words}${numbers.length > 0 ? ` (${numbers.join(", ")})` : ""}`;
+  });
+  return `${PICTURES_NOT_SENT}: ${each.join("; ")}`;
+}
+
+/** The note of a sent text, from what its send reported about its pictures, or undefined. */
+export function picturesNote(
+  result: Pick<SendResult, "picturesLeftOut" | "picturesNotSent">,
+): string | undefined {
+  const notes = [
+    ...(result.picturesNotSent && result.picturesNotSent.length > 0
+      ? [picturesNotSentNote(result.picturesNotSent)]
+      : []),
+    ...(result.picturesLeftOut ? [picturesLeftOutNote(result.picturesLeftOut)] : []),
+  ];
+  return notes.length > 0 ? notes.join(". ") : undefined;
+}
 
 /**
  * The one line logged when the texting provider refuses a text because the buyer opted out with
@@ -1963,8 +2019,9 @@ export class Outbox {
         stored: cars ? inCarOrder(cars.cards, payload.body, wordsFirst) : payload.body,
       };
     });
-    const { providerRef, picturesLeftOut, chatHealth } = await atProvider(outgoing.secrets, () =>
-      this.deps.adapters.messaging.send(outgoing.message, action.idempotencyKey),
+    const { providerRef, picturesLeftOut, picturesNotSent, chatHealth } = await atProvider(
+      outgoing.secrets,
+      () => this.deps.adapters.messaging.send(outgoing.message, action.idempotencyKey),
     );
     return {
       providerRef,
@@ -1972,7 +2029,7 @@ export class Outbox {
         ? { chatHealth: { conversationId: payload.conversationId, health: chatHealth } }
         : {}),
       // The cars are still marked shown below: the buyer read their cards, if not their photos.
-      note: picturesLeftOut ? picturesLeftOutNote(picturesLeftOut) : undefined,
+      note: picturesNote({ picturesLeftOut, picturesNotSent }),
       finalize: async (tx) => {
         if (payload.approval) {
           // The provider has taken the text. The link's time is counted again from now, in
