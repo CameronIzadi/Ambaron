@@ -5,9 +5,10 @@
 //
 // Every amount is written by quoteDollars from stored cents, and every label of a quote's line is
 // cleaned (cleanLabel): no figure here is anything but a stored quote's or a stored line's. No email
-// takes the buyer's name, phone, email address, street address or budget, or another dealer's name:
-// a counter names another dealer's amount and never the dealer. The buyer may be told another
-// dealer's name, in the offer line.
+// takes the buyer's email address, street address or budget, or another dealer's name: a counter
+// names another dealer's amount and never the dealer. The buyer's name and phone number go into one
+// email only, the acceptance of a quote, which the buyer sees word for word before their YES. The
+// buyer may be told another dealer's name, in the offer line.
 
 import { cleanLabel } from "../core/clean.js";
 import { quoteDollars } from "./quote-wording.js";
@@ -63,7 +64,47 @@ export type NegotiationEmail =
       payment?: PaymentAnswer | undefined;
       tradeIn?: TradeInAnswer | undefined;
       programs?: readonly ProgramAnswer[] | undefined;
+    }
+  | {
+      /**
+       * The buyer's acceptance of the dealer's current quote: the one email that carries the
+       * buyer's name and phone number, both from stored rows (accept_quote).
+       */
+      kind: "accept";
+      car: string;
+      vin: string;
+      totalCents: number;
+      /** When the email the quote was read from was stored. */
+      quotedAt: Date;
+      name: string;
+      /** As stored (E.164); printed by usPhone. */
+      phone: string;
     };
+
+/** Florida's clock, on which the date of a dealer's email is written (FLORIDA_TIMEZONE). */
+const FLORIDA_CLOCK = "America/New_York";
+
+/** A moment's date on Florida's clock, written out: "December 5, 2026". */
+export function writtenDate(at: Date): string {
+  return new Intl.DateTimeFormat("en-US", {
+    timeZone: FLORIDA_CLOCK,
+    year: "numeric",
+    month: "long",
+    day: "numeric",
+  }).format(at);
+}
+
+/**
+ * A stored phone number in an ordinary US form, "(305) 555-0123", for a +1 number of ten digits;
+ * any other is printed as its digits, with the plus when it has one.
+ */
+export function usPhone(stored: string): string {
+  const us = /^\+1(\d{3})(\d{3})(\d{4})$/.exec(stored);
+  if (us) {
+    return `(${us[1]}) ${us[2]}-${us[3]}`;
+  }
+  return `${stored.startsWith("+") ? "+" : ""}${stored.replace(/\D/g, "")}`;
+}
 
 /** "a", "a and b", "a, b and c". */
 export function listed(items: readonly string[]): string {
@@ -141,8 +182,17 @@ export function negotiationParagraphs(email: NegotiationEmail): string[] {
         "Please send the itemized out-the-door price on that basis.",
       ];
     }
+    case "accept":
+      return [
+        `The buyer accepts your written out-the-door price of ${quoteDollars(email.totalCents)} for the ${car} (VIN ${cleanLabel(email.vin, 17)}), as itemized in your email of ${writtenDate(email.quotedAt)}.`,
+        `The buyer is ${cleanLabel(email.name, ACCEPT_NAME_MOST)}, and their phone number is ${usPhone(email.phone)}. Please contact them directly to arrange the paperwork and pickup.`,
+        "This is for the price as quoted, and it is not a signed contract. If any figure changes, please send the new itemized price by email first.",
+      ];
   }
 }
+
+/** The most characters of the buyer's name an acceptance gives the dealer. */
+export const ACCEPT_NAME_MOST = 60;
 
 /** The email's whole text: a greeting, its paragraphs, the opt-out line and the sign-off. */
 export function negotiationEmailText(email: NegotiationEmail): string {
@@ -187,6 +237,23 @@ export const ASK_ANSWERS = {
     `I didn't send that email: ${cleanLabel(dealer, 80) || THE_DEALER} has written again since I showed it to you.`,
   changed: (dealer: string) =>
     `I didn't send that email: things have changed with ${cleanLabel(dealer, 80) || THE_DEALER} since I showed it to you.`,
+} as const;
+
+/** The words of accepting a quote and of a deal that fell through, to the buyer. */
+export const ACCEPT_WORDS = {
+  /** The last line of the question that shows the buyer the acceptance email. */
+  closing: (dealer: string) =>
+    `Reply YES and I'll send it. It gives ${cleanLabel(dealer, 80) || THE_DEALER} your name and number, and I won't contact new dealers for you after it. Reply NO and nothing is sent.`,
+  /** The answer to the buyer's YES once the acceptance email is approved. */
+  sent: (dealer: string) =>
+    `Sent. ${cleanLabel(dealer, 80) || THE_DEALER} now has your name and number, and I won't contact new dealers for you. If the deal falls through, tell me.`,
+  /** The one question deal_fell_through texts. */
+  fellQuestion: (dealer: string) =>
+    `Did the deal with ${cleanLabel(dealer, 80) || THE_DEALER} fall through? Reply YES and I'll open your Buying Pass to other dealers again. This can be done once. Reply NO if the deal is still on.`,
+  /** The answer to YES to that question. */
+  reopened: "Okay. Your Buying Pass is open to other dealers again.",
+  /** The answer to NO to it. */
+  unchanged: "Okay, nothing changes.",
 } as const;
 
 /** What the offer line is written from: the move, and the stored figures it names. */

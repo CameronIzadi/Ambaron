@@ -11,7 +11,7 @@
 // inside it, as QuoteStore's is. One question waits for a buyer at a time: a new one about the same
 // dealer replaces the waiting one, and one about another dealer is refused until it is answered.
 
-import { and, desc, eq, gt } from "drizzle-orm";
+import { and, desc, eq, gt, isNull } from "drizzle-orm";
 import type { ActionRow, Outbox } from "../actions/outbox.js";
 import { threadStillBound } from "../actions/outbox.js";
 import {
@@ -25,11 +25,24 @@ import type { Clock } from "../core/clock.js";
 import { idempotencyKey } from "../core/ids.js";
 import type { Db, Tx } from "../db/client.js";
 import { lockCustomer } from "../db/queries.js";
-import { dealerEmails, dealerQuotes, dealerReplyAsks, dealerThreads } from "../db/schema/pass.js";
+import {
+  dealerEmails,
+  dealerQuotes,
+  dealerReplyAsks,
+  dealerThreads,
+  passAcceptances,
+} from "../db/schema/pass.js";
 import { actions, events } from "../db/schema.js";
 import { type Claim, renewClaimForBuyer, systemRun } from "../db/scope.js";
+import {
+  ACCEPTANCES_MAX,
+  type AcceptanceRow,
+  acceptancesOf,
+  fellQuestionOf,
+  liveAcceptanceOf,
+} from "./acceptances.js";
 import { lockDealerKeys } from "./locks.js";
-import { ASK_ANSWERS, askQuestionText } from "./negotiation-wording.js";
+import { ACCEPT_WORDS, ASK_ANSWERS, askQuestionText } from "./negotiation-wording.js";
 import { threadNames } from "./news.js";
 import { firstSubjectOf, openThreadFacts } from "./outgoing.js";
 import type { DealerOutreach } from "./outreach.js";
@@ -405,10 +418,7 @@ export class ReplyAsks {
           ),
         )
         .limit(1);
-      if (!ask) {
-        return { kind: "not_ours" };
-      }
-      const record = async (body: string) =>
+      const record = async (body: string, reason?: string) =>
         (
           await this.deps.outbox.record(tx, {
             customerId: input.customerId,
@@ -417,13 +427,30 @@ export class ReplyAsks {
             payload: { conversationId: input.conversationId, body },
             status: "approved",
             grant: allowMessageToCustomer(
-              "the fixed answer to the buyer's word on an email to a dealer shown to them",
+              reason ??
+                "the fixed answer to the buyer's word on an email to a dealer shown to them",
             ),
           })
         ).action;
-      const question = ask.questionActionId
+      const question = ask?.questionActionId
         ? await actionById(tx, input.customerId, ask.questionActionId)
         : undefined;
+      // "Did the deal fall through?" may be waiting too: the question sent last is the one a YES
+      // or NO answers. One past its hours waits no longer.
+      let fell = await fellQuestionOf(tx, input.customerId);
+      const fellAsked = fell?.fellQuestionActionId
+        ? await actionById(tx, input.customerId, fell.fellQuestionActionId)
+        : undefined;
+      if (fell && fellAsked && this.pastHours(fellAsked)) {
+        await clearFellQuestion(tx, fell);
+        fell = undefined;
+      }
+      if (fell && fellAsked && (!ask || askedAt(fellAsked) >= askedAt(question))) {
+        return this.answerFell(tx, { ...input, now, fell, question: fellAsked, record });
+      }
+      if (!ask) {
+        return { kind: "not_ours" };
+      }
       if (await this.expiredNow(tx, ask, question)) {
         return { kind: "not_ours" };
       }
@@ -431,20 +458,7 @@ export class ReplyAsks {
         // The question itself is still on its way: the try fails and the event is asked again.
         return { kind: "in_flight" };
       }
-      const [event] = await tx
-        .select({ receivedAt: events.receivedAt })
-        .from(events)
-        .where(and(eq(events.id, input.eventId), eq(events.customerId, input.customerId)))
-        .limit(1);
-      const sentAt = question?.status === "sent" ? question.sentAt : null;
-      const directlyAfter =
-        question !== undefined &&
-        sentAt !== null &&
-        !question.undeliveredAt &&
-        event !== undefined &&
-        event.receivedAt.getTime() >= sentAt.getTime() &&
-        !(await anotherTextBetween(tx, input.customerId, question.id, sentAt, event.receivedAt));
-      if (!directlyAfter) {
+      if (!(await directlyAfter(tx, input, question))) {
         // Never approved on a guess: the question goes again in full, and is the one to answer.
         const again = await record(await this.questionTextOf(tx, ask));
         await tx
@@ -477,8 +491,17 @@ export class ReplyAsks {
             },
           )
         : undefined;
+      // An acceptance is checked again under the buyer's lock: the pass has none that has not
+      // fallen through, fewer than two in all, and the quote the email names.
+      const accepted =
+        ask.kind === "accept" ? await acceptancesOf(tx, input.customerId, ask.passId) : [];
+      const acceptOk =
+        ask.kind !== "accept" ||
+        (ask.quoteIds.length === 1 &&
+          accepted.length < ACCEPTANCES_MAX &&
+          accepted.every((row) => row.fellThroughAt !== null));
       const grant =
-        facts && email?.status === "awaiting_approval"
+        facts && email?.status === "awaiting_approval" && acceptOk
           ? allowBuyerApprovedEmail({ ...facts, answeredYes: true, stillAsShown: true })
           : undefined;
       if (!grant || !email) {
@@ -496,13 +519,149 @@ export class ReplyAsks {
       if (!(await this.deps.outbox.approveWaitingEmail(tx, email.id, grant))) {
         throw new Error("an email the buyer said YES to was no longer waiting");
       }
+      const quoteId = ask.quoteIds[0];
+      if (ask.kind === "accept" && quoteId) {
+        // Written with the approval, in this one transaction: the email and the lock, or neither.
+        await tx.insert(passAcceptances).values({
+          customerId: input.customerId,
+          passId: ask.passId,
+          threadId: ask.threadId,
+          quoteId,
+          actionId: email.id,
+          ordinal: accepted.length + 1,
+          acceptedAt: now,
+        });
+      }
       const approved = await actionById(tx, input.customerId, email.id);
       return {
         kind: "answered",
-        send: [await record(ASK_ANSWERS.sent(names.dealer))],
+        send: [
+          await record(
+            ask.kind === "accept"
+              ? ACCEPT_WORDS.sent(names.dealer)
+              : ASK_ANSWERS.sent(names.dealer),
+          ),
+        ],
         emails: approved ? [approved] : [],
       };
     });
+  }
+
+  /**
+   * The buyer's YES or NO to "did the deal fall through?", inside answer()'s transaction and with
+   * the reply-ask gate's rules: a question still on its way fails the try; one not directly before
+   * the buyer's text is sent again in full as this event's answer; NO clears the question and
+   * changes nothing; YES marks the acceptance fallen through, which reopens the pass once. Nothing
+   * is emailed to the dealer.
+   */
+  private async answerFell(
+    tx: Tx,
+    input: {
+      customerId: string;
+      eventId: string;
+      yes: boolean;
+      now: Date;
+      fell: AcceptanceRow;
+      question: ActionRow;
+      record: (body: string, reason?: string) => Promise<ActionRow>;
+    },
+  ): Promise<ReplyAskAnswer> {
+    const reason =
+      "the fixed answer to the buyer's word on whether their accepted deal fell through";
+    if (input.question.status === "approved" || input.question.status === "sending") {
+      return { kind: "in_flight" };
+    }
+    if (!(await directlyAfter(tx, input, input.question))) {
+      const body = (input.question.payload as Partial<MessagePayload>).body ?? "";
+      const again = await input.record(body, reason);
+      await tx
+        .update(passAcceptances)
+        .set({ fellQuestionActionId: again.id, fellQuestionAt: input.now })
+        .where(eq(passAcceptances.id, input.fell.id));
+      return { kind: "answered", send: [again], emails: [] };
+    }
+    if (!input.yes || input.fell.ordinal !== 1) {
+      await clearFellQuestion(tx, input.fell);
+      return {
+        kind: "answered",
+        send: [await input.record(ACCEPT_WORDS.unchanged, reason)],
+        emails: [],
+      };
+    }
+    await tx
+      .update(passAcceptances)
+      .set({ fellThroughAt: input.now })
+      .where(and(eq(passAcceptances.id, input.fell.id), isNull(passAcceptances.fellThroughAt)));
+    return {
+      kind: "answered",
+      send: [await input.record(ACCEPT_WORDS.reopened, reason)],
+      emails: [],
+    };
+  }
+
+  /**
+   * Texts the buyer "did the deal fall through?" (deal_fell_through), as the owner under the
+   * buyer's lock with the run's claim renewed: only for the live pass's acceptance that has not
+   * fallen through and is its first (a second acceptance locks for good). The text is recorded and
+   * stored on the acceptance, and the caller dispatches it. The same key records once.
+   */
+  async askFellThrough(input: {
+    customerId: string;
+    claim?: Claim | undefined;
+    runId?: string | undefined;
+    key: string;
+    conversationId: string;
+  }): Promise<
+    | { status: "asked"; question: ActionRow }
+    | { status: "refused"; reason: "none" | "reopened_once" }
+  > {
+    return systemRun(this.deps.db, async (tx) => {
+      await lockCustomer(tx, input.customerId);
+      if (input.claim) {
+        await renewClaimForBuyer(tx, input.customerId, input.claim);
+      }
+      const earlier = await this.deps.outbox.findByKey(tx, input.key);
+      if (earlier) {
+        return { status: "asked", question: earlier } as const;
+      }
+      const live = await liveAcceptanceOf(tx, input.customerId);
+      if (!live) {
+        return { status: "refused", reason: "none" } as const;
+      }
+      if (live.ordinal !== 1) {
+        return { status: "refused", reason: "reopened_once" } as const;
+      }
+      const { action } = await this.deps.outbox.record(tx, {
+        customerId: input.customerId,
+        runId: input.runId,
+        kind: "message.send",
+        idempotencyKey: input.key,
+        payload: {
+          conversationId: input.conversationId,
+          body: ACCEPT_WORDS.fellQuestion(
+            (await threadNames(tx, live.customerId, live.threadId)).dealer,
+          ),
+        },
+        status: "approved",
+        grant: allowMessageToCustomer(
+          "the fixed question whether the deal the buyer accepted fell through",
+        ),
+      });
+      await tx
+        .update(passAcceptances)
+        .set({ fellQuestionActionId: action.id, fellQuestionAt: this.deps.clock.now() })
+        .where(eq(passAcceptances.id, live.id));
+      return { status: "asked", question: action } as const;
+    });
+  }
+
+  /** Whether a question recorded as sent went PASS_REPLY_APPROVAL_HOURS ago or more. */
+  private pastHours(asked: ActionRow): boolean {
+    return (
+      asked.status === "sent" &&
+      asked.sentAt !== null &&
+      this.deps.clock.now().getTime() - asked.sentAt.getTime() >= this.approvalHours * 3_600_000
+    );
   }
 
   /**
@@ -569,6 +728,44 @@ async function actionById(
     .where(and(eq(actions.id, actionId), eq(actions.customerId, customerId)))
     .limit(1);
   return row;
+}
+
+/** When a question went: its send, or its recording while it has not gone; 0 for none. */
+function askedAt(question: ActionRow | undefined): number {
+  return (question?.sentAt ?? question?.createdAt)?.getTime() ?? 0;
+}
+
+/**
+ * Whether the buyer's text directly follows a question: the question was sent and not reported
+ * undelivered, the text was received at or after it, and no other text of ours came between.
+ */
+async function directlyAfter(
+  tx: Tx,
+  input: { customerId: string; eventId: string },
+  question: ActionRow | undefined,
+): Promise<boolean> {
+  const sentAt = question?.status === "sent" ? question.sentAt : null;
+  if (!question || sentAt === null || question.undeliveredAt) {
+    return false;
+  }
+  const [event] = await tx
+    .select({ receivedAt: events.receivedAt })
+    .from(events)
+    .where(and(eq(events.id, input.eventId), eq(events.customerId, input.customerId)))
+    .limit(1);
+  return (
+    event !== undefined &&
+    event.receivedAt.getTime() >= sentAt.getTime() &&
+    !(await anotherTextBetween(tx, input.customerId, question.id, sentAt, event.receivedAt))
+  );
+}
+
+/** Takes "did the deal fall through?" off an acceptance: answered NO, or past its hours. */
+async function clearFellQuestion(tx: Tx, acceptance: AcceptanceRow): Promise<void> {
+  await tx
+    .update(passAcceptances)
+    .set({ fellQuestionActionId: null, fellQuestionAt: null })
+    .where(eq(passAcceptances.id, acceptance.id));
 }
 
 async function threadRow(tx: Tx, customerId: string, threadId: string) {

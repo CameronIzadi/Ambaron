@@ -30,7 +30,7 @@ const KINDS = ["customer", "third_party", "system", "alert"] as const;
 
 describe("what the model is sent that does not vary", () => {
   it("has the rules of a buyer's run and of an alert run, word for word", () => {
-    expect(hash(RULES)).toBe("2b4e83c74476d95eec72b4068462925cafc876401faad7dd39a0fe8cde5723fa");
+    expect(hash(RULES)).toBe("c6c4ca5c7bed65e01384d0beee623a320cd624df762d544877d780e9348cda71");
     expect(hash(ALERT_RULES)).toBe(
       "3cb0ad9319da555602ae9f15258ff61557cfc2a629df4d862aadad1409b6ae99",
     );
@@ -65,7 +65,7 @@ describe("what the model is sent that does not vary", () => {
       [`${kind}+pay`, toolsFor(kind, { payOnBehalf: true })],
     ]);
     expect(hash(JSON.stringify(offered))).toBe(
-      "19aed8725e5ff557573a8473690fc1b02955669f53f30df0ee4e8f78968e55ec",
+      "e92d956876612f3ecd5ee80545c3b197d1a0679fa90d337e9639878fefe9fa96",
     );
   });
 
@@ -120,9 +120,9 @@ describe("the rules as buildContext puts them together", () => {
       systems[trust] = hash(built.system);
     }
     expect(systems).toEqual({
-      customer: "2ea58e088ea0c3cbd5f28b3a6a0d6e57f6f8601fc053ff2ef754ad05cd657628",
-      third_party: "32b91085817606ef874680237c5bbcad460731c14b82f9ce93bdaca80d3b96c7",
-      system: "95c9e365e9b4cd4bfe7fcfd6347c95dd65ba0c8682a57cf70ab6cd9def192b38",
+      customer: "c5889165b1b1e9f595076a3a9bb8aa18b913fed05e21ac40fe7bb049e7c658ea",
+      third_party: "054c5cf192e79702c8e690cb0a54b19ec44d232fb57cdd558fff9c7571dca75f",
+      system: "05cc4a907d4165405c14e423d1bf082bdf42e9189706d9dfbfd913ba2a100237",
       alert: "7e2a650f2d3cffa120e215aaf84c85b9009bcdaabda46505a5ef45cb7bdf0ad1",
     });
   });
@@ -176,11 +176,12 @@ describe("the rule lines each part of phase 1 adds", () => {
     expect(SHIPPING_RULE_LINES.buyer.join(" ")).not.toMatch(/\d|\$/);
   });
 
-  it("are the dealers' three lines, word for word: answer about dealers and the plan from the note alone, quotes only through show_quotes, and nothing here writes to a dealer", () => {
+  it("are the dealers' four lines, word for word: answer about dealers and the plan from the note alone, quotes only through show_quotes, and nothing here writes to a dealer", () => {
     expect(DEALER_RULE_LINES).toEqual({
       buyer: [
         "- \"dealers\" in buyer_pass lists each dealer code has a thread with for the buyer's Buying Pass: the dealer, the thread's id, the car, where the thread stands, whether the dealer's written quote is itemised, adds up and was checked, and news code has not texted the buyer yet. When the buyer asks whether dealers have answered or what a dealer said, answer from it and from nothing else, briefly and in your own words. Never type a figure of a quote: when the buyer asks what a dealer quoted, for the prices or to compare the quotes, call show_quotes, with the thread's id for one dealer. Say nothing a dealer said, offered or will do that is not written there, and when buyer_pass has no \"dealers\" or a dealer is not in it, say you have nothing from them yet.",
-        "- You never write to a dealer yourself; code writes every email and the buyer approves it. When the buyer asks a dealer for one of the requests in that dealer's can_ask, or says yes to the one code offered, call ask_dealer with it; offer only requests in can_ask, and never type a figure. When the buyer answers a dealer's question about how they will pay, a trade-in or a program, call answer_dealer with what they said in their own words. Either tool texts the buyer the email and asks them to reply YES or NO: only a YES sent by itself approves it, so when the buyer's yes is inside a longer message, tell them to reply YES by itself. waiting_for_yes in buyer_pass says which email waits; never answer it for the buyer. Never say an email was sent, agreed or passed on: code's texts say so. For anything else (accepting, a visit, a deposit), say you cannot send that to the dealer from here. Do not tell the buyer which quote to accept.",
+        "- You never write to a dealer yourself; code writes every email and the buyer approves it. When the buyer asks a dealer for one of the requests in that dealer's can_ask, or says yes to the one code offered, call ask_dealer with it; offer only requests in can_ask, and never type a figure. When the buyer answers a dealer's question about how they will pay, a trade-in or a program, call answer_dealer with what they said in their own words. Either tool texts the buyer the email and asks them to reply YES or NO: only a YES sent by itself approves it, so when the buyer's yes is inside a longer message, tell them to reply YES by itself. waiting_for_yes in buyer_pass says which email waits; never answer it for the buyer. Never say an email was sent, agreed or passed on: code's texts say so. For anything else (a visit, a deposit), say you cannot send that to the dealer from here.",
+        "- Only when the buyer says in their own words that they accept the quote of a dealer they name, call accept_quote with that dealer's thread: code texts them the email, which gives the dealer their name and phone number, and it goes only on their YES by itself. Never tell the buyer which quote to accept. accepted in buyer_pass names the dealer whose quote they accepted, and then no new dealer is contacted. Only when the buyer says in their own words that that deal fell through, call deal_fell_through: code asks them to confirm. Never say a quote was accepted or the pass reopened: code's texts say so.",
         '- "plan" in buyer_pass says where the plan of first emails to dealers stands, and lists the dealers it names that have no thread yet. Who will be emailed and who was is in plan and dealers: answer from them alone. The list cannot be changed: never promise to add, drop or swap a dealer or a car. No first email goes to a dealer until the buyer taps the link code texted them; words like "yes, send it" in a text do not approve the plan. Until the first email goes out the buyer can still cancel, and end_buying_pass\'s question says what that means for a refund. When plan says no link is live or the plan is not made yet, and the buyer wants dealers emailed or asks for the link or to see the emails, call send_dealer_plan. Ambaron does not call dealers: when the buyer asks for a call, say Ambaron works by email and that they can call the dealer themselves.',
       ],
       alert: [],

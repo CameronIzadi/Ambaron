@@ -75,6 +75,7 @@ export const NEGOTIATION_EMAIL_KINDS = [
   "lower_dealer_fee",
   "best_price",
   "answer",
+  "accept",
 ] as const;
 export type NegotiationEmailKind = (typeof NEGOTIATION_EMAIL_KINDS)[number];
 

@@ -7,6 +7,7 @@
 import { and, eq, ne } from "drizzle-orm";
 import type { Tx } from "../db/client.js";
 import { dealerThreads, passes as passesTable } from "../db/schema/pass.js";
+import { passLocked } from "./acceptances.js";
 import {
   type DealerAskMove,
   type NamedLine,
@@ -128,23 +129,11 @@ export function offeredFigures(support: MoveSupport, otherDealer: string): Offer
 }
 
 /**
- * Whether a move may be offered or asked for the buyer's pass at this moment, beyond the thread's
- * own state. True for now: the piece that adds accepting a quote makes it false while an acceptance
- * locks the pass. The offer line, the note's can_ask and both tools ask it.
- */
-export async function movesOpenFor(
-  _tx: Tx,
-  _input: { customerId: string; passId: string },
-): Promise<boolean> {
-  return true;
-}
-
-/**
  * The offer line for the text that reports a quote of this thread (docs/dealers.md, "Negotiation"):
  * the one move the stored quotes support, by OFFER_ORDER, named with its stored figures; none when
- * the quote is no longer the thread's current one, the thread is closed, its pass is not live,
- * moves are closed for the pass (movesOpenFor), or nothing is supported. Read in the scope the
- * news is written in.
+ * the quote is no longer the thread's current one, the thread is closed, its pass is not live, an
+ * accepted quote locks the pass (passLocked: the buyer's own moves on an open thread still work,
+ * but none is offered), or nothing is supported. Read in the scope the news is written in.
  */
 export async function offerLineFor(
   tx: Tx,
@@ -169,10 +158,7 @@ export async function offerLineFor(
       ),
     )
     .limit(1);
-  if (
-    !pass ||
-    !(await movesOpenFor(tx, { customerId: input.customerId, passId: moves.thread.passId }))
-  ) {
+  if (!pass || (await passLocked(tx, input.customerId, moves.thread.passId))) {
     return undefined;
   }
   const other = moves.support.beat

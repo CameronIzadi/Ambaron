@@ -1,18 +1,29 @@
-// The buyer's own moves in a negotiation (docs/dealers.md, "Negotiation"): ask_dealer and
-// answer_dealer. For a run the buyer's own message started (trust ["customer"]), and not marked
-// `acts`: neither sends anything to a dealer. Each is a choice from a fixed list; code writes the
-// email from stored rows (src/dealers/negotiation-wording.ts), stores it waiting for the buyer's
-// YES beside its ask (ReplyAsks.create), and texts the buyer that email word for word with one
-// fixed question. The email goes only when the buyer replies YES by itself (the reply-ask gate).
+// The buyer's own moves in a negotiation (docs/dealers.md, "Negotiation"): ask_dealer,
+// answer_dealer and accept_quote, and deal_fell_through. For a run the buyer's own message started
+// (trust ["customer"]), and not marked `acts`: none sends anything to a dealer. Each is a choice
+// from a fixed list; code writes the email from stored rows (src/dealers/negotiation-wording.ts),
+// stores it waiting for the buyer's YES beside its ask (ReplyAsks.create), and texts the buyer that
+// email word for word with one fixed question. The email goes only when the buyer replies YES by
+// itself (the reply-ask gate). deal_fell_through texts one fixed question, and the same gate takes
+// its answer.
 //
 // Which asks the stored quotes support is code's (supportedAsks): a call for one they do not
 // support is refused with the ones they do. No figure is ever an argument: every amount the email
-// names is a stored quote's or a stored line's.
+// names is a stored quote's or a stored line's. accept_quote's email is the one that carries the
+// buyer's name and phone number, read here from the buyer's card and their phone row: no other
+// email, text to a dealer or note does, and nothing logs them.
 
+import { and, asc, eq } from "drizzle-orm";
 import { z } from "zod";
 import type { ToolDef, ToolKit, ToolOutput } from "../agent/tools.js";
-import { movesOfThread, movesOpenFor } from "../dealers/moves.js";
+import { cleanLabel } from "../core/clean.js";
+import { dealerEmails } from "../db/schema/pass.js";
+import { customerCards, customerIdentities, listings } from "../db/schema.js";
+import { liveAcceptanceOf } from "../dealers/acceptances.js";
+import { movesOfThread } from "../dealers/moves.js";
 import {
+  ACCEPT_NAME_MOST,
+  ACCEPT_WORDS,
   DEALER_ASK_MOVES,
   type DealerAskMove,
   type NegotiationEmail,
@@ -42,13 +53,6 @@ export const MOVE_NOT_A_THREAD: ToolOutput = {
   ok: false,
   error:
     "that is not one of the buyer's open dealer threads of their live Buying Pass, so nothing was sent. Use a thread id from dealers in buyer_pass.",
-};
-
-/** What the model is told when moves are closed for the pass. */
-export const MOVES_CLOSED: ToolOutput = {
-  ok: false,
-  error:
-    "the buyer's Buying Pass takes no new request to a dealer right now, so nothing was sent. Tell the buyer, and never say anything was sent.",
 };
 
 /** What the model is told when answer_dealer was given nothing to answer. */
@@ -146,9 +150,6 @@ export function passMoveTools(kit: ToolKit): ToolDef<never>[] {
       const moves = await movesOfThread(tx, customerId, input.threadId);
       if (!moves?.thread.passId || moves.thread.status !== "open") {
         return refused(MOVE_NOT_A_THREAD);
-      }
-      if (!(await movesOpenFor(tx, { customerId, passId: moves.thread.passId }))) {
-        return refused(MOVES_CLOSED);
       }
       const names = await threadNames(tx, customerId, moves.thread.id);
       return input.write(moves, names.car ?? "");
@@ -283,5 +284,208 @@ export function passMoveTools(kit: ToolKit): ToolDef<never>[] {
           }),
   };
 
-  return [askDealer, answerDealer] as ToolDef<never>[];
+  const acceptQuote: ToolDef<{ thread: string }> = {
+    name: "accept_quote",
+    description:
+      "Accept one dealer's current written quote for the buyer, by email in words code writes: the price as quoted, the buyer's name and phone number so the dealer can contact them, and that it is not a signed contract. Use only when the buyer says in their own words that they accept a named dealer's quote. Code texts the buyer the email word for word and it goes only if they reply YES by itself. After it, no new dealer is contacted for them.",
+    args: z.strictObject({
+      thread: z.uuid().describe("The dealer's thread, as its thread id in dealers in buyer_pass."),
+    }),
+    trust: ["customer"],
+    label: "plan",
+    // Code's question is the buyer's next step, as for ask_dealer.
+    endsRun: true,
+    async run(ctx, args) {
+      if (!kit.mayText(ctx)) {
+        return NO_MORE_TEXTS;
+      }
+      const asks = ctx.passes?.replyAsks;
+      if (!asks) {
+        return MOVE_CHANNEL_OFF;
+      }
+      const customerId = ctx.scope.customerId;
+      const chosen = await ctx.scope.run(async (tx): Promise<Accepting> => {
+        const moves = await movesOfThread(tx, customerId, args.thread);
+        if (!moves?.thread.passId || moves.thread.status !== "open") {
+          return { kind: "refused", output: MOVE_NOT_A_THREAD };
+        }
+        const live = await liveAcceptanceOf(tx, customerId, moves.thread.passId);
+        if (live) {
+          return {
+            kind: "refused",
+            output: acceptedAlready(
+              (await threadNames(tx, live.customerId, live.threadId)).dealer,
+              live.ordinal === 1,
+            ),
+          };
+        }
+        const quote = moves.current;
+        if (!quote || quote.statedTotalCents === null) {
+          return { kind: "refused", output: ACCEPT_NO_QUOTE };
+        }
+        const [card] = await tx
+          .select({ data: customerCards.data })
+          .from(customerCards)
+          .where(eq(customerCards.customerId, customerId))
+          .limit(1);
+        const name = cleanLabel(card?.data.name, ACCEPT_NAME_MOST);
+        if (name === "") {
+          return { kind: "refused", output: ACCEPT_NO_NAME };
+        }
+        const [phone] = await tx
+          .select({ value: customerIdentities.value })
+          .from(customerIdentities)
+          .where(
+            and(
+              eq(customerIdentities.customerId, customerId),
+              eq(customerIdentities.kind, "phone"),
+            ),
+          )
+          .orderBy(asc(customerIdentities.createdAt))
+          .limit(1);
+        const [car] = moves.thread.listingId
+          ? await tx
+              .select({ vin: listings.vin })
+              .from(listings)
+              .where(
+                and(eq(listings.id, moves.thread.listingId), eq(listings.customerId, customerId)),
+              )
+              .limit(1)
+          : [];
+        const [source] = await tx
+          .select({ at: dealerEmails.createdAt })
+          .from(dealerEmails)
+          .where(and(eq(dealerEmails.id, quote.emailId), eq(dealerEmails.customerId, customerId)))
+          .limit(1);
+        const names = await threadNames(tx, customerId, moves.thread.id);
+        if (!phone || !car?.vin || !source || !names.car) {
+          return { kind: "refused", output: ACCEPT_NO_QUOTE };
+        }
+        return {
+          kind: "written",
+          quoteId: quote.id,
+          dealer: names.dealer,
+          email: {
+            kind: "accept",
+            car: names.car,
+            vin: car.vin,
+            totalCents: quote.statedTotalCents,
+            quotedAt: source.at,
+            name,
+            phone: phone.value,
+          },
+        };
+      });
+      if (chosen.kind === "refused") {
+        return chosen.output;
+      }
+      const result = await asks.create({
+        customerId,
+        claim: ctx.scope.claim,
+        runId: ctx.runId,
+        threadId: args.thread,
+        kind: "accept",
+        emailKey: ctx.nextKey("accept_quote_email"),
+        text: negotiationEmailText(chosen.email),
+        quoteIds: [chosen.quoteId],
+        question: {
+          by: "reply",
+          key: ctx.nextKey("accept_quote"),
+          conversationId: ctx.conversationId,
+          closing: ACCEPT_WORDS.closing(chosen.dealer),
+        },
+      });
+      if (result.status === "refused") {
+        return askRefused(result);
+      }
+      if (!result.question) {
+        return MOVE_CHANNEL_OFF;
+      }
+      return reportAsk(await kit.dispatchText(ctx, result.question));
+    },
+  };
+
+  const dealFellThrough: ToolDef<Record<string, never>> = {
+    name: "deal_fell_through",
+    description:
+      "Text the buyer one fixed question whether the deal with the dealer whose quote they accepted fell through, which they answer YES or NO. Use only when the buyer says in their own words that that deal fell through, was cancelled or is off. Their YES reopens the Buying Pass to other dealers, once for a pass.",
+    args: z.strictObject({}),
+    trust: ["customer"],
+    label: "plan",
+    // The question must be the buyer's latest text from Ambaron for their YES to count.
+    endsRun: true,
+    async run(ctx) {
+      if (!kit.mayText(ctx)) {
+        return NO_MORE_TEXTS;
+      }
+      const asks = ctx.passes?.replyAsks;
+      if (!asks) {
+        return MOVE_CHANNEL_OFF;
+      }
+      const asked = await asks.askFellThrough({
+        customerId: ctx.scope.customerId,
+        claim: ctx.scope.claim,
+        runId: ctx.runId,
+        key: ctx.nextKey("deal_fell_through"),
+        conversationId: ctx.conversationId,
+      });
+      if (asked.status === "refused") {
+        return asked.reason === "none" ? FELL_NONE_ACCEPTED : FELL_REOPENED_ONCE;
+      }
+      const status = await kit.dispatchText(ctx, asked.question);
+      return status === "sent" || status === "already_sent" ? FELL_ASKED : reportAsk(status);
+    },
+  };
+
+  return [askDealer, answerDealer, acceptQuote, dealFellThrough] as ToolDef<never>[];
 }
+
+/** What accept_quote writes from, or what the model is told instead. */
+type Accepting =
+  | { kind: "written"; quoteId: string; dealer: string; email: NegotiationEmail }
+  | { kind: "refused"; output: ToolOutput };
+
+/** What the model is told when the thread has no current written quote with a total to accept. */
+export const ACCEPT_NO_QUOTE: ToolOutput = {
+  ok: false,
+  error:
+    "that dealer has no written out-the-door quote with a total that code can accept for the car, so nothing was sent. Tell the buyer, and never say a quote was accepted.",
+};
+
+/** What the model is told when the buyer's card has no name to give the dealer. */
+export const ACCEPT_NO_NAME: ToolOutput = {
+  ok: false,
+  error:
+    "the dealer needs the buyer's name, and buyer_card has none, so nothing was sent. Ask the buyer what name to give the dealer, save it with update_card, field name, and then call accept_quote again.",
+};
+
+/** What the model is told when the pass already has an acceptance that locks it. */
+export function acceptedAlready(dealer: string, reopenable: boolean): ToolOutput {
+  return {
+    ok: false,
+    error: reopenable
+      ? `the buyer already accepted ${dealer}'s quote, so nothing was sent. Tell the buyer; if that deal fell through, they should say so.`
+      : `the buyer already accepted ${dealer}'s quote after their Buying Pass was reopened once, so nothing was sent and no other quote can be accepted with it. Tell the buyer.`,
+  };
+}
+
+/** What deal_fell_through tells the model when no accepted quote locks the pass. */
+export const FELL_NONE_ACCEPTED: ToolOutput = {
+  ok: false,
+  error:
+    "the buyer has no accepted quote on a live Buying Pass, so nothing was sent. Answer from buyer_pass.",
+};
+
+/** What deal_fell_through tells the model when the pass was already reopened once. */
+export const FELL_REOPENED_ONCE: ToolOutput = {
+  ok: false,
+  error:
+    "the buyer's Buying Pass was already reopened once after an accepted quote, and it cannot be reopened again, so nothing was sent. Tell the buyer briefly.",
+};
+
+/** What deal_fell_through tells the model once its question went out. */
+const FELL_ASKED: ToolOutput = {
+  ok: true,
+  status: "sent",
+  note: "Code has texted the buyer whether the deal fell through, to reply YES or NO. Nothing has changed yet: do not say the pass was reopened, and do not repeat the question.",
+};

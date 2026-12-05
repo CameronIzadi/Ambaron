@@ -28,7 +28,8 @@ import {
   passPlans,
 } from "../db/schema/pass.js";
 import { actions, approvals, listings } from "../db/schema.js";
-import { movesOfThread, movesOpenFor } from "../dealers/moves.js";
+import { liveAcceptanceOf } from "../dealers/acceptances.js";
+import { movesOfThread } from "../dealers/moves.js";
 import type { DealerAskMove } from "../dealers/negotiation-wording.js";
 import { type PassThreadForNote, passThreadsForNote, threadNames } from "../dealers/news.js";
 import { waitingAskOf } from "../dealers/reply-asks.js";
@@ -223,6 +224,11 @@ export interface PassForModel {
    * and what kind of email it is, never its words.
    */
   waiting_for_yes?: { dealer: string; email: string };
+  /**
+   * The dealer whose quote the buyer accepted, while that acceptance locks the live pass, its
+   * thread, and whether the pass may still be reopened, in fixed words. No figure, name or phone.
+   */
+  accepted?: { dealer: string; thread: string; new_dealers: string } | undefined;
   ended_because?: string;
   /** Where the pass's refund stands, in fixed labels (refundLabelOf): for an ended pass. */
   refund?: RefundLabel;
@@ -309,17 +315,42 @@ async function dealersForModel(
   return out;
 }
 
-/** The asks the stored quotes support for an open thread of the live pass, while moves are open. */
+/**
+ * The asks the stored quotes support for an open thread of the live pass: an accepted quote does
+ * not close them (docs/pass.md, "The accepted-quote lock").
+ */
 async function canAskOf(tx: Tx, customerId: string, threadId: string): Promise<DealerAskMove[]> {
   const moves = await movesOfThread(tx, customerId, threadId);
-  if (
-    !moves?.thread.passId ||
-    moves.thread.status !== "open" ||
-    !(await movesOpenFor(tx, { customerId, passId: moves.thread.passId }))
-  ) {
+  if (!moves?.thread.passId || moves.thread.status !== "open") {
     return [];
   }
   return moves.support.asks;
+}
+
+/** What the note says of a pass an accepted quote locks, in fixed words. */
+export const ACCEPTED_NOTE = {
+  reopenable:
+    "no new dealer is contacted; if the buyer says in their own words that this deal fell through, deal_fell_through can reopen the pass once",
+  final:
+    "no new dealer is contacted, and the pass was already reopened once, so it cannot be reopened again",
+} as const;
+
+/** The quote the buyer accepted that locks the live pass, as the note gives it: no figure, no name. */
+async function acceptedForModel(
+  tx: Tx,
+  customerId: string,
+  passId: string,
+): Promise<PassForModel["accepted"]> {
+  const live = await liveAcceptanceOf(tx, customerId, passId);
+  if (!live) {
+    return undefined;
+  }
+  const named = cleanLabel((await threadNames(tx, live.customerId, live.threadId)).dealer, 80);
+  return {
+    dealer: named === "" || named === "The dealer" ? NO_DEALER_NAME : named,
+    thread: live.threadId,
+    new_dealers: live.ordinal === 1 ? ACCEPTED_NOTE.reopenable : ACCEPTED_NOTE.final,
+  };
 }
 
 /** What the note calls each kind of email that waits for the buyer's YES. */
@@ -417,10 +448,12 @@ export async function passForModel(
       );
     const dealers = written?.count ?? 0;
     const yesWaits = await waitingForYes(tx, input.customerId);
+    const accepted = await acceptedForModel(tx, input.customerId, row.id);
     return {
       // First, so the run reads it before anything else of the pass: the buyer's next text may be
       // the YES or NO it waits for.
       ...(yesWaits ? { waiting_for_yes: yesWaits } : {}),
+      ...(accepted ? { accepted } : {}),
       on_sale: input.onSale,
       status: "live",
       live_until: passEndDate(row.endsAt, input.timezone, input.settings),

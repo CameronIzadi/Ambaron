@@ -66,12 +66,14 @@ function optionalsOf(parameters: Record<string, unknown>): [string, Record<strin
 describe("how an optional argument is declared to the model", () => {
   it("requires every argument and lets an optional one be null, for every tool", () => {
     expect(ALL.map((spec) => spec.name).sort()).toEqual([
+      "accept_quote",
       "answer_dealer",
       "ask_dealer",
       "car_details",
       "change_search",
       "compare_cars",
       "create_task",
+      "deal_fell_through",
       "end_buying_pass",
       "end_search",
       "explain_pass_refund",
@@ -383,6 +385,7 @@ describe("every tool's arguments go through that one step", () => {
     // The search tools each take a required id. The ids of send_alert are a list,
     // checked under "ids inside a list" below.
     expect(checked.sort()).toEqual([
+      "accept_quote.thread",
       "answer_dealer.thread",
       "ask_dealer.thread",
       "car_details.listing_id",
