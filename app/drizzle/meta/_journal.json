@@ -386,6 +386,13 @@
       "when": 1796501465834,
       "tag": "0054_dealer_reply_asks_rights",
       "breakpoints": true
+    },
+    {
+      "idx": 55,
+      "version": "7",
+      "when": 1796503591859,
+      "tag": "0055_pass_acceptances",
+      "breakpoints": true
     }
   ]
 }

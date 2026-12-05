@@ -21,6 +21,7 @@ import {
   integer,
   jsonb,
   pgTable,
+  smallint,
   text,
   timestamp,
   uniqueIndex,
@@ -1090,6 +1091,52 @@ export const dealerReplyAsks = pgTable(
       .on(t.customerId)
       .where(sql`${t.state} = 'waiting'`),
     index("dealer_reply_asks_thread").on(t.threadId),
+  ],
+);
+
+/**
+ * One dealer's quote the buyer accepted with their Buying Pass (docs/dealers.md, "Negotiation"):
+ * the pass and thread, the quote, the acceptance email (an email.send with askKind "accept"), its
+ * place (1, or 2 after the one reopening), when the buyer's YES approved it, and when the buyer said
+ * the deal fell through, with the text that asked them so. While a pass has an acceptance that has
+ * not fallen through, it is locked: nothing new starts with a dealer (docs/pass.md). At most two a
+ * pass, at most one not fallen through. Written by the owner only (src/dealers/reply-asks.ts); a run
+ * may read its own and write none. It goes with its pass, its thread and the buyer's customers row.
+ */
+export const passAcceptances = pgTable(
+  "pass_acceptances",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    customerId: uuid("customer_id")
+      .notNull()
+      .references(() => customers.id, { onDelete: "cascade" }),
+    passId: uuid("pass_id")
+      .notNull()
+      .references(() => passes.id, { onDelete: "cascade" }),
+    threadId: uuid("thread_id")
+      .notNull()
+      .references(() => dealerThreads.id, { onDelete: "cascade" }),
+    quoteId: uuid("quote_id")
+      .notNull()
+      .references(() => dealerQuotes.id, { onDelete: "cascade" }),
+    /** The acceptance email, approved by the buyer's YES in the same transaction. */
+    actionId: uuid("action_id")
+      .notNull()
+      .references(() => actions.id),
+    /** 1, or 2 for the acceptance after the pass was reopened once. */
+    ordinal: smallint("ordinal").notNull(),
+    acceptedAt: ts("accepted_at").notNull(),
+    /** When the buyer answered YES to "did the deal fall through?"; null while it holds. */
+    fellThroughAt: ts("fell_through_at"),
+    /** The text that asked whether the deal fell through, while it waits; null otherwise. */
+    fellQuestionActionId: uuid("fell_question_action_id").references(() => actions.id),
+    fellQuestionAt: ts("fell_question_at"),
+  },
+  (t) => [
+    uniqueIndex("pass_acceptances_pass_ordinal").on(t.passId, t.ordinal),
+    uniqueIndex("pass_acceptances_one_live").on(t.passId).where(sql`${t.fellThroughAt} is null`),
+    uniqueIndex("pass_acceptances_action").on(t.actionId),
+    index("pass_acceptances_customer").on(t.customerId),
   ],
 );
 

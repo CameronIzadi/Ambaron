@@ -92,9 +92,12 @@ describe("the tables a buyer's deletion covers", () => {
     // decides a deletion, and the row goes with the buyer's customers row. dealer_reply_asks (an
     // email to a dealer waiting for the buyer's YES, docs/dealers.md, "Negotiation") never decides
     // one either: each row names a dealer thread and a pass, neither null, and cascades from both.
+    // pass_acceptances (a quote the buyer accepted, docs/dealers.md, "Negotiation") is the same: each
+    // row names a pass, a dealer thread and a quote, none null, and cascades from each.
     expect([...cascading].sort()).toEqual([
       "dealer_news",
       "dealer_reply_asks",
+      "pass_acceptances",
       "pass_asks",
       "pass_notices",
       "pass_plan_dealers",
@@ -107,7 +110,7 @@ describe("the tables a buyer's deletion covers", () => {
       select is_nullable as nullable from information_schema.columns
        where table_schema = 'public' and table_name = 'dealer_news' and column_name = 'thread_id'`);
     expect(newsThread).toEqual([{ nullable: "NO" }]);
-    for (const table of ["pass_notices", "pass_plans", "pass_plan_dealers"]) {
+    for (const table of ["pass_notices", "pass_plans", "pass_plan_dealers", "pass_acceptances"]) {
       const pass = await ask<{ nullable: string }>(sql`
         select is_nullable as nullable from information_schema.columns
          where table_schema = 'public' and table_name = ${table} and column_name = 'pass_id'`);
