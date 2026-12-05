@@ -365,6 +365,13 @@
       "when": 1796492472147,
       "tag": "0051_dealer_address_mail",
       "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "7",
+      "when": 1796496381335,
+      "tag": "0052_dealer_sender_domain_grammar",
+      "breakpoints": true
     }
   ]
 }

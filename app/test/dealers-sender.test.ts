@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Database } from "../src/db/client.js";
 import type { DealerEmailVerdicts } from "../src/db/schema/pass.js";
 import { systemRun } from "../src/db/scope.js";
+import { DEALER_NO_SENDER, DOMAIN_NAME_SQL } from "../src/dealers/clean-mail.js";
 import { FREE_MAIL_DOMAINS, isFreeMailDomain } from "../src/dealers/free-mail.js";
 import {
   alignsWith,
@@ -167,12 +168,41 @@ describe("the dealership's own email", () => {
   it("reads an address's domain after its last @, and aligns only equal or a subdomain", () => {
     expect(domainOf("a@b@Shop.example")).toBe("shop.example");
     expect(domainOf("nobody")).toBe("");
-    expect(alignsWith("Shop.example", "shop.example")).toBe(true);
+    expect(alignsWith("shop.example", "shop.example")).toBe(true);
     expect(alignsWith("mail.shop.example", "shop.example")).toBe(true);
     expect(alignsWith("shop.example", "mail.shop.example")).toBe(false);
     expect(alignsWith("myshop.example", "shop.example")).toBe(false);
     expect(alignsWith("", "shop.example")).toBe(false);
     expect(alignsWith("shop.example", "")).toBe(false);
+  });
+
+  it("holds both domains to one grammar: malformed, white space, upper case and null align with nothing", () => {
+    for (const domain of [
+      ".shop.example",
+      "mail..shop.example",
+      "shop.example.",
+      "\tshop.example\t",
+      " shop.example",
+      "shop.example\n",
+      "Shop.example",
+      "SHOP.EXAMPLE",
+      "-mail.shop.example",
+      "mail_x.shop.example",
+      `${"a".repeat(64)}.shop.example`,
+      null,
+      undefined,
+    ]) {
+      expect(alignsWith(domain, "shop.example"), JSON.stringify(domain)).toBe(false);
+    }
+    for (const fromDomain of [".shop.example", "shop..example", "shop.example.", "example"]) {
+      expect(alignsWith("shop.example", fromDomain), fromDomain).toBe(false);
+      expect(alignsWith(`mail.${fromDomain}`, fromDomain), fromDomain).toBe(false);
+    }
+  });
+
+  it("is the same pattern the database's sender rule names", () => {
+    const pattern = /domain_name text := '([^']*)'/.exec(latestRuleSql())?.[1];
+    expect(pattern).toBe(DOMAIN_NAME_SQL);
   });
 });
 
@@ -217,9 +247,13 @@ describe("the database's copy of the rule", () => {
   });
 
   // One table of cases, each asked of both: they must give the same answer every time.
-  const cases: { why: string; facts: SenderFacts; theirs: string }[] = [];
-  const add = (why: string, facts: SenderFacts, theirs = THREAD.theirAddress) =>
-    cases.push({ why, facts, theirs });
+  const cases: { why: string; facts: SenderFacts; theirs: string; nullSigners?: true }[] = [];
+  const add = (
+    why: string,
+    facts: SenderFacts,
+    theirs = THREAD.theirAddress,
+    nullSigners = false,
+  ) => cases.push({ why, facts, theirs, ...(nullSigners ? { nullSigners: true as const } : {}) });
   add("dmarc pass", email(FROM));
   add(
     "dmarc fail",
@@ -262,6 +296,58 @@ describe("the database's copy of the rule", () => {
       }
     }
   }
+  // Domains that are not in DNS's lower-case form as given, and nulls: each aligns with nothing.
+  const MALFORMED = [
+    ".coral-springs-honda.example",
+    "mail..coral-springs-honda.example",
+    "coral-springs-honda.example.",
+    "\tcoral-springs-honda.example\t",
+    " coral-springs-honda.example",
+    "coral-springs-honda.example\n",
+    "CORAL-SPRINGS-HONDA.EXAMPLE",
+    "mail_x.coral-springs-honda.example",
+  ];
+  for (const bad of MALFORMED) {
+    for (const dmarc of ["gray", "unknown"] as const) {
+      add(
+        `spf ${dmarc} ${JSON.stringify(bad)}`,
+        email(FROM, verdicts({ dmarc, dkim: "gray" }), { envelopeDomain: bad }),
+      );
+      add(
+        `dkim ${dmarc} ${JSON.stringify(bad)}`,
+        email(FROM, verdicts({ dmarc, spf: "fail" }), { dkimDomains: [bad] }),
+      );
+      add(
+        `dkim ${dmarc} ${JSON.stringify(bad)} beside a good one`,
+        email(FROM, verdicts({ dmarc, spf: "fail" }), {
+          dkimDomains: ["coral-springs-honda.example", bad],
+        }),
+      );
+    }
+  }
+  add("null signers", email(FROM, verdicts({ dmarc: "gray", spf: "fail" })), FROM, true);
+  add(
+    "null envelope, aligned signer",
+    email(FROM, verdicts({ dmarc: "gray", spf: "pass" }), {
+      envelopeDomain: null,
+      dkimDomains: ["coral-springs-honda.example"],
+    }),
+  );
+  add(
+    "malformed from domain",
+    email("sales@.coral-springs-honda.example", verdicts({ dmarc: "gray" }), {
+      envelopeDomain: "coral-springs-honda.example",
+      dkimDomains: ["coral-springs-honda.example"],
+    }),
+    "sales@.coral-springs-honda.example",
+  );
+  add(
+    "white space in the from domain",
+    email("sales@ coral-springs-honda.example", verdicts({ dmarc: "gray" }), {
+      envelopeDomain: "coral-springs-honda.example",
+    }),
+  );
+  add("no single sender", email(DEALER_NO_SENDER, verdicts({ dmarc: "pass" })));
   add(
     "no from domain",
     email("nobody", verdicts({ dmarc: "gray" }), { envelopeDomain: "" }),
@@ -271,13 +357,13 @@ describe("the database's copy of the rule", () => {
   it("gives the code's answer for every case", async () => {
     const answers = await systemRun(database.db, async (tx) => {
       const got: boolean[] = [];
-      for (const { facts, theirs } of cases) {
+      for (const { facts, theirs, nullSigners } of cases) {
         const result: unknown = await tx.execute(sql`
           select dealer_sender_is_dealership(
             ${facts.fromAddress}, ${theirs},
             ${facts.direction === "out" || facts.verdicts === null ? null : JSON.stringify(facts.verdicts)}::jsonb,
             ${facts.envelopeDomain}::text,
-            ${`{${facts.dkimDomains.map((d) => `"${d}"`).join(",")}}`}::text[]) as answer`);
+            ${nullSigners ? null : `{${facts.dkimDomains.map((d) => `"${d}"`).join(",")}}`}::text[]) as answer`);
         const rows = (Array.isArray(result) ? result : (result as { rows: unknown[] }).rows) as {
           answer: boolean;
         }[];

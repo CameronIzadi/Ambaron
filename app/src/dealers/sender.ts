@@ -6,6 +6,7 @@
 // quote to it as well (dealer_sender_is_dealership, in the dealer-email fixes' rights migration).
 
 import type { DealerEmailVerdicts } from "../db/schema/pass.js";
+import { isDomainName } from "./clean-mail.js";
 import { isFreeMailDomain } from "./free-mail.js";
 
 /** What the rule reads of an inbound email, stored or as its event carries it. */
@@ -41,15 +42,22 @@ export function domainOf(address: string): string {
  * Whether an authenticated domain is aligned with the From address's domain: the same, or a
  * subdomain of it (ending in "." and the From domain). Never a parent of the From domain, and no
  * public-suffix list: stricter than RFC 7489's relaxed alignment, on purpose (docs/dealers.md,
- * known limits).
+ * known limits). Both must be domain names in DNS's lower-case form as given (isDomainName):
+ * nothing is trimmed or lower-cased here, and anything else, null included, aligns with nothing,
+ * as in the database's copy of the rule.
  */
-export function alignsWith(domain: string, fromDomain: string): boolean {
-  const authenticated = domain.trim().toLowerCase();
+export function alignsWith(domain: string | null | undefined, fromDomain: string): boolean {
   return (
-    fromDomain !== "" &&
-    authenticated !== "" &&
-    (authenticated === fromDomain || authenticated.endsWith(`.${fromDomain}`))
+    isDomainName(domain) &&
+    isDomainName(fromDomain) &&
+    (domain === fromDomain || domain.endsWith(`.${fromDomain}`))
   );
+}
+
+/** What follows the last "@" of an address already trimmed and lower-cased, as SQL's substring. */
+function afterLastAt(address: string): string {
+  const at = address.lastIndexOf("@");
+  return at < 0 ? "" : address.slice(at + 1);
 }
 
 /**
@@ -69,11 +77,12 @@ export function isDealershipSender(email: SenderFacts, thread: { theirAddress: s
   }
   const from = email.fromAddress.trim().toLowerCase();
   const theirs = thread.theirAddress.trim().toLowerCase();
-  const domain = domainOf(theirs);
+  const domain = afterLastAt(theirs);
   if (domain === "") {
     return false;
   }
-  if (from !== theirs && (domainOf(from) !== domain || isFreeMailDomain(domain))) {
+  const fromDomain = afterLastAt(from);
+  if (from !== theirs && (fromDomain !== domain || isFreeMailDomain(domain))) {
     return false;
   }
   const { dmarc, spf, dkim } = email.verdicts;
@@ -83,9 +92,7 @@ export function isDealershipSender(email: SenderFacts, thread: { theirAddress: s
   if (dmarc !== "gray" && dmarc !== "unknown") {
     return false;
   }
-  const fromDomain = domainOf(from);
-  const spfAligned =
-    spf === "pass" && email.envelopeDomain !== null && alignsWith(email.envelopeDomain, fromDomain);
+  const spfAligned = spf === "pass" && alignsWith(email.envelopeDomain, fromDomain);
   const dkimAligned =
     dkim === "pass" &&
     email.dkimDomains.length > 0 &&
