@@ -13,12 +13,15 @@ import { call } from "../src/agent/models/scripted.js";
 import { DEALER_RUN_RULES } from "../src/agent/rules/dealer-run.js";
 import {
   ACCEPT_NO_NAME,
+  ACCEPT_OTHER_CAR,
   acceptedAlready,
   FELL_NONE_ACCEPTED,
   FELL_REOPENED_ONCE,
+  QUOTE_NOT_CHECKED,
 } from "../src/billing/pass-move-tools.js";
 import { ACCEPTED_NOTE, passForModel } from "../src/billing/pass-note.js";
 import type { Database } from "../src/db/client.js";
+import { ensureCustomerConversation } from "../src/db/queries.js";
 import {
   dealerEmails,
   dealerReplyAsks,
@@ -27,7 +30,7 @@ import {
 } from "../src/db/schema/pass.js";
 import { actions, runSteps, runs } from "../src/db/schema.js";
 import { type Claim, systemRun } from "../src/db/scope.js";
-import { acceptedLock } from "../src/dealers/acceptances.js";
+import { acceptedLock, passLocked } from "../src/dealers/acceptances.js";
 import {
   ACCEPT_EMAIL_SHOWN,
   BUYER_NAME_SHOWN,
@@ -50,7 +53,7 @@ import { QuoteStore } from "../src/dealers/quote-store.js";
 import type { QuoteLine } from "../src/dealers/quotes.js";
 import { openThread } from "../src/dealers/threads.js";
 import { carAt, listedDealer, sendInThread } from "./dealer-list-fixtures.js";
-import { type DealerBuyer, dealerBuyer, finishEvent } from "./dealer-run-fixtures.js";
+import { anotherEmail, type DealerBuyer, dealerBuyer, finishEvent } from "./dealer-run-fixtures.js";
 import { rowsOf } from "./deletion-fixtures.js";
 import { byBuyerText, freshDatabase, type Harness, harness, refusal, setCard } from "./helpers.js";
 import {
@@ -80,6 +83,8 @@ afterAll(async () => {
 const DEALER_NAME = "Coral Springs Honda";
 const OTHER_NAME = "Boca Toyota";
 const CAR = "2023 Honda CR-V EX-L";
+/** The other dealer's car's VIN, in its email. */
+const OTHER_VIN = "2T3P1RFV5PW123456";
 const NAME = "Jordan Rivera";
 const DOMAIN = "deals.example.org";
 
@@ -162,6 +167,10 @@ async function otherDealer(h: Harness, buyer: DealerBuyer) {
     tx.execute(sql`update dealers set name = ${OTHER_NAME} where id = ${dealer.id}`),
   );
   const listingId = await carAt(h, { scope: buyer.scope, searchId: buyer.searchId }, dealer);
+  // The car's own VIN, in the dealer's email, so the quote is matched to the thread's car.
+  await systemRun(database.db, (tx) =>
+    tx.execute(sql`update listings set vin = ${OTHER_VIN} where id = ${listingId}`),
+  );
   const address = dealer.publishedAddress ?? "";
   const thread = await systemRun(database.db, (tx) =>
     openThread(tx, {
@@ -183,7 +192,12 @@ async function otherDealer(h: Harness, buyer: DealerBuyer) {
     buyer.scope,
     thread.id,
     thread.ourAddress,
-    { text: LOWER_TEXT, from: address, theirAddress: address },
+    {
+      text: `VIN ${OTHER_VIN}
+${LOWER_TEXT}`,
+      from: address,
+      theirAddress: address,
+    },
   );
   const quote = await record(
     buyer.customerId,
@@ -447,26 +461,99 @@ describe("accept_quote and the YES", () => {
     expect(asks).toEqual([]);
   });
 
-  it("sends nothing when the quote it names was replaced before the YES", async () => {
+  it("accepts no quote code could not check against the dealer's email, nor one for another car", async () => {
     const h = app();
+    // A reading whose tag fee is not in the email: not every amount was found there.
     const buyer = await dealerBuyer(h, database);
-    await record(buyer.customerId, buyer, misread(PRINTED), PRINTED_TOTAL + 100);
+    const unchecked = await record(buyer.customerId, buyer, misread(PRINTED), PRINTED_TOTAL + 100);
+    expect(unchecked.sourceCheck).toBe("not_checked");
     await finishEvent(database, buyer.eventId);
     await setCard(buyer.scope, { name: NAME });
     await calls(h, buyer, "accept_quote", { thread: buyer.threadId });
-    // A better reading of the same email replaces the quote.
+    expect(seen).toEqual([QUOTE_NOT_CHECKED]);
+    // A checked quote whose email names no car of the thread's.
+    const other = await quoted(h);
     await systemRun(database.db, (tx) =>
       tx.execute(
-        sql`update events set status = 'processing', attempts = 1, claimed_at = ${NOW} where id = ${buyer.eventId}`,
+        sql`update dealer_threads set listing_id = null where id = ${other.buyer.threadId}`,
       ),
     );
-    await record(buyer.customerId, buyer, PRINTED, PRINTED_TOTAL);
-    await finishEvent(database, buyer.eventId);
+    await calls(h, other.buyer, "accept_quote", { thread: other.buyer.threadId });
+    expect(seen).toEqual([ACCEPT_OTHER_CAR]);
+    for (const one of [buyer, other.buyer]) {
+      const asks = await systemRun(database.db, (tx) =>
+        tx.select().from(dealerReplyAsks).where(eq(dealerReplyAsks.customerId, one.customerId)),
+      );
+      expect(asks).toEqual([]);
+    }
+  });
+
+  it("sends nothing when the dealer wrote again before the YES", async () => {
+    const h = app();
+    const { buyer } = await quoted(h);
+    await calls(h, buyer, "accept_quote", { thread: buyer.threadId });
+    const later = await anotherEmail(database, buyer, "Any questions about the quote?");
+    await finishEvent(database, later.eventId);
     await says(h, buyer, "YES");
-    expect(lastText(h, buyer)).toBe(ASK_ANSWERS.changed(DEALER_NAME));
+    expect(lastText(h, buyer)).toBe(ASK_ANSWERS.dealerWrote(DEALER_NAME));
     const [email] = await emailActions(database.db, buyer.customerId);
     expect(email?.status).toBe("cancelled");
     expect(await acceptancesOf(buyer.customerId)).toEqual([]);
+  });
+
+  it("writes the acceptance only once its email went or may have gone, and holds the lock while it is on its way", async () => {
+    for (const mode of ["refuse", "unknown", "pending"] as const) {
+      const h = app();
+      const { buyer } = await quoted(h);
+      await calls(h, buyer, "accept_quote", { thread: buyer.threadId });
+      const fake = h.ambaron.fakeDealerEmail;
+      if (!fake) throw new Error("the stand-in should be on");
+      const dispatch = vi.spyOn(h.ambaron.outbox, "dispatch");
+      if (mode === "pending") {
+        // The worker stops after the YES was taken and before the email went.
+        dispatch.mockImplementation(async () => {
+          throw new Error("the worker stopped");
+        });
+      } else {
+        fake.mode = mode;
+      }
+      await says(h, buyer, "YES");
+      dispatch.mockRestore();
+      const passId = buyer.passId ?? "";
+      const locked = await systemRun(database.db, (tx) => passLocked(tx, buyer.customerId, passId));
+      const rows = await acceptancesOf(buyer.customerId);
+      if (mode === "refuse") {
+        expect(lastText(h, buyer), mode).toBe(ASK_ANSWERS.refused(DEALER_NAME));
+        expect(rows, mode).toEqual([]);
+        expect(locked, mode).toBe(false);
+      } else if (mode === "unknown") {
+        expect(lastText(h, buyer), mode).toBe(ASK_ANSWERS.unconfirmed(DEALER_NAME));
+        expect(
+          rows.map((row) => row.ordinal),
+          mode,
+        ).toEqual([1]);
+        expect(locked, mode).toBe(true);
+      } else {
+        // Approved and not yet sent: no row, and still locked, so no new dealer is contacted.
+        expect(rows, mode).toEqual([]);
+        expect(locked, mode).toBe(true);
+        expect((await note(h, buyer)).accepted, mode).toEqual({
+          dealer: DEALER_NAME,
+          thread: buyer.threadId,
+          new_dealers: ACCEPTED_NOTE.reopenable,
+        });
+        const dealer = await listedDealer(h);
+        const listingId = await carAt(h, { scope: buyer.scope, searchId: buyer.searchId }, dealer);
+        expect(
+          await openDealerThread(
+            database.db,
+            { settings: h.ambaron.config, domain: DOMAIN, now: h.clock.now() },
+            { customerId: buyer.customerId, listingId, wave: 1 },
+          ),
+          mode,
+        ).toEqual({ status: "refused", reason: OPEN_THREAD_REFUSED.accepted });
+      }
+    }
   });
 });
 
@@ -589,6 +676,30 @@ describe("the lock", () => {
       }
     }
   });
+
+  it("holds at its claim a first email recorded before the lock", async () => {
+    await endEarlierPasses(database);
+    const h = app();
+    const buyer = await passBuyer(h);
+    await storePlan(h, buyer, await members(h, buyer, 1));
+    const firsts = async () =>
+      (await emailActions(database.db, buyer.scope.customerId)).filter(
+        (one) => (one.payload as { codeKind?: string }).codeKind === "first",
+      );
+    const skipped = vi
+      .spyOn(h.ambaron.outbox, "dispatch")
+      .mockResolvedValueOnce({ status: "skipped" });
+    await h.ambaron.passSending.sendDealerEmails();
+    skipped.mockRestore();
+    expect((await firsts())[0]?.status).toBe("approved");
+    await lockedThread(h, buyer);
+    h.clock.advanceMinutes(3);
+    await h.ambaron.outbox.sweepApproved();
+    expect((await firsts())[0]).toMatchObject({
+      status: "failed",
+      error: DEALER_EMAIL_HELD.accepted,
+    });
+  });
 });
 
 /** Another thread of the plan buyer's pass with a stored quote, accepted by hand: the pass is locked. */
@@ -657,6 +768,51 @@ describe("the deal fell through", () => {
     // With nothing locked, deal_fell_through has nothing to ask about.
     await calls(h, buyer, "deal_fell_through", {});
     expect(seen).toEqual([FELL_NONE_ACCEPTED]);
+  });
+
+  it("takes the YES as the answer to the question sent last, never to one that has not gone", async () => {
+    const h = app();
+    const { buyer } = await accepted(h);
+    await calls(h, buyer, "deal_fell_through", {});
+    // A request to the same dealer is recorded after it, its question not yet sent.
+    h.clock.advanceMinutes(1);
+    const unsent = await h.ambaron.passes.replyAsks?.create({
+      customerId: buyer.customerId,
+      threadId: buyer.threadId,
+      kind: "counter",
+      emailKey: unique("ask-email"),
+      text: negotiationEmailText({ kind: "best_price", car: CAR }),
+      quoteIds: [],
+      question: {
+        by: "reply",
+        key: unique("ask-question"),
+        conversationId: await buyer.scope.run((tx) =>
+          ensureCustomerConversation(tx, buyer.customerId),
+        ),
+      },
+    });
+    if (unsent?.status !== "created") throw new Error("no ask was made");
+    await says(h, buyer, "YES");
+    expect(lastText(h, buyer)).toBe(ACCEPT_WORDS.reopened);
+    const [email] = (await emailActions(database.db, buyer.customerId)).filter(
+      (one) => one.id === unsent.email.id,
+    );
+    expect(email?.status).toBe("awaiting_approval");
+  });
+
+  it("is not the gate's once the pass has passed its end, and the question is cleared", async () => {
+    const h = app();
+    const { buyer } = await accepted(h);
+    await calls(h, buyer, "deal_fell_through", {});
+    await systemRun(database.db, (tx) =>
+      tx.execute(
+        sql`update passes set starts_at = ${new Date(h.clock.now().getTime() - 90 * 86_400_000)}, ends_at = ${new Date(h.clock.now().getTime() - 60_000)} where id = ${buyer.passId}`,
+      ),
+    );
+    await says(h, buyer, "YES");
+    expect(lastText(h, buyer)).toBe("hi");
+    const [row] = await acceptancesOf(buyer.customerId);
+    expect(row).toMatchObject({ fellThroughAt: null, fellQuestionActionId: null });
   });
 
   it("changes nothing on NO", async () => {

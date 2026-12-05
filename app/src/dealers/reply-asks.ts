@@ -11,9 +11,9 @@
 // inside it, as QuoteStore's is. One question waits for a buyer at a time: a new one about the same
 // dealer replaces the waiting one, and one about another dealer is refused until it is answered.
 
-import { and, desc, eq, gt, isNull } from "drizzle-orm";
+import { and, desc, eq, isNull } from "drizzle-orm";
 import type { ActionRow, Outbox } from "../actions/outbox.js";
-import { threadStillBound } from "../actions/outbox.js";
+import { DEALER_EMAIL_HELD, threadStillBound } from "../actions/outbox.js";
 import {
   type DealerAskKind,
   DealerEmailPayload,
@@ -27,10 +27,10 @@ import type { Db, Tx } from "../db/client.js";
 import { lockCustomer } from "../db/queries.js";
 import {
   dealerEmails,
-  dealerQuotes,
   dealerReplyAsks,
   dealerThreads,
   passAcceptances,
+  passes,
 } from "../db/schema/pass.js";
 import { actions, events } from "../db/schema.js";
 import { type Claim, renewClaimForBuyer, systemRun } from "../db/scope.js";
@@ -40,14 +40,15 @@ import {
   acceptancesOf,
   fellQuestionOf,
   liveAcceptanceOf,
+  passLocked,
+  recordAcceptance,
 } from "./acceptances.js";
+import { askStillAsShown, type StillGo } from "./ask-still.js";
 import { lockDealerKeys } from "./locks.js";
 import { ACCEPT_WORDS, ASK_ANSWERS, askQuestionText } from "./negotiation-wording.js";
 import { threadNames } from "./news.js";
 import { firstSubjectOf, openThreadFacts } from "./outgoing.js";
 import type { DealerOutreach } from "./outreach.js";
-import { currentQuote } from "./quote-facts.js";
-import { threadQuotes } from "./quote-store.js";
 import { isSuppressed } from "./reach.js";
 import { replySubject } from "./reply-wording.js";
 
@@ -129,13 +130,17 @@ export type ReplyAskResult =
 /** What the gate does with the buyer's YES or NO. */
 export type ReplyAskAnswer =
   | { kind: "not_ours" }
-  /** Texts to send, in order, and the email the YES approved, to dispatch after the commit. */
-  | { kind: "answered"; send: ActionRow[]; emails: ActionRow[] }
-  /** The event's own answer is still in another worker's hands: the try must fail. */
+  /** The texts that answer the buyer, in order, to dispatch after the commit. */
+  | { kind: "answered"; send: ActionRow[] }
+  /**
+   * The email the buyer's YES approved, to dispatch now; then answer() is asked again for the
+   * text, which follows what became of it.
+   */
+  | { kind: "email"; email: ActionRow }
+  /** The email the YES approved is in another worker's hands: the try must fail. */
   | { kind: "in_flight" };
 
-/** Why an email the buyer said YES to may not go now, or that it may. */
-export type StillGo = { go: true } | { go: false; cause: "dealer_wrote" | "changed" };
+export type { StillGo };
 
 type AskRow = typeof dealerReplyAsks.$inferSelect;
 
@@ -389,17 +394,22 @@ export class ReplyAsks {
   /**
    * The buyer's whole-message YES or NO, as the gate hands it over, decided in one owner
    * transaction under the buyer's lock with the event's claim renewed inside it. In order:
-   * - The event's own keyed answer, if a try already wrote it: sent or settled, it is the answer
-   *   (with any email a YES approved that has not gone); still being sent, the try fails.
-   * - No waiting ask: not ours.
+   * - The event's own keyed answer, if a try already wrote it: it is the answer (the outbox sends
+   *   an action once, so a second dispatch sends nothing).
+   * - An ask this event already said YES to: the answer follows what became of its email, by its
+   *   exact id (afterYes): still approved, the gate dispatches it and asks again.
+   * - Only a question that was sent can be answered, and of the questions sent (a waiting ask's,
+   *   the "did the deal fall through?" one) only the one sent last before the buyer's text. A
+   *   waiting ask whose question has not gone (a draft's, held as news) is not the gate's.
    * - A question sent more than PASS_REPLY_APPROVAL_HOURS ago: the ask expires, its email is
    *   withdrawn, and the text is not ours (the model answers it).
-   * - A question not sent (none yet, failed, reported undelivered, unknown), or one the buyer's
-   *   message was received before, or another text of ours between the two: the question is sent
-   *   again in full, as this event's answer, and nothing is approved.
+   * - A sent question reported undelivered, or one the buyer's message was received before, or
+   *   another text of ours between the two: the question is sent again in full, as this event's
+   *   answer, and nothing is approved.
    * - NO: the ask is no and its email withdrawn. YES: replyMayStillGo, under the dealer's locks;
-   *   if it holds, the ask is yes and the email approved with allowBuyerApprovedEmail's grant; if not,
-   *   the ask and its email are voided and the buyer is told why in fixed words.
+   *   if it holds, the ask is yes (with this event's id) and the email approved with
+   *   allowBuyerApprovedEmail's grant, for the gate to dispatch at once; if not, the ask and its
+   *   email are voided and the buyer is told why in fixed words.
    */
   async answer(input: {
     customerId: string;
@@ -417,21 +427,8 @@ export class ReplyAsks {
       const key = replyAskAnswerKey(input.eventId);
       const answered = await this.deps.outbox.findByKey(tx, key);
       if (answered) {
-        if (answered.status === "approved" || answered.status === "sending") {
-          return { kind: "in_flight" };
-        }
-        return { kind: "answered", send: [answered], emails: await this.yesUnsent(tx, input) };
+        return { kind: "answered", send: [answered] };
       }
-      const [ask] = await tx
-        .select()
-        .from(dealerReplyAsks)
-        .where(
-          and(
-            eq(dealerReplyAsks.customerId, input.customerId),
-            eq(dealerReplyAsks.state, "waiting"),
-          ),
-        )
-        .limit(1);
       const record = async (body: string, reason?: string) =>
         (
           await this.deps.outbox.record(tx, {
@@ -446,45 +443,68 @@ export class ReplyAsks {
             ),
           })
         ).action;
+      const [taken] = await tx
+        .select()
+        .from(dealerReplyAsks)
+        .where(
+          and(
+            eq(dealerReplyAsks.customerId, input.customerId),
+            eq(dealerReplyAsks.yesEventId, input.eventId),
+          ),
+        )
+        .limit(1);
+      if (taken) {
+        return this.afterYes(tx, taken, now, record);
+      }
+      const [ask] = await tx
+        .select()
+        .from(dealerReplyAsks)
+        .where(
+          and(
+            eq(dealerReplyAsks.customerId, input.customerId),
+            eq(dealerReplyAsks.state, "waiting"),
+          ),
+        )
+        .limit(1);
       const question = ask?.questionActionId
         ? await actionById(tx, input.customerId, ask.questionActionId)
         : undefined;
-      // "Did the deal fall through?" may be waiting too: the question sent last is the one a YES
-      // or NO answers. One past its hours waits no longer.
+      // "Did the deal fall through?" may be waiting too. One past its hours, or whose pass has
+      // ended, waits no longer.
       let fell = await fellQuestionOf(tx, input.customerId);
       const fellAsked = fell?.fellQuestionActionId
         ? await actionById(tx, input.customerId, fell.fellQuestionActionId)
         : undefined;
-      if (fell && fellAsked && this.pastHours(fellAsked)) {
+      if (fell && (!fellAsked || this.pastHours(fellAsked) || !(await passOpen(tx, fell, now)))) {
         await clearFellQuestion(tx, fell);
         fell = undefined;
       }
-      if (fell && fellAsked && (!ask || askedAt(fellAsked) >= askedAt(question))) {
-        return this.answerFell(tx, { ...input, now, fell, question: fellAsked, record });
+      const at = await textTime(tx, input);
+      const sentAsk = ask && question?.status === "sent" ? question : undefined;
+      const sentFell = fell && fellAsked?.status === "sent" ? fellAsked : undefined;
+      const pick = lastSentBefore(at, sentAsk, sentFell);
+      if (pick === "fell" && fell && sentFell) {
+        return this.answerFell(tx, { ...input, now, at, fell, question: sentFell, record });
       }
-      if (!ask) {
+      if (pick !== "ask" || !ask || !sentAsk) {
         return { kind: "not_ours" };
       }
-      if (await this.expiredNow(tx, ask, question)) {
+      if (await this.expiredNow(tx, ask, sentAsk)) {
         return { kind: "not_ours" };
       }
-      if (question?.status === "approved" || question?.status === "sending") {
-        // The question itself is still on its way: the try fails and the event is asked again.
-        return { kind: "in_flight" };
-      }
-      if (!(await directlyAfter(tx, input, question))) {
+      if (!(await directlyAfter(tx, input.customerId, at, sentAsk))) {
         // Never approved on a guess: the question goes again in full, and is the one to answer.
         const again = await record(await this.questionTextOf(tx, ask));
         await tx
           .update(dealerReplyAsks)
           .set({ questionActionId: again.id })
           .where(eq(dealerReplyAsks.id, ask.id));
-        return { kind: "answered", send: [again], emails: [] };
+        return { kind: "answered", send: [again] };
       }
       const names = await threadNames(tx, input.customerId, ask.threadId);
       if (!input.yes) {
         await this.settle(tx, ask, "no", "the buyer said NO");
-        return { kind: "answered", send: [await record(ASK_ANSWERS.notSent)], emails: [] };
+        return { kind: "answered", send: [await record(ASK_ANSWERS.notSent)] };
       }
       const still = await replyMayStillGo(tx, ask, this.deps.outreach);
       const email = await actionById(tx, input.customerId, ask.actionId);
@@ -505,15 +525,13 @@ export class ReplyAsks {
             },
           )
         : undefined;
-      // An acceptance is checked again under the buyer's lock: the pass has none that has not
-      // fallen through, fewer than two in all, and the quote the email names.
-      const accepted =
-        ask.kind === "accept" ? await acceptancesOf(tx, input.customerId, ask.passId) : [];
+      // An acceptance is checked again under the buyer's lock: the quote the email names, fewer
+      // than two in all, and nothing locking the pass (a row, or an acceptance email on its way).
       const acceptOk =
         ask.kind !== "accept" ||
         (ask.quoteIds.length === 1 &&
-          accepted.length < ACCEPTANCES_MAX &&
-          accepted.every((row) => row.fellThroughAt !== null));
+          (await acceptancesOf(tx, input.customerId, ask.passId)).length < ACCEPTANCES_MAX &&
+          !(await passLocked(tx, input.customerId, ask.passId)));
       const grant =
         facts && email?.status === "awaiting_approval" && acceptOk
           ? allowBuyerApprovedEmail({ ...facts, answeredYes: true, stillAsShown: true })
@@ -524,47 +542,74 @@ export class ReplyAsks {
           !still.go && still.cause === "dealer_wrote"
             ? ASK_ANSWERS.dealerWrote(names.dealer)
             : ASK_ANSWERS.changed(names.dealer);
-        return { kind: "answered", send: [await record(body)], emails: [] };
+        return { kind: "answered", send: [await record(body)] };
       }
+      // The answer is not recorded here: it follows what becomes of the email (afterYes), which
+      // the gate dispatches at once. An acceptance's row is written when its email is recorded as
+      // sent or unknown (recordAcceptance); until then the approved email itself locks the pass.
       await tx
         .update(dealerReplyAsks)
-        .set({ state: "yes", settledAt: now })
+        .set({ state: "yes", yesEventId: input.eventId, settledAt: now })
         .where(eq(dealerReplyAsks.id, ask.id));
       if (!(await this.deps.outbox.approveWaitingEmail(tx, email.id, grant))) {
         throw new Error("an email the buyer said YES to was no longer waiting");
       }
-      const quoteId = ask.quoteIds[0];
-      if (ask.kind === "accept" && quoteId) {
-        // Written with the approval, in this one transaction: the email and the lock, or neither.
-        await tx.insert(passAcceptances).values({
-          customerId: input.customerId,
-          passId: ask.passId,
-          threadId: ask.threadId,
-          quoteId,
-          actionId: email.id,
-          ordinal: accepted.length + 1,
-          acceptedAt: now,
-        });
-      }
       const approved = await actionById(tx, input.customerId, email.id);
-      return {
-        kind: "answered",
-        send: [
-          await record(
-            ask.kind === "accept"
-              ? ACCEPT_WORDS.sent(names.dealer)
-              : ASK_ANSWERS.sent(names.dealer),
-          ),
-        ],
-        emails: approved ? [approved] : [],
-      };
+      if (!approved) {
+        throw new Error("an email the buyer said YES to was not found");
+      }
+      return { kind: "email", email: approved };
     });
   }
 
   /**
+   * The answer to a YES that approved an email, from what became of that email, by its id: still
+   * approved, the gate dispatches it and asks again; being sent, the try fails and the event is
+   * asked again; sent, the buyer is told so; unknown, that it could not be confirmed; ended unsent
+   * by the outbox's claim, that things changed; refused, that nothing went out. An acceptance's row
+   * is written for sent and unknown, never for an email that did not go. Never sent again.
+   */
+  private async afterYes(
+    tx: Tx,
+    ask: AskRow,
+    now: Date,
+    record: (body: string, reason?: string) => Promise<ActionRow>,
+  ): Promise<ReplyAskAnswer> {
+    const email = await actionById(tx, ask.customerId, ask.actionId);
+    if (email?.status === "approved") {
+      return { kind: "email", email };
+    }
+    if (email?.status === "sending") {
+      return { kind: "in_flight" };
+    }
+    const dealer = (await threadNames(tx, ask.customerId, ask.threadId)).dealer;
+    if (email?.status === "sent" || email?.status === "unknown") {
+      if (ask.kind === "accept") {
+        await recordAcceptance(tx, { customerId: ask.customerId, actionId: ask.actionId, at: now });
+      }
+      const body =
+        email.status === "unknown"
+          ? ASK_ANSWERS.unconfirmed(dealer)
+          : ask.kind === "accept"
+            ? ACCEPT_WORDS.sent(dealer)
+            : ASK_ANSWERS.sent(dealer);
+      return { kind: "answered", send: [await record(body)] };
+    }
+    const held = Object.values(DEALER_EMAIL_HELD) as string[];
+    const body =
+      email?.status === "failed" && email.error === DEALER_EMAIL_HELD.askDealerWrote
+        ? ASK_ANSWERS.dealerWrote(dealer)
+        : email?.status === "failed" && !held.includes(email.error ?? "")
+          ? ASK_ANSWERS.refused(dealer)
+          : ASK_ANSWERS.changed(dealer);
+    return { kind: "answered", send: [await record(body)] };
+  }
+
+  /**
    * The buyer's YES or NO to "did the deal fall through?", inside answer()'s transaction and with
-   * the reply-ask gate's rules: a question still on its way fails the try; one not directly before
-   * the buyer's text is sent again in full as this event's answer; NO clears the question and
+   * the reply-ask gate's rules (answer() chose it as the question sent last before the buyer's
+   * text, of a live pass not past its end): one not directly before the buyer's text is sent again
+   * in full as this event's answer; NO clears the question and
    * changes nothing; YES marks the acceptance fallen through, which reopens the pass once. Nothing
    * is emailed to the dealer.
    */
@@ -575,6 +620,8 @@ export class ReplyAsks {
       eventId: string;
       yes: boolean;
       now: Date;
+      /** When the buyer's text was sent, as far as is stored (textTime). */
+      at: Date | undefined;
       fell: AcceptanceRow;
       question: ActionRow;
       record: (body: string, reason?: string) => Promise<ActionRow>;
@@ -582,35 +629,24 @@ export class ReplyAsks {
   ): Promise<ReplyAskAnswer> {
     const reason =
       "the fixed answer to the buyer's word on whether their accepted deal fell through";
-    if (input.question.status === "approved" || input.question.status === "sending") {
-      return { kind: "in_flight" };
-    }
-    if (!(await directlyAfter(tx, input, input.question))) {
+    if (!(await directlyAfter(tx, input.customerId, input.at, input.question))) {
       const body = (input.question.payload as Partial<MessagePayload>).body ?? "";
       const again = await input.record(body, reason);
       await tx
         .update(passAcceptances)
         .set({ fellQuestionActionId: again.id, fellQuestionAt: input.now })
         .where(eq(passAcceptances.id, input.fell.id));
-      return { kind: "answered", send: [again], emails: [] };
+      return { kind: "answered", send: [again] };
     }
     if (!input.yes || input.fell.ordinal !== 1) {
       await clearFellQuestion(tx, input.fell);
-      return {
-        kind: "answered",
-        send: [await input.record(ACCEPT_WORDS.unchanged, reason)],
-        emails: [],
-      };
+      return { kind: "answered", send: [await input.record(ACCEPT_WORDS.unchanged, reason)] };
     }
     await tx
       .update(passAcceptances)
       .set({ fellThroughAt: input.now })
       .where(and(eq(passAcceptances.id, input.fell.id), isNull(passAcceptances.fellThroughAt)));
-    return {
-      kind: "answered",
-      send: [await input.record(ACCEPT_WORDS.reopened, reason)],
-      emails: [],
-    };
+    return { kind: "answered", send: [await input.record(ACCEPT_WORDS.reopened, reason)] };
   }
 
   /**
@@ -700,23 +736,11 @@ export class ReplyAsks {
     return true;
   }
 
-  /** Emails the buyer said YES to that are approved and not yet sent: a retry dispatches them. */
-  private async yesUnsent(tx: Tx, input: { customerId: string }): Promise<ActionRow[]> {
-    const rows = await tx
-      .select({ action: actions })
-      .from(dealerReplyAsks)
-      .innerJoin(actions, eq(actions.id, dealerReplyAsks.actionId))
-      .where(
-        and(
-          eq(dealerReplyAsks.customerId, input.customerId),
-          eq(dealerReplyAsks.state, "yes"),
-          eq(actions.status, "approved"),
-        ),
-      );
-    return rows.map((row) => row.action);
-  }
-
-  /** Moves a waiting ask out of waiting and withdraws its email, which nothing then sends. */
+  /**
+   * Moves a waiting ask out of waiting and withdraws its email, which nothing then sends, and
+   * cancels its question if that has not gone (a draft's, recorded as news and held), so it can
+   * never be sent afterwards.
+   */
   private async settle(
     tx: Tx,
     ask: AskRow,
@@ -728,8 +752,22 @@ export class ReplyAsks {
       .set({ state, settledAt: this.deps.clock.now() })
       .where(and(eq(dealerReplyAsks.id, ask.id), eq(dealerReplyAsks.state, "waiting")));
     await this.deps.outbox.cancelWaiting(tx, ask.actionId, reason);
+    if (ask.questionActionId) {
+      await tx
+        .update(actions)
+        .set({
+          status: "cancelled",
+          error: ASK_QUESTION_CANCELLED,
+          updatedAt: this.deps.clock.now(),
+        })
+        .where(and(eq(actions.id, ask.questionActionId), eq(actions.status, "approved")));
+    }
   }
 }
+
+/** Why a question that showed the buyer an email was not sent: its ask no longer waited. */
+export const ASK_QUESTION_CANCELLED =
+  "the question's ask was answered, replaced, voided or expired before the question was sent";
 
 async function actionById(
   tx: Tx,
@@ -744,34 +782,78 @@ async function actionById(
   return row;
 }
 
-/** When a question went: its send, or its recording while it has not gone; 0 for none. */
-function askedAt(question: ActionRow | undefined): number {
-  return (question?.sentAt ?? question?.createdAt)?.getTime() ?? 0;
+/**
+ * When the buyer's text was sent, as far as the stored event says: the earlier of its receipt and
+ * the provider's own sending time, which the texting adapter stores on the event only for a text it
+ * delivers late (`sentAt`, src/channels/linq.ts). Undefined when the event is not found.
+ */
+async function textTime(
+  tx: Tx,
+  input: { customerId: string; eventId: string },
+): Promise<Date | undefined> {
+  const [event] = await tx
+    .select({ receivedAt: events.receivedAt, payload: events.payload })
+    .from(events)
+    .where(and(eq(events.id, input.eventId), eq(events.customerId, input.customerId)))
+    .limit(1);
+  if (!event) {
+    return undefined;
+  }
+  const said = event.payload.sentAt;
+  const sentAt = typeof said === "string" ? Date.parse(said) : Number.NaN;
+  return Number.isFinite(sentAt) && sentAt < event.receivedAt.getTime()
+    ? new Date(sentAt)
+    : event.receivedAt;
+}
+
+/**
+ * Which of two sent questions a buyer's text can answer: the one sent last at or before the text;
+ * when neither was sent before it (or the text's time is unknown), the one sent last, which
+ * directlyAfter then finds is not answered and sends again.
+ */
+function lastSentBefore(
+  at: Date | undefined,
+  ask: ActionRow | undefined,
+  fell: ActionRow | undefined,
+): "ask" | "fell" | undefined {
+  const time = (question: ActionRow | undefined) => question?.sentAt?.getTime();
+  const both = [
+    { which: "ask" as const, sent: time(ask) },
+    { which: "fell" as const, sent: time(fell) },
+  ].filter((one): one is { which: "ask" | "fell"; sent: number } => one.sent !== undefined);
+  const before = at ? both.filter((one) => one.sent <= at.getTime()) : [];
+  const pool = before.length > 0 ? before : both;
+  return pool.sort((a, b) => b.sent - a.sent)[0]?.which;
 }
 
 /**
  * Whether the buyer's text directly follows a question: the question was sent and not reported
- * undelivered, the text was received at or after it, and no other text of ours came between.
+ * undelivered, the text was sent at or after it, and no other text of ours came between.
  */
 async function directlyAfter(
   tx: Tx,
-  input: { customerId: string; eventId: string },
-  question: ActionRow | undefined,
+  customerId: string,
+  at: Date | undefined,
+  question: ActionRow,
 ): Promise<boolean> {
-  const sentAt = question?.status === "sent" ? question.sentAt : null;
-  if (!question || sentAt === null || question.undeliveredAt) {
+  const sentAt = question.status === "sent" ? question.sentAt : null;
+  if (sentAt === null || question.undeliveredAt || !at) {
     return false;
   }
-  const [event] = await tx
-    .select({ receivedAt: events.receivedAt })
-    .from(events)
-    .where(and(eq(events.id, input.eventId), eq(events.customerId, input.customerId)))
-    .limit(1);
   return (
-    event !== undefined &&
-    event.receivedAt.getTime() >= sentAt.getTime() &&
-    !(await anotherTextBetween(tx, input.customerId, question.id, sentAt, event.receivedAt))
+    at.getTime() >= sentAt.getTime() &&
+    !(await anotherTextBetween(tx, customerId, question.id, sentAt, at))
   );
+}
+
+/** Whether an acceptance's pass is live and not past its end, read under the buyer's lock. */
+async function passOpen(tx: Tx, acceptance: AcceptanceRow, now: Date): Promise<boolean> {
+  const [pass] = await tx
+    .select({ status: passes.status, endsAt: passes.endsAt })
+    .from(passes)
+    .where(and(eq(passes.id, acceptance.passId), eq(passes.customerId, acceptance.customerId)))
+    .limit(1);
+  return pass?.status === "live" && (pass.endsAt === null || pass.endsAt > now);
 }
 
 /** Takes "did the deal fall through?" off an acceptance: answered NO, or past its hours. */
@@ -819,39 +901,8 @@ export async function replyMayStillGo(
   ) {
     return { go: false, cause: "changed" };
   }
-  const [basis] = ask.basisEmailId
-    ? await tx
-        .select({ seq: dealerEmails.seq })
-        .from(dealerEmails)
-        .where(eq(dealerEmails.id, ask.basisEmailId))
-        .limit(1)
-    : [];
-  const [newer] = await tx
-    .select({ id: dealerEmails.id })
-    .from(dealerEmails)
-    .where(
-      and(
-        eq(dealerEmails.threadId, thread.id),
-        eq(dealerEmails.direction, "in"),
-        ...(basis ? [gt(dealerEmails.seq, basis.seq)] : []),
-      ),
-    )
-    .limit(1);
-  if (newer) {
-    return { go: false, cause: "dealer_wrote" };
-  }
-  for (const quoteId of ask.quoteIds) {
-    const [quote] = await tx
-      .select({ threadId: dealerQuotes.threadId })
-      .from(dealerQuotes)
-      .where(and(eq(dealerQuotes.id, quoteId), eq(dealerQuotes.customerId, ask.customerId)))
-      .limit(1);
-    const current = quote ? currentQuote(await threadQuotes(tx, quote.threadId)) : undefined;
-    if (current?.id !== quoteId) {
-      return { go: false, cause: "changed" };
-    }
-  }
-  return { go: true };
+  // The same test the outbox's claim asks again before the email goes.
+  return askStillAsShown(tx, ask);
 }
 
 /** The buyer's waiting ask, if any, with its dealer: for the note (in the run's own scope). */

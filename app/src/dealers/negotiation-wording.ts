@@ -237,6 +237,12 @@ export const ASK_ANSWERS = {
     `I didn't send that email: ${cleanLabel(dealer, 80) || THE_DEALER} has written again since I showed it to you.`,
   changed: (dealer: string) =>
     `I didn't send that email: things have changed with ${cleanLabel(dealer, 80) || THE_DEALER} since I showed it to you.`,
+  /** The email provider refused the email: it definitely did not go. */
+  refused: (dealer: string) =>
+    `I couldn't send that email to ${cleanLabel(dealer, 80) || THE_DEALER}. Nothing went out.`,
+  /** The send's outcome is not known; it is never tried again. */
+  unconfirmed: (dealer: string) =>
+    `I tried to send that email to ${cleanLabel(dealer, 80) || THE_DEALER}, but I can't confirm it went through.`,
 } as const;
 
 /** The words of accepting a quote and of a deal that fell through, to the buyer. */

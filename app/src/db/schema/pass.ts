@@ -1076,7 +1076,7 @@ export const dealerReplyAsks = pgTable(
       .references(() => actions.id),
     kind: text("kind").$type<ReplyAskKind>().notNull(),
     /** The latest email from the dealer in the thread when the email was written; null for none. */
-    basisEmailId: uuid("basis_email_id").references(() => dealerEmails.id),
+    basisEmailId: uuid("basis_email_id").references(() => dealerEmails.id, { onDelete: "cascade" }),
     /** Every stored quote the email names: this thread's, and for a counter the other dealer's. */
     quoteIds: uuid("quote_ids").array().notNull().default(sql`'{}'::uuid[]`),
     /**
@@ -1085,6 +1085,8 @@ export const dealerReplyAsks = pgTable(
      */
     questionActionId: uuid("question_action_id").references(() => actions.id),
     state: text("state").$type<ReplyAskState>().notNull().default("waiting"),
+    /** The buyer's event whose whole-message YES approved the email; set with "yes", and only then. */
+    yesEventId: uuid("yes_event_id"),
     createdAt: ts("created_at").notNull().defaultNow(),
     /** When it left "waiting". */
     settledAt: ts("settled_at"),

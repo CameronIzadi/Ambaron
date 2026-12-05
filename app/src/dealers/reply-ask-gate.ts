@@ -6,8 +6,9 @@
 // the other one too" is neither, and goes to the model as any text does.
 //
 // It is asked again when its event is retried, so it decides from stored rows and keys its answer
-// from the event's id (ReplyAsks.answer): a retry finds that answer by its key and only sends it,
-// with any email the first try approved.
+// from the event's id (ReplyAsks.answer): a retry finds the ask this event said YES to, dispatches
+// its email by its id if it is still approved, and answers from what became of it; or finds the
+// answer by its key and only sends it.
 
 import type { GateDeps, MessageGate } from "../agent/gates.js";
 import { wholeMessage } from "../billing/allowance.js";
@@ -27,22 +28,27 @@ export function replyAskGate(deps: GateDeps & { asks: ReplyAsks }): MessageGate 
       if (!yes && !PASS_END_NO_WORDS.includes(words)) {
         return "go_on";
       }
-      const answer = await deps.asks.answer({
-        customerId: input.scope.customerId,
-        eventId: input.eventId,
-        claim: input.scope.claim,
-        conversationId: input.message.conversationId,
-        yes,
-      });
+      const ask = () =>
+        deps.asks.answer({
+          customerId: input.scope.customerId,
+          eventId: input.eventId,
+          claim: input.scope.claim,
+          conversationId: input.message.conversationId,
+          yes,
+        });
+      let answer = await ask();
+      if (answer.kind === "email") {
+        // The email first, at once, as every reply goes; the outbox's claim checks it again. The
+        // buyer's answer then follows what became of it. Still approved after its dispatch (a
+        // claim that left it so), the try fails and the event is asked again.
+        await deps.outbox.dispatch(input.scope, answer.email.id);
+        answer = await ask();
+      }
       if (answer.kind === "not_ours") {
         return "go_on";
       }
-      if (answer.kind === "in_flight") {
+      if (answer.kind === "in_flight" || answer.kind === "email") {
         throw new Error(REPLY_ASK_ANSWER_IN_FLIGHT);
-      }
-      // The email first, as every reply goes at once; the outbox's claim checks it again.
-      for (const email of answer.emails) {
-        await deps.outbox.dispatch(input.scope, email.id);
       }
       for (const text of answer.send) {
         await deps.outbox.dispatch(input.scope, text.id);

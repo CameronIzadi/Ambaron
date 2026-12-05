@@ -24,7 +24,7 @@ import type { TextStatus, ToolContext, ToolDef, ToolKit, ToolOutput } from "../a
 import { threadHasOurText } from "../db/queries.js";
 import { dealerThreads, passes } from "../db/schema/pass.js";
 import { actions, customers } from "../db/schema.js";
-import { acceptedLock, liveAcceptanceOf } from "../dealers/acceptances.js";
+import { acceptedLock, lockOf } from "../dealers/acceptances.js";
 import { threadNames } from "../dealers/news.js";
 import { currentQuote } from "../dealers/quote-facts.js";
 import { threadQuotes } from "../dealers/quote-store.js";
@@ -221,7 +221,7 @@ function reportOffer(status: TextStatus): ToolOutput {
  */
 async function acceptedLockOf(ctx: ToolContext): Promise<ToolOutput | undefined> {
   return ctx.scope.run(async (tx) => {
-    const live = await liveAcceptanceOf(tx, ctx.scope.customerId);
+    const live = await lockOf(tx, ctx.scope.customerId);
     if (!live) {
       return undefined;
     }

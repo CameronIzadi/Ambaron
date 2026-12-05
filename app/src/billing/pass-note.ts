@@ -28,7 +28,7 @@ import {
   passPlans,
 } from "../db/schema/pass.js";
 import { actions, approvals, listings } from "../db/schema.js";
-import { liveAcceptanceOf } from "../dealers/acceptances.js";
+import { lockOf } from "../dealers/acceptances.js";
 import { movesOfThread } from "../dealers/moves.js";
 import type { DealerAskMove } from "../dealers/negotiation-wording.js";
 import { type PassThreadForNote, passThreadsForNote, threadNames } from "../dealers/news.js";
@@ -344,11 +344,12 @@ async function acceptedForModel(
   customerId: string,
   passId: string,
 ): Promise<PassForModel["accepted"]> {
-  const live = await liveAcceptanceOf(tx, customerId, passId);
+  // A row, or an acceptance email the buyer said YES to that is on its way (lockOf).
+  const live = await lockOf(tx, customerId, passId);
   if (!live) {
     return undefined;
   }
-  const named = cleanLabel((await threadNames(tx, live.customerId, live.threadId)).dealer, 80);
+  const named = cleanLabel((await threadNames(tx, customerId, live.threadId)).dealer, 80);
   return {
     dealer: named === "" || named === "The dealer" ? NO_DEALER_NAME : named,
     thread: live.threadId,

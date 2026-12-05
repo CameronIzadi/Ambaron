@@ -3,19 +3,21 @@
 -- 0001_row_security.sql is: drizzle-kit does not manage these.
 --
 -- An ask is the owner's to write (src/dealers/reply-asks.ts): the run role may read its own and
--- write none. Its values are four kinds and five states, and an ask that left "waiting" says when.
+-- write none. Its values are four kinds and five states, an ask that left "waiting" says when,
+-- and an ask is "yes" only with the question it answered and the buyer's event that said it.
 ALTER TABLE dealer_reply_asks ADD CONSTRAINT dealer_reply_asks_values_check
   CHECK (
     kind IN ('counter', 'answer', 'accept', 'draft')
     AND state IN ('waiting', 'yes', 'no', 'void', 'expired')
     AND ((settled_at IS NULL) = (state = 'waiting'))
     AND cardinality(quote_ids) <= 20
+    AND (state <> 'yes' OR (question_action_id IS NOT NULL AND yes_event_id IS NOT NULL))
   );
 --> statement-breakpoint
 -- Every link is paired with the customer id, as in 0001_row_security.sql: a plain foreign key would
 -- take another customer's pass, thread, email or action, since its check does not go through row
--- security. The thread's link cascades, so a buyer's deletion that removes their threads removes
--- their asks with them.
+-- security. The thread's and the basis email's links cascade, so a buyer's deletion that removes
+-- their emails and threads removes their asks with them.
 ALTER TABLE dealer_reply_asks ADD CONSTRAINT dealer_reply_asks_pass_id_same_customer
   FOREIGN KEY (customer_id, pass_id) REFERENCES passes (customer_id, id) ON DELETE CASCADE;
 --> statement-breakpoint
@@ -29,7 +31,7 @@ ALTER TABLE dealer_reply_asks ADD CONSTRAINT dealer_reply_asks_question_action_i
   FOREIGN KEY (customer_id, question_action_id) REFERENCES actions (customer_id, id);
 --> statement-breakpoint
 ALTER TABLE dealer_reply_asks ADD CONSTRAINT dealer_reply_asks_basis_email_id_same_customer
-  FOREIGN KEY (customer_id, basis_email_id) REFERENCES dealer_emails (customer_id, id);
+  FOREIGN KEY (customer_id, basis_email_id) REFERENCES dealer_emails (customer_id, id) ON DELETE CASCADE;
 --> statement-breakpoint
 -- An ask is about an email to a dealer of its own kind in its own thread, the thread is of its
 -- pass, its basis is an inbound email of that thread, and its question is a text: whoever writes
@@ -98,7 +100,9 @@ CREATE TRIGGER dealer_reply_asks_settle_once BEFORE UPDATE ON dealer_reply_asks
 -- answered yes (src/dealers/reply-asks.ts writes the yes and the approval in one transaction).
 -- Every other role may move one only to cancelled or failed from waiting, and then as any email to
 -- a dealer (actions_dealer_email_forward). Nobody gives an email an askKind, or takes one away,
--- after it is stored. The owner is read from the table itself, as for a plan of first emails.
+-- after it is stored, and its payload never changes for any role: what the buyer read is what goes
+-- (the stop link is put in at send time, outside the payload). The owner is read from the table
+-- itself, as for a plan of first emails.
 CREATE FUNCTION actions_reply_ask_owner_records() RETURNS trigger
   LANGUAGE plpgsql
   AS $$
@@ -120,6 +124,10 @@ BEGIN
   IF (NEW.kind = 'email.send' OR OLD.kind = 'email.send')
      AND (NEW.payload -> 'askKind') IS DISTINCT FROM (OLD.payload -> 'askKind') THEN
     RAISE EXCEPTION 'an email keeps whether it waits for the buyer''s YES';
+  END IF;
+  IF OLD.kind = 'email.send' AND (OLD.payload -> 'askKind') IS NOT NULL
+     AND NEW.payload IS DISTINCT FROM OLD.payload THEN
+    RAISE EXCEPTION 'an email the buyer was shown keeps its words';
   END IF;
   IF NEW.kind = 'email.send' AND (NEW.payload -> 'askKind') IS NOT NULL
      AND OLD.status = 'awaiting_approval' AND NEW.status = 'approved' THEN

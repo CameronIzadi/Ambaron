@@ -267,9 +267,10 @@ const offerable = sql`(${dealerNews.refusedAt} is null or exists (select 1 from 
 
 /**
  * Whether a waiting row is live as far as its kind goes: every kind is but a drafted reply's
- * question, which is live only while its draft's ask waits and its question has not gone another
- * way (the gate sends it again, as an answer to the buyer's own text, when the buyer texts before
- * it went). A question whose ask expired, was voided or was answered stays waiting, never offered.
+ * question, which is live only while its draft's ask waits and its question has not gone (a
+ * buyer's YES or NO before it went is the model's, and sends nothing). A question whose ask
+ * expired, was voided or was answered stays waiting, never offered, and a text recorded for it
+ * and not yet sent is cancelled with the ask (ReplyAsks.settle).
  */
 const questionLive = sql`(${dealerNews.kind} <> 'reply_question' or exists (
   select 1 from ${dealerReplyAsks} q left join ${actions} qa on qa.id = q.question_action_id

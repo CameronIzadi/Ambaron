@@ -52,7 +52,8 @@ import {
   type Trust,
 } from "../db/schema.js";
 import { customerScope, type Scope, systemRun } from "../db/scope.js";
-import { passLocked } from "../dealers/acceptances.js";
+import { passLocked, recordAcceptance } from "../dealers/acceptances.js";
+import { askOfEmail, askStillAsShown } from "../dealers/ask-still.js";
 import {
   markFutureQuestionSent,
   settleEmailReceipt,
@@ -276,7 +277,10 @@ export const DEALER_EMAIL_HELD = {
   answered:
     "the dealer had answered in the thread before the follow-up was to be sent, so it was not sent",
   accepted:
-    "the buyer had accepted a dealer's quote before the follow-up was to be sent, so it was not sent",
+    "the buyer had accepted a dealer's quote before the email to a new dealer was to be sent, so it was not sent",
+  askDealerWrote:
+    "the dealer wrote again after the buyer was shown the email and before it was sent, so it was not sent",
+  askChanged: "what the buyer was shown changed before the email was sent, so it was not sent",
 } as const;
 
 /**
@@ -347,6 +351,26 @@ async function dealershipWroteIn(
       ),
     );
   return inbound.some((email) => isDealershipSender(email, thread));
+}
+
+/**
+ * Why an email that waited for the buyer's YES may not go at its claim, or undefined when it may:
+ * its ask must be answered yes, and what the buyer was shown must still hold (askStillAsShown: no
+ * newer email from the dealer, every quote it names still current). Asked under the buyer's and the
+ * dealer's locks, which holdDealerEmail took, so an email approved and then left unsent by a crash
+ * is never sent later on a basis that changed.
+ */
+async function askHold(tx: Tx, customerId: string, actionId: string): Promise<string | undefined> {
+  const ask = await askOfEmail(tx, customerId, actionId);
+  if (ask?.state !== "yes") {
+    return DEALER_EMAIL_HELD.askChanged;
+  }
+  const still = await askStillAsShown(tx, ask);
+  return still.go
+    ? undefined
+    : still.cause === "dealer_wrote"
+      ? DEALER_EMAIL_HELD.askDealerWrote
+      : DEALER_EMAIL_HELD.askChanged;
 }
 
 /**
@@ -1001,6 +1025,9 @@ export class Outbox {
         // owner's fault in one owner transaction, so a crash keeps all of them or none of them
         // (what a refund for a failure of ours counts by, docs/pass.md). It raises no text.
         await this.settleDealerEmailFailure(claimed, status, message, error);
+        if (status === "unknown") {
+          await this.acceptanceSettled(claimed);
+        }
         return { status, error: message };
       }
       // One step: mark the outcome and write the notice. A crash cannot separate them.
@@ -1121,6 +1148,7 @@ export class Outbox {
         console.warn(`outbox: email ${claimed.id}: its question about future requests is unmarked`);
       });
     }
+    await this.acceptanceSettled(claimed);
     // If this send does not happen now, housekeeping sends the recorded text later.
     const told = followUp ? await this.dispatch(scope, followUp.id) : undefined;
     // What became of the one text about this action.
@@ -1452,6 +1480,34 @@ export class Outbox {
   }
 
   /**
+   * After an acceptance email (askKind "accept") is recorded as sent or as unknown, writes its row of
+   * pass_acceptances, as the owner under the buyer's lock (recordAcceptance, which writes nothing for
+   * any other email, or twice). If this fails the pass stays locked all the same, since an acceptance
+   * email sent or unknown with no row locks it (lockOf), and the buyer's gate writes the row when it
+   * answers.
+   */
+  private async acceptanceSettled(
+    email: Pick<ActionRow, "id" | "customerId" | "kind" | "payload">,
+  ): Promise<void> {
+    if (
+      email.kind !== "email.send" ||
+      DealerEmailPayload.safeParse(email.payload).data?.askKind !== "accept"
+    ) {
+      return;
+    }
+    await systemRun(this.deps.db, async (tx) => {
+      await lockCustomer(tx, email.customerId);
+      await recordAcceptance(tx, {
+        customerId: email.customerId,
+        actionId: email.id,
+        at: this.deps.clock.now(),
+      });
+    }).catch(() => {
+      console.warn(`outbox: email ${email.id}: its acceptance is left for the buyer's gate`);
+    });
+  }
+
+  /**
    * Settles an email to a dealer whose send failed or ended unknown, in one transaction as the
    * owner under the buyer's lock: the status and its words, and for a definite refusal the adapter
    * marked as ours, its code and time (actions.failure_code, failure_at), with the owner's
@@ -1505,7 +1561,12 @@ export class Outbox {
     const cutoff = new Date(now.getTime() - olderThanMinutes * 60_000);
     const stuck = await systemRun(this.deps.db, (tx) =>
       tx
-        .select({ id: actions.id, customerId: actions.customerId })
+        .select({
+          id: actions.id,
+          customerId: actions.customerId,
+          kind: actions.kind,
+          payload: actions.payload,
+        })
         .from(actions)
         .where(and(eq(actions.status, "sending"), lt(actions.updatedAt, cutoff))),
     );
@@ -1525,6 +1586,12 @@ export class Outbox {
       });
       if (outcome) {
         swept += 1;
+        await this.acceptanceSettled({
+          id: row.id,
+          customerId: row.customerId,
+          kind: row.kind,
+          payload: row.payload,
+        });
         if (outcome.notice) {
           await this.dispatch(scope, outcome.notice.id);
         }
@@ -1813,12 +1880,16 @@ export class Outbox {
                       payload.data?.codeKind === "follow_up" &&
                         (thread.reply !== null || (await dealershipWroteIn(tx, thread)))
                       ? DEALER_EMAIL_HELD.answered
-                      : // And no follow-up goes once an accepted quote locks the pass.
-                        payload.data?.codeKind === "follow_up" &&
+                      : // And no first email or follow-up goes once an accepted quote locks the
+                        // pass: both are to a dealer the buyer has not accepted.
+                        (payload.data?.codeKind === "follow_up" ||
+                            payload.data?.codeKind === "first") &&
                           thread.passId !== null &&
                           (await passLocked(tx, customerId, thread.passId))
                         ? DEALER_EMAIL_HELD.accepted
-                        : undefined;
+                        : payload.data?.askKind !== undefined
+                          ? await askHold(tx, customerId, actionId)
+                          : undefined;
     if (!reason) {
       return undefined;
     }

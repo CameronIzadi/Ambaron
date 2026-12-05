@@ -6,7 +6,7 @@
 
 import { and, eq, ne } from "drizzle-orm";
 import type { Tx } from "../db/client.js";
-import { dealerThreads, passes as passesTable } from "../db/schema/pass.js";
+import { dealerReplyAsks, dealerThreads, passes as passesTable } from "../db/schema/pass.js";
 import { passLocked } from "./acceptances.js";
 import {
   type DealerAskMove,
@@ -48,13 +48,15 @@ export const OFFER_ORDER: readonly DealerAskMove[] = [
  * stated total and another dealer of the pass has a current quote that passes (itemised, adds up,
  * a stated total) with a lower total, the lowest of them named; remove_add_ons when the current
  * quote has an add-on line above zero; lower_dealer_fee when it has a dealer fee line above zero;
- * best_price when it has a stated total. None without a current quote.
+ * best_price when it has a stated total. None without a current quote. Only a quote whose every
+ * amount code found in the dealer's own email (sourceCheck "amounts_in_text", checkedQuote) counts,
+ * this dealer's and the other's: one not checked supports nothing.
  */
 export function supportedAsks(
   current: StoredQuote | undefined,
   others: readonly OtherQuote[],
 ): MoveSupport {
-  if (!current) {
+  if (!current || !checkedQuote(current)) {
     return { asks: [], addOns: [], fees: [] };
   }
   const total = current.statedTotalCents;
@@ -65,6 +67,7 @@ export function supportedAsks(
           .filter(
             (other) =>
               other.quote.id !== current.id &&
+              checkedQuote(other.quote) &&
               passes(other.quote) &&
               (other.quote.statedTotalCents as number) < total,
           )
@@ -100,6 +103,14 @@ export function supportedAsks(
   };
 }
 
+/**
+ * Whether code found every amount of a quote in the dealer's own email: the only quotes a move or
+ * an acceptance may rest on.
+ */
+export function checkedQuote(quote: Pick<StoredQuote, "sourceCheck">): boolean {
+  return quote.sourceCheck === "amounts_in_text";
+}
+
 /** The one move the offer line names: the first supported in OFFER_ORDER, or none. */
 export function offeredMoveOf(support: MoveSupport): DealerAskMove | undefined {
   return OFFER_ORDER.find((move) => support.asks.includes(move));
@@ -133,7 +144,8 @@ export function offeredFigures(support: MoveSupport, otherDealer: string): Offer
  * the one move the stored quotes support, by OFFER_ORDER, named with its stored figures; none when
  * the quote is no longer the thread's current one, the thread is closed, its pass is not live, an
  * accepted quote locks the pass (passLocked: the buyer's own moves on an open thread still work,
- * but none is offered), or nothing is supported. Read in the scope the news is written in.
+ * but none is offered), an email waits for the buyer's YES, or nothing is supported. Read in the
+ * scope the news is written in.
  */
 export async function offerLineFor(
   tx: Tx,
@@ -159,6 +171,17 @@ export async function offerLineFor(
     )
     .limit(1);
   if (!pass || (await passLocked(tx, input.customerId, moves.thread.passId))) {
+    return undefined;
+  }
+  // While an email waits for the buyer's YES, a bare "yes" must answer that question alone.
+  const [waiting] = await tx
+    .select({ id: dealerReplyAsks.id })
+    .from(dealerReplyAsks)
+    .where(
+      and(eq(dealerReplyAsks.customerId, input.customerId), eq(dealerReplyAsks.state, "waiting")),
+    )
+    .limit(1);
+  if (waiting) {
     return undefined;
   }
   const other = moves.support.beat

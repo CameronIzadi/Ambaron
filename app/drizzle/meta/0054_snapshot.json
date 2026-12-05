@@ -5387,6 +5387,12 @@
           "notNull": true,
           "default": "'waiting'"
         },
+        "yes_event_id": {
+          "name": "yes_event_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -5513,7 +5519,7 @@
             "id"
           ],
           "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "cascade"
         },
         "dealer_reply_asks_question_action_id_actions_id_fk": {
           "name": "dealer_reply_asks_question_action_id_actions_id_fk",

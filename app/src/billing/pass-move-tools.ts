@@ -19,8 +19,8 @@ import type { ToolDef, ToolKit, ToolOutput } from "../agent/tools.js";
 import { cleanLabel } from "../core/clean.js";
 import { dealerEmails } from "../db/schema/pass.js";
 import { customerCards, customerIdentities, listings } from "../db/schema.js";
-import { liveAcceptanceOf } from "../dealers/acceptances.js";
-import { movesOfThread } from "../dealers/moves.js";
+import { lockOf } from "../dealers/acceptances.js";
+import { checkedQuote, movesOfThread } from "../dealers/moves.js";
 import {
   ACCEPT_NAME_MOST,
   ACCEPT_WORDS,
@@ -202,6 +202,9 @@ export function passMoveTools(kit: ToolKit): ToolDef<never>[] {
         write: (moves, car) => {
           const support = moves.support;
           const current = moves.current;
+          if (current && !checkedQuote(current)) {
+            return refused(QUOTE_NOT_CHECKED);
+          }
           if (!support.asks.includes(args.ask) || !current) {
             return refused(askNotSupported(support.asks));
           }
@@ -309,19 +312,26 @@ export function passMoveTools(kit: ToolKit): ToolDef<never>[] {
         if (!moves?.thread.passId || moves.thread.status !== "open") {
           return { kind: "refused", output: MOVE_NOT_A_THREAD };
         }
-        const live = await liveAcceptanceOf(tx, customerId, moves.thread.passId);
-        if (live) {
+        // A row, or an acceptance email the buyer said YES to that is on its way, locks it.
+        const lock = await lockOf(tx, customerId, moves.thread.passId);
+        if (lock) {
           return {
             kind: "refused",
             output: acceptedAlready(
-              (await threadNames(tx, live.customerId, live.threadId)).dealer,
-              live.ordinal === 1,
+              (await threadNames(tx, customerId, lock.threadId)).dealer,
+              lock.ordinal === 1,
             ),
           };
         }
         const quote = moves.current;
         if (!quote || quote.statedTotalCents === null) {
           return { kind: "refused", output: ACCEPT_NO_QUOTE };
+        }
+        if (!checkedQuote(quote)) {
+          return { kind: "refused", output: QUOTE_NOT_CHECKED };
+        }
+        if (quote.listingId === null || quote.listingId !== moves.thread.listingId) {
+          return { kind: "refused", output: ACCEPT_OTHER_CAR };
         }
         const [card] = await tx
           .select({ data: customerCards.data })
@@ -450,6 +460,23 @@ export const ACCEPT_NO_QUOTE: ToolOutput = {
   ok: false,
   error:
     "that dealer has no written out-the-door quote with a total that code can accept for the car, so nothing was sent. Tell the buyer, and never say a quote was accepted.",
+};
+
+/**
+ * What the model is told when the dealer's current quote was not checked against the dealer's own
+ * email (not every amount found there): it supports no request and cannot be accepted.
+ */
+export const QUOTE_NOT_CHECKED: ToolOutput = {
+  ok: false,
+  error:
+    "code could not find every amount of that dealer's quote in the dealer's own email, so it makes no request or acceptance on it and nothing was sent. Tell the buyer, and do not offer one.",
+};
+
+/** What the model is told when the dealer's current quote is not for the thread's car. */
+export const ACCEPT_OTHER_CAR: ToolOutput = {
+  ok: false,
+  error:
+    "that dealer's current quote is not matched to the car the buyer's thread with them is about, so nothing was sent. Tell the buyer, and never say a quote was accepted.",
 };
 
 /** What the model is told when the buyer's card has no name to give the dealer. */

@@ -5,8 +5,9 @@
 // the database holds the asks to, the offer line after a quote, and the note. Every buyer, dealer,
 // address and car here is invented; nothing reaches the network.
 
-import { and, desc, eq } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { and, desc, eq, sql } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { DEALER_EMAIL_HELD } from "../src/actions/outbox.js";
 import { call } from "../src/agent/models/scripted.js";
 import {
   allowBuyerApprovedEmail,
@@ -33,10 +34,11 @@ import { newsText } from "../src/dealers/news-wording.js";
 import type { StoredQuote } from "../src/dealers/quote-store.js";
 import { QuoteStore } from "../src/dealers/quote-store.js";
 import type { QuoteLine } from "../src/dealers/quotes.js";
-import type { ReplyAsks } from "../src/dealers/reply-asks.js";
+import { ASK_QUESTION_CANCELLED, type ReplyAsks } from "../src/dealers/reply-asks.js";
 import { DEALER_STOP_SHOWN, REPLY_OPT_OUT, REPLY_SIGN_OFF } from "../src/dealers/reply-wording.js";
 import { openThread } from "../src/dealers/threads.js";
 import { anotherEmail, type DealerBuyer, dealerBuyer, finishEvent } from "./dealer-run-fixtures.js";
+import { rowsOf } from "./deletion-fixtures.js";
 import { byBuyerText, freshDatabase, type Harness, harness, refusal } from "./helpers.js";
 import { addInbound, addListing, NOW, PRINTED, PRINTED_TOTAL, unique } from "./quote-fixtures.js";
 
@@ -253,6 +255,7 @@ describe("the asks the stored quotes support", () => {
   const quote = (over: Partial<StoredQuote>): StoredQuote =>
     ({
       id: unique("quote"),
+      sourceCheck: "amounts_in_text",
       itemised: true,
       sums: true,
       statedTotalCents: PRINTED_TOTAL,
@@ -296,6 +299,16 @@ describe("the asks the stored quotes support", () => {
       addOns: [],
       fees: [],
     });
+  });
+
+  it("rest only on quotes whose every amount code found in the dealer's own email", () => {
+    const unchecked = quote({ sourceCheck: "not_checked" });
+    expect(supportedAsks(unchecked, [])).toEqual({ asks: [], addOns: [], fees: [] });
+    // Another dealer's lower quote that was not checked is no basis for beat_best_quote.
+    const lower = quote({ statedTotalCents: LOWER_TOTAL, sourceCheck: "not_checked" });
+    expect(supportedAsks(quote({}), [{ threadId: "a", quote: lower }]).asks).not.toContain(
+      "beat_best_quote",
+    );
   });
 });
 
@@ -670,10 +683,164 @@ describe("the buyer's YES or NO", () => {
     expect(again.kind).toBe("answered");
     if (again.kind !== "answered") throw new Error("not answered");
     expect(again.send.map((text) => text.payload.body)).toEqual([ASK_ANSWERS.sent(DEALER_NAME)]);
-    // The email has gone: nothing is left for a retry to send.
-    expect(again.emails).toEqual([]);
     expect((await actionOf(ask.emailId))?.status).toBe("sent");
     expect(h.messaging.bodies(buyer.phone)).toHaveLength(before);
+  });
+});
+
+describe("the answer to a YES follows what became of the email", () => {
+  it("says nothing went out when the provider refuses it, and that it cannot confirm when the outcome is unknown", async () => {
+    for (const mode of ["refuse", "unknown"] as const) {
+      const h = app();
+      const { buyer } = await quoted(h);
+      const ask = await asked(h, buyer);
+      const fake = h.ambaron.fakeDealerEmail;
+      if (!fake) throw new Error("the stand-in should be on");
+      fake.mode = mode;
+      h.clock.advanceMinutes(1);
+      await h.text(buyer.phone, "YES");
+      expect((await actionOf(ask.emailId))?.status, mode).toBe(
+        mode === "refuse" ? "failed" : "unknown",
+      );
+      expect(lastText(h, buyer), mode).toBe(
+        mode === "refuse" ? ASK_ANSWERS.refused(DEALER_NAME) : ASK_ANSWERS.unconfirmed(DEALER_NAME),
+      );
+      expect(await askState(ask.askId), mode).toMatchObject({ state: "yes" });
+      // Never tried again: a later YES has nothing to answer.
+      fake.mode = "ok";
+      await h.text(buyer.phone, "YES");
+      expect(lastText(h, buyer), mode).toBe("hi");
+      expect(fake.sent, mode).toEqual([]);
+    }
+  });
+
+  it("holds the email at its claim when the dealer writes or the thread closes after the YES, and says so", async () => {
+    for (const what of ["dealer writes", "thread closes"] as const) {
+      const h = app();
+      const { buyer } = await quoted(h);
+      const ask = await asked(h, buyer);
+      const real = h.ambaron.outbox.dispatch.bind(h.ambaron.outbox);
+      const spy = vi.spyOn(h.ambaron.outbox, "dispatch").mockImplementation(async (scope, id) => {
+        if (id === ask.emailId) {
+          if (what === "dealer writes") {
+            const later = await anotherEmail(database, buyer, "One more thing about the car.");
+            await finishEvent(database, later.eventId);
+          } else {
+            await systemRun(database.db, (tx) =>
+              tx
+                .update(dealerThreads)
+                .set({ status: "closed", closedAt: new Date() })
+                .where(eq(dealerThreads.id, buyer.threadId)),
+            );
+          }
+        }
+        return real(scope, id);
+      });
+      h.clock.advanceMinutes(1);
+      await h.text(buyer.phone, "YES");
+      spy.mockRestore();
+      expect(await actionOf(ask.emailId), what).toMatchObject({
+        status: "failed",
+        error:
+          what === "dealer writes" ? DEALER_EMAIL_HELD.askDealerWrote : DEALER_EMAIL_HELD.closed,
+      });
+      expect(h.ambaron.fakeDealerEmail?.sent ?? [], what).toEqual([]);
+      expect(lastText(h, buyer), what).toBe(
+        what === "dealer writes"
+          ? ASK_ANSWERS.dealerWrote(DEALER_NAME)
+          : ASK_ANSWERS.changed(DEALER_NAME),
+      );
+    }
+  });
+
+  it("carries a retried YES on from its email's state by the email's id, and answers once", async () => {
+    const h = app();
+    const { buyer } = await quoted(h);
+    const ask = await asked(h, buyer);
+    // The worker stops after the YES was taken and before the email was dispatched.
+    const spy = vi.spyOn(h.ambaron.outbox, "dispatch").mockImplementation(async () => {
+      throw new Error("the worker stopped");
+    });
+    h.clock.advanceMinutes(1);
+    const before = h.messaging.bodies(buyer.phone).length;
+    await h.text(buyer.phone, "YES");
+    spy.mockRestore();
+    expect((await actionOf(ask.emailId))?.status).toBe("approved");
+    const taken = await askState(ask.askId);
+    expect(taken).toMatchObject({ state: "yes" });
+    expect(h.messaging.bodies(buyer.phone)).toHaveLength(before);
+    const input = {
+      customerId: buyer.customerId,
+      eventId: taken?.yesEventId ?? "",
+      conversationId: await conversationOf(buyer),
+      yes: true,
+    };
+    // The retry finds the same email, still approved, and hands it back to be dispatched.
+    const first = await asksOf(h).answer(input);
+    expect(first.kind === "email" && first.email.id).toBe(ask.emailId);
+    await h.ambaron.outbox.dispatch(buyer.scope, ask.emailId);
+    const second = await asksOf(h).answer(input);
+    if (second.kind !== "answered") throw new Error(`not answered: ${second.kind}`);
+    expect(second.send.map((text) => text.payload.body)).toEqual([ASK_ANSWERS.sent(DEALER_NAME)]);
+    const third = await asksOf(h).answer(input);
+    expect(third.kind === "answered" && third.send.map((text) => text.id)).toEqual(
+      second.send.map((text) => text.id),
+    );
+    expect(h.ambaron.fakeDealerEmail?.sent ?? []).toHaveLength(1);
+  });
+
+  it("leaves a YES to the model while the question has not gone, and cancels that question when its ask is replaced", async () => {
+    const h = app();
+    const { buyer } = await quoted(h);
+    const first = await asked(h, buyer, { dispatch: false });
+    const before = h.messaging.bodies(buyer.phone).length;
+    h.clock.advanceMinutes(1);
+    await h.text(buyer.phone, "YES");
+    // Only the model's reply: the question was neither sent nor answered.
+    expect(h.messaging.bodies(buyer.phone).slice(before)).toEqual(["hi"]);
+    expect((await actionOf(first.questionId))?.status).toBe("approved");
+    expect((await actionOf(first.emailId))?.status).toBe("awaiting_approval");
+    expect(await askState(first.askId)).toMatchObject({ state: "waiting" });
+    await asked(h, buyer, { dispatch: false });
+    expect(await actionOf(first.questionId)).toMatchObject({
+      status: "cancelled",
+      error: ASK_QUESTION_CANCELLED,
+    });
+    expect((await h.ambaron.outbox.dispatch(buyer.scope, first.questionId)).status).toBe("skipped");
+    expect(h.messaging.bodies(buyer.phone).slice(before)).toEqual(["hi"]);
+  });
+
+  it("orders the YES by the provider's own sending time when the event carries one", async () => {
+    const h = app();
+    const { buyer } = await quoted(h);
+    const ask = await asked(h, buyer);
+    const question = await actionOf(ask.questionId);
+    // The buyer's text was sent before the question went, and reached us after it. The gates do
+    // not read a text recovered late, so its event is answered here directly.
+    h.clock.advanceMinutes(30);
+    await h.text(buyer.phone, "YES", {
+      late: { sentAt: new Date((question?.sentAt?.getTime() ?? 0) - 60_000) },
+    });
+    const [event] = await systemRun(database.db, (tx) =>
+      tx
+        .select({ id: events.id })
+        .from(events)
+        .where(and(eq(events.customerId, buyer.customerId), eq(events.type, "message.received")))
+        .orderBy(desc(events.receivedAt))
+        .limit(1),
+    );
+    const answer = await asksOf(h).answer({
+      customerId: buyer.customerId,
+      eventId: event?.id ?? "",
+      conversationId: await conversationOf(buyer),
+      yes: true,
+    });
+    // Never approved on it: the question goes again.
+    expect(answer.kind === "answered" && answer.send.map((text) => text.payload.body)).toEqual([
+      question?.payload.body,
+    ]);
+    expect((await actionOf(ask.emailId))?.status).toBe("awaiting_approval");
+    expect(await askState(ask.askId)).toMatchObject({ state: "waiting" });
   });
 });
 
@@ -839,6 +1006,19 @@ describe("the offer line after a quote", () => {
     expect(await line()).toBe(
       "I can ask Coral Springs Honda to beat Boca Toyota's $31,181. Want me to?",
     );
+    // While an email waits for the buyer's YES, no line offers another: a bare "yes" is that
+    // question's alone.
+    const waiting = await asked(h, buyer, { dispatch: false });
+    expect(await line()).toBeUndefined();
+    await systemRun(database.db, (tx) =>
+      tx
+        .update(dealerReplyAsks)
+        .set({ state: "no", settledAt: new Date() })
+        .where(eq(dealerReplyAsks.id, waiting.askId)),
+    );
+    expect(await line()).toBe(
+      "I can ask Coral Springs Honda to beat Boca Toyota's $31,181. Want me to?",
+    );
     // A quote that is not the thread's current one is not offered on: here, the other dealer's.
     expect(
       await systemRun(database.db, (tx) =>
@@ -967,13 +1147,50 @@ describe("the rights the database holds the asks to", () => {
         ),
       ),
     ).not.toBe("nothing was refused");
-    // A settled ask stays settled.
-    await systemRun(database.db, (tx) =>
-      tx
-        .update(dealerReplyAsks)
-        .set({ state: "no", settledAt: new Date() })
-        .where(eq(dealerReplyAsks.id, ask.askId)),
-    );
+    // Nor any other word of an email the buyer was shown, for any role.
+    expect(
+      await refusal(
+        systemRun(database.db, (tx) =>
+          tx
+            .update(actions)
+            .set({ payload: { ...email?.payload, text: "Other words." } })
+            .where(eq(actions.id, ask.emailId)),
+        ),
+      ),
+    ).toContain("keeps its words");
+    // An ask is yes only with a question that showed it and the event whose YES took it.
+    expect(
+      await refusal(
+        systemRun(database.db, (tx) =>
+          tx
+            .update(dealerReplyAsks)
+            .set({ state: "yes", settledAt: new Date() })
+            .where(eq(dealerReplyAsks.id, ask.askId)),
+        ),
+      ),
+    ).toContain("dealer_reply_asks_values_check");
+    const byNews = await asksOf(h).create({
+      customerId: buyer.customerId,
+      threadId: buyer.threadId,
+      kind: "counter",
+      emailKey: unique("ask-email"),
+      text: negotiationEmailText({ kind: "best_price", car: CAR }),
+      quoteIds: [],
+      question: { by: "news" },
+    });
+    if (byNews.status !== "created") throw new Error("no ask was made");
+    expect(
+      await refusal(
+        systemRun(database.db, (tx) =>
+          tx
+            .update(dealerReplyAsks)
+            .set({ state: "yes", settledAt: new Date(), yesEventId: buyer.eventId })
+            .where(eq(dealerReplyAsks.id, byNews.askId)),
+        ),
+      ),
+    ).toContain("dealer_reply_asks_values_check");
+    // A settled ask stays settled: the first, voided when the second replaced it.
+    expect(await askState(ask.askId)).toMatchObject({ state: "void" });
     expect(
       await refusal(
         systemRun(database.db, (tx) =>
@@ -983,14 +1200,37 @@ describe("the rights the database holds the asks to", () => {
     ).not.toBe("nothing was refused");
     // The buyer's own scope reads their ask; another buyer's reads none of it.
     expect(
-      await buyer.scope.run((tx) => tx.select({ id: dealerReplyAsks.id }).from(dealerReplyAsks)),
-    ).toEqual([{ id: ask.askId }]);
+      (await buyer.scope.run((tx) => tx.select({ id: dealerReplyAsks.id }).from(dealerReplyAsks)))
+        .map((row) => row.id)
+        .sort(),
+    ).toEqual([ask.askId, byNews.askId].sort());
     const stranger = await quoted(h);
     expect(
       await stranger.buyer.scope.run((tx) =>
         tx.select({ id: dealerReplyAsks.id }).from(dealerReplyAsks),
       ),
     ).toEqual([]);
+  });
+
+  it("leaves no ask and no acceptance once the owner deletes the buyer's dealer emails, threads and pass", async () => {
+    const h = app();
+    // A pass with no stored quote: a quote is sealed against every role (docs/dealers.md).
+    const buyer = await dealerBuyer(h, database);
+    await finishEvent(database, buyer.eventId);
+    const ask = await asked(h, buyer);
+    expect(await askState(ask.askId)).toMatchObject({ basisEmailId: buyer.emailId });
+    const customerId = buyer.customerId;
+    await systemRun(database.db, async (tx) => {
+      await tx.execute(sql`delete from dealer_emails where customer_id = ${customerId}`);
+      await tx.execute(sql`delete from dealer_threads where customer_id = ${customerId}`);
+      await tx.execute(sql`delete from passes where customer_id = ${customerId}`);
+    });
+    const left = await systemRun(database.db, (tx) =>
+      tx.execute(sql`
+        select (select count(*) from dealer_reply_asks where customer_id = ${customerId})::int as asks,
+               (select count(*) from pass_acceptances where customer_id = ${customerId})::int as accepted`),
+    );
+    expect(rowsOf(left)).toEqual([{ asks: 0, accepted: 0 }]);
   });
 
   it("leaves no ask once its thread's rows are deleted", async () => {
