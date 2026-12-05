@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { DefiniteFailure } from "../src/channels/types.js";
 import {
   attachmentRef,
+  oneClickHeaders,
   RAW_MESSAGE_MAX_BYTES,
   SesDealerEmail,
   type SesOptions,
@@ -128,6 +129,44 @@ describe("a send through SES", () => {
     });
     expect(sent).not.toHaveProperty("ConfigurationSetName");
     expect(sent).not.toHaveProperty("ReplyToAddresses");
+  });
+
+  it("adds the one-click unsubscribe pair for an email with a stop link, after the threading headers", async () => {
+    const { calls, fetch } = stubFetch({
+      status: 200,
+      body: JSON.stringify({ MessageId: SES_ID }),
+    });
+    const link = `https://ambaron.example/dealer-stop/${"0".repeat(8)}-0000-4000-8000-${"0".repeat(12)}.${"a".repeat(32)}`;
+    await adapter(fetch).send(email({ unsubscribeUrl: link }), "key-4");
+    await adapter(fetch).send(
+      email({ unsubscribeUrl: link, inReplyTo: undefined, references: undefined }),
+      "key-5",
+    );
+    const [threaded, first] = calls.map(
+      (call) => JSON.parse(call.body ?? "").Content.Simple.Headers,
+    );
+    expect(threaded).toEqual([
+      { Name: "In-Reply-To", Value: "<reply.2@mail.dealer.example>" },
+      { Name: "References", Value: "<first@email.amazonses.com> <reply.2@mail.dealer.example>" },
+      { Name: "List-Unsubscribe", Value: `<${link}>` },
+      { Name: "List-Unsubscribe-Post", Value: "List-Unsubscribe=One-Click" },
+    ]);
+    expect(first).toEqual([
+      { Name: "List-Unsubscribe", Value: `<${link}>` },
+      { Name: "List-Unsubscribe-Post", Value: "List-Unsubscribe=One-Click" },
+    ]);
+  });
+
+  it("names no mailto and sends the pair only for an https link", () => {
+    const link = "https://ambaron.example/dealer-stop/x";
+    expect(oneClickHeaders(link)).toEqual([
+      { Name: "List-Unsubscribe", Value: `<${link}>` },
+      { Name: "List-Unsubscribe-Post", Value: "List-Unsubscribe=One-Click" },
+    ]);
+    expect(JSON.stringify(oneClickHeaders(link))).not.toContain("mailto");
+    // RFC 8058 asks for an https address; a server on http (development) sends no pair.
+    expect(oneClickHeaders("http://localhost:3000/dealer-stop/x")).toEqual([]);
+    expect(oneClickHeaders(undefined)).toEqual([]);
   });
 
   it("keeps the first reference and the latest that fit inside SES's limit on a header", async () => {

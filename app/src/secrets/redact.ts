@@ -18,6 +18,12 @@ const SIGNIN_LINK = /\/sign-in-link\/[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/g;
 // its address, so one forwarded into a buyer's chat or a dealer's thread is not kept.
 const DEALER_INVITE_LINK = /\/dealer-invite\/[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/g;
 const DEALER_CONFIRM_LINK = /\/dealer-confirm\/[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/g;
+// A dealership's stop link (docs/dealers.md, "The stop link"), in its own shape: the path, the
+// dealer's id, a dot and 32 hexadecimal characters, with no such character after them. Whoever
+// holds it can stop all email to the dealership, and a dealer's reply quotes it back, so it is
+// not kept in a stored email or shown to a dealer's run.
+const DEALER_STOP_LINK =
+  /\/dealer-stop\/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\.[0-9a-fA-F]{32}(?![A-Za-z0-9_-])/g;
 // A link to pay for Plus or to change the plan, on the payment provider's own pages
 // (docs/billing.md, rule 5). Whoever holds a checkout link can pay on the buyer's account, so one
 // pasted back into the chat is not kept. The whole address goes, from the host to the first
@@ -337,6 +343,7 @@ export function redactInbound(text: string): string {
       .replace(SIGNIN_LINK, "/sign-in-link/[link removed]")
       .replace(DEALER_INVITE_LINK, "/dealer-invite/[link removed]")
       .replace(DEALER_CONFIRM_LINK, "/dealer-confirm/[link removed]")
+      .replace(DEALER_STOP_LINK, "/dealer-stop/[link removed]")
       .replace(PAYMENT_LINK, PAYMENT_LINK_REMOVED)
       .replace(CHECKOUT_SESSION, PAYMENT_LINK_REMOVED),
   );

@@ -43,9 +43,50 @@ function request(facts: ReplyFacts, where: "writing" | "body"): string {
   ].join(" ");
 }
 
-/** The line every reply ends on before its sign-off: the opt-out, as the first email has it. */
-export const REPLY_OPT_OUT =
-  'If you would rather not hear from Ambaron again, reply "stop" and I won\'t write to this address again.';
+/**
+ * The marker code's wording carries where the dealership's stop link goes (docs/dealers.md, "The
+ * stop link"). The outbox puts the link in its place when it writes the email (dealerEmailFor in
+ * src/dealers/outgoing.ts), so the stored email, the buyer's approved first email and the
+ * approval's digest keep the marker, and no link is stored.
+ */
+export const DEALER_STOP_MARKER = "{{dealer_stop_link}}";
+
+/** What the buyer is shown in the marker's place, on the approval page and in its text. */
+export const DEALER_STOP_SHOWN = "[unsubscribe link]";
+
+/**
+ * The line every email of code's to a dealer ends on before its sign-off: the opt-out, with the
+ * stop link. A stop, by the reply or the link, ends email from Ambaron to the whole dealership.
+ */
+export const REPLY_OPT_OUT = `To stop all email from Ambaron to your dealership, reply "stop" or open this link: ${DEALER_STOP_MARKER}`;
+
+/** The same line for an email of a kind not in EMAILS_WITH_STOP_LINK: the reply alone. */
+export const REPLY_OPT_OUT_NO_LINK =
+  'To stop all email from Ambaron to your dealership, reply "stop".';
+
+/** Every email of code's to a dealer: its three own kinds and the run's seven fixed replies. */
+export type DealerEmailKind = "first" | "follow_up" | "closing" | DealerReplyKind;
+
+/**
+ * Which of code's emails to a dealer carry the stop link: the one list, set to all of them (the
+ * owner's decision of 2026-12-05: in every email, the first included).
+ */
+export const EMAILS_WITH_STOP_LINK: readonly DealerEmailKind[] = [
+  "first",
+  "follow_up",
+  "closing",
+  ...DEALER_REPLY_KINDS,
+];
+
+/** The opt-out line an email of this kind ends on: with the stop link when the list says so. */
+export function optOutLine(kind: DealerEmailKind): string {
+  return EMAILS_WITH_STOP_LINK.includes(kind) ? REPLY_OPT_OUT : REPLY_OPT_OUT_NO_LINK;
+}
+
+/** An email's words as the buyer is shown them: the marker as DEALER_STOP_SHOWN, never a link. */
+export function withStopLinkShown(text: string): string {
+  return text.replaceAll(DEALER_STOP_MARKER, DEALER_STOP_SHOWN);
+}
 
 /** The paragraphs of each reply, before the opt-out line and the sign-off. */
 export const REPLY_PARAGRAPHS: Record<DealerReplyKind, (facts: ReplyFacts) => string[]> = {
@@ -107,7 +148,7 @@ export function dealerReplyText(
     "Hello,",
     ...REPLY_PARAGRAPHS[kind](clean),
     ...(asksFuture ? [FUTURE_REQUESTS_PARAGRAPH] : []),
-    REPLY_OPT_OUT,
+    optOutLine(kind),
     REPLY_SIGN_OFF,
   ].join("\n\n");
 }

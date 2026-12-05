@@ -77,6 +77,7 @@ import type { SesInboundOptions } from "./dealers/ses-inbound.js";
 import { agentNameFault, type DealerSiteReader } from "./dealers/site.js";
 import type { SiteFetch, SiteLookup } from "./dealers/site-net.js";
 import { SnsVerifier } from "./dealers/sns.js";
+import { dealerStopUrl } from "./dealers/stop-link.js";
 import { type DeletionPass, Deletions } from "./deletion/deletions.js";
 import { PASS_REFUSAL_TEXT } from "./deletion/wording.js";
 import { Router } from "./events/router.js";
@@ -651,6 +652,9 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     // The dealer list (docs/dealers.md): the day's cap asked again at the claim, and a bounce or
     // a complaint that came before an email's row applied once the row is stored.
     dealerEmailsPerDay: config.DEALER_EMAILS_PER_THREAD_PER_DAY,
+    // The dealership's stop link, put into every email of code's at send time (docs/dealers.md,
+    // "The stop link").
+    dealerStopLink: (dealerId) => dealerStopUrl(config.PUBLIC_BASE_URL, vault, dealerId),
     // A closing note to a dealer goes only within these hours of its pass's end.
     closingNoteHours: config.PASS_CLOSING_NOTE_HOURS,
     onDealerEmailSent: (storedRef) => {

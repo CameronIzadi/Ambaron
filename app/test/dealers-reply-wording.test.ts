@@ -15,7 +15,7 @@ const FACTS = { car: "2023 Honda CR-V EX-L", vin: "1HGRS4H79PA012345", zip: "331
 
 const REQUEST =
   "Could you send an itemized out-the-door price for the 2023 Honda CR-V EX-L (VIN 1HGRS4H79PA012345) in writing, for registration in ZIP 33139? Please list the selling price, each dealer fee and add-on, tax, and the state title and registration fees, with the total.";
-const END = `If you would rather not hear from Ambaron again, reply "stop" and I won't write to this address again.
+const END = `To stop all email from Ambaron to your dealership, reply "stop" or open this link: {{dealer_stop_link}}
 
 Thank you,
 Ambaron, the AI advocate for car buyers`;
@@ -56,7 +56,7 @@ describe("each reply in code's words", () => {
         "",
         "Could you send an itemized out-the-door price for the 2023 Honda CR-V EX-L (VIN 1HGRS4H79PA012345) in writing, for registration in ZIP 33139? Please list the selling price, each dealer fee and add-on, tax, and the state title and registration fees, with the total.",
         "",
-        'If you would rather not hear from Ambaron again, reply "stop" and I won\'t write to this address again.',
+        'To stop all email from Ambaron to your dealership, reply "stop" or open this link: {{dealer_stop_link}}',
         "",
         "Thank you,",
         "Ambaron, the AI advocate for car buyers",

@@ -109,6 +109,26 @@ describe("what is checked before an email is offered to a provider", () => {
       "the thread's references are not Message-IDs, or are too many",
     );
   });
+
+  it("refuses a stop link that would break a header, and takes one code writes", () => {
+    const fine = "https://ambaron.example/dealer-stop/x.y";
+    expect(emailFault(email({ unsubscribeUrl: fine }))).toBeUndefined();
+    expect(emailFault(email({ unsubscribeUrl: "http://localhost:3000/dealer-stop/x.y" }))).toBe(
+      undefined,
+    );
+    for (const unsubscribeUrl of [
+      "mailto:stop@ambaron.example",
+      `${fine}>, <https://elsewhere.example/`,
+      `${fine}${LF}X-Other: y`,
+      `${fine} more`,
+      `https://ambaron.example/${"x".repeat(500)}`,
+      "",
+    ]) {
+      expect(emailFault(email({ unsubscribeUrl })), JSON.stringify(unsubscribeUrl)).toBe(
+        "the stop link is not an address code writes",
+      );
+    }
+  });
 });
 
 describe("the dealer channel's stand-in", () => {

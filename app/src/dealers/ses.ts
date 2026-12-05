@@ -8,7 +8,8 @@
  *
  * - `send`: one `POST /v2/email/outbound-emails` (SendEmail) to email.<region>.amazonaws.com,
  *   signed with AWS Signature Version 4 for the service "ses", with Simple content (a subject, a
- *   plain-text body and the custom headers In-Reply-To and References), never retried.
+ *   plain-text body and the custom headers In-Reply-To, References, and the one-click
+ *   unsubscribe pair List-Unsubscribe and List-Unsubscribe-Post), never retried.
  * - The Message-ID an email went out under is worked out from the id SendEmail returns
  *   (`sentMessageId`, below). That mapping has never met the live service and is not stated on
  *   any AWS page that was read.
@@ -252,6 +253,24 @@ function referencesValue(references: readonly string[]): string | undefined {
   return length <= room ? [first, ...kept].join(" ") : undefined;
 }
 
+/**
+ * The one-click unsubscribe headers of RFC 8058 for the dealership's stop link: List-Unsubscribe
+ * with the one https address in angle brackets, and List-Unsubscribe-Post with its one fixed
+ * value. No mailto. None for a link that is not https, which the RFC does not allow (only a
+ * development server's base address is http). SES's header fields page lists both among the
+ * fields Simple content may carry (read 2026-12-05). Whether SES's DKIM signature covers them is
+ * not known until a live send (docs/deploy.md, "Live checks").
+ */
+export function oneClickHeaders(url: string | undefined): { Name: string; Value: string }[] {
+  if (url === undefined || !/^https:\/\//.test(url)) {
+    return [];
+  }
+  return [
+    { Name: "List-Unsubscribe", Value: `<${url}>` },
+    { Name: "List-Unsubscribe-Post", Value: "List-Unsubscribe=One-Click" },
+  ];
+}
+
 export class SesDealerEmail implements DealerEmailAdapter {
   readonly name = "ses";
   /** SendEmail documents no idempotency key: a send whose outcome is unknown is never tried again. */
@@ -279,6 +298,7 @@ export class SesDealerEmail implements DealerEmailAdapter {
     const headers = [
       ...(email.inReplyTo ? [{ Name: "In-Reply-To", Value: email.inReplyTo }] : []),
       ...(references ? [{ Name: "References", Value: references }] : []),
+      ...oneClickHeaders(email.unsubscribeUrl),
     ];
     const body = JSON.stringify({
       // The display name is quoted, so a full stop or an apostrophe in it needs nothing more;
