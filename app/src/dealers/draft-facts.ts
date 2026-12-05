@@ -1,7 +1,8 @@
 // What a dealer's draft's slots are filled from (src/dealers/draft.ts), read from stored rows in the
 // buyer's scope: the thread's car, its current quote, and the lowest current out-the-door total of
-// another dealer of the same pass whose quote passes. Of another dealer draftFactsOf reads that
-// figure only, never its name, address or thread; and the names a draft may not hold
+// another dealer of the same pass whose quote passes. A quote gives a slot a figure only when its
+// amounts were found in the dealer's own words (source check `amounts_in_text`). Of another dealer
+// draftFactsOf reads that figure only, never its name, address or thread; and the names a draft may not hold
 // (draftBannedNames) are read by the tool to refuse a draft and are never given to the model.
 
 import { and, eq, ne } from "drizzle-orm";
@@ -41,7 +42,10 @@ export async function draftFactsOf(
         .where(eq(listings.id, thread.listingId))
         .limit(1)
     : [];
-  const current = currentQuote(await threadQuotes(tx, input.threadId));
+  // A figure goes in a slot only from a quote whose amounts code found in the dealer's own words:
+  // a total the model recorded that the email does not hold is never a negotiation fact.
+  const latest = currentQuote(await threadQuotes(tx, input.threadId));
+  const current = latest && fromTheEmail(latest) ? latest : null;
   const best = thread?.passId ? await otherBest(tx, thread.passId, input.threadId) : null;
   return {
     car: car?.year && car.make && car.model ? carName(car) : null,
@@ -91,9 +95,13 @@ export async function draftBannedNames(tx: Tx, input: { threadId: string }): Pro
   return [...names];
 }
 
+/** Whether code found a quote's amounts in the email's own words (its source check). */
+const fromTheEmail = (quote: { sourceCheck: string }) => quote.sourceCheck === "amounts_in_text";
+
 /**
  * The lowest current out-the-door total, in cents, among the pass's other threads whose current
- * quote passes (itemised, adds up, a stated total), with that quote's id; null when none has one.
+ * quote passes (itemised, adds up, a stated total) and whose amounts code found in the email's own
+ * words, with that quote's id; null when none has one.
  */
 async function otherBest(
   tx: Tx,
@@ -107,7 +115,7 @@ async function otherBest(
   let best: { totalCents: number; id: string } | null = null;
   for (const other of others) {
     const quote = currentQuote(await threadQuotes(tx, other.id));
-    if (quote && passes(quote)) {
+    if (quote && passes(quote) && fromTheEmail(quote)) {
       const total = quote.statedTotalCents as number;
       if (best === null || total < best.totalCents) {
         best = { totalCents: total, id: quote.id };

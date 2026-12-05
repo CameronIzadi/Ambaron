@@ -539,36 +539,64 @@ describe("a draft that passes", () => {
   it("names every quote a filled slot read, and is not sent when one is superseded, this dealer's or another's", async () => {
     const counter =
       "Thank you for the quote of {{quote_total}}. Another dealer quoted {{other_best_total}} for the same car. Could you lower your total?";
-    // A reading with a misread tag fee: it adds up, and a better reading of the same email replaces it.
-    const misread = [...PRINTED.slice(0, 4), { ...(PRINTED[4] as QuoteLine), cents: 33_900 }];
+    // A first reading of this dealer's email that leaves the tag fee out: every amount is in the
+    // email, so its figures may fill a slot, and the whole reading of the same email replaces it.
+    const short = PRINTED.slice(0, 4);
     for (const whose of ["own", "rival"] as const) {
       const s = await setUp(drafting(counter));
-      const own = await quoteOn(
-        s,
-        s,
-        whose === "own" ? misread : PRINTED,
-        PRINTED_TOTAL + (whose === "own" ? 100 : 0),
-      );
-      const theirs = await quoteOn(
-        s,
-        s.rival,
-        whose === "rival" ? misread : PRINTED,
-        PRINTED_TOTAL + (whose === "rival" ? 100 : 0),
-      );
+      const own = await quoteOn(s, s, whose === "own" ? short : PRINTED, PRINTED_TOTAL);
+      const theirs = await quoteOn(s, s.rival, PRINTED, PRINTED_TOTAL);
       await deliver(s, QUESTION);
       const [ask] = await asksOf(s);
       expect([...(ask?.quoteIds ?? [])].sort(), whose).toEqual(
         [own.quote.id, theirs.quote.id].sort(),
       );
       const [email] = await emailActionsOf(s);
-      expect(String(email?.payload.text)).toContain("Another dealer quoted $32,18");
-      // A better reading of the same email replaces the quote after the question went.
-      const replaced = whose === "own" ? own : theirs;
-      await recordOn(s, replaced.source, PRINTED, PRINTED_TOTAL);
+      expect(String(email?.payload.text)).toContain("Another dealer quoted $32,181");
+      // After the question went: this dealer's email read again in full, or a new quote of the
+      // other dealer's, so a figure the email names is no longer current.
+      if (whose === "own") {
+        await recordOn(s, own.source, PRINTED, PRINTED_TOTAL);
+      } else {
+        await quoteOn(s, s.rival, PRINTED, PRINTED_TOTAL);
+      }
       s.h.clock.advanceMinutes(1);
       await s.h.text(s.phone, "YES");
       expect(s.h.ambaron.fakeDealerEmail?.sent ?? [], whose).toEqual([]);
       expect(lastText(s), whose).toBe(ASK_ANSWERS.changed(DEALER_NAME));
+    }
+  });
+
+  it("fills no figure from a quote whose amounts code did not find in the dealer's email", async () => {
+    const counter = "Thank you for the quote of {{quote_total}}. Could you lower your total?";
+    const rivalCounter =
+      "Another dealer quoted {{other_best_total}} for the same car. Could you lower your total?";
+    const lineDraft = "Could you explain the {{line_1_label}} of {{line_1_amount}}, please?";
+    // Each quote is recorded from an email that holds none of its amounts: as the model's figures.
+    const unchecked = async (s: Setup, thread: PassThread) => {
+      const source = await addInbound(database, s.scope, thread.threadId, thread.ourAddress, {
+        text: "Thanks for asking. We'll get you numbers soon.",
+        from: thread.theirAddress,
+      });
+      return recordOn(s, source, PRINTED, PRINTED_TOTAL);
+    };
+    for (const body of [counter, rivalCounter, lineDraft]) {
+      const s = await setUp(drafting(body));
+      const ownQuote = await unchecked(s, s);
+      const rivalQuote = await unchecked(s, s.rival);
+      expect([ownQuote.sourceCheck, rivalQuote.sourceCheck]).toEqual([
+        "not_checked",
+        "not_checked",
+      ]);
+      await deliver(s, QUESTION);
+      expect(await asksOf(s), body).toEqual([]);
+      const outputs = (await outputsOf(s)).map((output) => JSON.stringify(output));
+      expect(outputs.join("\n"), body).toContain("no stored value for this thread");
+      // The note lists none of the figure slots.
+      const note = s.h.model.requests.at(-1)?.messages.find((message) => message.role === "state");
+      const shown = note?.role === "state" ? note.content : "";
+      const slots = JSON.parse(shown.split("as JSON:\n")[1] ?? "{}").slots;
+      expect(Object.keys(slots).sort(), body).toEqual(["car", "vin", "zip"]);
     }
   });
   it("reaches nobody but the buyer when an email plants an instruction and the run drafts a yes", async () => {
