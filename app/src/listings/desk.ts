@@ -135,7 +135,7 @@ export function cleanListingAddress(value: unknown): string | null {
  * reached. The parser writes every form of an IPv4 number as four decimal parts and an IPv6
  * one in brackets.
  */
-function isPublicHost(hostname: string): boolean {
+export function isPublicHost(hostname: string): boolean {
   if (hostname.startsWith("[") || /^\d+\.\d+\.\d+\.\d+$/.test(hostname)) {
     return false;
   }
