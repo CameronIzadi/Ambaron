@@ -338,6 +338,8 @@ At each deploy Render builds, runs the migrations, starts the new server, waits 
 
 Changing a setting on the Environment page starts a deploy as well.
 
+The dealer-email fixes' migrations, 0049 to 0052, are applied at the first deploy, with no older server running, and are not written for an overlap (the Sol review of 2026-12-05, items 5, 10 and 13 and the second half of item 8): an older server that writes dealers, dealer emails or a pass's dealers while they run may write a row the new checks and the new sender rule would refuse, or be refused by them. If a server that runs the dealer channel is ever deployed before them, apply them with that server stopped.
+
 When Cameron wants merges to deploy by themselves, `autoDeployTrigger` can be `checksPass`: Render then deploys a commit on `main` only after the checks on GitHub have passed for it. That needs the workflow to run on every push to `main` again, which was stopped on 30 November 2026 for what it costs in Actions minutes; the two go together.
 
 ## When something goes wrong
