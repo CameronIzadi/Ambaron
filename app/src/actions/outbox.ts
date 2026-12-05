@@ -3,6 +3,7 @@ import {
   allowContactCard,
   allowMessageToCustomer,
   dealerEmailGrantKind,
+  dealerEmailGrantKindFor,
   type Grant,
   isDealerEmailGrant,
   isPassRefundGrant,
@@ -351,7 +352,7 @@ async function dealershipWroteIn(
  * with its dealer on the list, whose address reachOf gives now is the thread's. In the buyer's
  * scope, reading only what the run role may read.
  */
-async function threadStillBound(
+export async function threadStillBound(
   tx: Tx,
   customerId: string,
   thread: { passId: string | null; dealerId: string | null; theirAddress: string },
@@ -757,9 +758,10 @@ export class Outbox {
     // each of code's own emails with the grant of its kind, so a first email is never approved by
     // a reply's facts, nor a reply by a first email's.
     if (input.status === "approved" && input.kind === "email.send") {
-      const codeKind = input.payload.codeKind;
-      const wanted = codeKind === undefined ? "reply" : codeKind;
-      if (dealerEmailGrantKind(input.grant) !== wanted) {
+      // An email that waits for the buyer's YES is never recorded approved: it is recorded waiting
+      // and approved by approveWaitingEmail with the grant of the YES (the database refuses too).
+      const wanted = dealerEmailGrantKindFor(input.payload);
+      if (wanted === "buyer_yes" || dealerEmailGrantKind(input.grant) !== wanted) {
         throw new Error(
           "an email to a dealer is recorded as approved only with the grant made for its own kind",
         );
@@ -798,6 +800,31 @@ export class Outbox {
       throw new Error("an action with this key exists but is not visible in this scope");
     }
     return { action: existing, created: false };
+  }
+
+  /**
+   * Approves an email to a dealer that waited for the buyer's YES (docs/dealers.md, "Negotiation"),
+   * only with the grant allowBuyerApprovedEmail made, and only while it is still waiting. Called by
+   * the owner in the transaction that records the ask answered yes (src/dealers/reply-asks.ts); the
+   * database refuses it to every other role and without that yes. True when it moved.
+   */
+  async approveWaitingEmail(tx: Tx, actionId: string, grant: Grant): Promise<boolean> {
+    if (dealerEmailGrantKind(grant) !== "buyer_yes") {
+      throw new Error("an email that waited for the buyer's YES is approved only with that grant");
+    }
+    const [row] = await tx
+      .update(actions)
+      .set({ status: "approved", policyReason: grant.reason, updatedAt: this.deps.clock.now() })
+      .where(
+        and(
+          eq(actions.id, actionId),
+          eq(actions.kind, "email.send"),
+          eq(actions.status, "awaiting_approval"),
+          sql`${actions.payload} ? 'askKind'`,
+        ),
+      )
+      .returning({ id: actions.id });
+    return row !== undefined;
   }
 
   async findByKey(tx: Tx, key: string): Promise<ActionRow | undefined> {

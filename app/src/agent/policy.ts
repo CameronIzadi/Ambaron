@@ -26,7 +26,7 @@ function grant(reason: string): Grant {
  * (allowFirstDealerEmail), a follow-up (allowDealerFollowUp) or the closing note when a pass
  * ends (allowClosingNote). The names are DealerEmailPayload.codeKind's, and "reply" for none.
  */
-export type DealerEmailGrantKind = "reply" | "first" | "follow_up" | "closing";
+export type DealerEmailGrantKind = "reply" | "first" | "follow_up" | "closing" | "buyer_yes";
 
 /**
  * The grants those four functions made, and no other object, with the kind each was made for:
@@ -297,6 +297,39 @@ export function allowClosingNote(facts: {
   }
   const made = grant("one closing note to a dealer still in conversation when the pass ended");
   DEALER_EMAIL_GRANTS.set(made, "closing");
+  return made;
+}
+
+/**
+ * Which grant an email to a dealer needs, from its payload: one that waits for the buyer's YES
+ * (askKind) needs allowBuyerApprovedEmail's; each of code's own its kind's; a run's reply a reply's.
+ */
+export function dealerEmailGrantKindFor(payload: {
+  askKind?: string | undefined;
+  codeKind?: "first" | "follow_up" | "closing" | undefined;
+}): DealerEmailGrantKind {
+  return payload.askKind !== undefined ? "buyer_yes" : (payload.codeKind ?? "reply");
+}
+
+/**
+ * The grant for an email to a dealer that waited for the buyer's YES (docs/dealers.md,
+ * "Negotiation"): a counter, an answer, an acceptance or a drafted reply, shown to the buyer word
+ * for word in one fixed question. Granted only when every fact holds: allowDealerEmail's six, and
+ * `answeredYes` (the buyer's whole-message YES directly followed that question, inside
+ * PASS_REPLY_APPROVAL_HOURS, and its ask is recorded yes) and `stillAsShown` (replyMayStillGo: no
+ * email from the dealer since, and every quote it names still its thread's current one). The
+ * database approves such an email only for the owner, and only with its ask answered yes.
+ */
+export function allowBuyerApprovedEmail(
+  facts: OpenThreadFacts & { answeredYes: boolean; stillAsShown: boolean },
+): Grant | undefined {
+  if (!(allOpenThreadFacts(facts) && facts.answeredYes && facts.stillAsShown)) {
+    return undefined;
+  }
+  const made = grant(
+    "an email to a dealer the buyer approved by replying YES to it, word for word, as it still stands",
+  );
+  DEALER_EMAIL_GRANTS.set(made, "buyer_yes");
   return made;
 }
 
