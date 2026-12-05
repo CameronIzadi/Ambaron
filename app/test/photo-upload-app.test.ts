@@ -2,9 +2,16 @@
 // outbox through the Linq adapter, with the photos read by the app's own source. Linq, every
 // photo host and every name are answered by the test: nothing reaches the network.
 
+import { createHmac, randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { picturesNotSentNote } from "../src/actions/outbox.js";
+import {
+  PICTURE_DELETE_WORDS,
+  PICTURE_UPLOAD_KEEP_HOURS,
+  PICTURE_UPLOAD_RECORD_DAYS,
+  pictureDeleteNote,
+  picturesNotSentNote,
+} from "../src/actions/outbox.js";
 import { ScriptedModel } from "../src/agent/models/scripted.js";
 import { allowMessageToCustomer } from "../src/agent/policy.js";
 import { createAmbaron } from "../src/app.js";
@@ -12,9 +19,11 @@ import { loadConfig } from "../src/config.js";
 import { ManualClock } from "../src/core/clock.js";
 import type { Database } from "../src/db/client.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
+import { pictureUploads } from "../src/db/schema/live.js";
 import { actions, customerIdentities, listings, messages, searches } from "../src/db/schema.js";
 import { customerScope, systemRun } from "../src/db/scope.js";
 import type { ResolvedAddress, SiteFetch, SiteResponse } from "../src/dealers/site-net.js";
+import { deleteRows } from "../src/deletion/rows.js";
 import { cleanListing } from "../src/listings/desk.js";
 import { DealerPhotoSource } from "../src/listings/photo-fetch.js";
 import { storeListings } from "../src/listings/store.js";
@@ -28,7 +37,10 @@ const SECRET = `whsec_${Buffer.alloc(32, 9).toString("base64")}`;
 const OUR_NUMBER = "+15550109999";
 const BASE = "https://api.linqapp.com/api/partner";
 const PHOTO_HOST = "content.example-cdn.test";
-const ATTACHMENT = "aaaaaaaa-bbbb-4ccc-8ddd-";
+// The start of every attachment id the stand-in gives; each stand-in has a series of its own, so
+// that two tests never share an id in the one database.
+const ATTACHMENT = "aaaaaaaa-bbbb-4ccc-";
+let series = 0;
 const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, ...new Array(60).fill(7)]);
 
 let database: Database;
@@ -39,9 +51,11 @@ beforeAll(async () => {
   database = await freshDatabase();
   vi.stubGlobal("fetch", realFetch);
 });
-afterEach(() => {
+afterEach(async () => {
   expect(realFetch).not.toHaveBeenCalled();
   vi.restoreAllMocks();
+  // Each test starts with no picture of another's waiting to be deleted.
+  await systemRun(database.db, (tx) => tx.delete(pictureUploads));
 });
 afterAll(async () => {
   vi.unstubAllGlobals();
@@ -54,9 +68,18 @@ interface LinqCall {
   body: unknown;
 }
 
-/** Linq as the test answers it: every upload and every text taken. */
+/**
+ * Linq as the test answers it: every upload taken, every text taken unless the test sets
+ * `answers.send`, and every picture deleted unless it sets `answers.remove`. Set after the buyer
+ * is made, they answer only the text under test and what follows it.
+ */
 function fakeLinq() {
+  const answers: { send?: () => Response; remove?: (id: string) => Response } = {};
   const calls: LinqCall[] = [];
+  const removed: string[] = [];
+  const mine = String(++series).padStart(3, "0");
+  /** The id of this stand-in's nth upload. */
+  const attachment = (n: number) => `${ATTACHMENT}8${mine}-${String(n).padStart(12, "0")}`;
   let uploads = 0;
   let sent = 0;
   const fn = (async (input: unknown, init?: RequestInit) => {
@@ -69,7 +92,7 @@ function fakeLinq() {
       const asked = body as { content_type: string; size_bytes: number };
       return new Response(
         JSON.stringify({
-          attachment_id: `${ATTACHMENT}${String(uploads).padStart(12, "0")}`,
+          attachment_id: attachment(uploads),
           upload_url: `https://uploads.linq.test/${uploads}`,
           download_url: `https://cdn.linq.test/${uploads}.jpg`,
           http_method: "PUT",
@@ -82,8 +105,16 @@ function fakeLinq() {
         { status: 200 },
       );
     }
+    if (method === "DELETE" && url.startsWith(`${BASE}/v3/attachments/`)) {
+      const id = url.slice(`${BASE}/v3/attachments/`.length);
+      removed.push(id);
+      return answers.remove ? answers.remove(id) : new Response(null, { status: 204 });
+    }
     if (method === "POST" && url === `${BASE}/v3/chats`) {
       sent += 1;
+      if (answers.send) {
+        return answers.send();
+      }
       const id = `11111111-2222-4333-8444-${String(sent).padStart(12, "0")}`;
       return new Response(JSON.stringify({ chat: { id: "chat-1", message: { id } } }), {
         status: 201,
@@ -109,7 +140,7 @@ function fakeLinq() {
       };
     }) satisfies SiteFetch,
   };
-  return { fn, calls, uploadTransport };
+  return { fn, calls, removed, answers, attachment, uploadTransport };
 }
 
 /** The photo host as the test answers it: the CR-V's photos are served, the CX-5's refused. */
@@ -219,7 +250,7 @@ async function buyerWithTwoCars(photoDelivery?: "upload" | "link") {
       grant: allowMessageToCustomer(),
     }),
   );
-  return { ambaron, linq, photos, scope, rows, action };
+  return { ambaron, linq, photos, scope, rows, action, clock };
 }
 
 describe("PHOTO_DELIVERY=upload through the outbox", () => {
@@ -241,7 +272,7 @@ describe("PHOTO_DELIVERY=upload through the outbox", () => {
     const parts = (chats[0] as { body: { message: { parts: { type: string; value?: string }[] } } })
       .body.message.parts;
     expect(parts.map((part) => part.type)).toEqual(["media", "text"]);
-    expect(parts[0]).toEqual({ type: "media", attachment_id: `${ATTACHMENT}000000000001` });
+    expect(parts[0]).toEqual({ type: "media", attachment_id: linq.attachment(1) });
     expect(parts[1]?.value).toMatch(
       /^2025 Mazda CX-5[\s\S]*\n\n2025 Mazda CX-5[\s\S]*\n\nWant a closer look\?$/,
     );
@@ -287,5 +318,225 @@ describe("PHOTO_DELIVERY=upload through the outbox", () => {
     expect(
       parts.filter((part) => part.type === "media").map((part) => new URL(part.url ?? "").host),
     ).toEqual([PHOTO_HOST, PHOTO_HOST]);
+  });
+});
+
+/** A delivery from Linq, signed as Linq signs one, to the app's own webhook route. */
+async function deliver(
+  ambaron: Awaited<ReturnType<typeof buyerWithTwoCars>>["ambaron"],
+  clock: ManualClock,
+  payload: unknown,
+): Promise<Response> {
+  const raw = JSON.stringify(payload);
+  const id = `delivery-${++counter}`;
+  const timestamp = String(Math.floor(clock.now().getTime() / 1000));
+  const key = Buffer.from(SECRET.slice("whsec_".length), "base64");
+  const signature = createHmac("sha256", key).update(`${id}.${timestamp}.${raw}`).digest("base64");
+  return ambaron.http.request("/webhooks/linq", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "webhook-id": id,
+      "webhook-timestamp": timestamp,
+      "webhook-signature": `v1,${signature}`,
+    },
+    body: raw,
+  });
+}
+
+/** The pictures written down for one text. */
+async function uploadRows(ambaron: { db: Database["db"] }, actionId: string) {
+  return systemRun(ambaron.db, (tx) =>
+    tx.select().from(pictureUploads).where(eq(pictureUploads.actionId, actionId)),
+  );
+}
+
+/** Linq's answer that refuses a text, with its code. */
+const refusedText = (code: number) =>
+  new Response(
+    JSON.stringify({ success: false, error: { status: 400, code, message: "x", doc_url: "x" } }),
+    { status: 400 },
+  );
+
+const HOUR_MINUTES = 60;
+const TRACE = "0a1b2c3d4e5f60718293a4b5c6d7e8f9";
+
+describe("a picture uploaded to Linq is deleted there, once", () => {
+  it("is kept for a sent text until Linq reports it delivered, then deleted once", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "info").mockImplementation(() => {});
+    const { ambaron, linq, scope, action, clock } = await buyerWithTwoCars();
+    expect((await ambaron.outbox.dispatch(scope, action.id)).status).toBe("sent");
+    const [stored] = await scope.run((tx) =>
+      tx.select().from(actions).where(eq(actions.id, action.id)),
+    );
+    const ref = stored?.providerRef ?? "";
+    const [row] = await uploadRows(ambaron, action.id);
+    expect(row).toMatchObject({
+      attachmentId: linq.attachment(1),
+      messageRef: ref,
+      claimedAt: null,
+      outcome: null,
+    });
+    expect((row?.dueAt.getTime() ?? 0) - clock.now().getTime()).toBe(
+      PICTURE_UPLOAD_KEEP_HOURS * 3_600_000,
+    );
+    expect(linq.removed).toEqual([]);
+
+    // A failure Linq says may still arrive deletes nothing.
+    const mayArrive = { message_id: ref, code: 4006 };
+    expect(
+      (await deliver(ambaron, clock, { event_type: "message.failed", data: mayArrive })).status,
+    ).toBe(200);
+    expect(linq.removed).toEqual([]);
+
+    const delivered = { event_type: "message.delivered", data: { id: ref, parts: [] } };
+    expect((await deliver(ambaron, clock, delivered)).status).toBe(200);
+    expect(linq.removed).toEqual([linq.attachment(1)]);
+    expect(await uploadRows(ambaron, action.id)).toEqual([]);
+    // A repeat of the report asks Linq nothing again.
+    await deliver(ambaron, clock, delivered);
+    expect(linq.removed).toHaveLength(1);
+  });
+
+  it("is deleted once Linq reports the text failed for good", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "info").mockImplementation(() => {});
+    const { ambaron, linq, scope, action, clock } = await buyerWithTwoCars();
+    await ambaron.outbox.dispatch(scope, action.id);
+    const [stored] = await scope.run((tx) =>
+      tx.select().from(actions).where(eq(actions.id, action.id)),
+    );
+    await deliver(ambaron, clock, {
+      event_type: "message.failed",
+      data: { message_id: stored?.providerRef, code: 4007 },
+    });
+    expect(linq.removed).toEqual([linq.attachment(1)]);
+    expect(await uploadRows(ambaron, action.id)).toEqual([]);
+  });
+
+  it("is deleted at once when Linq refused the text, which never went out", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { ambaron, linq, scope, action } = await buyerWithTwoCars();
+    linq.answers.send = () => refusedText(1002);
+    expect((await ambaron.outbox.dispatch(scope, action.id)).status).toBe("failed");
+    expect(linq.removed).toEqual([linq.attachment(1)]);
+    expect(await uploadRows(ambaron, action.id)).toEqual([]);
+  });
+
+  it("is deleted at once when the words went alone after Linq refused the pictures", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { ambaron, linq, scope, action } = await buyerWithTwoCars();
+    let asked = 0;
+    linq.answers.send = () =>
+      ++asked === 1
+        ? refusedText(1005)
+        : new Response(JSON.stringify({ chat: { id: "chat-1", message: { id: randomUUID() } } }), {
+            status: 201,
+          });
+    expect((await ambaron.outbox.dispatch(scope, action.id)).status).toBe("sent");
+    expect(linq.removed).toEqual([linq.attachment(1)]);
+    expect(await uploadRows(ambaron, action.id)).toEqual([]);
+  });
+
+  it("is kept when the text's outcome is not known, and deleted by housekeeping after 48 hours", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { ambaron, linq, scope, action, clock } = await buyerWithTwoCars();
+    linq.answers.send = () => new Response("{}", { status: 500 });
+    expect((await ambaron.outbox.dispatch(scope, action.id)).status).toBe("unknown");
+    const [row] = await uploadRows(ambaron, action.id);
+    expect(row).toMatchObject({ attachmentId: linq.attachment(1), messageRef: null });
+    expect(linq.removed).toEqual([]);
+
+    clock.advanceMinutes((PICTURE_UPLOAD_KEEP_HOURS - 1) * HOUR_MINUTES);
+    expect(await ambaron.outbox.deletePictureUploads()).toBe(0);
+    expect(linq.removed).toEqual([]);
+    clock.advanceMinutes(2 * HOUR_MINUTES);
+    const signs: number[] = [];
+    expect(await ambaron.outbox.deletePictureUploads({ onProgress: () => signs.push(1) })).toBe(1);
+    expect(signs).toEqual([1]);
+    expect(linq.removed).toEqual([linq.attachment(1)]);
+    expect(await uploadRows(ambaron, action.id)).toEqual([]);
+  });
+
+  it("is taken as done when Linq says the attachment is gone already", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { ambaron, linq, scope, action } = await buyerWithTwoCars();
+    linq.answers.send = () => refusedText(1002);
+    linq.answers.remove = () =>
+      new Response(
+        JSON.stringify({
+          success: false,
+          error: { status: 404, code: 2001, message: "x", doc_url: "x" },
+        }),
+        { status: 404 },
+      );
+    await ambaron.outbox.dispatch(scope, action.id);
+    expect(linq.removed).toEqual([linq.attachment(1)]);
+    expect(await uploadRows(ambaron, action.id)).toEqual([]);
+  });
+
+  it("records a refused deletion in fixed words, logs it, and never asks again", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { ambaron, linq, scope, action, clock } = await buyerWithTwoCars();
+    linq.answers.send = () => refusedText(1002);
+    linq.answers.remove = () =>
+      new Response(
+        JSON.stringify({
+          success: false,
+          error: { status: 401, code: 2004, message: "a key ending ...leak", doc_url: "x" },
+        }),
+        { status: 401, headers: { "X-Trace-ID": TRACE } },
+      );
+    await ambaron.outbox.dispatch(scope, action.id);
+    const note = pictureDeleteNote({ outcome: "refused", status: 401, code: 2004, traceId: TRACE });
+    expect(note).toBe(`${PICTURE_DELETE_WORDS.refused} (HTTP 401, code 2004, trace ${TRACE})`);
+    const [row] = await uploadRows(ambaron, action.id);
+    expect(row).toMatchObject({ outcome: "refused", note });
+    expect(row?.claimedAt).not.toBeNull();
+    expect(warn.mock.calls.map((args) => String(args[0]))).toContain(
+      `outbox: picture ${linq.attachment(1)} at the texting provider: ${note}`,
+    );
+    // Never asked again, however many passes come.
+    clock.advanceMinutes((PICTURE_UPLOAD_KEEP_HOURS + 1) * HOUR_MINUTES);
+    await ambaron.outbox.deletePictureUploads();
+    expect(linq.removed).toHaveLength(1);
+    // Kept for the owner to read, then removed.
+    clock.advanceMinutes(PICTURE_UPLOAD_RECORD_DAYS * 24 * HOUR_MINUTES);
+    await ambaron.outbox.deletePictureUploads();
+    expect(await uploadRows(ambaron, action.id)).toEqual([]);
+    expect(linq.removed).toHaveLength(1);
+  });
+
+  it("records a deletion with no clear answer as unknown, and never asks again", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { ambaron, linq, scope, action, clock } = await buyerWithTwoCars();
+    linq.answers.send = () => refusedText(1002);
+    linq.answers.remove = () => new Response("busy", { status: 500 });
+    await ambaron.outbox.dispatch(scope, action.id);
+    const [row] = await uploadRows(ambaron, action.id);
+    expect(row).toMatchObject({
+      outcome: "unknown",
+      note: `${PICTURE_DELETE_WORDS.unknown} (HTTP 500)`,
+    });
+    clock.advanceMinutes((PICTURE_UPLOAD_KEEP_HOURS + 1) * HOUR_MINUTES);
+    await ambaron.outbox.deletePictureUploads();
+    expect(linq.removed).toHaveLength(1);
+  });
+
+  it("outlives a buyer's deletion, which makes it due, and is deleted at the next pass", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { ambaron, linq, scope, action, clock } = await buyerWithTwoCars();
+    await ambaron.outbox.dispatch(scope, action.id);
+    const answer = await systemRun(ambaron.db, (tx) =>
+      deleteRows(tx, { customerId: scope.customerId, deletionId: randomUUID(), now: clock.now() }),
+    );
+    expect(answer).toBe("done");
+    const [row] = await uploadRows(ambaron, action.id);
+    expect(row?.dueAt.getTime()).toBe(clock.now().getTime());
+    expect(linq.removed).toEqual([]);
+    expect(await ambaron.outbox.deletePictureUploads()).toBe(1);
+    expect(linq.removed).toEqual([linq.attachment(1)]);
+    expect(await uploadRows(ambaron, action.id)).toEqual([]);
   });
 });

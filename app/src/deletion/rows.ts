@@ -8,8 +8,15 @@ import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { removeAccountRows } from "../account/service.js";
 import type { Tx } from "../db/client.js";
 import { lockCustomer } from "../db/queries.js";
-import { deletions } from "../db/schema/live.js";
-import { customerCards, customerIdentities, customers, events, turnedAway } from "../db/schema.js";
+import { deletions, pictureUploads } from "../db/schema/live.js";
+import {
+  actions,
+  customerCards,
+  customerIdentities,
+  customers,
+  events,
+  turnedAway,
+} from "../db/schema.js";
 import { hasPassRows } from "./door.js";
 
 /** One table of the buyer's, how its rows are found, and what is done with them. */
@@ -103,6 +110,21 @@ export async function deleteRows(
     .limit(1);
   const email = typeof card?.data.email === "string" ? card.data.email : undefined;
 
+  // The pictures uploaded to the texting provider for the buyer's texts name the text's action and
+  // no buyer, so they outlive these rows and are still deleted at the provider: made due now, they
+  // go at housekeeping's next pass (docs/listings.md, "Photos sent as bytes").
+  await tx
+    .update(pictureUploads)
+    .set({ dueAt: input.now })
+    .where(
+      and(
+        isNull(pictureUploads.claimedAt),
+        inArray(
+          pictureUploads.actionId,
+          tx.select({ id: actions.id }).from(actions).where(eq(actions.customerId, customerId)),
+        ),
+      ),
+    );
   let accountDone = false;
   for (const entry of DELETION_ORDER) {
     if (entry.byAccount) {

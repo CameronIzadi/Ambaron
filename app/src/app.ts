@@ -1052,6 +1052,9 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     await router?.sweepTurnedAway().finally(beat);
     // And the stored cars whose time is up (docs/listings.md, rule 4).
     await listingSweep.run().finally(beat);
+    // And the pictures uploaded to the texting provider that are due for deletion there, each
+    // asked about once (docs/listings.md, "Photos sent as bytes"). It never throws.
+    await outbox.deletePictureUploads({ onProgress: beat }).finally(beat);
     // And the trace's steps past TRACE_KEPT_DAYS, a batch a pass.
     await tracePass().finally(beat);
     // The dealer list (docs/dealers.md): the confirmation emails recorded and not sent, which
@@ -1367,6 +1370,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     passWaitlist: { db, now: () => clock.now(), settings: config, vault },
     dealerPages: dealerInvitePage,
     onDeliveryFailed: (providerRef) => outbox.markUndelivered("linq", providerRef),
+    // The pictures a text carried are deleted at Linq once it is delivered or has failed for good.
+    onMessageSettled: (providerRef) => outbox.markPicturesDue(providerRef),
     onChatHealth: chatHealthFromWebhook,
     // A bounce or a complaint is recorded on the stored email and acted on: the dealer list's
     // no (docs/dealers.md). One that matches no stored email yet is held and applied later.
