@@ -3,7 +3,8 @@
 // by this list alone (ALL_TOOLS in src/agent/tools.ts), and follows AGENTS.md, "New tool": this
 // folder imports only types from src/agent/tools.ts.
 //
-// The run chooses and code writes: no word a model types reaches a dealer or the buyer.
+// The run chooses and code writes: no word a model types reaches a dealer or the buyer unread. A
+// draft's words reach a dealer only after the buyer has read them and said yes.
 // - record_dealer_reply records what the run's own email is, once; nothing else may be done first.
 // - reply_to_dealer chooses one of code's fixed replies (src/dealers/reply-wording.ts), written
 //   from the stored car and the buyer's ZIP code. It acts, so it is marked `acts` and calls
@@ -11,6 +12,11 @@
 //   recordDealerEmail, which the owner's side of the run calls: DealerRuns.recordReply), allow or
 //   deny and never the buyer's tap in this build. One a run. Whether the reply also asks the
 //   dealer once about future requests is code's alone, decided in that same step.
+// - draft_reply, for an email none of the fixed replies answers, takes a body in the model's own
+//   words with slots for every figure and fact (src/dealers/draft.ts). Code checks it, fills the
+//   slots from stored rows and wraps it, and never sends it: it waits for the buyer's YES to the
+//   exact words. It is the run's one reply, as reply_to_dealer's is, and it is never the answer
+//   to a dealer's no or to a question who Ambaron is, whose fixed replies are the only ones.
 // - note_for_buyer chooses a kind of news, and for a question only the buyer can answer a topic;
 //   code writes the text (src/dealers/news-wording.ts).
 // - record_future_answer passes on the dealer's yes or no to the one question about future
@@ -31,6 +37,8 @@ import { actions, listings } from "../db/schema.js";
 import { carName } from "../listings/wording.js";
 import type { DealerRuns, RunClass } from "./dealer-runs.js";
 import { RUN_CLASSES } from "./dealer-runs.js";
+import { checkDraft, DRAFT_MAX_CHARS_DEFAULT, DRAFT_REFUSALS, draftSlots } from "./draft.js";
+import { draftBannedNames, draftFactsOf } from "./draft-facts.js";
 import type { DealerNewsDesk } from "./news.js";
 import { NEWS_REFUSED } from "./news.js";
 import { NEWS_TOPICS } from "./news-wording.js";
@@ -87,6 +95,13 @@ const ONE_REPLY = refused(
 );
 const AFTER_NO = refused(
   "this dealer asked not to be written to. Nothing was sent, and nothing will be.",
+);
+const FIXED_ONLY = refused(
+  "an email of this class is answered by code's fixed reply or by none, never by a draft. Nothing was stored.",
+);
+/** PHASE 2 SEAM's answer until a draft can be stored for the buyer's YES. */
+const NOT_BUILT = refused(
+  "a drafted reply cannot be stored for the buyer yet in this build. Nothing was stored or sent.",
 );
 const UNCONFIRMED = refused(
   "a text to the buyer could not be confirmed, so nothing more is started for this email. Nothing was sent.",
@@ -173,6 +188,7 @@ async function storedStatus(ctx: ToolContext, actionId: string): Promise<string>
 }
 
 type ReplyArgs = { kind: DealerReplyKind };
+type DraftArgs = { body: string };
 type ClassArgs = { kind: RunClass };
 type NoteArgs = {
   kind: (typeof NEWS_KINDS)[number];
@@ -337,6 +353,63 @@ export function dealerRunTools(kit: ToolKit): ToolDef<any>[] {
     },
   };
 
+  const draftReply: ToolDef<DraftArgs> = {
+    name: "draft_reply",
+    description:
+      "Write the dealer a reply in your own words, only when none of code's fixed replies answers this email. It is not sent: code shows it to the buyer word for word, and it goes only if they say yes. Write the body alone: code adds the greeting, the stop line and the sign-off. Write no digit, currency sign, @, link or bracket, and name neither the buyer nor any other dealer: every amount, the car, the VIN, the stock number and the ZIP code go in only as the slots listed in known.slots, each written as its name in double braces, as {{quote_total}}. Never accept, agree to a price, promise a visit or a call, give a deadline, or say what the buyer will do or pay. Only after record_dealer_reply. It is the run's one reply, so never with reply_to_dealer, and never for an email classed opt_out or asked_about_ambaron.",
+    args: z.strictObject({
+      body: z
+        .string()
+        .min(1)
+        .max(4000)
+        .describe("The reply's paragraphs, a blank line between them: at most five, and short."),
+    }),
+    trust: ["dealer"],
+    label: "shopping",
+    async run(ctx, args) {
+      const state = ctx.dealerRun;
+      const claim = ctx.scope.claim;
+      if (!state || !claim || ctx.trust !== "dealer") {
+        return NOT_HERE;
+      }
+      if (state.classed === null) {
+        return CLASS_FIRST;
+      }
+      if (state.classed === "opt_out") {
+        return AFTER_NO;
+      }
+      if (state.classed === "asked_about_ambaron") {
+        return FIXED_ONLY;
+      }
+      if (state.replied) {
+        return ONE_REPLY;
+      }
+      if (ctx.textUnconfirmed) {
+        return UNCONFIRMED;
+      }
+      // Every slot's value and every name the draft may not hold, from stored rows.
+      const { facts, banned } = await ctx.scope.run(async (tx) => ({
+        facts: await draftFactsOf(tx, {
+          customerId: ctx.scope.customerId,
+          threadId: state.threadId,
+          withZip: true,
+        }),
+        banned: await draftBannedNames(tx, { threadId: state.threadId }),
+      }));
+      const checked = checkDraft(args.body, draftSlots(facts), banned, {
+        maxChars: DRAFT_MAX_CHARS_DEFAULT,
+      });
+      if (!checked.ok) {
+        const words = DRAFT_REFUSALS[checked.reason];
+        return refused(checked.slot ? `slot ${checked.slot}: ${words}` : words);
+      }
+      // PHASE 2 SEAM: store draftEmailText(checked.paragraphs) as an email.send awaiting the
+      // buyer's YES with its ask row (src/dealers/reply-asks.ts), set state.replied, and queue the
+      // question as dealer news. Until then nothing is stored and nothing is sent.
+      return NOT_BUILT;
+    },
+  };
+
   const noteForBuyer: ToolDef<NoteArgs> = {
     name: "note_for_buyer",
     description:
@@ -477,5 +550,5 @@ export function dealerRunTools(kit: ToolKit): ToolDef<any>[] {
     },
   };
 
-  return [recordDealerReply, replyToDealer, noteForBuyer, recordFutureAnswer, finish];
+  return [recordDealerReply, replyToDealer, draftReply, noteForBuyer, recordFutureAnswer, finish];
 }

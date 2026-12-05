@@ -39,10 +39,10 @@ describe("what the model is sent that does not vary", () => {
   it("has the rules of a dealer's run and its sentence, word for word", () => {
     // A dealer's run has rules of its own (src/agent/rules/dealer-run.ts), never the buyer's.
     expect(hash(DEALER_RUN_RULES)).toBe(
-      "9509b75be96e97ebcac6d2e1c6ca3f554a7cbaaaffac327eff81fb967e53405a",
+      "729d41c450df998970de4659da32810da741b6ecf98fa0cdc4fd074deba817c4",
     );
     expect(hash(`${DEALER_RUN_RULES}\n\nThis run: ${TRUST_NOTE.dealer}`)).toBe(
-      "e6fa6731d79084d2dcf37a9d73ba282a06c77fe04a6789c8b02b2c1d4974e304",
+      "da8763e8a963b21c462aac67476bda8de6698819623a7d9e41a165dcc2322a12",
     );
     // Code's line before each dealer's email, which is then quoted as JSON (src/agent/dealer-context.ts).
     expect(hash(DEALER_EMAIL_AS_DATA)).toBe(
@@ -69,9 +69,9 @@ describe("what the model is sent that does not vary", () => {
     );
   });
 
-  it("offers a dealer's run its six tools alone, declared to the model the same way", () => {
+  it("offers a dealer's run its seven tools alone, declared to the model the same way", () => {
     // A dealer's run has no rules yet and nothing starts one, so it is pinned apart from KINDS:
-    // its six tools, with the payment stand-in on and off, as the model is sent them: after
+    // its seven tools, with the payment stand-in on and off, as the model is sent them: after
     // declareForStrictMode, which makes every argument required and the optional ones nullable.
     const declared = (payOnBehalf: boolean) =>
       toolsFor("dealer", { payOnBehalf }).map((tool) => ({
@@ -86,13 +86,14 @@ describe("what the model is sent that does not vary", () => {
       "record_quote",
       "record_dealer_reply",
       "reply_to_dealer",
+      "draft_reply",
       "note_for_buyer",
       "record_future_answer",
       "finish",
     ]);
     // Unlike the other pins, which hash the registry's form, this hashes the tool as declared to the model (after the strict-mode step).
     expect(hash(JSON.stringify(offered))).toBe(
-      "e55fdbef682ba2e51e7c0100db2fb566e4d4126e2eba0baedfab5a006a121fb1",
+      "15b2b491ac202d51196a8274e5dd58fed0d5e0286eb10526d6101ede03eee79d",
     );
   });
 });
