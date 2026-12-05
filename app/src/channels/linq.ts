@@ -711,10 +711,10 @@ export interface LinqMessagingOptions {
    */
   now?: () => number;
   /**
-   * Set (PHOTO_DELIVERY=upload), every picture by address is fetched by this source and handed
-   * to Linq through its pre-upload, and Linq never fetches an address of ours. Left out
-   * (PHOTO_DELIVERY=link, the default), a picture by address goes to Linq as its address, as it
-   * always did. A picture given as bytes is uploaded either way.
+   * Set (PHOTO_DELIVERY=upload, the default with Linq's settings), every picture by address is
+   * fetched by this source and handed to Linq through its pre-upload, and Linq never fetches an
+   * address of ours. Left out (PHOTO_DELIVERY=link), a picture by address goes to Linq as its
+   * address, as it always did. A picture given as bytes is uploaded either way.
    */
   pictures?: PictureSource | undefined;
   /** How long the pictures of one text may take, together. Defaults to LINQ_PREPARE_MS. */

@@ -328,14 +328,15 @@ const Env = z.object({
     .refine((value) => value.startsWith("https://") && URL.canParse(value))
     .default(LINQ_DEFAULT_BASE_URL),
   /**
-   * How a car's photo reaches Linq (docs/listings.md, "Photos sent as bytes"). "link", the
-   * default, hands Linq the photo's address and Linq fetches it, as before. "upload" has the app
-   * read each photo itself (src/listings/photo-fetch.ts) and hand Linq the bytes through its
+   * How a car's photo reaches Linq (docs/listings.md, "Photos sent as bytes"). "upload" has the
+   * app read each photo itself (src/listings/photo-fetch.ts) and hand Linq the bytes through its
    * pre-upload, so a dealer's host that refuses Linq's fetcher costs that one picture and not the
-   * whole text. Needs Linq's settings. It stays "link" until the listings provider has answered
-   * whether its licence allows the app to read a photo and pass it on.
+   * whole text; "link" hands Linq the photo's address and Linq fetches it, as before. Unset, it is
+   * "upload" wherever Linq's settings are present and "link" where texting is the stand-in, which
+   * never fetches a photo (loadConfig). The owner turned it on on 4 December 2026 and has asked
+   * the listings provider about its licence. "upload" set explicitly needs Linq's settings.
    */
-  PHOTO_DELIVERY: z.enum(["link", "upload"]).default("link"),
+  PHOTO_DELIVERY: z.enum(["link", "upload"]).optional(),
   /**
    * Whether a run the buyer's own text started is offered the tool that asks to pay for them.
    * "stand-in" offers it, and every payment then fails in fixed words when it is sent,
@@ -1119,6 +1120,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   if (config.PHOTO_DELIVERY === "upload" && linqMissing.length > 0) {
     throw new SettingsError("PHOTO_DELIVERY=upload needs Linq's settings");
   }
+  // Unset, it is on wherever Linq is connected, and "link" on the stand-in, which takes a
+  // picture's address as it always did and fetches nothing.
+  config.PHOTO_DELIVERY ??= linqMissing.length === 0 ? "upload" : "link";
   // A key with nothing to use it, or a provider named with no key, would be ignored in silence
   // or fail on the first call. Either is refused at start.
   if (config.LISTINGS === "visor" && !config.VISOR_API_KEY) {

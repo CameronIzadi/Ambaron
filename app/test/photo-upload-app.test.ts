@@ -141,7 +141,7 @@ function photoHost() {
 let counter = 0;
 
 /** The app on Linq with a buyer who has been greeted, a search and two stored cars. */
-async function buyerWithTwoCars(photoDelivery?: "upload") {
+async function buyerWithTwoCars(photoDelivery?: "upload" | "link") {
   const linq = fakeLinq();
   const photos = photoHost();
   const clock = new ManualClock();
@@ -225,7 +225,8 @@ async function buyerWithTwoCars(photoDelivery?: "upload") {
 describe("PHOTO_DELIVERY=upload through the outbox", () => {
   it("leaves the car whose photo host refused as words, keeps the other's picture, and notes why", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const { ambaron, linq, photos, scope, rows, action } = await buyerWithTwoCars("upload");
+    // Left unset: with Linq's settings present the app uploads.
+    const { ambaron, linq, photos, scope, rows, action } = await buyerWithTwoCars();
     const [before] = await scope.run((tx) =>
       tx.select().from(actions).where(eq(actions.id, action.id)),
     );
@@ -274,8 +275,8 @@ describe("PHOTO_DELIVERY=upload through the outbox", () => {
     expect(JSON.stringify(written)).not.toContain(ATTACHMENT);
   });
 
-  it("hands Linq each photo's address, as before, when PHOTO_DELIVERY is left at link", async () => {
-    const { ambaron, linq, photos, scope, action } = await buyerWithTwoCars();
+  it("hands Linq each photo's address, as before, when PHOTO_DELIVERY is set to link", async () => {
+    const { ambaron, linq, photos, scope, action } = await buyerWithTwoCars("link");
     expect((await ambaron.outbox.dispatch(scope, action.id)).status).toBe("sent");
     expect(photos.asked).toEqual([]);
     expect(linq.calls.map((call) => call.url)).toEqual([`${BASE}/v3/chats`]);

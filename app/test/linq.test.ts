@@ -1315,6 +1315,9 @@ const linqEnv = {
   LINQ_API_KEY: API_KEY,
   LINQ_WEBHOOK_SECRET: SECRET,
   LINQ_FROM_NUMBER: OUR_NUMBER,
+  // These tests are of a picture handed to Linq by its address, which Linq fetches. Uploading
+  // the bytes, the default with Linq's settings, is tested in test/photo-upload-app.test.ts.
+  PHOTO_DELIVERY: "link",
 } as NodeJS.ProcessEnv;
 
 function linqApp(fetchFn: typeof fetch, reply: string | Script = "Got it.") {
