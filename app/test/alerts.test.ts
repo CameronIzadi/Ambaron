@@ -1302,10 +1302,13 @@ describe("the alert tools", () => {
     // end_buying_pass's question must stay Ambaron's latest text for the buyer's YES to count;
     // explain_pass_refund's rule, send_dealer_plan's plan and show_quotes's quotes are code's words
     // with nothing added after them (docs/pass.md); turn_off_texts's confirmation, or nothing, is
-    // the whole answer to a stop (rule 11).
+    // the whole answer to a stop (rule 11). ask_dealer's and answer_dealer's question must stay
+    // Ambaron's latest text for the buyer's YES to count (docs/dealers.md, "Negotiation").
     const ending = [
       "send_alert",
       "send_nothing",
+      "ask_dealer",
+      "answer_dealer",
       "end_buying_pass",
       "explain_pass_refund",
       "send_dealer_plan",
