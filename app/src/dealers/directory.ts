@@ -1682,13 +1682,17 @@ async function closeThreads(
  * then the sender's address, the thread's own address and the thread's dealer are suppressed, its
  * opt-ins withdrawn and its agreed address cleared, every open thread with that dealer or to those
  * addresses closed, for every buyer, with the reason, and the thread it came in marked with the
- * reply. A stop from anyone else closes that one thread, with the reason "stop_unverified", and
- * suppresses nothing. The buyer is not texted (docs/dealers.md). Safe to run again for the event.
+ * reply. A stop that is not the dealership's by that rule but comes from exactly the thread's own
+ * address of the dealer, with a virus verdict that passed, suppresses that address alone, for every
+ * buyer, and closes every open thread to it, the one it came in among them, with the reason
+ * "stop_unverified"; the dealer is not suppressed. A stop from anyone else closes that one thread,
+ * with the reason "stop_unverified", and suppresses nothing. The buyer is not texted
+ * (docs/dealers.md). Safe to run again for the event.
  */
 export async function applyOptOutReply(
   db: Db,
   input: { customerId: string; eventId: string },
-): Promise<"none" | "suppressed" | "unverified"> {
+): Promise<"none" | "suppressed" | "address_suppressed" | "unverified"> {
   return systemRun(db, async (tx) => {
     const event = await storedEvent(tx, input.customerId, input.eventId);
     if (!event || !isOptOutReply(event.text)) {
@@ -1723,6 +1727,22 @@ export async function applyOptOutReply(
         },
         thread,
       );
+    if (
+      !authenticated &&
+      sender !== undefined &&
+      sender === thread.theirAddress.trim().toLowerCase() &&
+      event.verdicts?.virus === "pass"
+    ) {
+      // From the thread's own address of the dealer, unproved: that address said no, for every
+      // buyer, and every open thread to it closes as a bounced address's do. The dealer as a whole
+      // is not suppressed: a forger would need the thread's secret address, and the most a forged
+      // stop does is lose one address.
+      await lockDealerKeys(tx, { addresses: [sender] });
+      const source = await noSourceOf(tx, input);
+      await suppress(tx, { scope: "address", address: sender }, "opt_out", source);
+      await closeThreads(tx, { addresses: [sender] }, "stop_unverified");
+      return "address_suppressed" as const;
+    }
     if (!authenticated) {
       await tx
         .update(dealerThreads)
@@ -1738,6 +1758,23 @@ export async function applyOptOutReply(
     });
     return "suppressed" as const;
   });
+}
+
+/** What a dealer's stop is kept as read from: its stored email, or its stored event when none. */
+async function noSourceOf(
+  tx: Tx,
+  input: { customerId: string; eventId: string },
+): Promise<NoSource> {
+  const [email] = await tx
+    .select({ id: dealerEmails.id })
+    .from(dealerEmails)
+    .where(
+      and(eq(dealerEmails.eventId, input.eventId), eq(dealerEmails.customerId, input.customerId)),
+    )
+    .limit(1);
+  return email
+    ? { customerId: input.customerId, emailId: email.id }
+    : { note: "a dealer's stop, read from its stored event" };
 }
 
 /**
@@ -1763,16 +1800,7 @@ export async function recordDealerNo(
     dealerIds: [thread.dealerId],
     addresses: [sender, thread.theirAddress],
   });
-  const [email] = await tx
-    .select({ id: dealerEmails.id })
-    .from(dealerEmails)
-    .where(
-      and(eq(dealerEmails.eventId, input.eventId), eq(dealerEmails.customerId, input.customerId)),
-    )
-    .limit(1);
-  const source = email
-    ? { customerId: input.customerId, emailId: email.id }
-    : { note: "a dealer's stop, read from its stored event" };
+  const source = await noSourceOf(tx, input);
   await suppress(tx, { scope: "address", address: sender }, "opt_out", source);
   if (thread.theirAddress !== sender) {
     await suppress(tx, { scope: "address", address: thread.theirAddress }, "opt_out", source);

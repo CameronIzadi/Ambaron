@@ -202,15 +202,14 @@ describe("a reply whose first line is a no", () => {
     expect(await suppressionsOf({ dealerId: s.dealer.id })).toHaveLength(1);
   });
 
-  it("from a stranger, or with a From that failed DMARC, closes that one thread and suppresses nothing", async () => {
-    for (const [what, from, dmarc] of [
-      ["a stranger", "someone@stranger.example", undefined],
-      ["a spoofed From", "sales-spoofed", "FAIL"],
-      ["no DMARC policy", "sales-gray", "GRAY"],
+  it("from a stranger, or a colleague's address not authenticated, closes that one thread and suppresses nothing", async () => {
+    for (const [what, local, dmarc] of [
+      ["a stranger", undefined, undefined],
+      ["a colleague, DMARC failed", "pat", "FAIL"],
+      ["a colleague, DMARC gray and not aligned", "pat", "GRAY"],
     ] as const) {
       const s = await setUp();
-      const sender = from.includes("@") ? from : `${from.replace(/^sales-/, "sales")}@${s.domain}`;
-      const address = from === "sales-spoofed" || from === "sales-gray" ? s.theirs : sender;
+      const address = local ? `${local}@${s.domain}` : "someone@stranger.example";
       await replyFromDealer(s.h, s.fake, s.a, "STOP", address, dmarc ? { dmarc } : {});
       expect(await suppressionsOf({ address }), what).toEqual([]);
       expect(await suppressionsOf({ address: s.theirs }), what).toEqual([]);
@@ -224,6 +223,72 @@ describe("a reply whose first line is a no", () => {
     }
     const counted = await reachCounts(database.db);
     expect(counted.unverifiedStops).toBeGreaterThanOrEqual(3);
+  });
+
+  it("from the thread's own address, not authenticated, suppresses that address for every buyer and not the dealer", async () => {
+    for (const [what, dmarc] of [
+      ["DMARC failed", "FAIL"],
+      ["DMARC gray, the envelope sender another domain's", "GRAY"],
+    ] as const) {
+      const s = await setUp();
+      await replyFromDealer(s.h, s.fake, s.a, "STOP", `Pat <${s.theirs}>`, { dmarc });
+      expect(
+        (await suppressionsOf({ address: s.theirs })).map((row) => row.reason),
+        what,
+      ).toEqual(["opt_out"]);
+      expect(await suppressionsOf({ dealerId: s.dealer.id }), what).toEqual([]);
+      // Every buyer's thread to that address closes, as a bounced address's do.
+      for (const thread of [s.a, s.b]) {
+        expect(await threadNow(s.h, thread.id), what).toMatchObject({
+          status: "closed",
+          closeReason: "stop_unverified",
+        });
+      }
+      // What it was read from is kept with the buyer's email.
+      const [source] = await systemRun(database.db, (tx) =>
+        tx
+          .select()
+          .from(dealerSuppressionSources)
+          .innerJoin(
+            dealerSuppressions,
+            eq(dealerSuppressions.id, dealerSuppressionSources.suppressionId),
+          )
+          .where(eq(dealerSuppressions.address, s.theirs)),
+      );
+      expect(source?.dealer_suppression_sources.customerId, what).toBe(s.first.scope.customerId);
+      // The second buyer can no longer be routed to that address.
+      const fresh = await dealerNow(s.dealer.id);
+      const reach = fresh && (await s.second.scope.run((tx) => reachOfDealer(tx, fresh)));
+      expect(JSON.stringify(reach), what).not.toContain(s.theirs);
+    }
+  });
+
+  it("from the thread's own address, with DMARC gray and an aligned envelope sender, is the dealer's no", async () => {
+    const s = await setUp();
+    await replyFromDealer(s.h, s.fake, s.a, "STOP", `Pat <${s.theirs}>`, {
+      dmarc: "GRAY",
+      source: `bounce@mail.${s.domain}`,
+    });
+    expect(await suppressionsOf({ dealerId: s.dealer.id })).toHaveLength(1);
+    expect(await threadNow(s.h, s.b.id)).toMatchObject({
+      status: "closed",
+      closeReason: "opt_out",
+    });
+  });
+
+  it("from a colleague, with DMARC gray and every DKIM signature the dealer's own, is the dealer's no", async () => {
+    const s = await setUp();
+    await replyFromDealer(s.h, s.fake, s.a, "Remove me", `pat@${s.domain}`, {
+      dmarc: "GRAY",
+      dkim: [s.domain],
+    });
+    expect(await suppressionsOf({ dealerId: s.dealer.id })).toHaveLength(1);
+    const vendor = await setUp();
+    await replyFromDealer(vendor.h, vendor.fake, vendor.a, "Remove me", `pat@${vendor.domain}`, {
+      dmarc: "GRAY",
+      dkim: [vendor.domain, "dealer-crm.example"],
+    });
+    expect(await suppressionsOf({ dealerId: vendor.dealer.id })).toEqual([]);
   });
 
   it("on a dealer's free mail address, is a no for every buyer only from that exact address", async () => {
