@@ -74,6 +74,7 @@ import { QuoteStore } from "./dealers/quote-store.js";
 import { S3MailStore, SesDealerEmail } from "./dealers/ses.js";
 import type { SesInboundOptions } from "./dealers/ses-inbound.js";
 import { agentNameFault, type DealerSiteReader } from "./dealers/site.js";
+import type { SiteFetch, SiteLookup } from "./dealers/site-net.js";
 import { SnsVerifier } from "./dealers/sns.js";
 import { type DeletionPass, Deletions } from "./deletion/deletions.js";
 import { PASS_REFUSAL_TEXT } from "./deletion/wording.js";
@@ -155,6 +156,11 @@ export interface Overrides {
    * own lookup and transport, so no photo host is asked.
    */
   photoSource?: PictureSource;
+  /**
+   * The lookup and the transport of the one PUT of a picture's bytes to Linq's presigned address.
+   * Tests pass their own, so no upload host is asked.
+   */
+  uploadTransport?: { lookup: SiteLookup; fetch: SiteFetch };
   /**
    * The gates a buyer's text passes before any model is asked, in place of the ones wired
    * here. Only for tests of the runner's seam. Nothing else may pass it.
@@ -436,6 +442,12 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
             fromNumber: linq.fromNumber,
             baseUrl: config.LINQ_BASE_URL,
             ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
+            ...(overrides.uploadTransport
+              ? {
+                  uploadLookup: overrides.uploadTransport.lookup,
+                  uploadFetch: overrides.uploadTransport.fetch,
+                }
+              : {}),
             // PHOTO_DELIVERY=upload: the app reads each photo and hands Linq the bytes.
             ...(config.PHOTO_DELIVERY === "upload"
               ? { pictures: overrides.photoSource ?? new DealerPhotoSource() }

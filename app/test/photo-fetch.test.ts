@@ -368,9 +368,6 @@ describe("a text whose photos the app reads (PHOTO_DELIVERY=upload)", () => {
           { status: 200 },
         );
       }
-      if (method === "PUT") {
-        return new Response(null, { status: 200 });
-      }
       if (method === "POST" && url === `${BASE}/v3/chats`) {
         return new Response(
           JSON.stringify({
@@ -386,6 +383,17 @@ describe("a text whose photos the app reads (PHOTO_DELIVERY=upload)", () => {
       fromNumber: "+15550109999",
       fetch: linqFetch,
       pictures: photos.photos,
+      // The PUT of each picture's bytes, through the checked path, answered here.
+      uploadLookup: async () => [{ address: "93.184.215.14", family: 4 }],
+      uploadFetch: async (url, init) => {
+        linqCalls.push({ method: init.method ?? "GET", url, body: init.body });
+        return {
+          status: 200,
+          headers: new Headers(),
+          body: { async *[Symbol.asyncIterator]() {} },
+          release: async () => {},
+        };
+      },
     });
     const parts: OutboundPart[] = [{ type: "text", value: "Three cars" }];
     cars.forEach((url, index) => {

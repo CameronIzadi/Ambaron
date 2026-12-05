@@ -84,7 +84,15 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import type { ProviderHealth } from "../db/schema.js";
+import {
+  isPublicAddress,
+  pinnedFetch,
+  type SiteFetch,
+  type SiteLookup,
+  systemLookup,
+} from "../dealers/site-net.js";
 import { MessageReceived } from "../events/types.js";
+import { isPublicHost } from "../listings/desk.js";
 import {
   dropPictures,
   PICTURE_ENDING,
@@ -630,6 +638,16 @@ export interface LinqMessagingOptions {
   pictures?: PictureSource | undefined;
   /** How long the pictures of one text may take, together. Defaults to LINQ_PREPARE_MS. */
   prepareMs?: number;
+  /**
+   * Looks up the host of the presigned address a picture's bytes are PUT to. Defaults to the
+   * system's lookup. Tests pass their own, so nothing reaches the network.
+   */
+  uploadLookup?: SiteLookup;
+  /**
+   * Makes the one PUT of a picture's bytes to the checked address of the presigned host
+   * (src/dealers/site-net.ts). Defaults to the pinned transport. Tests pass their own.
+   */
+  uploadFetch?: SiteFetch;
 }
 
 export class LinqMessaging implements MessagingAdapter {
@@ -659,9 +677,13 @@ export class LinqMessaging implements MessagingAdapter {
     this.fetch = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
     this.now = options.now ?? (() => performance.now());
     this.prepareMs = options.prepareMs ?? LINQ_PREPARE_MS;
+    this.uploadLookup = options.uploadLookup ?? systemLookup;
+    this.uploadFetch = options.uploadFetch ?? pinnedFetch;
   }
 
   private readonly prepareMs: number;
+  private readonly uploadLookup: SiteLookup;
+  private readonly uploadFetch: SiteFetch;
 
   /**
    * One message request, and a second only in one case: Linq definitely refused the first,
@@ -1093,8 +1115,16 @@ export class LinqMessaging implements MessagingAdapter {
     if (!answer.success || !isHttpsWithHost(answer.data.upload_url)) {
       return unknown(status);
     }
+    // The presigned address is held to the public web as a dealer's photo is (rule 8): https on
+    // the default port, no credentials, a public host name. Its length is not held to 500
+    // characters, since a presigned address carries its signature in the query.
     const target = new URL(answer.data.upload_url);
-    if (target.username !== "" || target.password !== "") {
+    if (
+      target.username !== "" ||
+      target.password !== "" ||
+      target.port !== "" ||
+      !isPublicHost(target.hostname)
+    ) {
       return unknown(status);
     }
     // The headers exactly as Linq requires them, but only of the kinds a presigned PUT is signed
@@ -1116,19 +1146,34 @@ export class LinqMessaging implements MessagingAdapter {
       }
       headers[name] = value;
     }
+    // Every address the host leads to must be public, and the PUT is made once to the first of
+    // them, with the host's own name for TLS, and follows no redirect (src/dealers/site-net.ts).
+    // The lookup cannot be cancelled: node:dns/promises' lookup takes no signal, so one that hangs
+    // runs on in the background after the picture is left out as not ready in time.
+    let found: readonly { address: string; family: 4 | 6 }[];
+    try {
+      found = await this.uploadLookup(target.hostname);
+    } catch {
+      return unknown();
+    }
+    const pinned = found[0];
+    if (
+      signal.aborted ||
+      pinned === undefined ||
+      !found.every((entry) => isPublicAddress(entry.address))
+    ) {
+      return unknown();
+    }
     let putStatus: number;
     try {
-      putStatus = await this.fetch(target.href, {
-        method: "PUT",
-        headers,
-        body: bytes,
-        redirect: "error",
-        signal,
-      }).then(async (response) => {
-        // The answer's words are not read for anything; reading lets the connection go.
-        await response.text().catch(() => "");
-        return response.status;
-      });
+      const response = await this.uploadFetch(
+        target.href,
+        { method: "PUT", headers, body: bytes, signal },
+        pinned,
+      );
+      putStatus = response.status;
+      // The answer's body is not needed: none of it is read, and the connection is let go.
+      await response.release();
     } catch {
       return unknown();
     }

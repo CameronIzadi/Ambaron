@@ -8,6 +8,7 @@ import { PICTURES_NOT_SENT, picturesNote, picturesNotSentNote } from "../src/act
 import { LinqMessaging } from "../src/channels/linq.js";
 import { dropPictures, pictureTypeOf, withoutPictures } from "../src/channels/pictures.js";
 import type { OutboundPart, PictureType } from "../src/channels/types.js";
+import type { ResolvedAddress, SiteFetch, SiteLookup } from "../src/dealers/site-net.js";
 
 // Made up for these tests. None of them is a real key, number or address.
 const API_KEY = "linq-test-key-that-must-not-leak";
@@ -66,6 +67,8 @@ interface Call {
   headers: Record<string, string>;
   body: unknown;
   redirect: unknown;
+  /** The checked address a PUT was made to. */
+  pinned?: ResolvedAddress;
 }
 
 type Answer = (call: Call, nth: number) => Response | Promise<Response>;
@@ -91,10 +94,19 @@ function uploadAnswer(call: Call, nth: number, over: Record<string, unknown> = {
   });
 }
 
-/** A stand-in for Linq and its upload address. By default every step works. */
-function fakeLinq(over: { upload?: Answer; put?: Answer; send?: Answer } = {}) {
+/** The one public address the test's upload host has, unless a test names others. */
+const UPLOAD_ADDRESS: ResolvedAddress = { address: "93.184.215.14", family: 4 };
+
+/**
+ * A stand-in for Linq and its upload host. By default every step works. The PUT goes through the
+ * checked path's own lookup and transport (src/dealers/site-net.ts), which the stand-in answers.
+ */
+function fakeLinq(
+  over: { upload?: Answer; put?: Answer; send?: Answer; lookup?: SiteLookup } = {},
+) {
   const calls: Call[] = [];
-  const counts = { upload: 0, put: 0, send: 0 };
+  const counts = { upload: 0, put: 0, send: 0, released: 0, bodyRead: 0 };
+  const looked: string[] = [];
   const fn = (async (input: unknown, init?: RequestInit) => {
     const url = String(input);
     const method = init?.method ?? "GET";
@@ -110,10 +122,6 @@ function fakeLinq(over: { upload?: Answer; put?: Answer; send?: Answer } = {}) {
       counts.upload += 1;
       return over.upload ? over.upload(call, counts.upload) : uploadAnswer(call, counts.upload);
     }
-    if (method === "PUT" && url.startsWith("https://uploads.linq.test/")) {
-      counts.put += 1;
-      return over.put ? over.put(call, counts.put) : new Response(null, { status: 200 });
-    }
     if (method === "POST" && url === CHATS_URL) {
       counts.send += 1;
       return over.send
@@ -122,14 +130,57 @@ function fakeLinq(over: { upload?: Answer; put?: Answer; send?: Answer } = {}) {
     }
     throw new Error(`unexpected request ${method} ${url}`);
   }) as typeof fetch;
-  return { fn, calls, counts };
+  const lookup: SiteLookup = async (hostname) => {
+    looked.push(hostname);
+    if (over.lookup) {
+      return over.lookup(hostname);
+    }
+    if (hostname !== "uploads.linq.test") {
+      throw new Error("ENOTFOUND");
+    }
+    return [UPLOAD_ADDRESS];
+  };
+  const put: SiteFetch = async (url, init, pinned) => {
+    const call: Call = {
+      method: init.method ?? "GET",
+      url,
+      headers: { ...init.headers },
+      body: init.body,
+      redirect: undefined,
+      pinned,
+    };
+    calls.push(call);
+    if (call.method !== "PUT" || !url.startsWith("https://uploads.linq.test/")) {
+      throw new Error(`unexpected request ${call.method} ${url}`);
+    }
+    counts.put += 1;
+    const response = over.put
+      ? await over.put(call, counts.put)
+      : new Response(null, { status: 200 });
+    return {
+      status: response.status,
+      headers: response.headers,
+      body: {
+        async *[Symbol.asyncIterator]() {
+          counts.bodyRead += 1;
+          yield new Uint8Array(await response.arrayBuffer());
+        },
+      },
+      release: async () => {
+        counts.released += 1;
+      },
+    };
+  };
+  return { fn, calls, counts, looked, lookup, put };
 }
 
-function adapter(fetchFn: typeof fetch, prepareMs?: number): LinqMessaging {
+function adapter(linq: ReturnType<typeof fakeLinq>, prepareMs?: number): LinqMessaging {
   return new LinqMessaging({
     apiKey: API_KEY,
     fromNumber: OUR_NUMBER,
-    fetch: fetchFn,
+    fetch: linq.fn,
+    uploadLookup: linq.lookup,
+    uploadFetch: linq.put,
     ...(prepareMs ? { prepareMs } : {}),
   });
 }
@@ -189,7 +240,7 @@ describe("a picture's own bytes", () => {
 describe("a picture given as bytes", () => {
   it("is uploaded once and sent by its attachment id, in its place among the parts", async () => {
     const linq = fakeLinq();
-    const sent = await adapter(linq.fn).send(
+    const sent = await adapter(linq).send(
       message([picture(JPEG), { type: "text", value: "Card one" }]),
       "key-1",
     );
@@ -211,7 +262,12 @@ describe("a picture given as bytes", () => {
     expect(put?.body).toBe(JPEG);
     expect(put?.headers).toEqual({ "Content-Type": "image/jpeg" });
     expect(JSON.stringify(put?.headers)).not.toContain(API_KEY);
-    expect(put?.redirect).toBe("error");
+    // It goes through the checked path, to the address its host's name was checked at, and none
+    // of its answer's body is read.
+    expect(linq.looked).toEqual(["uploads.linq.test"]);
+    expect(put?.pinned).toEqual(UPLOAD_ADDRESS);
+    expect(linq.counts.bodyRead).toBe(0);
+    expect(linq.counts.released).toBe(1);
     expect(sentParts(linq.calls)).toEqual([
       { type: "media", attachment_id: attachmentId(1) },
       { type: "text", value: "Card one" },
@@ -220,7 +276,7 @@ describe("a picture given as bytes", () => {
 
   it("is uploaded with the type its bytes say, and a name of our own when its name is not plain", async () => {
     const linq = fakeLinq();
-    await adapter(linq.fn).send(
+    await adapter(linq).send(
       message([picture(PNG, "../../etc/x", "image/jpeg"), { type: "text", value: "Card" }]),
       "key-1",
     );
@@ -234,7 +290,7 @@ describe("a picture given as bytes", () => {
   it("is left out, never uploaded, when its bytes are WebP or nothing a provider takes", async () => {
     for (const bytes of [WEBP, AVIF, new Uint8Array(ascii("not a picture"))]) {
       const linq = fakeLinq();
-      const sent = await adapter(linq.fn).send(
+      const sent = await adapter(linq).send(
         message([{ type: "text", value: "Here" }, picture(bytes), { type: "text", value: "Card" }]),
         "key-1",
       );
@@ -248,7 +304,7 @@ describe("a picture given as bytes", () => {
     const linq = fakeLinq();
     const big = new Uint8Array(5 * 1024 * 1024 + 1);
     big.set([0xff, 0xd8, 0xff]);
-    const sent = await adapter(linq.fn).send(
+    const sent = await adapter(linq).send(
       message([
         picture(big),
         { type: "text", value: "Card" },
@@ -270,14 +326,14 @@ describe("a picture given as bytes", () => {
           trace_id: TRACE,
         }),
     });
-    const sent = await adapter(linq.fn).send(
+    const sent = await adapter(linq).send(
       message([picture(JPEG), { type: "text", value: "Card" }]),
       "key-1",
     );
     expect(sent.picturesNotSent).toEqual([
       { cause: "upload_refused", status: 400, code: 1005, traceId: TRACE },
     ]);
-    expect(linq.counts).toEqual({ upload: 1, put: 0, send: 1 });
+    expect(linq.counts).toMatchObject({ upload: 1, put: 0, send: 1 });
     expect(JSON.stringify(sent)).not.toContain("Content type");
   });
 
@@ -310,12 +366,12 @@ describe("a picture given as bytes", () => {
     ];
     for (const upload of answers) {
       const linq = fakeLinq({ upload });
-      const sent = await adapter(linq.fn).send(
+      const sent = await adapter(linq).send(
         message([picture(JPEG), { type: "text", value: "Card" }]),
         "key-1",
       );
       expect(sent.picturesNotSent?.[0]?.cause).toBe("upload_unknown");
-      expect(linq.counts).toEqual({ upload: 1, put: 0, send: 1 });
+      expect(linq.counts).toMatchObject({ upload: 1, put: 0, send: 1 });
       expect(sentParts(linq.calls)).toEqual([{ type: "text", value: "Card" }]);
     }
   });
@@ -333,12 +389,47 @@ describe("a picture given as bytes", () => {
       ],
     ] as const) {
       const linq = fakeLinq({ put });
-      const sent = await adapter(linq.fn).send(
+      const sent = await adapter(linq).send(
         message([picture(JPEG), { type: "text", value: "Card" }]),
         "key-1",
       );
       expect(sent.picturesNotSent).toEqual([{ cause, ...(status ? { status } : {}) }]);
-      expect(linq.counts).toEqual({ upload: 1, put: 1, send: 1 });
+      expect(linq.counts).toMatchObject({ upload: 1, put: 1, send: 1, bodyRead: 0 });
+    }
+  });
+
+  it("is never PUT to an address that is not held to the public web, and is left out as unknown", async () => {
+    const elsewhere =
+      (url: string): Answer =>
+      (call, nth) =>
+        uploadAnswer(call, nth, { upload_url: url });
+    const cases: { upload?: Answer; lookup?: SiteLookup }[] = [
+      // A port, a number for a host, a name inside a network.
+      { upload: elsewhere("https://uploads.linq.test:8443/1?X-Amz-Signature=abc") },
+      { upload: elsewhere("https://93.184.215.14/1") },
+      { upload: elsewhere("https://localhost/1") },
+      { upload: elsewhere("https://uploads.internal/1") },
+      { upload: elsewhere("https://uploads/1") },
+      // A name that leads to an inner address, to one among public ones, or to nothing.
+      { lookup: async () => [{ address: "10.0.0.7", family: 4 }] },
+      { lookup: async () => [UPLOAD_ADDRESS, { address: "169.254.169.254", family: 4 }] },
+      { lookup: async () => [{ address: "::ffff:93.184.215.14", family: 6 }] },
+      { lookup: async () => [] },
+      {
+        lookup: async () => {
+          throw new Error("ENOTFOUND");
+        },
+      },
+    ];
+    for (const over of cases) {
+      const linq = fakeLinq(over);
+      const sent = await adapter(linq).send(
+        message([picture(JPEG), { type: "text", value: "Card" }]),
+        "key-1",
+      );
+      expect(sent.picturesNotSent?.map((left) => left.cause)).toEqual(["upload_unknown"]);
+      expect(linq.counts).toMatchObject({ upload: 1, put: 0, send: 1 });
+      expect(sentParts(linq.calls)).toEqual([{ type: "text", value: "Card" }]);
     }
   });
 
@@ -354,7 +445,7 @@ describe("a picture given as bytes", () => {
         return nth === 2 ? json(500, {}) : uploadAnswer(call, nth);
       },
     });
-    const sent = await adapter(linq.fn).send(
+    const sent = await adapter(linq).send(
       message([
         picture(JPEG, "a.jpg"),
         { type: "text", value: "One" },
@@ -381,13 +472,13 @@ describe("a picture given as bytes", () => {
       upload: (_, nth) => (nth === 1 ? new Promise<Response>(() => {}) : json(500, {})),
     });
     const started = performance.now();
-    const sent = await adapter(linq.fn, 40).send(
+    const sent = await adapter(linq, 40).send(
       message([picture(JPEG), { type: "text", value: "Card" }]),
       "key-1",
     );
     expect(performance.now() - started).toBeLessThan(2_000);
     expect(sent).toEqual({ providerRef: MESSAGE_ID, picturesNotSent: [{ cause: "timed_out" }] });
-    expect(linq.counts).toEqual({ upload: 1, put: 0, send: 1 });
+    expect(linq.counts).toMatchObject({ upload: 1, put: 0, send: 1 });
   });
 
   it("still lets the text's words go alone when Linq refuses the uploaded pictures", async () => {
@@ -400,12 +491,12 @@ describe("a picture given as bytes", () => {
             })
           : json(201, { chat: { id: "chat-1", message: { id: MESSAGE_ID } } }),
     });
-    const sent = await adapter(linq.fn).send(
+    const sent = await adapter(linq).send(
       message([picture(JPEG), { type: "text", value: "Card" }]),
       "key-1",
     );
     expect(sent.picturesLeftOut).toEqual({ status: 400, code: 1005 });
-    expect(linq.counts).toEqual({ upload: 1, put: 1, send: 2 });
+    expect(linq.counts).toMatchObject({ upload: 1, put: 1, send: 2 });
     const second = linq.calls.at(-1)?.body as {
       message: { parts: unknown[]; idempotency_key: string };
     };
@@ -418,7 +509,7 @@ describe("a picture given as bytes", () => {
   it("is refused before anything is sent on the one text that answers an opt-out", async () => {
     const linq = fakeLinq();
     await expect(
-      adapter(linq.fn).send(
+      adapter(linq).send(
         { ...message([picture(JPEG), { type: "text", value: "Stopped" }]), confirmsOptOut: true },
         "key-1",
       ),
@@ -430,7 +521,7 @@ describe("a picture given as bytes", () => {
 describe("a picture by address with no source (PHOTO_DELIVERY=link)", () => {
   it("goes to Linq as its address in exactly today's request, and nothing is uploaded", async () => {
     const linq = fakeLinq();
-    await adapter(linq.fn).send(
+    await adapter(linq).send(
       message([
         { type: "text", value: "Here" },
         { type: "media", url: "https://photos.test/car.jpg" },

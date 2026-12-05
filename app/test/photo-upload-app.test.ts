@@ -82,9 +82,6 @@ function fakeLinq() {
         { status: 200 },
       );
     }
-    if (method === "PUT" && url.startsWith("https://uploads.linq.test/")) {
-      return new Response(null, { status: 200 });
-    }
     if (method === "POST" && url === `${BASE}/v3/chats`) {
       sent += 1;
       const id = `11111111-2222-4333-8444-${String(sent).padStart(12, "0")}`;
@@ -94,7 +91,25 @@ function fakeLinq() {
     }
     throw new Error(`unexpected request ${method} ${url}`);
   }) as typeof fetch;
-  return { fn, calls };
+  // The PUT of a picture's bytes goes through the checked path's own lookup and transport.
+  const uploadTransport = {
+    lookup: async (hostname: string): Promise<readonly ResolvedAddress[]> => {
+      if (hostname !== "uploads.linq.test") {
+        throw new Error("ENOTFOUND");
+      }
+      return [{ address: "93.184.215.15", family: 4 }];
+    },
+    fetch: (async (url, init) => {
+      calls.push({ method: init.method ?? "GET", url, body: init.body });
+      return {
+        status: 200,
+        headers: new Headers(),
+        body: { async *[Symbol.asyncIterator]() {} },
+        release: async () => {},
+      };
+    }) satisfies SiteFetch,
+  };
+  return { fn, calls, uploadTransport };
 }
 
 /** The photo host as the test answers it: the CR-V's photos are served, the CX-5's refused. */
@@ -147,6 +162,7 @@ async function buyerWithTwoCars(photoDelivery?: "upload") {
       vault: Vault.ephemeral(),
       fetch: linq.fn,
       photoSource: photos.source,
+      uploadTransport: linq.uploadTransport,
       nothingSaidLine: false,
     },
   );
