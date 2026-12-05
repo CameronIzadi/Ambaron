@@ -33,6 +33,7 @@ import {
 } from "../db/schema/pass.js";
 import { actions, approvals, customers, listings } from "../db/schema.js";
 import { type Claim, customerScope, renewClaimForBuyer, systemRun } from "../db/scope.js";
+import { passLocked } from "../dealers/acceptances.js";
 import { lockDealerKeys } from "../dealers/locks.js";
 import { newsWaitsOnPacing } from "../dealers/news.js";
 import { passAllowingOutreach } from "../dealers/open-thread.js";
@@ -73,6 +74,7 @@ export const PLAN_NOT_RELEASED = {
   passNotLive:
     "the Buying Pass was no longer live when the plan of first emails was to be released",
   notTapped: "no link of the plan of first emails was used, so nothing was released",
+  accepted: "the buyer had accepted a dealer's quote, so the plan of first emails was not released",
 } as const;
 
 /** Whether a link of this action was used: the buyer's tap, the one thing that releases a plan. */
@@ -176,6 +178,9 @@ export async function releasePlan(db: Db, actionId: string): Promise<PlanRelease
     if (!pass) {
       return { status: "refused", reason: PLAN_NOT_RELEASED.passNotLive };
     }
+    if (await passLocked(tx, named.customerId, plan.passId)) {
+      return { status: "refused", reason: PLAN_NOT_RELEASED.accepted };
+    }
     // Only the buyer's tap releases a plan: a link of this action that was used. The database holds
     // every role but the owner to the same (actions_outreach_owner_records).
     if (!(await tappedFor(tx, named.customerId, actionId))) {
@@ -212,7 +217,11 @@ export async function planMayBeReleased(
     .from(passPlans)
     .where(and(eq(passPlans.actionId, input.actionId), eq(passPlans.customerId, input.customerId)))
     .limit(1);
-  return plan?.state === "waiting" && plan.passId === passId;
+  return (
+    plan?.state === "waiting" &&
+    plan.passId === passId &&
+    !(await passLocked(tx, input.customerId, passId))
+  );
 }
 
 /**
@@ -431,6 +440,8 @@ export type PlanMade =
   | { kind: "no_pass" }
   /** The pass's plan is released already: no tool or model changes it. */
   | { kind: "released" }
+  /** An accepted quote locks the pass: no plan is made (docs/pass.md). */
+  | { kind: "accepted" }
   /** The buyer has no search that has not ended. */
   | { kind: "no_search" }
   /** The reach could not be worked out (the listings query failed or was refused). */
@@ -531,6 +542,9 @@ export class PassPlans {
       if (released) {
         return { kind: "released" } as const;
       }
+      if (await passLocked(tx, customerId, passId)) {
+        return { kind: "accepted" } as const;
+      }
       const search = await planSearchOf(tx, customerId);
       return search ? ({ kind: "go", passId, search } as const) : ({ kind: "no_search" } as const);
     });
@@ -565,6 +579,9 @@ export class PassPlans {
         );
       if (inForce.some((plan) => plan.state === "released")) {
         return { kind: "released" };
+      }
+      if (await passLocked(tx, customerId, passId)) {
+        return { kind: "accepted" };
       }
       const chosen = await chooseDealers(tx, customerId, reach.members, this.most);
       // A plan made now takes the place of one still waiting, whose link can then release nothing.
@@ -702,7 +719,12 @@ export class PassPlans {
         .from(passPlans)
         .where(and(eq(passPlans.id, planId), eq(passPlans.customerId, customerId)))
         .limit(1);
-      if (!passId || plan?.passId !== passId || plan.state !== "waiting") {
+      if (
+        !passId ||
+        plan?.passId !== passId ||
+        plan.state !== "waiting" ||
+        (await passLocked(tx, customerId, passId))
+      ) {
         return { kind: "not_waiting" };
       }
       const [action] = await tx

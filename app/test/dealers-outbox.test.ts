@@ -785,6 +785,7 @@ describe("the grant an email to a dealer is approved with", () => {
     released: true,
     namedByApproval: true,
     inSendHours: true,
+    notLocked: true,
   }) as Grant;
 
   it("is the one made for the email's own kind: a reply's for a reply, a first email's for a first email", async () => {

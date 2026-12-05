@@ -52,6 +52,7 @@ import {
   type Trust,
 } from "../db/schema.js";
 import { customerScope, type Scope, systemRun } from "../db/scope.js";
+import { passLocked } from "../dealers/acceptances.js";
 import {
   markFutureQuestionSent,
   settleEmailReceipt,
@@ -274,6 +275,8 @@ export const DEALER_EMAIL_HELD = {
     "the closing note's thread was not closed by its pass's end alone, or the pass ended too long ago, so it was not sent",
   answered:
     "the dealer had answered in the thread before the follow-up was to be sent, so it was not sent",
+  accepted:
+    "the buyer had accepted a dealer's quote before the follow-up was to be sent, so it was not sent",
 } as const;
 
 /**
@@ -1810,7 +1813,12 @@ export class Outbox {
                       payload.data?.codeKind === "follow_up" &&
                         (thread.reply !== null || (await dealershipWroteIn(tx, thread)))
                       ? DEALER_EMAIL_HELD.answered
-                      : undefined;
+                      : // And no follow-up goes once an accepted quote locks the pass.
+                        payload.data?.codeKind === "follow_up" &&
+                          thread.passId !== null &&
+                          (await passLocked(tx, customerId, thread.passId))
+                        ? DEALER_EMAIL_HELD.accepted
+                        : undefined;
     if (!reason) {
       return undefined;
     }

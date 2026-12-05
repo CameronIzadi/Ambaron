@@ -24,6 +24,7 @@ import type { TextStatus, ToolContext, ToolDef, ToolKit, ToolOutput } from "../a
 import { threadHasOurText } from "../db/queries.js";
 import { dealerThreads, passes } from "../db/schema/pass.js";
 import { actions, customers } from "../db/schema.js";
+import { acceptedLock, liveAcceptanceOf } from "../dealers/acceptances.js";
 import { threadNames } from "../dealers/news.js";
 import { currentQuote } from "../dealers/quote-facts.js";
 import { threadQuotes } from "../dealers/quote-store.js";
@@ -211,6 +212,22 @@ function reportOffer(status: TextStatus): ToolOutput {
         note: "Code has texted the buyer how many dealers it can email and the link to buy the Buying Pass. Do not write a web address, repeat the text, or state or guess a number of dealers.",
       }
     : sent;
+}
+
+/**
+ * What start_buying_pass and send_dealer_plan tell the model while an accepted quote locks the
+ * buyer's live pass (docs/pass.md, "The accepted-quote lock"), or undefined when none does. Read in
+ * the buyer's own scope.
+ */
+async function acceptedLockOf(ctx: ToolContext): Promise<ToolOutput | undefined> {
+  return ctx.scope.run(async (tx) => {
+    const live = await liveAcceptanceOf(tx, ctx.scope.customerId);
+    if (!live) {
+      return undefined;
+    }
+    const names = await threadNames(tx, ctx.scope.customerId, live.threadId);
+    return acceptedLock(names.dealer, live.ordinal === 1);
+  });
 }
 
 /** What send_dealer_plan tells the model when the buyer has no live pass. */
@@ -451,7 +468,10 @@ export function passTools(kit: ToolKit): ToolDef<any>[] {
         });
       }
       if (state.pass.kind === "live") {
-        return alreadyLive(passEndDate(state.pass.endsAt, state.timezone, passes.settings));
+        return (
+          (await acceptedLockOf(ctx)) ??
+          alreadyLive(passEndDate(state.pass.endsAt, state.timezone, passes.settings))
+        );
       }
       if (!kit.mayText(ctx)) {
         return NO_MORE_TEXTS;
@@ -633,6 +653,11 @@ export function passTools(kit: ToolKit): ToolDef<any>[] {
       if (now.kind === "no_pass") {
         return PLAN_NO_LIVE_PASS;
       }
+      // While an accepted quote locks the pass, no plan is made, sent or released.
+      const locked = await acceptedLockOf(ctx);
+      if (locked) {
+        return locked;
+      }
       if (now.kind === "released") {
         return PLAN_APPROVED_ALREADY;
       }
@@ -661,6 +686,8 @@ export function passTools(kit: ToolKit): ToolDef<any>[] {
             return PLAN_NO_LIVE_PASS;
           case "released":
             return PLAN_APPROVED_ALREADY;
+          case "accepted":
+            return (await acceptedLockOf(ctx)) ?? PLAN_UNCHECKED;
           case "no_search":
             return PLAN_NO_SEARCH;
           case "reach_failed":

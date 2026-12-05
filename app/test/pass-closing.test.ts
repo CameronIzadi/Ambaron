@@ -219,6 +219,7 @@ describe("the closing note", () => {
                   followUpsLeft: true,
                   gapPassed: true,
                   inSendHours: true,
+                  notLocked: true,
                 })
               : allowClosingNote({
                   channelOn: true,

@@ -207,14 +207,26 @@ const allOpenThreadFacts = (facts: OpenThreadFacts) =>
  * first email later, inside dealers' send hours, with this grant, granted only when every fact
  * holds: allowDealerEmail's six, and `released` (an outreach.start action of this pass was
  * released by the buyer's tap), `namedByApproval` (that action's payload names this dealer and
- * this car, and the subject and text are its own, word for word), and `inSendHours`
- * (inDealerSendHours, on Florida's clock). Nothing a model wrote is among them.
+ * this car, and the subject and text are its own, word for word), `inSendHours`
+ * (inDealerSendHours, on Florida's clock) and `notLocked` (no accepted quote locks the pass, by
+ * passLocked). Nothing a model wrote is among them.
  */
 export function allowFirstDealerEmail(
-  facts: OpenThreadFacts & { released: boolean; namedByApproval: boolean; inSendHours: boolean },
+  facts: OpenThreadFacts & {
+    released: boolean;
+    namedByApproval: boolean;
+    inSendHours: boolean;
+    notLocked: boolean;
+  },
 ): Grant | undefined {
   if (
-    !(allOpenThreadFacts(facts) && facts.released && facts.namedByApproval && facts.inSendHours)
+    !(
+      allOpenThreadFacts(facts) &&
+      facts.released &&
+      facts.namedByApproval &&
+      facts.inSendHours &&
+      facts.notLocked
+    )
   ) {
     return undefined;
   }
@@ -233,7 +245,8 @@ export function allowFirstDealerEmail(
  * `firstEmailSent` (the thread's first email is recorded as sent), `noReplyYet` (no email came
  * into the thread from the dealership's own sender, and the thread has no reply), `followUpsLeft`
  * (fewer than DEALER_FOLLOW_UPS_MAX are recorded), `gapPassed` (DEALER_FOLLOW_UP_AFTER_BUSINESS_DAYS
- * since the last email code sent) and `inSendHours`.
+ * since the last email code sent), `inSendHours` and `notLocked` (no accepted quote locks the
+ * pass).
  */
 export function allowDealerFollowUp(
   facts: OpenThreadFacts & {
@@ -243,6 +256,7 @@ export function allowDealerFollowUp(
     followUpsLeft: boolean;
     gapPassed: boolean;
     inSendHours: boolean;
+    notLocked: boolean;
   },
 ): Grant | undefined {
   if (
@@ -253,7 +267,8 @@ export function allowDealerFollowUp(
       facts.noReplyYet &&
       facts.followUpsLeft &&
       facts.gapPassed &&
-      facts.inSendHours
+      facts.inSendHours &&
+      facts.notLocked
     )
   ) {
     return undefined;
