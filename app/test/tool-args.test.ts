@@ -476,6 +476,32 @@ describe("the argument objects the real model sent, each now doing what was mean
     const [task] = await scope.run((tx) => tx.select().from(tasks));
     expect(task).toMatchObject({ title: "Buy shampoo", dueAt: null });
   });
+
+  it("refuses draft_reply's body when the model sends null or a blank, before the tool runs", async () => {
+    // A dealer's run's one required text: null and "" are the schema's to refuse, and the tool
+    // never runs. Spaces pass the schema and are refused by code's check of the draft as empty.
+    const ctx = {
+      trust: "dealer",
+      payOnBehalf: false,
+      toolErrors: [],
+      scope: {
+        customerId: "none",
+        run: async () => {
+          throw new Error("a tool reached the database");
+        },
+      },
+    } as unknown as ToolContext;
+    for (const body of [null, ""]) {
+      const output = await executeTool(ctx, "draft_reply", JSON.stringify({ body }));
+      expect(String(output.error), JSON.stringify(body)).toMatch(/^invalid arguments: .*at body/s);
+    }
+    const spaces = await executeTool(ctx, "draft_reply", JSON.stringify({ body: "   " }));
+    // With no dealer's run behind it, the tool's own first check answers.
+    expect(spaces).toEqual({
+      ok: false,
+      error: "this tool cannot be used in this run. Nothing was done.",
+    });
+  });
 });
 
 describe("a run the buyer's own text started never ends with nothing said to them", () => {
