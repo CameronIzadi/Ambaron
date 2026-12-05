@@ -5,10 +5,12 @@
 // database holds the acceptances to. Every buyer, dealer, address and car here is invented; nothing
 // reaches the network.
 
+import { randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { DEALER_EMAIL_HELD } from "../src/actions/outbox.js";
 import { call } from "../src/agent/models/scripted.js";
+import { DEALER_RUN_RULES } from "../src/agent/rules/dealer-run.js";
 import {
   ACCEPT_NO_NAME,
   acceptedAlready,
@@ -23,9 +25,14 @@ import {
   dealerThreads,
   passAcceptances,
 } from "../src/db/schema/pass.js";
-import { actions } from "../src/db/schema.js";
+import { actions, runSteps, runs } from "../src/db/schema.js";
 import { type Claim, systemRun } from "../src/db/scope.js";
 import { acceptedLock } from "../src/dealers/acceptances.js";
+import {
+  ACCEPT_EMAIL_SHOWN,
+  BUYER_NAME_SHOWN,
+  BUYER_PHONE_SHOWN,
+} from "../src/dealers/contact-redact.js";
 import { offerLineFor } from "../src/dealers/moves.js";
 import {
   ACCEPT_WORDS,
@@ -58,7 +65,7 @@ import {
   storePlan,
   threadOf,
 } from "./pass-plan-fixtures.js";
-import { addInbound, NOW, PRINTED, PRINTED_TOTAL, unique, VIN } from "./quote-fixtures.js";
+import { addInbound, DEALER, NOW, PRINTED, PRINTED_TOTAL, unique, VIN } from "./quote-fixtures.js";
 
 let database: Database;
 let store: QuoteStore;
@@ -370,6 +377,63 @@ describe("accept_quote and the YES", () => {
       tx.select().from(dealerReplyAsks).where(eq(dealerReplyAsks.customerId, buyer.customerId)),
     );
     expect(JSON.stringify(asks)).not.toContain(NAME);
+  });
+
+  it("shows a dealer's run neither the name nor the phone, when the dealer quotes the acceptance back", async () => {
+    const h = app();
+    const { buyer } = await accepted(h);
+    const national = buyer.phone.replace(/\D/g, "").slice(-10);
+    const [a, b, c] = [national.slice(0, 3), national.slice(3, 6), national.slice(6)];
+    const forms = [
+      usPhone(buyer.phone),
+      national,
+      buyer.phone,
+      `+1 ${a} ${b} ${c}`,
+      `${a}.${b}.${c}`,
+      `${a}-${b}-${c}`,
+      `1-${a}-${b}-${c}`,
+    ];
+    const asked = h.model.requests.length;
+    await h.ambaron.router.ingestExternal({
+      type: "dealer.message",
+      source: "stand-in",
+      externalId: `email-${randomUUID()}`,
+      to: buyer.ourAddress,
+      from: DEALER,
+      subject: `Re: ${NAME}`,
+      text: [
+        `Thanks, we'll call ${NAME.toUpperCase()} today. Mr. Rivera, is ${forms.join(" or ")} best?`,
+        "",
+        "> " + (await acceptEmail(buyer)).split("\n").join("\n> "),
+      ].join("\n"),
+      attachments: [],
+      messageId: `<${randomUUID()}@coral-springs-honda.example>`,
+      verdicts: { spam: "pass", virus: "pass", spf: "pass", dkim: "pass", dmarc: "pass" },
+    });
+    const requests = h.model.requests
+      .slice(asked)
+      .filter((request) => String(request.system).startsWith(DEALER_RUN_RULES));
+    expect(requests.length).toBeGreaterThan(0);
+    const traced = await systemRun(database.db, (tx) =>
+      tx
+        .select({ content: runSteps.content })
+        .from(runSteps)
+        .innerJoin(runs, eq(runs.id, runSteps.runId))
+        .where(and(eq(runSteps.customerId, buyer.customerId), eq(runs.trust, "dealer"))),
+    );
+    expect(traced.length).toBeGreaterThan(0);
+    for (const seenBy of [JSON.stringify(requests), JSON.stringify(traced)]) {
+      expect(seenBy).not.toContain("Jordan");
+      expect(seenBy).not.toContain("Rivera");
+      expect(seenBy.toLowerCase()).not.toContain(NAME.toLowerCase());
+      for (const form of forms) {
+        expect(seenBy).not.toContain(form);
+      }
+    }
+    const shown = JSON.stringify(requests.at(-1));
+    expect(shown).toContain(ACCEPT_EMAIL_SHOWN);
+    expect(shown).toContain(BUYER_NAME_SHOWN);
+    expect(shown).toContain(BUYER_PHONE_SHOWN);
   });
 
   it("asks the model for the buyer's name when the card has none, and records nothing", async () => {
