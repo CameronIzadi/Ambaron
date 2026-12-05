@@ -7,7 +7,12 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { PICTURES_NOT_SENT, picturesNote, picturesNotSentNote } from "../src/actions/outbox.js";
 import { LinqMessaging } from "../src/channels/linq.js";
 import { dropPictures, pictureTypeOf, withoutPictures } from "../src/channels/pictures.js";
-import { DefiniteFailure, type OutboundPart, type PictureType } from "../src/channels/types.js";
+import {
+  DefiniteFailure,
+  type OutboundPart,
+  type PictureSource,
+  type PictureType,
+} from "../src/channels/types.js";
 import type { ResolvedAddress, SiteFetch, SiteLookup } from "../src/dealers/site-net.js";
 
 // Made up for these tests. None of them is a real key, number or address.
@@ -607,6 +612,75 @@ describe("a picture given as bytes", () => {
       ),
     ).rejects.toThrow("may not carry a picture");
     expect(linq.calls).toHaveLength(0);
+  });
+});
+
+describe("a picture by address read by a source (PHOTO_DELIVERY=upload)", () => {
+  /** A source that answers every address from the table, and counts what it was asked. */
+  function sourceOf(photos: Record<string, Uint8Array | undefined>) {
+    const asked: string[] = [];
+    const pictures: PictureSource = {
+      bytesOf: async (url) => {
+        asked.push(url);
+        const bytes = photos[url];
+        return bytes
+          ? { ok: true, bytes, contentType: "image/jpeg" }
+          : { ok: false, leftOut: { cause: "host_refused", status: 403 } };
+      },
+    };
+    return { asked, pictures };
+  }
+
+  it("fetches and uploads an address that two cards name once, and both share its attachment", async () => {
+    const linq = fakeLinq();
+    const photos = sourceOf({ "https://photos.dealer.test/a.jpg": JPEG });
+    const sent = await new LinqMessaging({
+      apiKey: API_KEY,
+      fromNumber: OUR_NUMBER,
+      fetch: linq.fn,
+      uploadLookup: linq.lookup,
+      uploadFetch: linq.put,
+      pictures: photos.pictures,
+    }).send(
+      message([
+        { type: "media", url: "https://photos.dealer.test/a.jpg" },
+        { type: "text", value: "Card one" },
+        { type: "media", url: "https://photos.dealer.test/a.jpg" },
+        { type: "text", value: "Card two" },
+      ]),
+      "key-1",
+    );
+    expect(sent).toEqual({ providerRef: MESSAGE_ID });
+    expect(photos.asked).toEqual(["https://photos.dealer.test/a.jpg"]);
+    expect(linq.counts).toMatchObject({ upload: 1, put: 1, send: 1 });
+    expect(sentParts(linq.calls)).toEqual([
+      { type: "media", attachment_id: attachmentId(1) },
+      { type: "text", value: "Card one" },
+      { type: "media", attachment_id: attachmentId(1) },
+      { type: "text", value: "Card two" },
+    ]);
+  });
+
+  it("reports an address that two cards name once when it is left out", async () => {
+    const linq = fakeLinq();
+    const photos = sourceOf({});
+    const sent = await new LinqMessaging({
+      apiKey: API_KEY,
+      fromNumber: OUR_NUMBER,
+      fetch: linq.fn,
+      pictures: photos.pictures,
+    }).send(
+      message([
+        { type: "media", url: "https://photos.dealer.test/a.jpg" },
+        { type: "text", value: "Card one" },
+        { type: "media", url: "https://photos.dealer.test/a.jpg" },
+        { type: "text", value: "Card two" },
+      ]),
+      "key-1",
+    );
+    expect(photos.asked).toHaveLength(1);
+    expect(sent.picturesNotSent).toHaveLength(1);
+    expect(sentParts(linq.calls)).toEqual([{ type: "text", value: "Card one\n\nCard two" }]);
   });
 });
 

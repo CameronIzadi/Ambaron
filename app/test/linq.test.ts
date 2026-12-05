@@ -892,7 +892,8 @@ describe("the Linq adapter", () => {
     }
     expect(calls).toHaveLength(0);
 
-    // The most of each that is allowed still goes.
+    // The most of each that is allowed still goes: words that, joined by a blank line as a
+    // picture left out joins them, are exactly 10,000 characters.
     await linq.send(
       {
         ...hello,
@@ -900,7 +901,7 @@ describe("the Linq adapter", () => {
           ...Array.from({ length: 20 }, (_, i) => photo(i)),
           words("a".repeat(5_000)),
           ...Array.from({ length: 20 }, (_, i) => photo(i + 20)),
-          words("b".repeat(5_000)),
+          words("b".repeat(4_998)),
         ],
       },
       "k",

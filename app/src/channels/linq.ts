@@ -495,6 +495,14 @@ function refuseBeforeSending(
   if (texts.reduce((total, value) => total + value.length, 0) > MAX_BODY_LENGTH) {
     throw new DefiniteFailure("not sent to Linq: the text is longer than 10,000 characters");
   }
+  // A picture left out, before the send or by the second request, joins the words on either side
+  // of it by a blank line (dropPictures, withoutPictures). So the words of a text with pictures
+  // must fit one part when every picture is taken out, the most they can ever be joined.
+  if (pictures > 0 && withoutPictures(parts).some((part) => part.value.length > MAX_BODY_LENGTH)) {
+    throw new DefiniteFailure(
+      "not sent to Linq: the text's words, joined without its pictures, are longer than 10,000 characters",
+    );
+  }
   if (pictures > MAX_MEDIA) {
     throw new DefiniteFailure("not sent to Linq: more than 40 attachments");
   }
@@ -1008,7 +1016,9 @@ export class LinqMessaging implements MessagingAdapter {
    * of `prepareMs` (and the send's own signal): one not ready by then is left out as timed out,
    * and its work is aborted or never started. A picture left out is taken out of the text with its words kept, joined
    * to their neighbours (dropPictures). Each picture is fetched once and uploaded once, never
-   * again, whatever came of it. Nothing of a picture outlives the send: its bytes are held in
+   * again, whatever came of it, and an address several cards name is one picture: fetched and
+   * uploaded once, its attachment shared by every card that names it, and reported once when it
+   * is left out. Nothing of a picture outlives the send: its bytes are held in
    * memory only until its upload ends.
    */
   private async prepare(
@@ -1042,45 +1052,61 @@ export class LinqMessaging implements MessagingAdapter {
     type Ready = { ok: true; part: WirePart } | { ok: false; leftOut: PictureLeftOut };
     let number = 0;
     const limit = atMost(LINQ_PICTURES_AT_ONCE);
+    // One piece of work for each picture, and only one for an address however many of the text's
+    // cards name it: the photo is fetched and uploaded once, and its cards share the attachment.
+    const shared = new Map<string, Promise<Ready>>();
     try {
-      const ready = await Promise.all(
-        parts.map(async (part): Promise<Ready | undefined> => {
-          if (part.type === "text") {
-            return undefined;
-          }
-          if (part.type === "media" && source === undefined) {
-            return { ok: true, part: { type: "media", url: part.url } };
-          }
-          number += 1;
-          const host = part.type === "media" ? hostOf(part.url) : undefined;
-          if (number > LINQ_PICTURES_PER_TEXT) {
-            return { ok: false, leftOut: { cause: "too_many", ...(host ? { host } : {}) } };
-          }
-          const nth = number;
-          // A picture whose turn comes after the limit has passed is not started.
-          const task = limit(
-            (): Promise<Ready> =>
-              stop.signal.aborted
-                ? Promise.resolve({ ok: false, leftOut: { cause: "timed_out" } })
-                : this.pictureFor(part, nth, source, stop.signal),
-          ).catch((): Ready => ({ ok: false, leftOut: { cause: "upload_unknown" } }));
-          const outcome = await Promise.race([task, late]);
-          if (outcome === "late" || stop.signal.aborted) {
-            return { ok: false, leftOut: { cause: "timed_out", ...(host ? { host } : {}) } };
-          }
-          return outcome.ok || !host || outcome.leftOut.host
-            ? outcome
-            : { ok: false, leftOut: { ...outcome.leftOut, host } };
-        }),
-      );
+      const tasks = parts.map((part): Promise<Ready> | undefined => {
+        if (part.type === "text") {
+          return undefined;
+        }
+        if (part.type === "media" && source === undefined) {
+          return Promise.resolve({ ok: true, part: { type: "media", url: part.url } });
+        }
+        const known = part.type === "media" ? shared.get(part.url) : undefined;
+        if (known !== undefined) {
+          return known;
+        }
+        number += 1;
+        const nth = number;
+        const work: Promise<Ready> =
+          nth > LINQ_PICTURES_PER_TEXT
+            ? Promise.resolve({ ok: false, leftOut: { cause: "too_many" } })
+            : // A picture whose turn comes after the limit has passed is not started.
+              limit(
+                (): Promise<Ready> =>
+                  stop.signal.aborted
+                    ? Promise.resolve({ ok: false, leftOut: { cause: "timed_out" } })
+                    : this.pictureFor(part, nth, source, stop.signal),
+              ).catch((): Ready => ({ ok: false, leftOut: { cause: "upload_unknown" } }));
+        const task = Promise.race([work, late]).then(
+          (outcome): Ready =>
+            outcome === "late" || stop.signal.aborted
+              ? { ok: false, leftOut: { cause: "timed_out" } }
+              : outcome,
+        );
+        if (part.type === "media") {
+          shared.set(part.url, task);
+        }
+        return task;
+      });
+      const ready = await Promise.all(tasks);
+      // A picture left out is reported once, with the host of its address, however many cards
+      // named it.
+      const reported = new Set<Promise<Ready>>();
       const leftOut: PictureLeftOut[] = [];
       const wire = parts.map((part, index): WirePart => {
         const outcome = ready[index];
-        if (part.type === "text" || outcome === undefined) {
+        const task = tasks[index];
+        if (part.type === "text" || outcome === undefined || task === undefined) {
           return { type: "text", value: (part as { value: string }).value };
         }
-        if (!outcome.ok) {
-          leftOut.push(outcome.leftOut);
+        if (!outcome.ok && !reported.has(task)) {
+          reported.add(task);
+          const host = part.type === "media" ? hostOf(part.url) : undefined;
+          leftOut.push(
+            host && !outcome.leftOut.host ? { ...outcome.leftOut, host } : outcome.leftOut,
+          );
         }
         return outcome.ok ? outcome.part : { type: "media", url: "" };
       });
