@@ -42,6 +42,8 @@ const SECRET = `whsec_${Buffer.alloc(32, 9).toString("base64")}`;
 const OTHER_SECRET = `whsec_${Buffer.alloc(32, 4).toString("base64")}`;
 const OUR_NUMBER = "+15550109999";
 const CHATS_URL = "https://api.linqapp.com/api/partner/v3/chats";
+// Linq's id for a request, in the shape it gave on 2026-12-04 (32 hexadecimal characters).
+const LINQ_TRACE = "5b1d0e2c9a7f4e3d8c6b5a4f3e2d1c0b";
 
 let database: Database;
 // Nothing in this file may reach the network. Every send goes through a fetch the test made.
@@ -114,7 +116,7 @@ function linqError(status: number, code: number, message = "Linq said no"): Resp
     JSON.stringify({
       success: false,
       error: { status, code, message, doc_url: "https://docs.linqapp.com/error/" },
-      trace_id: "trace-1",
+      trace_id: LINQ_TRACE,
     }),
     { status },
   );
@@ -474,6 +476,305 @@ describe("the Linq adapter", () => {
     const result = await outcome(adapter(fn).send({ ...hello, body: note }, "k"));
     expect(result.message).not.toContain(API_KEY);
     expect(result.message).not.toContain(note);
+  });
+
+  describe("Linq's trace id of a refused request", () => {
+    // In the form Linq's API contract shows one (a W3C trace id), made up for these tests.
+    const BODY_TRACE = "2eff5df5c6f688733c007523c4d61cd9";
+    const HEADER_TRACE = "8af9171a45022df2eb74ba4e4c83be0f";
+
+    /** Linq's error body with `trace` as its trace_id (left out when undefined) and a header. */
+    function refusedWith(
+      status: number,
+      code: number,
+      trace: unknown,
+      header?: string,
+      message = "Linq said no",
+    ): Response {
+      return new Response(
+        JSON.stringify({
+          success: false,
+          error: { status, code, message, doc_url: "https://docs.linqapp.com/error/" },
+          ...(trace === undefined ? {} : { trace_id: trace }),
+        }),
+        { status, headers: header === undefined ? {} : { "X-Trace-ID": header } },
+      );
+    }
+
+    it("is kept from the error body, before the header", async () => {
+      const { fn } = fakeFetch(() => refusedWith(400, 1005, BODY_TRACE, HEADER_TRACE));
+      const result = await outcome(adapter(fn).send(hello, "k"));
+      expect(result.definite).toBe(true);
+      expect(result.message).toContain(
+        `Linq refused the text and nothing was queued: HTTP 400, Linq code 1005, Linq trace ${BODY_TRACE}`,
+      );
+      expect(result.message).not.toContain(HEADER_TRACE);
+    });
+
+    it("is kept from the X-Trace-ID header when the body has none that can be kept", async () => {
+      for (const body of [undefined, null, 42, "not a plain id", "x".repeat(65), "trace_abc"]) {
+        const { fn } = fakeFetch(() => refusedWith(400, 1005, body, HEADER_TRACE));
+        const result = await outcome(adapter(fn).send(hello, "k"));
+        expect(result.definite).toBe(true);
+        expect(result.message).toContain(`Linq code 1005, Linq trace ${HEADER_TRACE}`);
+      }
+    });
+
+    it("is dropped when neither is 32 hexadecimal characters, and the refusal stands without it", async () => {
+      const malformed = [
+        "has spaces in it",
+        "a<b>",
+        "x".repeat(65),
+        "",
+        "dot.ted",
+        "https://linq.test/t",
+        // The two examples in Linq's API contract, neither of them hexadecimal.
+        "trace_abc123def456",
+        "7jkk0ik0h1k133288h552078h9i16hi4",
+        // One short, one long, and words of the right length.
+        BODY_TRACE.slice(1),
+        `${BODY_TRACE}0`,
+        "plain_words_but_not_a_trace_id_x",
+        `Bearer_${API_KEY}`,
+        "15550101234",
+      ];
+      for (const body of malformed) {
+        for (const header of [undefined, ...malformed]) {
+          const { fn } = fakeFetch(() => refusedWith(400, 1005, body, header));
+          const result = await outcome(adapter(fn).send(hello, "k"));
+          expect(result.definite).toBe(true);
+          expect(result.message).toContain(
+            "Linq refused the text and nothing was queued: HTTP 400, Linq code 1005",
+          );
+          expect(result.message).not.toContain("trace");
+        }
+      }
+    });
+
+    it("is dropped when it is something we sent: the API key, the key or the words", async () => {
+      for (const echoed of [API_KEY, API_KEY.toUpperCase(), "the-action-key", "Hello"]) {
+        const { fn } = fakeFetch(() => refusedWith(400, 1005, echoed, echoed));
+        const result = await outcome(adapter(fn).send(hello, "the-action-key"));
+        expect(result.definite).toBe(true);
+        expect(result.message).not.toContain("trace");
+        expect(result.message).not.toContain(echoed);
+      }
+    });
+
+    /** An adapter with its own API key, for the tests of the key's containment. */
+    const keyed = (apiKey: string, fetchFn: typeof fetch) =>
+      new LinqMessaging({ apiKey, fromNumber: OUR_NUMBER, fetch: fetchFn });
+
+    it("is dropped when the API key holds it, in any case: the review's Bearer_K", async () => {
+      // The review's sequence: with key K, Linq answers trace_id "Bearer_K". It is not an id's
+      // shape. And where the key is itself made of hexadecimal runs, its 32-character run, in
+      // either case, is never kept as an id.
+      const hex = "0f1e2d3c4b5a69788796a5b4c3d2e1f0";
+      for (const apiKey of [hex, `sk_live_${hex}_x`, `sk_${hex.toUpperCase()}`]) {
+        for (const echoed of [`Bearer_${apiKey}`, hex, hex.toUpperCase()]) {
+          const { fn } = fakeFetch(() => refusedWith(400, 1005, echoed, echoed));
+          const result = await outcome(keyed(apiKey, fn).send(hello, "k"));
+          expect(result.definite).toBe(true);
+          expect(result.message).not.toContain("trace");
+          expect(result.message.toLowerCase()).not.toContain(hex);
+        }
+      }
+    });
+
+    it("is dropped when it holds the API key, in any case", async () => {
+      // A short key inside an id-shaped answer: the id is dropped, header and body alike.
+      for (const apiKey of ["a1b2c3d4", "A1B2C3D4"]) {
+        const echoed = `00000000${"a1b2c3d4"}0000000000000000`;
+        const { fn } = fakeFetch(() => refusedWith(400, 1005, echoed, echoed));
+        const result = await outcome(keyed(apiKey, fn).send(hello, "k"));
+        expect(result.definite).toBe(true);
+        expect(result.message).not.toContain("trace");
+        expect(result.message).not.toContain(echoed);
+      }
+      // The same answer to an adapter with another key is kept, so the drop is the key's doing.
+      const echoed = `00000000${"a1b2c3d4"}0000000000000000`;
+      const { fn } = fakeFetch(() => refusedWith(400, 1005, echoed, echoed));
+      expect((await outcome(keyed("some-other-key", fn).send(hello, "k"))).message).toContain(
+        `Linq trace ${echoed}`,
+      );
+    });
+
+    it("is dropped when it is an id-shaped token of the words or a photo's address", async () => {
+      const token = "9d8c7b6a5f4e3d2c1b0a99887766554e";
+      for (const echoed of [token, token.toUpperCase()]) {
+        const words = fakeFetch(() => refusedWith(400, 1005, echoed, echoed));
+        const said = await outcome(adapter(words.fn).send({ ...hello, body: `ref ${token}` }, "k"));
+        expect(said.definite).toBe(true);
+        expect(said.message).not.toContain("trace");
+        // A photo's address with the token, refused for a code that is not the pictures', so
+        // no second request is made.
+        const photo = fakeFetch(() => refusedWith(400, 1001, echoed, echoed));
+        const shown = await outcome(
+          adapter(photo.fn).send(
+            { ...hello, media: [{ url: `https://photos.test/${token}/a.jpg` }] },
+            "k",
+          ),
+        );
+        expect(shown.definite).toBe(true);
+        expect(shown.message).not.toContain("trace");
+      }
+    });
+
+    it("is dropped from the words-only second request when it echoes the first request's photo", async () => {
+      // The review's sequence: the first request carries a photo whose address holds an
+      // id-shaped token; Linq refuses its pictures; the second request, words alone, does not
+      // carry the address, and its refusal names the token. It is something we sent.
+      const token = "3c2b1a0f9e8d7c6b5a4f3e2d1c0b9a88";
+      let tries = 0;
+      const { fn, calls } = fakeFetch(() => {
+        tries += 1;
+        return tries === 1
+          ? refusedWith(400, 1005, BODY_TRACE)
+          : refusedWith(400, 1001, token, token);
+      });
+      const result = await outcome(
+        adapter(fn).send({ ...hello, media: [{ url: `https://photos.test/${token}/a.jpg` }] }, "k"),
+      );
+      expect(calls).toHaveLength(2);
+      expect(JSON.stringify(calls[1]?.json)).not.toContain(token);
+      expect(result.definite).toBe(true);
+      expect(result.message).toContain("HTTP 400, Linq code 1001");
+      expect(result.message).not.toContain("trace");
+      expect(result.message).not.toContain(token);
+      // An id of Linq's own on the second refusal is still kept.
+      tries = 0;
+      const own = fakeFetch(() => {
+        tries += 1;
+        return tries === 1
+          ? refusedWith(400, 1005, BODY_TRACE)
+          : refusedWith(400, 1001, HEADER_TRACE);
+      });
+      const kept = await outcome(
+        adapter(own.fn).send(
+          { ...hello, media: [{ url: `https://photos.test/${token}/a.jpg` }] },
+          "k",
+        ),
+      );
+      expect(kept.message).toContain(`Linq code 1001, Linq trace ${HEADER_TRACE}`);
+    });
+
+    it("is read from an answer that has no headers at all, and the refusal stays definite", async () => {
+      // An answer object with no headers, or whose headers cannot be read, is still Linq's
+      // refusal: the header is only a second source of the id. Without the guard around the
+      // header, reading it would throw and the send would be called unknown.
+      const noHeaders = fakeFetch(
+        () =>
+          ({
+            status: 400,
+            text: async () =>
+              JSON.stringify({
+                success: false,
+                error: { status: 400, code: 1005, message: "no", doc_url: "x" },
+                trace_id: BODY_TRACE,
+              }),
+          }) as unknown as Response,
+      );
+      const bare = await outcome(adapter(noHeaders.fn).send(hello, "k"));
+      expect(bare.definite).toBe(true);
+      expect(bare.message).toContain(`Linq code 1005, Linq trace ${BODY_TRACE}`);
+      const brokenHeaders = fakeFetch(
+        () =>
+          ({
+            status: 400,
+            headers: {
+              get: () => {
+                throw new Error("unreadable");
+              },
+            },
+            text: async () =>
+              JSON.stringify({
+                success: false,
+                error: { status: 400, code: 1005, message: "no", doc_url: "x" },
+              }),
+          }) as unknown as Response,
+      );
+      const broken = await outcome(adapter(brokenHeaders.fn).send(hello, "k"));
+      expect(broken.definite).toBe(true);
+      expect(broken.message).toContain("HTTP 400, Linq code 1005");
+      expect(broken.message).not.toContain("trace");
+    });
+
+    it("keeps a code of an unclear answer only when it is four digits", async () => {
+      // The review's sequence: an unknown answer whose error.code is a phone number.
+      for (const code of [15550101234, 999, 10000, 1005.5, -1005, "1005"]) {
+        const { fn } = fakeFetch(
+          () =>
+            new Response(
+              JSON.stringify({ success: false, error: { status: 503, code, message: "x" } }),
+              { status: 503 },
+            ),
+        );
+        const result = await outcome(adapter(fn).send(hello, "k"));
+        expect(result.definite).toBe(false);
+        expect(result.message).not.toContain("Linq code");
+        expect(result.message).not.toContain("15550101234");
+      }
+      for (const code of [1000, 9999]) {
+        const { fn } = fakeFetch(
+          () =>
+            new Response(JSON.stringify({ success: false, error: { status: 503, code } }), {
+              status: 503,
+            }),
+        );
+        expect((await outcome(adapter(fn).send(hello, "k"))).message).toContain(
+          `(Linq code ${code})`,
+        );
+      }
+    });
+
+    it("never brings Linq's message with it", async () => {
+      const words = "Parameter validation failed for the attachment";
+      const { fn } = fakeFetch(() => refusedWith(400, 1005, BODY_TRACE, HEADER_TRACE, words));
+      const result = await outcome(adapter(fn).send(hello, "k"));
+      expect(result.message).toContain(BODY_TRACE);
+      expect(result.message).not.toContain("validation");
+      expect(result.message).not.toContain("docs.linqapp.com");
+    });
+
+    it("is kept on a refusal because the buyer opted out, and on an answer that is not a clear refusal", async () => {
+      const optedOut = fakeFetch(() => refusedWith(403, 2024, BODY_TRACE));
+      const refused = await outcome(adapter(optedOut.fn).send(hello, "k"));
+      expect(refused.definite).toBe(true);
+      expect(refused.message).toContain(`Linq code 2024, Linq trace ${BODY_TRACE}`);
+
+      const unclear = fakeFetch(() => refusedWith(503, 2005, undefined, HEADER_TRACE));
+      const unknown = await outcome(adapter(unclear.fn).send(hello, "k"));
+      expect(unknown.definite).toBe(false);
+      expect(unknown.message).toContain(
+        `HTTP 503 is not a clear refusal by Linq, so it is not known whether the text went out (Linq code 2005, Linq trace ${HEADER_TRACE})`,
+      );
+    });
+
+    it("comes back with the words alone after a refusal of the pictures", async () => {
+      let tries = 0;
+      const { fn } = fakeFetch(() => {
+        tries += 1;
+        return tries === 1 ? refusedWith(400, 1005, BODY_TRACE) : acceptedResponse(uuid(77));
+      });
+      const sent = await adapter(fn).send(
+        { ...hello, media: [{ url: "https://cdn.test/a.jpg" }] },
+        "k",
+      );
+      expect(sent).toEqual({
+        providerRef: uuid(77),
+        picturesLeftOut: { status: 400, code: 1005, traceId: BODY_TRACE },
+      });
+      // A refusal with no trace id that can be kept leaves the field out.
+      tries = 0;
+      const none = fakeFetch(() => {
+        tries += 1;
+        return tries === 1 ? refusedWith(400, 1005, "not plain") : acceptedResponse(uuid(78));
+      });
+      expect(
+        (await adapter(none.fn).send({ ...hello, media: [{ url: "https://cdn.test/a.jpg" }] }, "k"))
+          .picturesLeftOut,
+      ).toEqual({ status: 400, code: 1005 });
+    });
   });
 
   it("refuses before sending what Linq would not take, without calling fetch", async () => {
@@ -996,7 +1297,7 @@ describe("a chat's health, as Linq gives it", () => {
       await adapter(fn).send({ ...hello, media: [{ url: "https://cdn.test/a.jpg" }] }, "k"),
     ).toEqual({
       providerRef: uuid(42),
-      picturesLeftOut: { status: 400, code: 1005 },
+      picturesLeftOut: { status: 400, code: 1005, traceId: LINQ_TRACE },
       chatHealth: { status: "healthy", updatedAt: new Date("2026-02-05T19:52:17.000Z") },
     });
   });
@@ -1959,6 +2260,8 @@ describe("the whole app on Linq", () => {
     for (const action of texts) {
       expect(action.status).toBe("failed");
       expect(action.error).toContain("Linq code 2024");
+      // Linq's id for the request is kept with the refusal, so it can be looked up with Linq.
+      expect(action.error).toContain(`Linq trace ${LINQ_TRACE}`);
       expect(action.error).not.toContain("opted out");
       expect(action.error).not.toContain(API_KEY);
     }
@@ -2415,7 +2718,8 @@ describe("a search's first cards whose photos Linq refuses", () => {
     );
     expect(readBack).toMatchObject({ status: "sent", idempotencyKey: key });
     expect(readBack?.error).toContain("without its pictures");
-    expect(readBack?.error).toContain("(HTTP 400, code 1005)");
+    // With Linq's id for the refused request, so that the refusal can be looked up with Linq.
+    expect(readBack?.error).toContain(`(HTTP 400, code 1005, trace ${LINQ_TRACE})`);
     expect(readBack?.error).not.toContain("validation");
   });
 
