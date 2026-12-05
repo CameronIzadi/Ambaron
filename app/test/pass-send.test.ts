@@ -24,6 +24,7 @@ import { settleThreadReply } from "../src/dealers/dealer-runs.js";
 import { recordDealerNo } from "../src/dealers/directory.js";
 import type { FakeDealerEmail } from "../src/dealers/fake.js";
 import { followUpEmail } from "../src/dealers/outreach-wording.js";
+import { DEALER_STOP_MARKER } from "../src/dealers/reply-wording.js";
 import { listApp, listedDealer } from "./dealer-list-fixtures.js";
 import { freshDatabase, type Harness } from "./helpers.js";
 import {
@@ -44,6 +45,7 @@ import {
   threadOf,
 } from "./pass-plan-fixtures.js";
 import { addInbound } from "./quote-fixtures.js";
+import { asSent, stopLinkOf } from "./stop-link-helpers.js";
 
 let database: Database;
 beforeAll(async () => {
@@ -96,7 +98,9 @@ describe("the first emails", () => {
     for (const [index, one] of sent.entries()) {
       const entry = plan.payload.dealers[index];
       expect(one.email.subject).toBe(entry?.subject);
-      expect(one.email.text).toBe(entry?.text);
+      // The approved bytes, with the stop link of the email's own dealer in the marker's place.
+      expect(one.email.text).toBe(asSent(h.ambaron, entry?.dealerId ?? "", entry?.text ?? ""));
+      expect(one.email.unsubscribeUrl).toBe(stopLinkOf(h.ambaron, entry?.dealerId ?? ""));
     }
     const rows = await planRows(h.ambaron.db, plan.planId);
     expect(rows.map((row) => row.state)).toEqual([
@@ -162,7 +166,7 @@ describe("the first emails", () => {
         "",
         "The buyer is ready to buy and is comparing written quotes from a few dealers. I work by email only, so please reply to this address. If the car has sold, a one-line reply saying so would help.",
         "",
-        'If you would rather not hear from Ambaron again, reply "stop" and I won\'t write to this address again.',
+        `To stop all email from Ambaron to your dealership, reply "stop" or open this link: ${stopLinkOf(h.ambaron, withStock.id)}`,
         "",
         "Thank you,\nAmbaron, the AI advocate for car buyers",
       ].join("\n"),
@@ -462,7 +466,10 @@ describe("following up", () => {
     });
     expect(sent[0]?.email.subject).toBe(`Re: ${first?.subject}`);
     expect(sent[0]?.email.subject).toBe(words.subject);
-    expect(sent[0]?.email.text).toBe(words.text);
+    expect(sent[0]?.email.text).toBe(asSent(h.ambaron, thread.dealerId ?? "", words.text));
+    // The stored email keeps the marker, and no link.
+    expect(first?.text).toContain(DEALER_STOP_MARKER);
+    expect(first?.text).not.toContain("/dealer-stop/");
     expect(sent[0]?.email.inReplyTo).toBe(first?.messageId);
     // One only, by default.
     clockTo(h, MIAMI.friday10);

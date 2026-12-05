@@ -120,27 +120,29 @@ describe("sign-in mail through SES", () => {
     });
   });
 
-  it("reads each documented refusal as failed, with its status and our code, in one request", async () => {
-    const cases: [string, number, number][] = [
-      ["AccountSuspendedException", 400, 4],
-      ["BadRequestException", 400, 1],
-      ["LimitExceededException", 400, 6],
-      ["MailFromDomainNotVerifiedException", 400, 3],
-      ["MessageRejected", 400, 2],
-      ["NotFoundException", 404, 9],
-      ["SendingPausedException", 400, 5],
-      ["AccessDeniedException", 403, 12],
-      ["UnrecognizedClientException", 403, 15],
-      ["ValidationError", 400, 7],
+  it("reads each documented refusal as failed, with its status, our code and whether it is the account's, in one request", async () => {
+    // Sending paused and the account suspended are the whole account's, as the dealer adapter
+    // reads them (src/dealers/ses.ts); a bad or invalid request is this one mail's.
+    const cases: [string, number, number, boolean][] = [
+      ["AccountSuspendedException", 400, 4, true],
+      ["BadRequestException", 400, 1, false],
+      ["LimitExceededException", 400, 6, true],
+      ["MailFromDomainNotVerifiedException", 400, 3, true],
+      ["MessageRejected", 400, 2, true],
+      ["NotFoundException", 404, 9, true],
+      ["SendingPausedException", 400, 5, true],
+      ["AccessDeniedException", 403, 12, true],
+      ["UnrecognizedClientException", 403, 15, true],
+      ["ValidationError", 400, 7, false],
     ];
-    for (const [type, status, code] of cases) {
+    for (const [type, status, code, account] of cases) {
       const { calls, fetch } = stubFetch({
         status,
         body: JSON.stringify({ message: `Email address is not verified: ${TO}` }),
         headers: { "x-amzn-ErrorType": `${type}:http://internal` },
       });
       const outcome = await sender(fetch).send(MAIL);
-      expect(outcome, type).toEqual({ status: "failed", httpStatus: status, code });
+      expect(outcome, type).toEqual({ status: "failed", httpStatus: status, code, account });
       expect(JSON.stringify(outcome)).not.toContain(TO);
       expect(calls).toHaveLength(1);
     }
@@ -187,10 +189,17 @@ describe("the stand-in", () => {
     expect(await fake.send(MAIL)).toEqual({ status: "sent", ref: "stand-in-1" });
     expect(fake.lastCode(TO)).toBe("042917");
     fake.answer = "failed";
-    expect(await fake.send(MAIL)).toEqual({ status: "failed", httpStatus: 400, code: 0 });
+    expect(await fake.send(MAIL)).toEqual({
+      status: "failed",
+      httpStatus: 400,
+      code: 0,
+      account: false,
+    });
+    fake.answer = "account_refused";
+    expect(await fake.send(MAIL)).toMatchObject({ status: "failed", account: true });
     fake.answer = "unknown";
     expect(await fake.send(MAIL)).toEqual({ status: "unknown" });
-    expect(fake.asked).toHaveLength(3);
+    expect(fake.asked).toHaveLength(4);
     expect(fake.sent).toEqual([MAIL]);
     expect(fake.lastCode("someone@example.org")).toBeUndefined();
   });

@@ -10,6 +10,7 @@ import { createHash } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { declareForStrictMode } from "../src/agent/arguments.js";
 import { buildContext, TRUST_NOTE } from "../src/agent/context.js";
+import { DEALER_EMAIL_AS_DATA } from "../src/agent/dealer-context.js";
 import { BASE_ALERT_RULES, BASE_RULES } from "../src/agent/rules/base.js";
 import { DEALER_RUN_RULES } from "../src/agent/rules/dealer-run.js";
 import { DEALER_RULE_LINES } from "../src/agent/rules/dealers.js";
@@ -38,10 +39,14 @@ describe("what the model is sent that does not vary", () => {
   it("has the rules of a dealer's run and its sentence, word for word", () => {
     // A dealer's run has rules of its own (src/agent/rules/dealer-run.ts), never the buyer's.
     expect(hash(DEALER_RUN_RULES)).toBe(
-      "c6ece18dd19564c7e2caf7acc3f58d411ab23552bcfaf54ca00c23d418e6a6f1",
+      "9509b75be96e97ebcac6d2e1c6ca3f554a7cbaaaffac327eff81fb967e53405a",
     );
     expect(hash(`${DEALER_RUN_RULES}\n\nThis run: ${TRUST_NOTE.dealer}`)).toBe(
-      "70cecdc5e0dc8d377471f7a86d04a2b566c3331f7b0139751337dff0a7bdb8e6",
+      "e6fa6731d79084d2dcf37a9d73ba282a06c77fe04a6789c8b02b2c1d4974e304",
+    );
+    // Code's line before each dealer's email, which is then quoted as JSON (src/agent/dealer-context.ts).
+    expect(hash(DEALER_EMAIL_AS_DATA)).toBe(
+      "6bc957b19971019a84e50994cdc3d8b84830e4c1eab2516632f86bcfe1b80114",
     );
     // Nothing in it that varies: no figure, no name of a dealer or a car.
     expect(DEALER_RUN_RULES).not.toMatch(/\d|\$/);

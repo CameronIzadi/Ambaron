@@ -33,6 +33,7 @@ import {
   threadOf,
 } from "./pass-plan-fixtures.js";
 import { addInbound } from "./quote-fixtures.js";
+import { asSent, stopLinkOf } from "./stop-link-helpers.js";
 
 let database: Database;
 beforeAll(async () => {
@@ -102,14 +103,18 @@ describe("the closing note", () => {
           .from(listings)
           .where(eq(listings.id, thread?.listingId ?? "")),
       );
-      expect(one.email).toMatchObject(
-        closingNote({
-          car: "2023 Honda CR-V EX-L",
-          stockNumber: car?.stockNumber ?? null,
-          vin: car?.vin ?? "",
-          firstSubject: first?.subject ?? "",
-        }),
-      );
+      const note = closingNote({
+        car: "2023 Honda CR-V EX-L",
+        stockNumber: car?.stockNumber ?? null,
+        vin: car?.vin ?? "",
+        firstSubject: first?.subject ?? "",
+      });
+      // The note with its stop link, which every email of code's carries.
+      expect(one.email).toMatchObject({
+        subject: note.subject,
+        text: asSent(h.ambaron, thread?.dealerId ?? "", note.text),
+        unsubscribeUrl: stopLinkOf(h.ambaron, thread?.dealerId ?? ""),
+      });
       expect(one.email.subject).toBe(`Re: ${first?.subject}`);
     }
     expect(await closingNotesSettled(h.ambaron.db, buyer.scope.customerId)).toBe(true);

@@ -21,7 +21,10 @@
  *   byte order of the names: for a Notification Message, MessageId, Subject (only when present),
  *   Timestamp, TopicArn, Type; for a SubscriptionConfirmation or UnsubscribeConfirmation
  *   Message, MessageId, SubscribeURL, Timestamp, Token, TopicArn, Type.
- * - SignatureVersion 1 is SHA1 and 2 is SHA256, over RSA. Nothing else is accepted.
+ * - SignatureVersion 1 is SHA1 and 2 is SHA256, over RSA. Only 2 is accepted, for every type of
+ *   message. A topic signs with version 1 unless its SignatureVersion attribute is set to 2
+ *   ("Configuring the signature version on Amazon SNS topics", read on 2026-12-05), which
+ *   docs/deploy.md has done for each topic before it is subscribed; SHA1 is not taken at all.
  * - The certificate must be fetched over https from SNS, and a message with an unexpected
  *   TopicArn rejected. The address is taken only when it is https, on sns.<region>.amazonaws.com
  *   for our region, with no port, credentials, query or fragment, and a path ending in .pem.
@@ -225,8 +228,8 @@ export class SnsVerifier {
     const version = parsed.SignatureVersion;
     const signature = parsed.Signature;
     const certAddress = parsed.SigningCertURL;
-    if (version !== "1" && version !== "2") {
-      return refuse("the signature's version is not 1 or 2");
+    if (version !== "2") {
+      return refuse("the signature's version is not 2");
     }
     if (typeof signature !== "string" || signature.length > 4096 || !BASE64.test(signature)) {
       return refuse("the signature is not base64");
@@ -270,7 +273,7 @@ export class SnsVerifier {
       .filter((name) => values.has(name))
       .map((name) => `${name}\n${values.get(name)}\n`)
       .join("");
-    const verifier = createVerify(version === "1" ? "RSA-SHA1" : "RSA-SHA256");
+    const verifier = createVerify("RSA-SHA256");
     verifier.update(signed, "utf8");
     if (!verifier.verify(cert.publicKey, Buffer.from(signature, "base64"))) {
       return refuse("the signature does not match");

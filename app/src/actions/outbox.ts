@@ -67,6 +67,7 @@ import {
 import { type DealerOutreach, noOutreach } from "../dealers/outreach.js";
 import { dealerById, isSuppressed, reachOfDealer } from "../dealers/reach.js";
 import { isDealershipSender } from "../dealers/sender.js";
+import { stopLinkSecrets } from "../dealers/stop-link.js";
 import { threadById } from "../dealers/threads.js";
 import { CLOSING_NOT_SENT, closingTextKey, isClosing } from "../deletion/closing.js";
 import { storedCarCardLines } from "../estimate/listing.js";
@@ -192,6 +193,12 @@ export interface OutboxDeps {
   passTextsWaitOnPacing?:
     | ((tx: Tx, input: { customerId: string; timezone: string; now: Date }) => Promise<boolean>)
     | undefined;
+  /**
+   * Makes the stop link of a dealer on the list (dealerStopUrl in src/dealers/stop-link.ts), put
+   * into an email to a dealer at send time in place of its marker. Left out, an email that carries
+   * the marker fails before anything is offered to the provider, and none goes out with the marker.
+   */
+  dealerStopLink?: ((dealerId: string) => string) | undefined;
   /**
    * DEALER_EMAILS_PER_THREAD_PER_DAY, asked again when an email to a dealer is claimed.
    * DEALER_EMAILS_PER_DAY_DEFAULT when left out.
@@ -324,6 +331,8 @@ async function dealershipWroteIn(
       direction: dealerEmails.direction,
       fromAddress: dealerEmails.fromAddress,
       verdicts: dealerEmails.verdicts,
+      envelopeDomain: dealerEmails.envelopeDomain,
+      dkimDomains: dealerEmails.dkimDomains,
     })
     .from(dealerEmails)
     .where(
@@ -2065,7 +2074,7 @@ export class Outbox {
     }
     const payload = await beforeSending(async () => DealerEmailPayload.parse(action.payload));
     const { email, thread } = await beforeSending(() =>
-      scope.run((tx) => dealerEmailFor(tx, payload)),
+      scope.run((tx) => dealerEmailFor(tx, payload, { stopLink: this.deps.dealerStopLink })),
     );
     // What code itself records of the send, as the owner, before the request goes out: a report
     // about it is matched against this receipt and nothing a run wrote (docs/dealers.md).
@@ -2079,7 +2088,10 @@ export class Outbox {
         dealerId: thread.dealerId,
       }),
     );
-    const sent = await atProvider([], () => adapter.send(email, action.idempotencyKey));
+    // The stop link went into this send's words and headers: an error that echoes it keeps none.
+    const sent = await atProvider(stopLinkSecrets(email.unsubscribeUrl), () =>
+      adapter.send(email, action.idempotencyKey),
+    );
     // The provider's name with its reference, as a text's is kept, since two providers can hand
     // out the same one.
     const providerRef = `${adapter.name}:${sent.providerRef}`;
@@ -2095,7 +2107,9 @@ export class Outbox {
             fromAddress: email.from,
             toAddress: email.to,
             subject: email.subject,
-            text: email.text,
+            // The payload's words, with the stop link's marker where the link went: no link is
+            // stored (docs/dealers.md, "The stop link").
+            text: payload.text,
             messageId: sent.messageId,
             inReplyTo: email.inReplyTo ?? null,
             providerRef,

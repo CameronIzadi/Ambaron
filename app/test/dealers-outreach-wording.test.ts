@@ -24,7 +24,12 @@ import {
   type PlanDealerWords,
   secondWaveText,
 } from "../src/dealers/outreach-wording.js";
-import { REPLY_OPT_OUT, REPLY_SIGN_OFF } from "../src/dealers/reply-wording.js";
+import {
+  DEALER_STOP_MARKER,
+  DEALER_STOP_SHOWN,
+  REPLY_OPT_OUT,
+  REPLY_SIGN_OFF,
+} from "../src/dealers/reply-wording.js";
 import { SUBJECT_MAX } from "../src/dealers/types.js";
 import { carName } from "../src/listings/wording.js";
 
@@ -43,7 +48,7 @@ const APPROVED_FIRST_EMAIL = [
   "",
   "The buyer is ready to buy and is comparing written quotes from a few dealers. I work by email only, so please reply to this address. If the car has sold, a one-line reply saying so would help.",
   "",
-  'If you would rather not hear from Ambaron again, reply "stop" and I won\'t write to this address again.',
+  'To stop all email from Ambaron to your dealership, reply "stop" or open this link: {{dealer_stop_link}}',
   "",
   "Thank you,",
   "Ambaron, the AI advocate for car buyers",
@@ -82,7 +87,8 @@ function input(over: Partial<ApprovalInput> = {}): ApprovalInput {
   };
 }
 
-const EMAIL_BLOCK = `Subject: Out-the-door price request: 2023 Honda CR-V EX-L, stock H12345\n\n${APPROVED_FIRST_EMAIL}`;
+/** The email as the buyer is shown it: the stop link's marker as fixed words, never a link. */
+const EMAIL_BLOCK = `Subject: Out-the-door price request: 2023 Honda CR-V EX-L, stock H12345\n\n${APPROVED_FIRST_EMAIL.replace("{{dealer_stop_link}}", "[unsubscribe link]")}`;
 const LINK = "Approve here: {{secret:approval_link}} (the link works for 24 hours)";
 const ONCE_YOU_APPROVE =
   "Once you approve, I email dealers during their business hours, follow up once with a dealer who doesn't answer, and reply to dealers' routine emails without asking you again. I won't accept, counter or agree to anything, or share your name or number, without your OK. I can't change this list, but until the first email goes out you can cancel for a full refund of your $199.";
@@ -121,6 +127,23 @@ describe("the first email to a dealer", () => {
   it("shares its opt-out line and sign-off with the fixed replies", () => {
     const text = firstEmail(FACTS).text;
     expect(text.endsWith(`${REPLY_OPT_OUT}\n\n${REPLY_SIGN_OFF}`)).toBe(true);
+  });
+
+  it("carries the stop link's marker, never a link, and shows the buyer fixed words in its place", () => {
+    for (const text of [
+      firstEmail(FACTS).text,
+      followUpEmail({ ...FACTS, firstSubject: "x" }).text,
+      closingNote({ ...FACTS, firstSubject: "x" }).text,
+    ]) {
+      expect(text.split(DEALER_STOP_MARKER)).toHaveLength(2);
+      expect(text).not.toContain("/dealer-stop/");
+    }
+    for (const shown of [approvalText(input()), JSON.stringify(approvalSummary(input()))]) {
+      expect(shown).not.toContain(DEALER_STOP_MARKER);
+      expect(shown).not.toContain("/dealer-stop/");
+      expect(shown).toContain(`or open this link: ${DEALER_STOP_SHOWN}`);
+    }
+    expect(DEALER_STOP_SHOWN).toBe("[unsubscribe link]");
   });
 });
 

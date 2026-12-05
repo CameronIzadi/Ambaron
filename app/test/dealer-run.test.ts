@@ -38,6 +38,7 @@ import {
   toolOutputs,
 } from "./helpers.js";
 import { addListing, unique, VIN } from "./quote-fixtures.js";
+import { asSent } from "./stop-link-helpers.js";
 
 let database: Database;
 beforeAll(async () => {
@@ -107,6 +108,8 @@ async function openDealerThread(
         publishedAddress: theirAddress,
         addressKind: "role",
         addressVisible: true,
+        addressMail: "accepts",
+        addressMailCheckedAt: new Date(),
       })
       .returning({ id: dealers.id }),
   );
@@ -273,7 +276,7 @@ describe("a dealer's email that starts a run", () => {
       "Out the door: $32,181",
     ]);
     expect(sentToDealer(s).map((one) => one.email.text)).toEqual([
-      dealerReplyText("quote_received", FACTS, true),
+      asSent(s.h.ambaron, s.dealerId, dealerReplyText("quote_received", FACTS, true)),
     ]);
   });
 
@@ -301,7 +304,7 @@ describe("a dealer's email that starts a run", () => {
       from: s.ourAddress,
       to: s.theirAddress,
       subject: SUBJECT,
-      text: dealerReplyText("ask_again", FACTS, true),
+      text: asSent(s.h.ambaron, s.dealerId, dealerReplyText("ask_again", FACTS, true)),
     });
     expect(s.h.messaging.bodies(s.phone).slice(before)).toEqual([
       `${NEWS_SENTENCES.visitRequired("Coral Springs Honda")} ${NEWS_SENTENCES.askedAgainInWriting}`,
@@ -386,7 +389,7 @@ describe("a dealer's email that starts a run", () => {
     ]);
     expect(told.join(" ")).not.toContain("954");
     expect(sentToDealer(s).map((one) => one.email.text)).toEqual([
-      dealerReplyText("email_only", FACTS, true),
+      asSent(s.h.ambaron, s.dealerId, dealerReplyText("email_only", FACTS, true)),
     ]);
     expect((await threadOf(s))?.reply).toBe("asked_for_phone_or_call");
   });
@@ -420,7 +423,7 @@ describe("a dealer's email that starts a run", () => {
     });
     expect(await s.scope.run((tx) => tx.select().from(dealerQuotes))).toEqual([]);
     expect(sentToDealer(s).map((one) => one.email.text)).toEqual([
-      dealerReplyText("in_the_email", FACTS, true),
+      asSent(s.h.ambaron, s.dealerId, dealerReplyText("in_the_email", FACTS, true)),
     ]);
     expect(s.h.messaging.bodies(s.phone).slice(before)).toEqual([
       `${NEWS_SENTENCES.quoteInAttachment("Coral Springs Honda", CAR)} ${NEWS_SENTENCES.askedForItInTheEmail}`,
@@ -464,7 +467,7 @@ describe("a dealer's email that starts a run", () => {
     expect(String(outputs[1]?.error)).toMatch(/^that reply does not answer this email/);
     expect(outputs[2]).toMatchObject({ ok: true, status: "sent" });
     expect(sentToDealer(s).map((one) => one.email.text)).toEqual([
-      dealerReplyText("about_ambaron", FACTS, true),
+      asSent(s.h.ambaron, s.dealerId, dealerReplyText("about_ambaron", FACTS, true)),
     ]);
     expect(s.h.messaging.bodies(s.phone).slice(before)).toEqual([]);
     expect((await emailsOf(s))[0]?.replyClass).toBe("asked_about_ambaron");
@@ -596,7 +599,7 @@ describe("the dealer's answer to the question about future requests", () => {
     await deliver(s, "We'd rather you come in for the numbers.");
     // The question went in the first reply, and is marked asked now that it was sent.
     expect(sentToDealer(s).map((one) => one.email.text)).toEqual([
-      dealerReplyText("ask_again", FACTS, true),
+      asSent(s.h.ambaron, s.dealerId, dealerReplyText("ask_again", FACTS, true)),
     ]);
     expect((await dealerOf(s))?.askedAboutFutureAt).not.toBeNull();
     const outputs = await deliverAndRead(
@@ -783,8 +786,8 @@ describe("what a dealer's run never has, and never sends", () => {
     // question about future requests, and the seventh reply after it does not ask again.
     const mine = sentToDealer(s).filter((one) => one.email.to === s.theirAddress);
     expect(mine.map((one) => one.email.text)).toEqual([
-      dealerReplyText("passed_on", FACTS, true),
-      dealerReplyText("about_ambaron", FACTS),
+      asSent(s.h.ambaron, s.dealerId, dealerReplyText("passed_on", FACTS, true)),
+      asSent(s.h.ambaron, s.dealerId, dealerReplyText("about_ambaron", FACTS)),
     ]);
   });
 });

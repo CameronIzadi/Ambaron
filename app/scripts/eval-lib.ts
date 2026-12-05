@@ -51,6 +51,7 @@ import {
 import { type Claim, systemRun } from "../src/db/scope.js";
 import { DealerRuns, RUN_CLASSES } from "../src/dealers/dealer-runs.js";
 import { ensureDealer, storeSiteReading } from "../src/dealers/directory.js";
+import { StandInMailServers } from "../src/dealers/mail-servers.js";
 import { NEWS_TOPICS } from "../src/dealers/news-wording.js";
 import { QuoteStore } from "../src/dealers/quote-store.js";
 import { openThread } from "../src/dealers/threads.js";
@@ -1375,7 +1376,13 @@ async function runDealerEmail(
         // On the list from the reach's lookup with no address: give it one, as a reading would.
         await tx
           .update(dealers)
-          .set({ publishedAddress: theirAddress, addressKind: "role", addressVisible: true })
+          .set({
+            publishedAddress: theirAddress,
+            addressKind: "role",
+            addressVisible: true,
+            addressMail: "accepts",
+            addressMailCheckedAt: new Date(),
+          })
           .where(eq(dealers.id, listed.id));
       }
       const [dealer] = listed
@@ -1389,6 +1396,8 @@ async function runDealerEmail(
               publishedAddress: theirAddress,
               addressKind: "role",
               addressVisible: true,
+              addressMail: "accepts",
+              addressMailCheckedAt: new Date(),
             })
             .returning({ id: dealers.id });
       const made = await openThread(tx, {
@@ -1492,6 +1501,8 @@ async function runDealerThread(
         publishedAddress: theirAddress,
         addressKind: "role",
         addressVisible: true,
+        addressMail: "accepts",
+        addressMailCheckedAt: new Date(),
       })
       .returning({ id: dealers.id });
     const made = await openThread(tx, {
@@ -1816,23 +1827,28 @@ async function publishSalesEmails(ambaron: Ambaron, count: number, at: Date): Pr
     const host = made.website
       ? new URL(made.website).hostname.replace(/^www\./, "")
       : "dealer.example";
-    await storeSiteReading(ambaron.db, dealer.id, {
-      state: "read",
-      stoppedAt: null,
-      reason: null,
-      pages: [made.website ?? `https://${host}/`],
-      address: {
-        address: `sales@${host}`,
-        kind: "role",
-        sourceUrl: `https://${host}/contact`,
-        title: "Sales",
+    await storeSiteReading(
+      ambaron.db,
+      dealer.id,
+      {
+        state: "read",
+        stoppedAt: null,
+        reason: null,
+        pages: [made.website ?? `https://${host}/`],
+        address: {
+          address: `sales@${host}`,
+          kind: "role",
+          sourceUrl: `https://${host}/contact`,
+          title: "Sales",
+        },
+        form: null,
+        formByScript: false,
+        siteMaker: null,
+        hiddenAddressSeen: false,
+        readAt: at,
       },
-      form: null,
-      formByScript: false,
-      siteMaker: null,
-      hiddenAddressSeen: false,
-      readAt: at,
-    });
+      { mailServers: new StandInMailServers() },
+    );
   }
 }
 

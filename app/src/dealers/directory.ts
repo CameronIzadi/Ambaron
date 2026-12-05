@@ -47,9 +47,10 @@ import { cleanListingAddress, websiteHost } from "../listings/desk.js";
 import { tellOwner } from "../owner/tell.js";
 import { cleanMailText } from "./clean-mail.js";
 import { lockDealerKeys } from "./locks.js";
+import type { MailServerCheck, MailServers } from "./mail-servers.js";
 import { holdsOptOutPhrase, isOptOutReply } from "./no.js";
 import { type DealerRecord, isSuppressed } from "./reach.js";
-import { domainOf, isDealershipSender } from "./sender.js";
+import { authFactsOf, domainOf, isDealershipSender } from "./sender.js";
 import type { SendOutcome } from "./ses-inbound.js";
 import type { SiteReading } from "./site.js";
 import { type DealerEmailAdapter, isSendableAddress } from "./types.js";
@@ -261,13 +262,22 @@ export async function dealerOf(
  * With `claim`, the reading is stored only while the claim on reading the site (the reach's,
  * src/billing/pass-reach.ts) is still this token's, still live, for that website, and (`live`)
  * before the claimant's own deadline. True when it was stored.
+ *
+ * An address is kept with what one MX lookup of its domain answered (`mailServers`, asked before
+ * the transaction opens, so no lock is held across it): only "accepts" lets it be used (reachOf).
+ * A lookup that failed is "not_known", never a no; when the same address is already stored with
+ * an answer, that answer and its day are kept.
  */
 export async function storeSiteReading(
   db: Db,
   dealerId: string,
   reading: SiteReading,
-  claim?: { token: string; website: string; live?: () => boolean },
+  options: {
+    mailServers: MailServers;
+    claim?: { token: string; website: string; live?: () => boolean };
+  },
 ): Promise<boolean> {
+  const claim = options.claim;
   const address = reading.address ? listAddress(reading.address.address) : undefined;
   const sourceUrl = reading.address ? cleanListingAddress(reading.address.sourceUrl) : null;
   const kind = reading.address?.kind;
@@ -312,10 +322,33 @@ export async function storeSiteReading(
       ? reading.stoppedAt
       : "home";
   const read = reading.state === "read";
+  // The one lookup, outside any transaction.
+  const mail: MailServerCheck | undefined = keptAddress
+    ? await options.mailServers.check(domainOf(keptAddress.publishedAddress))
+    : undefined;
   return systemRun(db, async (tx) => {
     // The dealer's lock first (src/dealers/locks.ts): a no or a thread's opening for this dealer
     // never sees half of a reading.
     await lockDealerKeys(tx, { dealerIds: [dealerId] });
+    // A lookup that failed leaves an earlier answer for the same address as it was.
+    const [before] =
+      mail === "not_known" && keptAddress
+        ? await tx
+            .select({ address: dealers.publishedAddress, mail: dealers.addressMail })
+            .from(dealers)
+            .where(eq(dealers.id, dealerId))
+        : [];
+    const keepEarlier =
+      before?.address === keptAddress?.publishedAddress &&
+      before?.mail !== null &&
+      before?.mail !== undefined &&
+      before.mail !== "not_known";
+    const keptMail = keptAddress
+      ? keepEarlier
+        ? {}
+        : { addressMail: mail ?? "not_known", addressMailCheckedAt: sql`now()` }
+      : undefined;
+    const keptAddressWithMail = keptAddress ? { ...keptAddress, ...keptMail } : undefined;
     // The claimant's own deadline, asked at the moment of writing.
     if (claim?.live && !claim.live()) {
       return false;
@@ -338,15 +371,17 @@ export async function storeSiteReading(
         ...(siteMaker ? { siteMaker } : {}),
         // A site read from start to end is the latest word on its address and its form.
         ...(read
-          ? (keptAddress ?? {
+          ? (keptAddressWithMail ?? {
               publishedAddress: null,
               addressKind: null,
               addressSourceUrl: null,
               addressVisible: null,
               addressTitle: null,
               addressFoundAt: null,
+              addressMail: null,
+              addressMailCheckedAt: null,
             })
-          : (keptAddress ?? {})),
+          : (keptAddressWithMail ?? {})),
         ...(read
           ? {
               ...(keptForm ?? {
@@ -1143,7 +1178,12 @@ export async function recordThreadOptInIn(
     !event ||
     !sender ||
     !isDealershipSender(
-      { direction: "in", fromAddress: sender, verdicts: event.verdicts ?? null },
+      {
+        direction: "in",
+        fromAddress: sender,
+        verdicts: event.verdicts ?? null,
+        ...authFactsOf(event),
+      },
       email,
     )
   ) {
@@ -1677,13 +1717,17 @@ async function closeThreads(
  * then the sender's address, the thread's own address and the thread's dealer are suppressed, its
  * opt-ins withdrawn and its agreed address cleared, every open thread with that dealer or to those
  * addresses closed, for every buyer, with the reason, and the thread it came in marked with the
- * reply. A stop from anyone else closes that one thread, with the reason "stop_unverified", and
- * suppresses nothing. The buyer is not texted (docs/dealers.md). Safe to run again for the event.
+ * reply. A stop that is not the dealership's by that rule but comes from exactly the thread's own
+ * address of the dealer, with a virus verdict that passed, suppresses that address alone, for every
+ * buyer, and closes every open thread to it, the one it came in among them, with the reason
+ * "stop_unverified"; the dealer is not suppressed. A stop from anyone else closes that one thread,
+ * with the reason "stop_unverified", and suppresses nothing. The buyer is not texted
+ * (docs/dealers.md). Safe to run again for the event.
  */
 export async function applyOptOutReply(
   db: Db,
   input: { customerId: string; eventId: string },
-): Promise<"none" | "suppressed" | "unverified"> {
+): Promise<"none" | "suppressed" | "address_suppressed" | "unverified"> {
   return systemRun(db, async (tx) => {
     const event = await storedEvent(tx, input.customerId, input.eventId);
     if (!event || !isOptOutReply(event.text)) {
@@ -1710,9 +1754,30 @@ export async function applyOptOutReply(
     const authenticated =
       sender !== undefined &&
       isDealershipSender(
-        { direction: "in", fromAddress: sender, verdicts: event.verdicts ?? null },
+        {
+          direction: "in",
+          fromAddress: sender,
+          verdicts: event.verdicts ?? null,
+          ...authFactsOf(event),
+        },
         thread,
       );
+    if (
+      !authenticated &&
+      sender !== undefined &&
+      sender === thread.theirAddress.trim().toLowerCase() &&
+      event.verdicts?.virus === "pass"
+    ) {
+      // From the thread's own address of the dealer, unproved: that address said no, for every
+      // buyer, and every open thread to it closes as a bounced address's do. The dealer as a whole
+      // is not suppressed: a forger would need the thread's secret address, and the most a forged
+      // stop does is lose one address.
+      await lockDealerKeys(tx, { addresses: [sender] });
+      const source = await noSourceOf(tx, input);
+      await suppress(tx, { scope: "address", address: sender }, "opt_out", source);
+      await closeThreads(tx, { addresses: [sender] }, "stop_unverified");
+      return "address_suppressed" as const;
+    }
     if (!authenticated) {
       await tx
         .update(dealerThreads)
@@ -1728,6 +1793,23 @@ export async function applyOptOutReply(
     });
     return "suppressed" as const;
   });
+}
+
+/** What a dealer's stop is kept as read from: its stored email, or its stored event when none. */
+async function noSourceOf(
+  tx: Tx,
+  input: { customerId: string; eventId: string },
+): Promise<NoSource> {
+  const [email] = await tx
+    .select({ id: dealerEmails.id })
+    .from(dealerEmails)
+    .where(
+      and(eq(dealerEmails.eventId, input.eventId), eq(dealerEmails.customerId, input.customerId)),
+    )
+    .limit(1);
+  return email
+    ? { customerId: input.customerId, emailId: email.id }
+    : { note: "a dealer's stop, read from its stored event" };
 }
 
 /**
@@ -1753,23 +1835,13 @@ export async function recordDealerNo(
     dealerIds: [thread.dealerId],
     addresses: [sender, thread.theirAddress],
   });
-  const [email] = await tx
-    .select({ id: dealerEmails.id })
-    .from(dealerEmails)
-    .where(
-      and(eq(dealerEmails.eventId, input.eventId), eq(dealerEmails.customerId, input.customerId)),
-    )
-    .limit(1);
-  const source = email
-    ? { customerId: input.customerId, emailId: email.id }
-    : { note: "a dealer's stop, read from its stored event" };
+  const source = await noSourceOf(tx, input);
   await suppress(tx, { scope: "address", address: sender }, "opt_out", source);
   if (thread.theirAddress !== sender) {
     await suppress(tx, { scope: "address", address: thread.theirAddress }, "opt_out", source);
   }
   if (thread.dealerId) {
-    await suppress(tx, { scope: "dealer", dealerId: thread.dealerId }, "opt_out", source);
-    await withdrawOptIns(tx, thread.dealerId, "opt_out");
+    await dealerSaidNo(tx, thread.dealerId, source);
   }
   await closeThreads(
     tx,
@@ -1787,6 +1859,46 @@ export async function recordDealerNo(
         or(isNull(dealerThreads.reply), eq(dealerThreads.reply, "no_reply")),
       ),
     );
+}
+
+/**
+ * The dealer's part of a dealership's no, shared by a stop from its own sender (recordDealerNo)
+ * and by its stop link (applyStopLink): the dealer is suppressed for every buyer, its opt-ins are
+ * withdrawn and its agreed address cleared. The caller holds the dealer's lock and closes the
+ * threads.
+ */
+async function dealerSaidNo(tx: Tx, dealerId: string, source: NoSource): Promise<void> {
+  await suppress(tx, { scope: "dealer", dealerId }, "opt_out", source);
+  await withdrawOptIns(tx, dealerId, "opt_out");
+}
+
+/** What a suppression recorded from a press of the stop link is kept as read from: no buyer. */
+export const STOP_LINK_SOURCE = "the stop link in an email from Ambaron";
+
+/**
+ * A press of a dealership's stop link (docs/dealers.md, "The stop link"), as the owner, under the
+ * dealer's lock (the one order, src/dealers/locks.ts): when the dealer is on the list, its no is
+ * recorded for every buyer by the rule a stop from its own sender follows for the dealer
+ * (dealerSaidNo), and every buyer's open thread with it is closed with the reason "opt_out". The
+ * buyers are not texted, as for a stop by reply. The source names no buyer and no email. A second
+ * press changes nothing: a suppression is added once, and only open threads are closed. A dealer
+ * not on the list is "unknown", with nothing recorded. The caller has checked the link's mac.
+ */
+export async function applyStopLink(db: Db, dealerId: string): Promise<"stopped" | "unknown"> {
+  return systemRun(db, async (tx) => {
+    await lockDealerKeys(tx, { dealerIds: [dealerId] });
+    const [dealer] = await tx
+      .select({ id: dealers.id })
+      .from(dealers)
+      .where(eq(dealers.id, dealerId))
+      .limit(1);
+    if (!dealer) {
+      return "unknown" as const;
+    }
+    await dealerSaidNo(tx, dealer.id, { note: STOP_LINK_SOURCE });
+    await closeThreads(tx, { dealerId: dealer.id }, "opt_out");
+    return "stopped" as const;
+  });
 }
 
 /**
@@ -1826,7 +1938,12 @@ export async function applyOptOutPhrase(
       !thread ||
       sender === undefined ||
       !isDealershipSender(
-        { direction: "in", fromAddress: sender, verdicts: event.verdicts ?? null },
+        {
+          direction: "in",
+          fromAddress: sender,
+          verdicts: event.verdicts ?? null,
+          ...authFactsOf(event),
+        },
         thread,
       )
     ) {
@@ -1857,7 +1974,14 @@ async function actOnReceipt(
 ): Promise<void> {
   const source = { reportRef };
   const address = receipt.recipient;
-  await lockDealerKeys(tx, { dealerIds: [receipt.dealerId], addresses: [address] });
+  // A permanent bounce of a thread's email changes the row of every dealer whose published or
+  // agreed address it is. Those dealers are read first, with no lock, and locked before the
+  // address and before any row, in the one order (src/dealers/locks.ts): a dealer's lock taken
+  // after its row could deadlock with a stop link's press for it, which holds the dealer's lock
+  // and waits for the row.
+  const bounced = kind === "bounce" && receipt.kind === "email";
+  const others = bounced ? await dealersWithAddress(tx, address) : [];
+  await lockDealerKeys(tx, { dealerIds: [receipt.dealerId, ...others], addresses: [address] });
   if (receipt.kind === "email" && receipt.actionId) {
     // A complaint outranks a bounce on the same email; a bounce never overwrites a complaint.
     await tx
@@ -1899,30 +2023,52 @@ async function actOnReceipt(
     await closeThreads(tx, { dealerId: receipt.dealerId, addresses: [address] }, "complaint");
     return;
   }
-  await bounceAddress(tx, address, source);
+  await bounceAddress(tx, address, source, [receipt.dealerId, ...others]);
 }
 
-/** A permanent bounce of an address: suppressed, cleared from every dealer's row, its threads closed. */
-async function bounceAddress(tx: Tx, address: string, source: NoSource): Promise<void> {
-  await suppress(tx, { scope: "address", address }, "bounce", source);
-  await tx
-    .update(dealers)
-    .set({
-      publishedAddress: null,
-      addressKind: null,
-      addressSourceUrl: null,
-      addressVisible: null,
-      addressTitle: null,
-      addressFoundAt: null,
-    })
-    .where(eq(dealers.publishedAddress, address));
-  const agreedBy = await tx
+/** The dealers whose published or agreed address this is, read with no lock. */
+async function dealersWithAddress(tx: Tx, address: string): Promise<string[]> {
+  const found = await tx
     .select({ id: dealers.id })
     .from(dealers)
-    .where(eq(dealers.agreedAddress, address));
-  for (const dealer of agreedBy) {
-    await lockDealerKeys(tx, { dealerIds: [dealer.id] });
-    await withdrawOptIns(tx, dealer.id, "bounce");
+    .where(or(eq(dealers.publishedAddress, address), eq(dealers.agreedAddress, address)));
+  return found.map((row) => row.id);
+}
+
+/**
+ * A permanent bounce of an address: suppressed, cleared from the rows of the dealers the caller
+ * locked, its threads closed. A dealer that took the address after they were read keeps it on its
+ * row, and the address's suppression passes it over all the same (reachOf, isSuppressed).
+ */
+async function bounceAddress(
+  tx: Tx,
+  address: string,
+  source: NoSource,
+  locked: readonly (string | null)[],
+): Promise<void> {
+  await suppress(tx, { scope: "address", address }, "bounce", source);
+  const ids = locked.filter((id): id is string => !!id);
+  if (ids.length > 0) {
+    await tx
+      .update(dealers)
+      .set({
+        publishedAddress: null,
+        addressKind: null,
+        addressSourceUrl: null,
+        addressVisible: null,
+        addressTitle: null,
+        addressFoundAt: null,
+        addressMail: null,
+        addressMailCheckedAt: null,
+      })
+      .where(and(eq(dealers.publishedAddress, address), inArray(dealers.id, ids)));
+    const agreedBy = await tx
+      .select({ id: dealers.id })
+      .from(dealers)
+      .where(and(eq(dealers.agreedAddress, address), inArray(dealers.id, ids)));
+    for (const dealer of agreedBy) {
+      await withdrawOptIns(tx, dealer.id, "bounce");
+    }
   }
   await closeThreads(tx, { addresses: [address] }, "bounce");
 }
@@ -1985,8 +2131,9 @@ async function applyHeldReport(tx: Tx, reportId: string): Promise<boolean> {
         ),
       );
     const addresses = [...new Set(unknown.map((row) => row.recipient))];
+    // All at once, in the one order, so that two workers never take two addresses each way round.
+    await lockDealerKeys(tx, { addresses });
     for (const address of addresses) {
-      await lockDealerKeys(tx, { addresses: [address] });
       await suppress(tx, { scope: "address", address }, report.kind, { reportRef });
       await closeThreads(tx, { addresses: [address] }, report.kind);
     }

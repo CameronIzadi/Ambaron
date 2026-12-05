@@ -44,7 +44,10 @@ export function isOptOutReply(text: string): boolean {
 /**
  * The whole phrases that are a dealer's no anywhere in its own words, read only in an email that
  * starts no dealer's run (applyOptOutPhrase in src/dealers/directory.ts). Lower case, as the
- * cleaned text has them. A refusal in other words is not among them, and is missed there.
+ * cleaned text has them. A refusal in other words is not among them, and is missed there. The bare
+ * word "unsubscribe" is not one: a mail program's footer ("To unsubscribe from these emails, click
+ * here") and our own quoted line carry it, while a whole first line "unsubscribe" is still a no
+ * (OPT_OUT_LINES). No line of an email code sends holds any of these (test/dealers-no.test.ts).
  */
 export const OPT_OUT_PHRASES: readonly string[] = [
   "take us off",
@@ -52,7 +55,8 @@ export const OPT_OUT_PHRASES: readonly string[] = [
   "do not contact",
   "don't contact",
   "stop emailing",
-  "unsubscribe",
+  "unsubscribe me",
+  "unsubscribe us",
 ];
 
 /**

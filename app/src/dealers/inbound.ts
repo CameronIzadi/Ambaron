@@ -72,6 +72,9 @@ export async function storeInboundEmail(
         inReplyTo: email.inReplyTo ?? null,
         providerRef: `${email.source}:${email.externalId}`,
         verdicts: email.verdicts ?? NO_VERDICTS,
+        // Kept as the event carries them, lower case: only compared, never acted on alone.
+        envelopeDomain: email.envelopeDomain?.trim().toLowerCase() || null,
+        dkimDomains: (email.dkimDomains ?? []).map((signer) => signer.trim().toLowerCase()),
         senderMatches: comparedAddress(email.from) === thread.theirAddress,
         afterClose,
         eventId: input.eventId,

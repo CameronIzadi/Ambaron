@@ -1,6 +1,7 @@
-// The two pages behind a dealer's links (docs/dealers.md, "The invite and confirmation pages"):
-// the invite page, where a dealership names the address that should get Ambaron's price requests,
-// and the confirmation page, whose one button confirms that address. Both are private pages: no
+// The pages behind a dealer's links (docs/dealers.md, "The invite and confirmation pages" and "The
+// stop link"): the invite page, where a dealership names the address that should get Ambaron's
+// price requests, the confirmation page, whose one button confirms that address, and the stop
+// link's page, whose one button stops all email to the dealership. All are private pages: no
 // script, nothing loaded from another site, and every value from a dealer or a form escaped. No
 // page holds the link's token: each form posts back to the address it was opened at.
 //
@@ -115,6 +116,36 @@ export function confirmedPage(dealershipName: string): string {
     "Address confirmed",
     `<p class="kt-signin__lead">Price requests from Ambaron's buyers for <strong>${escapeHtml(dealershipName)}</strong> may now come to this address.</p>
 <p class="kt-signin__small">${WHO_WRITES} ${STOP}</p>`,
+  );
+}
+
+/** The stop link's page, its button, and the page after the press: fixed words, the owner's to read. */
+export const DEALER_STOP_WORDS = {
+  heading: "Stop email from Ambaron",
+  lead: "Ambaron is an AI assistant that emails dealerships for car buyers who asked it to get a written price. Press the button and Ambaron will send your dealership no more email, for any buyer.",
+  button: "Stop all email",
+  doneHeading: "Email stopped",
+  done: "Ambaron will send your dealership no more email, for any buyer.",
+} as const;
+
+/**
+ * What a stop link opens (docs/dealers.md, "The stop link"). Opening it stops nothing, since a
+ * mail scanner opens links: only the button's POST does. The same bytes for every link, and no
+ * dealership's name, so the page says nothing of which dealer a link names or whether it works.
+ */
+export function stopPage(): string {
+  return notice(
+    DEALER_STOP_WORDS.heading,
+    `<p class="kt-signin__lead">${escapeHtml(DEALER_STOP_WORDS.lead)}</p>
+${actions(`<form method="post"><button class="btn btn--lg btn--block" type="submit">${escapeHtml(DEALER_STOP_WORDS.button)}</button></form>`)}`,
+  );
+}
+
+/** After the press, and after every later press: the same bytes, with no dealership's name. */
+export function stoppedPage(): string {
+  return notice(
+    DEALER_STOP_WORDS.doneHeading,
+    `<p class="kt-signin__lead">${escapeHtml(DEALER_STOP_WORDS.done)}</p>`,
   );
 }
 

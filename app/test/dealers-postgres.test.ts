@@ -3,7 +3,7 @@
 // transaction already waits for the one before. Skipped unless TEST_DATABASE_URL names a server
 // (npm run test:postgres starts one). Nothing reaches the network.
 
-import { eq, sql } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DEALER_EMAIL_HELD } from "../src/actions/outbox.js";
 import { idempotencyKey } from "../src/core/ids.js";
@@ -13,6 +13,7 @@ import {
   dealerPendingReports,
   dealerSuppressionSources,
   dealerSuppressions,
+  dealers,
   dealerThreads,
 } from "../src/db/schema/pass.js";
 import { systemRun } from "../src/db/scope.js";
@@ -306,5 +307,55 @@ describe.skipIf(!onServer)("the dealer list on a real Postgres server", () => {
           .where(eq(dealerSuppressions.address, address)),
       ),
     ).toHaveLength(1);
+  });
+
+  it("takes every dealer's lock before the address and the rows when a permanent bounce clears another dealer's address", async () => {
+    const { h, fake } = listApp(database, {}, YES);
+    const address = `${unique("sales")}@shared.example`;
+    // Two dealers publish one address, and the second has also agreed to it.
+    const first = await listedDealer(h, { address });
+    const second = await listedDealer(h, { address });
+    await systemRun(database.db, (tx) =>
+      tx.execute(sql`update dealers set agreed_address = ${address}, agreed_via = 'invite',
+        agreed_at = now(), agreed_optin_id = gen_random_uuid() where id = ${second.id}`),
+    );
+    const buyer = await newBuyer(h);
+    const thread = await threadWith(h, buyer.scope, first, address);
+    const ref = `stand-in-${unique("bounced")}`;
+    fake.nextRefs.push(ref);
+    expect((await sendInThread(h, buyer.scope, thread.id)).status).toBe("sent");
+    // A stop link's press for the second dealer: its lock, then its row, as applyStopLink takes them.
+    const held = gate();
+    const letGo = gate();
+    const press = systemRun(database.db, async (tx) => {
+      await lockDealerKeys(tx, { dealerIds: [second.id] });
+      held.open();
+      await letGo.opened;
+      await tx.execute(sql`update dealers set agreed_address = null, agreed_via = null,
+        agreed_at = null, agreed_optin_id = null where id = ${second.id}`);
+    });
+    await held.opened;
+    const bounce = applyDeliveryReport(database.db, fake.name, {
+      providerRef: ref,
+      kind: "bounce",
+      permanent: true,
+      recipients: [address],
+    });
+    try {
+      await until(async () => (await waitingForLock()) >= 1, "the bounce waits for the press");
+    } finally {
+      letGo.open();
+    }
+    // Taken the other way round (the address and the rows first, the dealer's lock last), the two
+    // deadlock and the server cancels one of them.
+    await expect(press).resolves.toBeUndefined();
+    await expect(bounce).resolves.toBe("applied");
+    const after = await systemRun(database.db, (tx) =>
+      tx
+        .select({ published: dealers.publishedAddress })
+        .from(dealers)
+        .where(inArray(dealers.id, [first.id, second.id])),
+    );
+    expect(after).toEqual([{ published: null }, { published: null }]);
   });
 });

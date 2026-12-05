@@ -12,6 +12,7 @@ import { listings, searches } from "../src/db/schema.js";
 import { type Scope, systemRun } from "../src/db/scope.js";
 import { ensureDealer, storeSiteReading } from "../src/dealers/directory.js";
 import type { FakeDealerEmail } from "../src/dealers/fake.js";
+import { StandInMailServers } from "../src/dealers/mail-servers.js";
 import { recordDealerEmail } from "../src/dealers/outgoing.js";
 import type { DealerOutreach } from "../src/dealers/outreach.js";
 import type { DealerRow } from "../src/dealers/reach.js";
@@ -131,7 +132,9 @@ export async function listedDealer(
     options.address === undefined ? `sales@${ref.toLowerCase()}.example` : options.address;
   const reading = options.reading ?? (address ? readingWith(address) : undefined);
   if (reading) {
-    await storeSiteReading(h.ambaron.db, dealer.id, reading);
+    await storeSiteReading(h.ambaron.db, dealer.id, reading, {
+      mailServers: new StandInMailServers(),
+    });
   }
   const [stored] = await systemRun(h.ambaron.db, (tx) =>
     tx.select().from(dealers).where(eq(dealers.id, dealer.id)),
@@ -200,25 +203,31 @@ export async function sendInThread(
   return { status: sent.status, actionId: recorded.action.id };
 }
 
-/** A dealer's reply to a thread, delivered to the webhook as SES and SNS would deliver it. */
+/**
+ * A dealer's reply to a thread, delivered to the webhook as SES and SNS would deliver it. Its
+ * envelope sender is the stand-in's, `bounce@dealer.example`, aligned with the default sender's
+ * domain, unless `source` is given; it carries a DKIM signature for each of `dkim`'s domains.
+ */
 export async function replyFromDealer(
   h: Harness,
   fake: FakeDealerEmail,
   thread: { ourAddress: string },
   text: string,
   from = "Pat at the dealer <sales@dealer.example>",
-  options: { dmarc?: string; html?: string } = {},
+  options: { dmarc?: string; html?: string; source?: string; dkim?: string[] } = {},
 ): Promise<Response> {
   const { body } = fake.receive(
     rawMail({
       to: thread.ourAddress,
       from,
       ...(options.html !== undefined ? { html: options.html } : { text }),
+      ...(options.dkim ? { dkimSignatures: options.dkim.map((d) => `v=1; d=${d}; b=q`) } : {}),
     }),
     [thread.ourAddress],
     {
       at: h.clock.now(),
       ...(options.dmarc ? { verdicts: { dmarc: options.dmarc } } : {}),
+      ...(options.source !== undefined ? { source: options.source } : {}),
     },
   );
   return h.ambaron.http.request("/webhooks/dealer-email", {
@@ -291,7 +300,8 @@ export async function boundThread(
       dealerId = made?.id ?? "";
     }
     await tx.execute(sql`update dealers set published_address = ${theirAddress},
-      address_kind = 'role', address_visible = true, site_state = 'read'
+      address_kind = 'role', address_visible = true, site_state = 'read',
+      address_mail = 'accepts', address_mail_checked_at = now()
       where id = ${dealerId} and published_address is null and agreed_address is null`);
     return openThread(tx, {
       customerId,

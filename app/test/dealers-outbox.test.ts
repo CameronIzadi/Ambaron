@@ -5,7 +5,7 @@
 
 import { randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { DEALER_EMAIL_HELD } from "../src/actions/outbox.js";
 import { DealerEmailPayload, OutreachStartPayload } from "../src/actions/payloads.js";
 import {
@@ -14,6 +14,7 @@ import {
   allowMessageToCustomer,
   type Grant,
 } from "../src/agent/policy.js";
+import { DefiniteFailure } from "../src/channels/types.js";
 import { idempotencyKey } from "../src/core/ids.js";
 import type { Database } from "../src/db/client.js";
 import { ownerFaults } from "../src/db/schema/live.js";
@@ -23,6 +24,8 @@ import { type Scope, systemRun } from "../src/db/scope.js";
 import { FakeDealerEmail } from "../src/dealers/fake.js";
 import { DEALER_EMAIL_REFUSED, recordDealerEmail } from "../src/dealers/outgoing.js";
 import type { DealerOutreach } from "../src/dealers/outreach.js";
+import { DEALER_STOP_MARKER } from "../src/dealers/reply-wording.js";
+import { DEALER_STOP_PATH } from "../src/dealers/stop-link.js";
 import { OWNER_FAULTS } from "../src/owner/faults.js";
 import { boundThread } from "./dealer-list-fixtures.js";
 import { freshDatabase, type Harness, harness, newPhone, refusal, replyOnce } from "./helpers.js";
@@ -459,6 +462,45 @@ describe("an email to a dealer, sent by the outbox", () => {
     });
     expect(await storedEmails(s)).toEqual([]);
     expect(s.h.messaging.sent).toHaveLength(1);
+  });
+
+  it("keeps nothing of the stop link a provider's refusal echoes back, however it is spelled", async () => {
+    const s = await setUp();
+    let link = "";
+    vi.spyOn(s.fake, "send").mockImplementationOnce(async (email) => {
+      link = email.unsubscribeUrl ?? "";
+      // Spaced out, so that the token's shape is broken and only the send's own secrets catch it.
+      const spaced = link.slice(link.indexOf(DEALER_STOP_PATH)).split("").join(" ");
+      throw new DefiniteFailure(`the provider refused the header value ${spaced}`, {
+        failureCode: "provider_refused",
+      });
+    });
+    const action = await s.scope.run((tx) =>
+      recordDealerEmail(
+        tx,
+        { outbox: s.h.ambaron.outbox, channelOn: true, outreach: s.seam },
+        {
+          customerId: s.scope.customerId,
+          idempotencyKey: idempotencyKey("dealer-email-test", randomUUID()),
+          threadId: s.thread.id,
+          subject: "2024 Honda CR-V EX, stock 12345",
+          text: `Hello,\n\nTo stop all email, open this link: ${DEALER_STOP_MARKER}\n`,
+        },
+      ),
+    );
+    if (action.status !== "recorded") {
+      throw new Error("the email should be recorded");
+    }
+    expect(await s.h.ambaron.outbox.dispatch(s.scope, action.action.id)).toMatchObject({
+      status: "failed",
+    });
+    const token = link.slice(link.indexOf(DEALER_STOP_PATH) + DEALER_STOP_PATH.length);
+    expect(token).toMatch(/^[0-9a-f-]{36}\.[0-9a-f]{32}$/);
+    const stored = (await actionOf(s, action.action.id))?.error ?? "";
+    expect(stored).toContain("[removed]");
+    const compact = stored.replace(/[^0-9a-f]/g, "");
+    expect(compact).not.toContain(token.slice(37, 53));
+    expect(compact).not.toContain(token.slice(0, 8));
   });
 
   it("writes a refusal's failure, its code, its time and the owner's fault together, or none of them", async () => {

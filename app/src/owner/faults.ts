@@ -124,6 +124,17 @@ export const OWNER_FAULTS = {
     toDo: "Read the provider's own notice, fix the account, and check the passes it touched with npm run dealers -- counts.",
     about: "day",
   },
+  // Raised by sign-in by email (src/account/service.ts, emailCodeMailed), in the transaction that
+  // records a code's mail as failed, when the email provider refused it for the whole account and
+  // not for one address: sending paused, the account suspended, an identity not verified, the
+  // sandbox's limits, the credentials (BuyerMailOutcome's `account`). Its day is the UTC day of
+  // the refusal, so once a day. While the account is paused this alert's own email cannot go
+  // either when it uses the same account: AWS's own email to the account's address is the signal.
+  sign_in_mail_refused: {
+    says: "The email provider is refusing sign-in code emails for the whole account. Nobody gets a code by email until it is fixed.",
+    toDo: "Read the provider's notice sent to the AWS account's email address, fix the account, then ask for a code to check.",
+    about: "day",
+  },
   // Raised by the Buying Pass's refunds (src/billing/pass-refund-store.ts, markRefund) when a read
   // of the provider records a refund code cannot settle: mismatch, ambiguous_refunds,
   // requires_action, or found_other_refunds (settleRefund). Never for stopped_by_hand, and never

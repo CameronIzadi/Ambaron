@@ -63,8 +63,9 @@ const COVERED: Readonly<Record<string, readonly string[]>> = {
 
 /**
  * An SNS message signed as SNS signs one: the covered fields' names and values, each followed by
- * a newline, signed with RSA over SHA1 (version 1) or SHA256 (version 2). For the stand-in and
- * for tests, which pass their own key and certificate address.
+ * a newline, signed with RSA over SHA256 (version 2), as every topic of ours is set to sign. For
+ * the stand-in and for tests, which pass their own key and certificate address. Version 1 (SHA1)
+ * is there only so that a test can show the verifier refuses it.
  */
 export function signSnsMessage(
   fields: Record<string, string>,
@@ -206,7 +207,8 @@ export class FakeDealerEmail implements DealerEmailAdapter {
   /**
    * Takes in a mail as SES's receipt rule would: keeps its raw bytes under a new id of SES's
    * form and returns the body SNS would post to the webhook, signed. The verdicts are passes
-   * unless given.
+   * unless given, and the envelope sender (`mail.source`) is `bounce@dealer.example` unless
+   * given; the DKIM signatures are whatever DKIM-Signature headers the raw mail carries.
    */
   receive(
     raw: Uint8Array,
@@ -215,6 +217,7 @@ export class FakeDealerEmail implements DealerEmailAdapter {
       verdicts?: Partial<Record<"spam" | "virus" | "spf" | "dkim" | "dmarc", string>>;
       at?: Date;
       sesId?: string;
+      source?: string;
     } = {},
   ): { body: string; sesId: string } {
     const sesId = options.sesId ?? randomBytes(16).toString("hex");
@@ -244,7 +247,7 @@ export class FakeDealerEmail implements DealerEmailAdapter {
           objectKey: sesId,
         },
       },
-      mail: { timestamp: at, source: "bounce@dealer.example", messageId: sesId },
+      mail: { timestamp: at, source: options.source ?? "bounce@dealer.example", messageId: sesId },
     };
     return { body: this.notify(notice, at), sesId };
   }

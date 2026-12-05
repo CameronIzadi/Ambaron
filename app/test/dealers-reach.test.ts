@@ -23,6 +23,7 @@ function dealer(over: Partial<DealerRow> = {}): DealerRow {
     publishedAddress: null,
     addressKind: null,
     addressVisible: null,
+    addressMail: null,
     formUrl: null,
     formFields: null,
     formByScript: false,
@@ -39,12 +40,14 @@ const ROLE = {
   publishedAddress: "sales@bayside.example",
   addressKind: "role" as const,
   addressVisible: true,
+  addressMail: "accepts" as const,
   siteState: "read" as const,
 };
 const STAFF = {
   publishedAddress: "pat@bayside.example",
   addressKind: "internet_sales_staff" as const,
   addressVisible: true,
+  addressMail: "accepts" as const,
   siteState: "read" as const,
 };
 
@@ -80,6 +83,28 @@ describe("reachOf", () => {
     });
     expect(reachOf(dealer({ ...STAFF, ...AGREED }), [])).toMatchObject({
       kind: "agreed_address",
+    });
+  });
+
+  it("uses a published address only when its domain's mail servers were found; an agreed one needs none", () => {
+    for (const addressMail of ["null_mx", "no_mx", "no_domain"] as const) {
+      expect(reachOf(dealer({ ...ROLE, addressMail }), []), addressMail).toMatchObject({
+        kind: "not_reachable",
+        reason: "no_mail_server",
+      });
+      expect(reachOf(dealer({ ...STAFF, addressMail }), [])).toMatchObject({
+        reason: "no_mail_server",
+      });
+    }
+    for (const addressMail of ["not_known", null] as const) {
+      expect(reachOf(dealer({ ...ROLE, addressMail }), [])).toMatchObject({
+        kind: "not_reachable",
+        reason: "mail_server_not_known",
+      });
+    }
+    expect(reachOf(dealer({ ...ROLE, addressMail: "no_mx", ...AGREED }), [])).toEqual({
+      kind: "agreed_address",
+      address: "quotes@bayside.example",
     });
   });
 
@@ -172,6 +197,19 @@ describe("reachOf", () => {
     expect(
       reachOf(dealer({ ...withForm, siteState: "refused", siteRefusedStep: "later_page" }), []),
     ).toMatchObject({ reason: "site_refused", refusedAt: "later_page", hasForm: true });
+    // A later page refused after a visible address was read: the address's reason, and no step,
+    // since the stored row takes a step only with site_refused.
+    for (const addressMail of ["no_mx", "not_known"] as const) {
+      expect(
+        reachOf(
+          dealer({ ...ROLE, addressMail, siteState: "refused", siteRefusedStep: "later_page" }),
+          [],
+        ),
+      ).toMatchObject({
+        reason: addressMail === "no_mx" ? "no_mail_server" : "mail_server_not_known",
+        refusedAt: null,
+      });
+    }
   });
 
   it("gives the form's facts for every dealer, reachable or not", () => {

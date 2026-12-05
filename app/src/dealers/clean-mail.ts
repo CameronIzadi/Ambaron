@@ -113,3 +113,27 @@ export function cleanSender(address: string | undefined): string {
   const lower = (address ?? "").trim().toLowerCase();
   return lower.length <= 254 && SENDER.test(lower) ? lower : DEALER_NO_SENDER;
 }
+
+// A domain name as DNS writes one, in lower case: two labels or more of letters, digits and inner
+// hyphens, each at most 63 long, joined by single dots. No leading or trailing dot, no underscore,
+// no space. The database's copy of the sender rule holds the same pattern (DOMAIN_NAME_SQL).
+const DOMAIN_NAME =
+  /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+
+/** DOMAIN_NAME as the database's regular expression writes it, for the test that holds the two. */
+export const DOMAIN_NAME_SQL = DOMAIN_NAME.source.replaceAll("(?:", "(");
+
+/** True for a domain name in DNS's own lower-case form, as written, with nothing trimmed. */
+export function isDomainName(domain: string | null | undefined): domain is string {
+  return typeof domain === "string" && domain.length <= 253 && DOMAIN_NAME.test(domain);
+}
+
+/**
+ * An authenticated domain (an envelope sender's, a DKIM signature's) in lower case, or undefined
+ * when it is not a domain name in DNS's own form. Only compared with a From address's domain
+ * (src/dealers/sender.ts), never sent to or looked up.
+ */
+export function cleanDomainName(domain: string | undefined): string | undefined {
+  const lower = (domain ?? "").trim().toLowerCase();
+  return isDomainName(lower) ? lower : undefined;
+}

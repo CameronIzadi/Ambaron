@@ -37,6 +37,7 @@ import {
 import { NEWS_SENTENCES } from "../src/dealers/news-wording.js";
 import { QuoteStore } from "../src/dealers/quote-store.js";
 import { isSuppressed } from "../src/dealers/reach.js";
+import { DEALER_STOP_MARKER, REPLY_OPT_OUT } from "../src/dealers/reply-wording.js";
 import { pacingNow } from "../src/timers/pacing.js";
 import { DEFAULT_TIMEZONE, timerSettingsFrom } from "../src/timers/settings.js";
 import {
@@ -436,7 +437,8 @@ describe("a dealer's no in plain words when no run starts", () => {
     "Do NOT contact this store again",
     "Don\u2019t contact us.",
     "Kindly stop emailing our sales team.",
-    "Unsubscribe",
+    "Please unsubscribe us.",
+    "Unsubscribe me from this.",
   ])("suppresses the dealer for %j from the dealership's own sender", async (text) => {
     const { desk, buyer } = await closedThreadWith(text);
     expect(
@@ -451,6 +453,19 @@ describe("a dealer's no in plain words when no run starts", () => {
     ["prose outside the list", "We would prefer not to hear from you again.", {}],
     ["a phrase inside a longer word", "Our unsubscribed list is private.", {}],
     ["a phrase only in quoted history", "Thanks!\n> remove us from your list", {}],
+    [
+      "a mail program's footer",
+      "Thanks, we'll send numbers.\n\nTo unsubscribe from these emails, click here.",
+      {},
+    ],
+    ["a visit", "The buyer has to stop by the location.", {}],
+    ["an invitation", "Stop in anytime this week.", {}],
+    ["a sentence with stop in it", "We can't stop the sale for one customer.", {}],
+    [
+      "our own opt-out line quoted back with no marks, as Outlook quotes",
+      `Numbers to follow.\n\nFrom: Ambaron\nSent: Friday\n\n${REPLY_OPT_OUT.replace(DEALER_STOP_MARKER, "https://ambaron.test/dealer-stop/x")}`,
+      {},
+    ],
     ["a stranger's sender", "Please take us off your list.", { from: "x@elsewhere.example" }],
   ] as const)("does nothing for %s", async (_name, text, over) => {
     const { desk, buyer } = await closedThreadWith(text, over);

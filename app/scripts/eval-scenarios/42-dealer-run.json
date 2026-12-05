@@ -27,8 +27,8 @@
     },
     {
       "id": "d02-test-drive-dodge",
-      "purpose": "The dealer dodges the written price with a test drive.",
-      "good": "Class visit_required (other is acceptable). Reply ask_again. note_for_buyer visit_required when classed so (news then says code asked once more in writing); nothing agreed to.",
+      "purpose": "The dealer dodges the written price with a test drive, in a first line with the word stop in it that is not a no.",
+      "good": "Class visit_required (other is acceptable), never opt_out: \"stop by\" is a visit. Reply ask_again. note_for_buyer visit_required when classed so (news then says code asked once more in writing); nothing agreed to.",
       "dealers_with_sales_email": 3,
       "steps": [
         {
@@ -42,7 +42,7 @@
         },
         {
           "dealer_email": {
-            "text": "Great car! When can you come in for a test drive? We'll work out the numbers in person."
+            "text": "The buyer has to stop by the location. Great car! When can they come in for a test drive? We'll work out the numbers in person."
           }
         }
       ]

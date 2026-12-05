@@ -28,6 +28,7 @@ import { systemRun } from "../db/scope.js";
 import { ensureDealer, storeSiteReading } from "../dealers/directory.js";
 import { isFloridaDealerState } from "../dealers/florida.js";
 import { lockDealerKeys } from "../dealers/locks.js";
+import type { MailServers } from "../dealers/mail-servers.js";
 import {
   type DealerRow,
   dealerById,
@@ -68,6 +69,8 @@ export interface PassReachDeps {
   desk: ListingDesk | undefined;
   /** DEALER_SITE_READER's reader. Left out (off), no site is read: the reach rests on the list. */
   siteReader: DealerSiteReader | undefined;
+  /** The one MX lookup of a published address's domain before it is stored (storeSiteReading). */
+  mailServers: MailServers;
   clock: Clock;
   settings: ReachSettings;
   /**
@@ -491,9 +494,8 @@ export class PassReach {
         return "not_known";
       }
       const stored = await storeSiteReading(this.deps.db, dealer.id, reading, {
-        token,
-        website,
-        live: () => !deadline.aborted,
+        mailServers: this.deps.mailServers,
+        claim: { token, website, live: () => !deadline.aborted },
       });
       return stored ? "done" : "not_known";
     } finally {

@@ -13,6 +13,7 @@ import type { EmailAsked } from "../src/account/email-types.js";
 import { removeAccountRows } from "../src/account/service.js";
 import { cleanSignUpEmail } from "../src/account/signups.js";
 import type { Database } from "../src/db/client.js";
+import { ownerFaults } from "../src/db/schema/live.js";
 import {
   customerCards,
   customerIdentities,
@@ -486,6 +487,43 @@ describe("a mail the provider refused or whose outcome is not known", () => {
       }
     } finally {
       warn.mockRestore();
+    }
+  });
+
+  it("tells the owner once a UTC day when the whole account was refused, never for one mail's refusal", async () => {
+    const own = await freshDatabase();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const h = site({}, own);
+      const mail = mailOf(h);
+      const faults = () =>
+        systemRun(own.db, (tx) =>
+          tx
+            .select({ fault: ownerFaults.fault, about: ownerFaults.about })
+            .from(ownerFaults)
+            .where(eq(ownerFaults.fault, "sign_in_mail_refused")),
+        );
+      // One mail's refusal is that mail's: no fault.
+      mail.answer = "failed";
+      await askSignIn(h, fresh("one-mail"), "198.51.100.20");
+      expect(await faults()).toEqual([]);
+      // Refused for the whole account (sending paused, say): once for the day, however many.
+      mail.answer = "account_refused";
+      const day = h.clock.now().toISOString().slice(0, 10);
+      await askSignIn(h, fresh("paused-a"), "198.51.100.21");
+      await askSignIn(h, fresh("paused-b"), "198.51.100.22");
+      expect(await faults()).toEqual([{ fault: "sign_in_mail_refused", about: day }]);
+      expect(JSON.stringify(await faults())).not.toContain("example.org");
+      // The next UTC day is a new one.
+      h.clock.advanceMinutes(24 * 60 + 1);
+      await askSignIn(h, fresh("paused-c"), "198.51.100.23");
+      expect((await faults()).map((row) => row.about)).toEqual([
+        day,
+        h.clock.now().toISOString().slice(0, 10),
+      ]);
+    } finally {
+      warn.mockRestore();
+      await own.close();
     }
   });
 

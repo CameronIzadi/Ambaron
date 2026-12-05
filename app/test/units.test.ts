@@ -257,6 +257,60 @@ describe("removing what must not be stored", () => {
     }
   });
 
+  it("removes a dealer's stop link, quoted back in a reply, and nothing that is not one", () => {
+    const token = `0f8e6c2a-1b3d-4e5f-8a9b-0c1d2e3f4a5b.${"9c".repeat(16)}`;
+    const gone = "https://ambaron.test/dealer-stop/[link removed]";
+    for (const [before, after] of [
+      ["", ""],
+      ["> or open this link: ", "\n> Thanks"],
+      ["<", ">"],
+      ["(", ")."],
+    ]) {
+      expect(redactInbound(`${before}https://ambaron.test/dealer-stop/${token}${after}`)).toBe(
+        `${before}${gone}${after}`,
+      );
+    }
+    // Upper case, as a mail program may write it back.
+    expect(redactInbound(`https://ambaron.test/dealer-stop/${token.toUpperCase()}`)).toBe(gone);
+    for (const text of [
+      `https://ambaron.test/dealer-stop/${token}a`,
+      `https://ambaron.test/dealer-stop/${token.slice(0, -1)}`,
+      "https://ambaron.test/dealer-stop/",
+      `https://ambaron.test/dealer-stop/x${token}`,
+      // A uuid alone, or one with a shorter mac, is not a token.
+      "0f8e6c2a-1b3d-4e5f-8a9b-0c1d2e3f4a5b",
+      `0f8e6c2a-1b3d-4e5f-8a9b-0c1d2e3f4a5b.${"9c".repeat(15)}`,
+    ]) {
+      expect(redactInbound(text), text).toBe(text);
+    }
+  });
+
+  it("removes a stop link's token by its shape alone, under another path or percent-encoded", () => {
+    const token = `0f8e6c2a-1b3d-4e5f-8a9b-0c1d2e3f4a5b.${"9c".repeat(16)}`;
+    const encodedOnce = encodeURIComponent(`https://ambaron.test/dealer-stop/${token}`);
+    const fullyEncoded = [...token]
+      .map((c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)
+      .join("");
+    for (const text of [
+      // A mail gateway's rewritten address, the link once and twice encoded in its query.
+      `https://safe.example/?url=${encodedOnce}&data=1`,
+      `https://safe.example/?url=${encodeURIComponent(encodedOnce)}`,
+      // The dash and the dot encoded, in either case, and every character encoded.
+      `https://safe.example/?u=https%3a%2f%2fambaron.test%2fdealer-stop%2f${token.replaceAll("-", "%2d").replace(".", "%2e")}`,
+      `https://safe.example/?u=https%3A%2F%2Fambaron.test%2Fdealer-stop%2F${fullyEncoded}`,
+      // Under any path, or none.
+      `https://ambaron.test/dealer-stops/${token}`,
+      `token=${token}`,
+      `the token ${token.toUpperCase()}.`,
+    ]) {
+      const kept = redactInbound(text);
+      expect(kept, text).toContain("[link removed]");
+      for (const piece of ["0f8e6c2a", "0c1d2e3f4a5b", "9c9c9c9c", "%2E9c", "%2e9c"]) {
+        expect(kept.toLowerCase(), text).not.toContain(piece.toLowerCase());
+      }
+    }
+  });
+
   it("takes nothing but a whole token after /sign-in-link/ for a sign-in link", () => {
     for (const text of [
       `https://ambaron.test/sign-in-link/${"a".repeat(42)}`,

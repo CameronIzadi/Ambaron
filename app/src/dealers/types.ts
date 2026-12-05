@@ -35,6 +35,12 @@ export interface OutboundEmail {
   inReplyTo?: string | undefined;
   /** The thread's Message-IDs, oldest first, for the References header. */
   references?: readonly string[] | undefined;
+  /**
+   * The dealership's stop link (src/dealers/stop-link.ts), set by code when the text carries it:
+   * an adapter sends it as the one-click unsubscribe headers of RFC 8058 (List-Unsubscribe and
+   * List-Unsubscribe-Post) when it is https.
+   */
+  unsubscribeUrl?: string | undefined;
 }
 
 export interface EmailSendResult {
@@ -100,6 +106,9 @@ export const REFERENCES_MAX = 20;
 const ADDRESS = /^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(\.[A-Za-z0-9-]{1,63})+$/;
 // A Message-ID with its angle brackets, of visible characters only.
 const MESSAGE_ID = /^<[!-;=?-~]{1,250}@[!-;=?-~]{1,250}>$/;
+// The stop link as code writes one: http or https, then at most 490 visible characters with no
+// space, angle bracket, quote or backslash, so it is one header value and one word of the text.
+const UNSUBSCRIBE_URL = /^https?:\/\/[!#-;=?-[\]-~]{1,490}$/;
 // A line break or any other control character would let a field write a header of its own.
 // Built from char codes, so this file stays plain ASCII.
 const CONTROL = new RegExp(
@@ -155,6 +164,9 @@ export function emailFault(email: OutboundEmail): string | undefined {
   const references = email.references ?? [];
   if (references.length > REFERENCES_MAX || references.some((id) => !MESSAGE_ID.test(id))) {
     return "the thread's references are not Message-IDs, or are too many";
+  }
+  if (email.unsubscribeUrl !== undefined && !UNSUBSCRIBE_URL.test(email.unsubscribeUrl)) {
+    return "the stop link is not an address code writes";
   }
   return undefined;
 }

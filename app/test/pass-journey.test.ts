@@ -37,7 +37,7 @@ import {
   OUTREACH_APPROVAL_TITLE,
   OUTREACH_APPROVE_BUTTON,
 } from "../src/dealers/outreach-wording.js";
-import { dealerReplyText } from "../src/dealers/reply-wording.js";
+import { dealerReplyText, withStopLinkShown } from "../src/dealers/reply-wording.js";
 import { carName } from "../src/listings/wording.js";
 import { replyFromDealer } from "./dealer-list-fixtures.js";
 import {
@@ -51,6 +51,7 @@ import {
 import { bought } from "./pass-helpers.js";
 import { clockTo } from "./pass-plan-fixtures.js";
 import { dealerWithCar, planApp, storeReach, tap, tokenIn } from "./plan-fixtures.js";
+import { asSent } from "./stop-link-helpers.js";
 
 let database: Database;
 beforeAll(async () => {
@@ -260,7 +261,11 @@ describe("a Buying Pass from the payment to the closing notes", () => {
       expect(approvalText).toContain(`${name}: 2023 Honda CR-V EX-L`);
     }
     const firstEntry = approved.dealers[0];
-    expect(approvalText).toContain(`Subject: ${firstEntry?.subject}\n\n${firstEntry?.text}`);
+    // The stop link's marker is shown as fixed words: the buyer is sent no working link to it.
+    expect(approvalText).toContain(
+      `Subject: ${firstEntry?.subject}\n\n${withStopLinkShown(firstEntry?.text ?? "")}`,
+    );
+    expect(approvalText).not.toContain("/dealer-stop/");
     // The link is in neither the stored message nor anything the model is shown.
     const token = tokenIn(approvalText);
     expect(token).not.toBe("");
@@ -347,7 +352,7 @@ describe("a Buying Pass from the payment to the closing notes", () => {
     for (const [index, one] of firstSent.entries()) {
       const entry = approved.dealers[index];
       expect(one.email.subject).toBe(entry?.subject);
-      expect(one.email.text).toBe(entry?.text);
+      expect(one.email.text).toBe(asSent(h.ambaron, entry?.dealerId ?? "", entry?.text ?? ""));
       expect(one.email.from).toBe(threadOf(cars[index] as typeof a).ourAddress);
     }
     await h.ambaron.housekeeping();
@@ -371,7 +376,7 @@ describe("a Buying Pass from the payment to the closing notes", () => {
     expect(fake.sent[5]?.email).toMatchObject({
       to: a.dealer.publishedAddress,
       from: threadOf(a).ourAddress,
-      text: dealerReplyText("about_ambaron", factsA, true),
+      text: asSent(h.ambaron, a.dealer.id, dealerReplyText("about_ambaron", factsA, true)),
     });
     expect(fake.sent[5]?.email.text).toContain(FUTURE_REQUESTS_PARAGRAPH);
     expect(buyerTexts()).toBe(told);
@@ -434,7 +439,8 @@ describe("a Buying Pass from the payment to the closing notes", () => {
       g.dealer.publishedAddress,
     ]);
     for (const [index, one] of waveTwo.entries()) {
-      expect(one.email.text).toBe(approved.dealers[5 + index]?.text);
+      const entry = approved.dealers[5 + index];
+      expect(one.email.text).toBe(asSent(h.ambaron, entry?.dealerId ?? "", entry?.text ?? ""));
     }
     await h.ambaron.housekeeping();
     expect(fake.sent).toHaveLength(11);
@@ -489,7 +495,9 @@ describe("a Buying Pass from the payment to the closing notes", () => {
     ]);
     // The run's reply thanks A for the quote, and asks nothing about future requests again.
     const toA = fake.sent.slice(11);
-    expect(toA.map((one) => one.email.text)).toEqual([dealerReplyText("quote_received", factsA)]);
+    expect(toA.map((one) => one.email.text)).toEqual([
+      asSent(h.ambaron, a.dealer.id, dealerReplyText("quote_received", factsA)),
+    ]);
 
     // 11. Friday 11:00: the buyer asks to see the quotes. Code's side by side goes, naming both
     // dealers, and no figure of a quote is in what the buyer's run was shown.

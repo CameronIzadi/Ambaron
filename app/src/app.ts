@@ -59,6 +59,7 @@ import {
   applyDeliveryReport,
   applyOptOutReply,
   applyPendingReports,
+  applyStopLink,
   confirmDealerAddress,
   readDealerConfirmation,
   readDealerInvite,
@@ -66,6 +67,7 @@ import {
 } from "./dealers/directory.js";
 import { FakeDealerEmail, STAND_IN_DOMAIN, STAND_IN_SES } from "./dealers/fake.js";
 import { FakeSiteReader } from "./dealers/fake-site.js";
+import { DnsMailServers, type MailServers, StandInMailServers } from "./dealers/mail-servers.js";
 import { DealerNewsDesk, newsWaitsOnPacing } from "./dealers/news.js";
 import { closingNoteRecorder } from "./dealers/outgoing.js";
 import type { DealerOutreach } from "./dealers/outreach.js";
@@ -76,6 +78,7 @@ import type { SesInboundOptions } from "./dealers/ses-inbound.js";
 import { agentNameFault, type DealerSiteReader } from "./dealers/site.js";
 import type { SiteFetch, SiteLookup } from "./dealers/site-net.js";
 import { SnsVerifier } from "./dealers/sns.js";
+import { dealerOfStopToken, dealerStopUrl } from "./dealers/stop-link.js";
 import { type DeletionPass, Deletions } from "./deletion/deletions.js";
 import { PASS_REFUSAL_TEXT } from "./deletion/wording.js";
 import { Router } from "./events/router.js";
@@ -122,6 +125,8 @@ export interface Overrides {
   listingsLog?: (line: string) => void;
   /** The reader of dealers' sites, in place of the one DEALER_SITE_READER names. For tests. */
   siteReader?: DealerSiteReader;
+  /** The MX lookup of a published address's domain, in place of the one the reader implies. For tests. */
+  mailServers?: MailServers;
   /** The reach's deadline timer (docs/pass.md, "The reach shown before paying"). For tests. */
   reachAfter?: (ms: number, cancel: AbortSignal) => Promise<void>;
   /** The recalls provider, in place of the one RECALLS names. `fakeRecalls` is then undefined. */
@@ -288,6 +293,12 @@ export interface Ambaron {
     ) => ReturnType<typeof acceptDealerInvite>;
     readDealerConfirmation: (token: string) => ReturnType<typeof readDealerConfirmation>;
     confirmDealerAddress: (token: string) => ReturnType<typeof confirmDealerAddress>;
+    /**
+     * The press of a dealership's stop link (docs/dealers.md, "The stop link"): "stopped" when the
+     * token's mac checks and names a dealer on the list, whose no is then recorded for every buyer;
+     * else "invalid", with nothing recorded.
+     */
+    stopDealer: (token: string) => Promise<"stopped" | "invalid">;
   };
   /**
    * The whole messages code acts on by itself past the allowance's grace. A later slice
@@ -648,6 +659,9 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     // The dealer list (docs/dealers.md): the day's cap asked again at the claim, and a bounce or
     // a complaint that came before an email's row applied once the row is stored.
     dealerEmailsPerDay: config.DEALER_EMAILS_PER_THREAD_PER_DAY,
+    // The dealership's stop link, put into every email of code's at send time (docs/dealers.md,
+    // "The stop link").
+    dealerStopLink: (dealerId) => dealerStopUrl(config.PUBLIC_BASE_URL, vault, dealerId),
     // A closing note to a dealer goes only within these hours of its pass's end.
     closingNoteHours: config.PASS_CLOSING_NOTE_HOURS,
     onDealerEmailSent: (storedRef) => {
@@ -784,10 +798,15 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   });
   // The reader of dealers' sites: one for the app, which the reach shown before paying reads with.
   const siteReader = overrides.siteReader ?? siteReaderFrom(config);
+  // The real lookup goes with the real reader; the stand-in reader's sites are all made up.
+  const mailServers =
+    overrides.mailServers ??
+    (config.DEALER_SITE_READER === "own-site" ? new DnsMailServers() : new StandInMailServers());
   const passReach = new PassReach({
     db,
     desk: listings,
     siteReader,
+    mailServers,
     clock,
     settings: config,
     ...(overrides.reachAfter ? { after: overrides.reachAfter } : {}),
@@ -1300,6 +1319,13 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       }),
     readDealerConfirmation: (token) => readDealerConfirmation(db, token),
     confirmDealerAddress: (token) => confirmDealerAddress(db, token),
+    stopDealer: async (token) => {
+      const dealerId = dealerOfStopToken(vault, token);
+      if (!dealerId) {
+        return "invalid";
+      }
+      return (await applyStopLink(db, dealerId)) === "stopped" ? "stopped" : "invalid";
+    },
   };
 
   const http = createHttpApp({

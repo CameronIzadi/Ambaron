@@ -11,7 +11,7 @@
 // a field for the buyer's name, phone, email address, street address or budget, so none can be
 // written: a dealer is told the buyer's ZIP code and that they are ready to buy, and nothing more
 // (Cameron's decision of 2026-11-29). The opt-out line and the sign-off are the replies' own
-// (REPLY_OPT_OUT, REPLY_SIGN_OFF), so the two can never drift apart.
+// (optOutLine, REPLY_SIGN_OFF), so the two can never drift apart.
 
 import type { ApprovalSummary } from "../approvals/service.js";
 import { dollarsText } from "../billing/pass-wording.js";
@@ -20,7 +20,7 @@ import { cleanLabel } from "../core/clean.js";
 import { cleanStockNumber } from "../listings/desk.js";
 import { secretPlaceholder } from "../secrets/vault.js";
 import { NEWS_SENTENCES, type SecondWaveNumbers } from "./news-wording.js";
-import { REPLY_OPT_OUT, REPLY_SIGN_OFF, replySubject } from "./reply-wording.js";
+import { optOutLine, REPLY_SIGN_OFF, replySubject, withStopLinkShown } from "./reply-wording.js";
 import { SUBJECT_MAX } from "./types.js";
 
 /** The car of an email: carName's words for the stored car, its stock number and its VIN. */
@@ -83,7 +83,7 @@ export function firstEmail(facts: FirstEmailFacts): OutreachEmail {
       `I'm Ambaron, an AI assistant writing for a buyer who is interested in the ${car.car} you have listed (${carIds(car)}).`,
       priceRequest(zip),
       `The buyer is ready to buy and is comparing written quotes from a few dealers. I work by email only, so please reply to this address. ${SOLD_LINE}`,
-      REPLY_OPT_OUT,
+      optOutLine("first"),
       REPLY_SIGN_OFF,
     ].join("\n\n"),
   };
@@ -99,7 +99,7 @@ export function followUpEmail(facts: FirstEmailFacts & { firstSubject: string })
       "Hello,",
       `I'm Ambaron, an AI assistant writing for a buyer. I'm following up on my earlier email about the ${car.car} you have listed (${carIds(car)}).`,
       `The buyer is still interested and ready to buy. ${priceRequest(zip)} ${SOLD_LINE}`,
-      REPLY_OPT_OUT,
+      optOutLine("follow_up"),
       REPLY_SIGN_OFF,
     ].join("\n\n"),
   };
@@ -113,7 +113,7 @@ export function closingNote(facts: OutreachCar & { firstSubject: string }): Outr
     text: [
       "Hello,",
       `The buyer I was writing for about the ${car.car} (${carIds(car)}) is no longer looking, so I'm closing this request. No reply is needed.`,
-      REPLY_OPT_OUT,
+      optOutLine("closing"),
       REPLY_SIGN_OFF,
     ].join("\n\n"),
   };
@@ -236,7 +236,8 @@ function planParts(input: ApprovalInput, listedAtMost?: number) {
   const emailHead = only
     ? "This is the email, word for word:"
     : "This is the first email, word for word. The others differ only in the car:";
-  const emailBlock = `Subject: ${input.email.subject}\n\n${input.email.text}`;
+  // The stop link's marker as fixed words: the buyer sees no working link (docs/dealers.md).
+  const emailBlock = `Subject: ${input.email.subject}\n\n${withStopLinkShown(input.email.text)}`;
 
   const followUps = input.settings.DEALER_FOLLOW_UPS_MAX;
   const followUp =

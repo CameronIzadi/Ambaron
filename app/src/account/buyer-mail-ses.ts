@@ -102,7 +102,7 @@ export class SesBuyerMail implements BuyerMail {
       return { status: "sent", ref };
     }
     if (read.kind === "refused") {
-      return { status: "failed", httpStatus: read.status, code: read.code };
+      return { status: "failed", httpStatus: read.status, code: read.code, account: read.account };
     }
     return { status: "unknown" };
   }

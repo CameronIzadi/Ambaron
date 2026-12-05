@@ -19,6 +19,7 @@ import { passAsks, passes } from "../src/db/schema/pass.js";
 import { actions, events, runs, searches } from "../src/db/schema.js";
 import { customerScope, systemRun } from "../src/db/scope.js";
 import { ensureDealer, storeSiteReading } from "../src/dealers/directory.js";
+import { StandInMailServers } from "../src/dealers/mail-servers.js";
 import { FAKE_POSTAL_CODE } from "../src/listings/fake.js";
 import { readingWith } from "./dealer-list-fixtures.js";
 import {
@@ -82,7 +83,9 @@ async function twoReachable(h: Harness) {
       name: found?.name ?? "x",
       website: found?.website ?? null,
     });
-    await storeSiteReading(h.ambaron.db, row.id, readingWith(`sales@${ref.slice(-4)}.example`));
+    await storeSiteReading(h.ambaron.db, row.id, readingWith(`sales@${ref.slice(-4)}.example`), {
+      mailServers: new StandInMailServers(),
+    });
   }
 }
 

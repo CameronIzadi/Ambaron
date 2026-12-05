@@ -58,11 +58,91 @@ export interface MailSummary {
   /** True when the library could not turn an HTML part into text (too long, too deep, or broken). */
   htmlUnreadable: boolean;
   subject: string | undefined;
+  /** The one mailbox the message is from; undefined unless it names exactly one (oneFromAddress). */
   fromAddress: string | undefined;
   messageId: string | undefined;
   inReplyTo: string | undefined;
   references: string[];
   attachments: { filename: string | undefined; contentType: string; size: number }[];
+  /**
+   * The `d=` tag of each DKIM-Signature header of the message itself, in the order they came, as
+   * written, read from the raw header by RFC 6376's rules (dkimDomainsOf); undefined for one whose
+   * tag list cannot be read; empty when it has none.
+   */
+  dkimSigners: (string | undefined)[];
+}
+
+/** One header line as the library keeps it: its lower-cased name, and the whole raw line. */
+export interface RawHeaderLine {
+  key: string;
+  line: string;
+}
+
+// RFC 6376, section 3.2: tag-spec = [FWS] tag-name [FWS] "=" [FWS] tag-value [FWS], with
+// tag-name = ALPHA *(ALPHA / DIGIT / "_") and tag-value = [ tval *( 1*WSP tval ) ], tval =
+// 1*VALCHAR, VALCHAR = %x21-3A / %x3C-7E. The line is unfolded first, so FWS is WSP here.
+const DKIM_TAG_SPEC =
+  /^[ \t]*([A-Za-z][A-Za-z0-9_]*)[ \t]*=[ \t]*((?:[\x21-\x3a\x3c-\x7e]+(?:[ \t]+[\x21-\x3a\x3c-\x7e]+)*)?)[ \t]*$/;
+
+/**
+ * The `d=` tag of one raw DKIM-Signature header line, read by RFC 6376's tag-list rules (section
+ * 3.2): tag names are case-sensitive, so `D=` is not `d=`, and a list in which any tag name occurs
+ * twice is invalid whole. Undefined for a header with no `d=`, two of them, an empty `d=`, or a
+ * list that is not a tag-list. Nothing else of the signature is read, and nothing is checked here.
+ */
+export function dkimDomainOf(rawLine: string): string | undefined {
+  const colon = rawLine.indexOf(":");
+  if (colon < 0) {
+    return undefined;
+  }
+  // Unfolded: a line break followed by white space is that white space (RFC 5322, 2.2.3).
+  const value = rawLine.slice(colon + 1).replace(/\r?\n(?=[ \t])/g, "");
+  if (/[\r\n]/.test(value)) {
+    return undefined;
+  }
+  const specs = value.split(";");
+  // One ";" may end the list (tag-list = tag-spec *( ";" tag-spec ) [ ";" ]).
+  if (specs.length > 1 && /^[ \t]*$/.test(specs.at(-1) ?? "")) {
+    specs.pop();
+  }
+  const seen = new Set<string>();
+  let domain: string | undefined;
+  for (const spec of specs) {
+    const tag = DKIM_TAG_SPEC.exec(spec);
+    if (!tag?.[1] || seen.has(tag[1])) {
+      return undefined;
+    }
+    seen.add(tag[1]);
+    if (tag[1] === "d") {
+      domain = tag[2];
+    }
+  }
+  return domain === "" ? undefined : domain;
+}
+
+/** The `d=` tag of each DKIM-Signature header among the raw lines, in their order (dkimDomainOf). */
+export function dkimDomainsOf(lines: readonly RawHeaderLine[]): (string | undefined)[] {
+  return lines.filter((one) => one.key === "dkim-signature").map((one) => dkimDomainOf(one.line));
+}
+
+/**
+ * The one mailbox a message is from, or undefined when it does not name exactly one: a message
+ * with more than one From header, a From with more than one mailbox or with a group, or none. A
+ * provider's DMARC verdict is about one From domain, and with two it cannot be told which.
+ */
+export function oneFromAddress(
+  lines: readonly RawHeaderLine[],
+  from: AddressObject | undefined,
+): string | undefined {
+  if (lines.filter((one) => one.key === "from").length !== 1) {
+    return undefined;
+  }
+  const mailboxes = from?.value ?? [];
+  const only = mailboxes[0];
+  if (mailboxes.length !== 1 || !only || only.group !== undefined) {
+    return undefined;
+  }
+  return only.address;
 }
 
 /**
@@ -74,6 +154,7 @@ export function summarizeRawMessage(bytes: Uint8Array): Promise<MailSummary> {
   return new Promise((resolve, reject) => {
     const parser = new MailParser(OPTIONS);
     let headers: Map<string, unknown> | undefined;
+    let headerLines: RawHeaderLine[] = [];
     let text: string | undefined;
     let html: string | undefined;
     let htmlUnreadable = false;
@@ -88,6 +169,10 @@ export function summarizeRawMessage(bytes: Uint8Array): Promise<MailSummary> {
     parser.on("error", fail);
     parser.on("headers", (given: Map<string, unknown>) => {
       headers = given;
+    });
+    // The message's own header lines, raw: emitted only for the root, as `headers` is.
+    parser.on("headerLines", (given: RawHeaderLine[]) => {
+      headerLines = given;
     });
     let reading = false;
     const read = (): void => {
@@ -133,13 +218,14 @@ export function summarizeRawMessage(bytes: Uint8Array): Promise<MailSummary> {
         html,
         htmlUnreadable,
         subject: one(header("subject")),
-        fromAddress: from?.value?.[0]?.address,
+        fromAddress: oneFromAddress(headerLines, from),
         messageId: one(header("message-id")),
         inReplyTo: one(header("in-reply-to")),
         references: (Array.isArray(references) ? references : [references]).filter(
           (value): value is string => typeof value === "string",
         ),
         attachments,
+        dkimSigners: dkimDomainsOf(headerLines),
       });
     });
     parser.end(Buffer.from(bytes));

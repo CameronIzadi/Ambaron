@@ -23,7 +23,7 @@ import { carName } from "../listings/wording.js";
 import type { DealerOutreach } from "./outreach.js";
 import { closingNote, type OutreachCar } from "./outreach-wording.js";
 import { isSuppressed } from "./reach.js";
-import type { DealerReplyKind } from "./reply-wording.js";
+import { DEALER_STOP_MARKER, type DealerReplyKind } from "./reply-wording.js";
 import { threadById } from "./threads.js";
 import { type OutboundEmail, REFERENCES_MAX } from "./types.js";
 
@@ -212,12 +212,17 @@ async function emailOfThread(tx: Tx, threadId: string, emailId: string) {
  * The email an email.send action sends, written by code from the stored rows: From is the
  * thread's address, To the other side's, In-Reply-To the Message-ID of the email it answers (or,
  * when it names none, the thread's latest), and References the thread's Message-IDs, oldest
- * first: the first and the latest, REFERENCES_MAX in all. Anything that cannot be written is a
- * DefiniteFailure, since nothing has been offered to a provider. Call it in the buyer's scope.
+ * first: the first and the latest, REFERENCES_MAX in all. The stop link's marker in the text
+ * (DEALER_STOP_MARKER) is replaced by the link of the thread's dealer that `stopLink` makes, which
+ * is also the email's unsubscribeUrl; the payload, and so the stored email, keep the marker. An
+ * email with the marker and no way to write its link (no `stopLink`, or a thread with no dealer) is
+ * never sent with the marker in it. Anything that cannot be written is a DefiniteFailure, since
+ * nothing has been offered to a provider. Call it in the buyer's scope.
  */
 export async function dealerEmailFor(
   tx: Tx,
   payload: DealerEmailPayload,
+  options: { stopLink?: ((dealerId: string) => string) | undefined } = {},
 ): Promise<{ email: OutboundEmail; thread: typeof dealerThreads.$inferSelect }> {
   const thread = await threadById(tx, payload.threadId);
   if (!thread) {
@@ -247,6 +252,15 @@ export async function dealerEmailFor(
   const all = [...new Set(ids.map((row) => row.messageId as string))];
   const references =
     all.length <= REFERENCES_MAX ? all : [all[0] as string, ...all.slice(-(REFERENCES_MAX - 1))];
+  let text = payload.text;
+  let unsubscribeUrl: string | undefined;
+  if (text.includes(DEALER_STOP_MARKER)) {
+    if (!options.stopLink || !thread.dealerId) {
+      throw new DefiniteFailure("the email's stop link cannot be written");
+    }
+    unsubscribeUrl = options.stopLink(thread.dealerId);
+    text = text.replaceAll(DEALER_STOP_MARKER, unsubscribeUrl);
+  }
   return {
     thread,
     email: {
@@ -254,9 +268,10 @@ export async function dealerEmailFor(
       to: thread.theirAddress,
       counterparty: thread.counterparty,
       subject: payload.subject,
-      text: payload.text,
+      text,
       ...(inReplyTo ? { inReplyTo } : {}),
       ...(references.length > 0 ? { references } : {}),
+      ...(unsubscribeUrl ? { unsubscribeUrl } : {}),
     },
   };
 }
