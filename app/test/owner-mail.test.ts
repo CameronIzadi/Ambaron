@@ -251,6 +251,21 @@ describe("the owner's email through SES", () => {
     expect(await thrown(sender(fetch).send(EMAIL))).toBeUndefined();
     expect(readSesAnswer(200, null, { MessageId: SES_ID })).toEqual({ kind: "sent" });
   });
+
+  it("marks sending paused and a suspended account as the whole account's, a bad request as not", () => {
+    expect(readSesAnswer(400, "SendingPausedException", {})).toEqual({
+      kind: "refused",
+      word: "sending_paused",
+      status: 400,
+      code: 5,
+      account: true,
+    });
+    expect(readSesAnswer(400, "AccountSuspendedException", {})).toMatchObject({
+      word: "account_suspended",
+      account: true,
+    });
+    expect(readSesAnswer(400, "BadRequestException", {})).toMatchObject({ account: false });
+  });
 });
 
 describe("the stand-in", () => {

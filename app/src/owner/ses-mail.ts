@@ -42,28 +42,48 @@ const SENT_ID = /^[A-Za-z0-9-]{10,100}$/;
  * documents for it and our own word. SendEmail's own seven, and the common error types that say
  * the request was turned down for its input, its credentials or the account, as the dealer
  * adapter takes them. The numeric codes are the dealer adapter's own for the same types
- * (src/dealers/ses.ts), so one number means one refusal across both.
+ * (src/dealers/ses.ts), so one number means one refusal across both, and so is `account`, which
+ * marks a refusal of the whole account (sending paused, the account suspended, an identity not
+ * verified, the sandbox, a limit, the credentials) as the dealer adapter marks it. SESv2's
+ * SendEmail names no error of its own for a paused configuration set: its page has only
+ * SendingPausedException for the account (read 2026-12-05).
  */
-const REFUSALS: Readonly<Record<string, { status: number; word: OwnerMailRefusal; code: number }>> =
-  {
-    BadRequestException: { status: 400, word: "bad_request", code: 1 },
-    MessageRejected: { status: 400, word: "message_rejected", code: 2 },
-    MailFromDomainNotVerifiedException: { status: 400, word: "mail_from_not_verified", code: 3 },
-    AccountSuspendedException: { status: 400, word: "account_suspended", code: 4 },
-    SendingPausedException: { status: 400, word: "sending_paused", code: 5 },
-    LimitExceededException: { status: 400, word: "limit_exceeded", code: 6 },
-    NotFoundException: { status: 404, word: "not_found", code: 9 },
-    ValidationError: { status: 400, word: "validation_error", code: 7 },
-    MalformedHttpRequestException: { status: 400, word: "malformed_request", code: 8 },
-    UnknownOperationException: { status: 404, word: "unknown_operation", code: 10 },
-    NotAuthorized: { status: 401, word: "not_authorized", code: 11 },
-    AccessDeniedException: { status: 403, word: "access_denied", code: 12 },
-    ExpiredTokenException: { status: 403, word: "expired_token", code: 13 },
-    IncompleteSignature: { status: 403, word: "incomplete_signature", code: 14 },
-    UnrecognizedClientException: { status: 403, word: "unrecognized_client", code: 15 },
-    OptInRequired: { status: 403, word: "opt_in_required", code: 16 },
-    RequestEntityTooLargeException: { status: 413, word: "too_large", code: 17 },
-  };
+const REFUSALS: Readonly<
+  Record<string, { status: number; word: OwnerMailRefusal; code: number; account: boolean }>
+> = {
+  BadRequestException: { status: 400, word: "bad_request", code: 1, account: false },
+  MessageRejected: { status: 400, word: "message_rejected", code: 2, account: true },
+  MailFromDomainNotVerifiedException: {
+    status: 400,
+    word: "mail_from_not_verified",
+    code: 3,
+    account: true,
+  },
+  AccountSuspendedException: { status: 400, word: "account_suspended", code: 4, account: true },
+  SendingPausedException: { status: 400, word: "sending_paused", code: 5, account: true },
+  LimitExceededException: { status: 400, word: "limit_exceeded", code: 6, account: true },
+  NotFoundException: { status: 404, word: "not_found", code: 9, account: true },
+  ValidationError: { status: 400, word: "validation_error", code: 7, account: false },
+  MalformedHttpRequestException: {
+    status: 400,
+    word: "malformed_request",
+    code: 8,
+    account: false,
+  },
+  UnknownOperationException: { status: 404, word: "unknown_operation", code: 10, account: false },
+  NotAuthorized: { status: 401, word: "not_authorized", code: 11, account: true },
+  AccessDeniedException: { status: 403, word: "access_denied", code: 12, account: true },
+  ExpiredTokenException: { status: 403, word: "expired_token", code: 13, account: true },
+  IncompleteSignature: { status: 403, word: "incomplete_signature", code: 14, account: true },
+  UnrecognizedClientException: {
+    status: 403,
+    word: "unrecognized_client",
+    code: 15,
+    account: true,
+  },
+  OptInRequired: { status: 403, word: "opt_in_required", code: 16, account: true },
+  RequestEntityTooLargeException: { status: 413, word: "too_large", code: 17, account: false },
+};
 
 /** The fields of an answer that name an error. A success names none of them. */
 const ERROR_FIELDS = ["__type", "Error", "error", "code", "Code", "message"] as const;
@@ -86,7 +106,7 @@ export function readSesAnswer(
   body: unknown,
 ):
   | { kind: "sent" }
-  | { kind: "refused"; word: OwnerMailRefusal; status: number; code: number }
+  | { kind: "refused"; word: OwnerMailRefusal; status: number; code: number; account: boolean }
   | { kind: "unknown" } {
   if (status === 200) {
     const id = isRecord(body) ? body.MessageId : undefined;
@@ -110,7 +130,13 @@ export function readSesAnswer(
   }
   const refusal = Object.hasOwn(REFUSALS, type) ? REFUSALS[type] : undefined;
   if (refusal && refusal.status === status && isRecord(body) && !Object.hasOwn(body, "MessageId")) {
-    return { kind: "refused", word: refusal.word, status, code: refusal.code };
+    return {
+      kind: "refused",
+      word: refusal.word,
+      status,
+      code: refusal.code,
+      account: refusal.account,
+    };
   }
   return { kind: "unknown" };
 }

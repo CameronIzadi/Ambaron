@@ -11,15 +11,21 @@ export class FakeBuyerMail implements BuyerMail {
   readonly asked: BuyerMailMessage[] = [];
   /** The mails it took. */
   readonly sent: BuyerMailMessage[] = [];
-  /** What it answers next: took it, refused it, or an outcome that is not known. */
-  answer: "sent" | "failed" | "unknown" = "sent";
+  /** What it answers next: took it, refused it or the whole account, or an outcome not known. */
+  answer: "sent" | "failed" | "account_refused" | "unknown" = "sent";
   private count = 0;
 
   async send(mail: BuyerMailMessage): Promise<BuyerMailOutcome> {
     this.asked.push({ ...mail });
-    if (this.answer === "failed") {
-      // The stand-in's refusal: HTTP 400, and code 0, which no real provider's refusal has.
-      return { status: "failed", httpStatus: 400, code: 0 };
+    if (this.answer === "failed" || this.answer === "account_refused") {
+      // The stand-in's refusal: HTTP 400, and code 0, which no real provider's refusal has; of
+      // this one mail, or of the whole account.
+      return {
+        status: "failed",
+        httpStatus: 400,
+        code: 0,
+        account: this.answer === "account_refused",
+      };
     }
     if (this.answer === "unknown") {
       return { status: "unknown" };

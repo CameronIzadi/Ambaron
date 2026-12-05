@@ -173,19 +173,21 @@ export async function storeEmailCode(
 /**
  * Writes what became of a code's one mail, in the caller's owner transaction, only while the row
  * still says "sending": nothing is written twice, and a row left at "sending" stays an outcome
- * nobody knows.
+ * nobody knows. True when it was written.
  */
 export async function recordEmailCodeMail(
   tx: Tx,
   input: { id: string; status: Exclude<EmailCodeMail, "sending" | "withheld">; ref?: string },
-): Promise<void> {
-  await tx
+): Promise<boolean> {
+  const written = await tx
     .update(emailCodes)
     .set({
       mailStatus: input.status,
       mailRef: input.status === "sent" ? (input.ref ?? null) : null,
     })
-    .where(and(eq(emailCodes.id, input.id), eq(emailCodes.mailStatus, "sending")));
+    .where(and(eq(emailCodes.id, input.id), eq(emailCodes.mailStatus, "sending")))
+    .returning({ id: emailCodes.id });
+  return written.length > 0;
 }
 
 /** Whether a row is a code that can still be typed: not used, not ended, not expired, a code. */

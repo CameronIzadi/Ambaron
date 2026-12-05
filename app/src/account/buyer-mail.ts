@@ -19,12 +19,13 @@ export interface BuyerMailMessage {
 /**
  * What the provider answered for one mail. "sent": it took the mail, with its id for it.
  * "failed": a refusal it documents as one, with nothing sent, as its HTTP status and our numeric
- * code (the dealer and owner adapters' codes for the same refusals). "unknown": anything else, a
+ * code (the dealer and owner adapters' codes for the same refusals), and whether it refused the
+ * whole account rather than this one mail (the owner is then told: sign_in_mail_refused). "unknown": anything else, a
  * time-out and a server error among it: the mail may have gone, and it is never sent again by code.
  */
 export type BuyerMailOutcome =
   | { status: "sent"; ref: string }
-  | { status: "failed"; httpStatus: number; code: number }
+  | { status: "failed"; httpStatus: number; code: number; account: boolean }
   | { status: "unknown" };
 
 /**

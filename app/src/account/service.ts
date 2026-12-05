@@ -53,6 +53,7 @@ import {
 } from "../db/schema.js";
 import { type Claim, customerScope, renewClaimForBuyer, systemRun } from "../db/scope.js";
 import { isClosing } from "../deletion/closing.js";
+import { tellOwner } from "../owner/tell.js";
 import type { Vault } from "../secrets/vault.js";
 import { secretPlaceholder } from "../secrets/vault.js";
 import {
@@ -1282,19 +1283,28 @@ export class Account {
     );
   }
 
-  /** Writes what became of a code's one mail, once, while its row still says "sending". */
+  /**
+   * Writes what became of a code's one mail, once, while its row still says "sending". When the
+   * provider refused the whole account, the owner is told in the same transaction:
+   * sign_in_mail_refused, about the UTC day, so once a day however many mails it refuses. Nothing
+   * of the mail or its address goes with it.
+   */
   async emailCodeMailed(id: string, outcome: BuyerMailOutcome): Promise<void> {
     if (!UUID.test(id)) {
       return;
     }
-    await systemRun(this.deps.db, (tx) =>
-      recordEmailCodeMail(
+    const day = this.deps.clock.now().toISOString().slice(0, 10);
+    await systemRun(this.deps.db, async (tx) => {
+      const written = await recordEmailCodeMail(
         tx,
         outcome.status === "sent"
           ? { id, status: "sent", ref: outcome.ref }
           : { id, status: outcome.status },
-      ),
-    );
+      );
+      if (written && outcome.status === "failed" && outcome.account) {
+        await tellOwner(tx, { fault: "sign_in_mail_refused", about: day });
+      }
+    });
   }
 
   /** Whether a request for a code is still open for the code page (emailRequestIsOpen). */

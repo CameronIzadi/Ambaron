@@ -65,7 +65,8 @@ const ATTACHMENT_REF = /^ses:([A-Za-z0-9]{8,100}):([1-9][0-9]{0,2})$/;
  *
  * `account` marks a refusal of the whole account rather than of one address or one request, which
  * only the owner can fix (dealer_mail_refused in src/owner/faults.ts): the MAIL FROM domain not
- * verified; the account suspended; sending paused (for the account or its configuration set); a
+ * verified; the account suspended; sending paused (SendingPausedException: SESv2's SendEmail names
+ * no error of its own for a paused configuration set, read 2026-12-05); a
  * limit of the account (the daily quota, the sandbox's limits); the message rejected, which with
  * code's own checked plain text (emailFault runs first) is the sending identity not verified or
  * the sandbox's rule on recipients; a resource that does not exist (the configuration set every
