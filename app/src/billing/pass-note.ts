@@ -143,6 +143,7 @@ const NEEDS_BUYER_ABOUT: Record<DealerNewsTopic, string> = {
   visit: "a visit, a test drive or an appointment",
   deposit: "a deposit or a hold",
   car_choice: "the colour or options, or another car",
+  program: "whether the buyer qualifies for a program, such as a military or recent-graduate offer",
   other: "something code has no name for",
 };
 
@@ -165,6 +166,8 @@ export function notYetTextedPhrase(kind: DealerNewsKind, topic: DealerNewsTopic 
       return `the dealer asked something only the buyer can answer, about ${NEEDS_BUYER_ABOUT[topic ?? "other"]}`;
     case "second_wave":
       return "the second group of dealers is now being emailed";
+    case "reply_question":
+      return "a reply to the dealer, drafted in a model's words, which code will show the buyer word for word before it may go";
   }
 }
 

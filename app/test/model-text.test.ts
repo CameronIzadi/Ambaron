@@ -39,10 +39,10 @@ describe("what the model is sent that does not vary", () => {
   it("has the rules of a dealer's run and its sentence, word for word", () => {
     // A dealer's run has rules of its own (src/agent/rules/dealer-run.ts), never the buyer's.
     expect(hash(DEALER_RUN_RULES)).toBe(
-      "729d41c450df998970de4659da32810da741b6ecf98fa0cdc4fd074deba817c4",
+      "f6e4fc024b795011c899ccbd749567dee73adf2cee6e1710a9bc7d7ac372e58e",
     );
     expect(hash(`${DEALER_RUN_RULES}\n\nThis run: ${TRUST_NOTE.dealer}`)).toBe(
-      "da8763e8a963b21c462aac67476bda8de6698819623a7d9e41a165dcc2322a12",
+      "1df3bb629c1471cd81e94a02602f913e64555d4f4f215969e7c765cd951b9912",
     );
     // Code's line before each dealer's email, which is then quoted as JSON (src/agent/dealer-context.ts).
     expect(hash(DEALER_EMAIL_AS_DATA)).toBe(
@@ -93,7 +93,7 @@ describe("what the model is sent that does not vary", () => {
     ]);
     // Unlike the other pins, which hash the registry's form, this hashes the tool as declared to the model (after the strict-mode step).
     expect(hash(JSON.stringify(offered))).toBe(
-      "15b2b491ac202d51196a8274e5dd58fed0d5e0286eb10526d6101ede03eee79d",
+      "aee839c9d9dd8861c3b28f52e02dc9f74ce83cec467de6f783daa97d15983e68",
     );
   });
 });

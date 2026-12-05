@@ -35,6 +35,7 @@ import { storeInboundEmail } from "../dealers/inbound.js";
 import type { DealerNewsDesk } from "../dealers/news.js";
 import type { DealerOutreach } from "../dealers/outreach.js";
 import type { QuoteRecorder } from "../dealers/quote-store.js";
+import type { ReplyAsks } from "../dealers/reply-asks.js";
 import type { DealerRunState } from "../dealers/run-tools.js";
 import { MAX_ATTEMPTS, STALE_CLAIM_MINUTES } from "../events/router.js";
 import {
@@ -143,6 +144,13 @@ export interface RunnerDeps {
     emailsPerDay: number;
     /** DEALER_MODEL_CALLS. */
     modelCalls: number;
+    /**
+     * The emails that wait for the buyer's YES, where draft_reply stores a draft. Left out (the
+     * dealer channel off), draft_reply stores nothing.
+     */
+    asks?: Pick<ReplyAsks, "create"> | undefined;
+    /** DEALER_DRAFT_MAX_CHARS. Left out, DRAFT_MAX_CHARS_DEFAULT. */
+    draftMaxChars?: number | undefined;
   };
   approvals: Approvals;
   /**
@@ -1058,6 +1066,8 @@ export class Runner {
               channelOn: dealer.channelOn,
               outreach: dealer.outreach,
               emailsPerDay: dealer.emailsPerDay,
+              asks: dealer.asks,
+              draftMaxChars: dealer.draftMaxChars,
             },
           },
         });
@@ -1069,8 +1079,9 @@ export class Runner {
           threadId: gate.threadId,
           emailId: gate.emailId,
         });
-        // Code's own news: a quote that passes, once, for that quote; and an email no fixed reply
-        // answers that the run told the buyer nothing of. Sent now when it may go now.
+        // Code's own news: a quote that passes, once, for that quote; an email no fixed reply
+        // answers that the run told the buyer nothing of; and the question that shows the buyer a
+        // reply the run drafted, alone. Sent now when it may go now.
         const texts = await dealer.news.recordAfterRun({
           customerId: scope.customerId,
           claim,

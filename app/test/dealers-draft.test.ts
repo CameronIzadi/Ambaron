@@ -15,6 +15,7 @@ import {
   DRAFT_REFUSALS,
   type DraftSlots,
   draftEmailText,
+  draftQuoteIds,
   draftSlots,
 } from "../src/dealers/draft.js";
 import { holdsOptOutPhrase, isOptOutReply } from "../src/dealers/no.js";
@@ -223,5 +224,32 @@ describe("the email a draft is sent as", () => {
     // Its own words hold no dealer's no, as code's other emails hold none.
     expect(isOptOutReply(text)).toBe(false);
     expect(holdsOptOutPhrase(text)).toBe(false);
+  });
+});
+
+describe("the quotes a draft is held to", () => {
+  const facts = {
+    car: null,
+    vin: null,
+    stock: null,
+    zip: null,
+    quoteTotalCents: 3_218_100,
+    quoteLines: [],
+    otherBestTotalCents: 3_090_050,
+    quoteId: "this-quote",
+    otherBestQuoteId: "other-quote",
+  };
+
+  it("names this thread's quote for its total or a line, and the other dealer's for its total", () => {
+    expect(draftQuoteIds("Thank you for the {{car}}.", facts)).toEqual([]);
+    expect(draftQuoteIds("Your total of {{quote_total}} is high.", facts)).toEqual(["this-quote"]);
+    expect(draftQuoteIds("Is {{line_3_label}} optional?", facts)).toEqual(["this-quote"]);
+    expect(draftQuoteIds("Another dealer quoted {{other_best_total}}.", facts)).toEqual([
+      "other-quote",
+    ]);
+    expect(
+      draftQuoteIds("{{line_1_amount}} and {{quote_total}} against {{other_best_total}}.", facts),
+    ).toEqual(["this-quote", "other-quote"]);
+    expect(draftQuoteIds("{{quote_total}}", { ...facts, quoteId: null })).toEqual([]);
   });
 });

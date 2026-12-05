@@ -104,6 +104,10 @@ describe("each piece of news in code's words", () => {
       "Coral Springs Honda asked about the color or options you want, or about another car than the 2023 Honda CR-V EX-L. I haven't answered it for you.",
     ],
     [
+      "program",
+      "Coral Springs Honda asked whether you qualify for any programs, such as a military or recent-graduate offer, on the 2023 Honda CR-V EX-L. I haven't answered it for you.",
+    ],
+    [
       "other",
       "Coral Springs Honda asked something about the 2023 Honda CR-V EX-L that only you can answer. I haven't answered it for you.",
     ],
@@ -116,6 +120,12 @@ describe("each piece of news in code's words", () => {
       const text = newsText({ ...BASE, kind: "needs_buyer", topic, replySent: true });
       expect(text).not.toMatch(/financ|contract|pickup|pick up|deliver/i);
     }
+  });
+
+  it("carries a drafted reply's question whole, as code wrote it", () => {
+    expect(newsText({ ...BASE, kind: "reply_question", question: "Here is the email." })).toBe(
+      "Here is the email.",
+    );
   });
 
   it("names the car and dealer as a card does when their rows hold markup or are gone", () => {

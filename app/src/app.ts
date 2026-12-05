@@ -915,6 +915,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     newsPerDay: config.PASS_NEWS_PER_DAY,
     secondWaveMinQuotes: config.PASS_SECOND_WAVE_MIN_QUOTES,
     pacing: pacingSettings,
+    // A drafted reply's question is news, bound to its ask as it is recorded.
+    asks: replyAsks,
   });
   // Every end of a pass records the dealers' closing notes in its own transaction (docs/dealers.md,
   // "The closing note"). Handed to the pass's store here, since it records through the outbox.
@@ -963,6 +965,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       outreach: dealerOutreach,
       emailsPerDay: config.DEALER_EMAILS_PER_THREAD_PER_DAY,
       modelCalls: config.DEALER_MODEL_CALLS,
+      asks: replyAsks,
+      draftMaxChars: config.DEALER_DRAFT_MAX_CHARS,
     },
     approvals,
     // turn_off_texts's one way to the owner's write of the opt-out: it can only turn unasked

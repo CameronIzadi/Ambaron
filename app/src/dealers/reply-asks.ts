@@ -99,6 +99,11 @@ export interface ReplyAskRequest {
   /** Every stored quote the email names: replyMayStillGo holds each to its thread's current one. */
   quoteIds: readonly string[];
   question: ReplyAskQuestion;
+  /**
+   * The dealer's email the reply answers, when the caller knows it (a dealer's run: its own email).
+   * Left out, the thread's latest email in. Either way an inbound email of this thread.
+   */
+  basisEmailId?: string | undefined;
 }
 
 export type ReplyAskCreated = {
@@ -283,9 +288,18 @@ export class ReplyAsks {
       const [basis] = await tx
         .select({ id: dealerEmails.id })
         .from(dealerEmails)
-        .where(and(eq(dealerEmails.threadId, thread.id), eq(dealerEmails.direction, "in")))
+        .where(
+          and(
+            eq(dealerEmails.threadId, thread.id),
+            eq(dealerEmails.direction, "in"),
+            input.basisEmailId ? eq(dealerEmails.id, input.basisEmailId) : undefined,
+          ),
+        )
         .orderBy(desc(dealerEmails.seq))
         .limit(1);
+      if (input.basisEmailId && !basis) {
+        throw new Error("the email a reply answers is not an email in of its thread");
+      }
       let question: ActionRow | undefined;
       if (input.question.by === "reply") {
         question = (

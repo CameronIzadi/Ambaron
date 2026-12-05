@@ -80,15 +80,16 @@ export const NEGOTIATION_EMAIL_KINDS = [
 export type NegotiationEmailKind = (typeof NEGOTIATION_EMAIL_KINDS)[number];
 
 /**
- * Every email of code's to a dealer: its three own kinds, the run's seven fixed replies and the
- * buyer's moves.
+ * Every email of code's to a dealer: its three own kinds, the run's seven fixed replies, the
+ * buyer's moves, and a run's draft (src/dealers/draft.ts), which code wraps and the buyer approves.
  */
 export type DealerEmailKind =
   | "first"
   | "follow_up"
   | "closing"
   | DealerReplyKind
-  | NegotiationEmailKind;
+  | NegotiationEmailKind
+  | "draft";
 
 /**
  * Which of code's emails to a dealer carry the stop link: the one list, set to all of them (the
@@ -100,6 +101,7 @@ export const EMAILS_WITH_STOP_LINK: readonly DealerEmailKind[] = [
   "closing",
   ...DEALER_REPLY_KINDS,
   ...NEGOTIATION_EMAIL_KINDS,
+  "draft",
 ];
 
 /** The opt-out line an email of this kind ends on: with the stop link when the list says so. */

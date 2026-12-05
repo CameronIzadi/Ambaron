@@ -19,7 +19,7 @@ import { cleanLabel } from "../core/clean.js";
 import { redactInbound } from "../secrets/redact.js";
 import { firstLineOf, holdsOptOutPhrase, OPT_OUT_LINES } from "./no.js";
 import { quoteDollars } from "./quote-wording.js";
-import { DEALER_STOP_MARKER, REPLY_OPT_OUT, REPLY_SIGN_OFF } from "./reply-wording.js";
+import { DEALER_STOP_MARKER, optOutLine, REPLY_SIGN_OFF } from "./reply-wording.js";
 
 /** The longest draft, filled, in characters: DEALER_DRAFT_MAX_CHARS's default. */
 export const DRAFT_MAX_CHARS_DEFAULT = 900;
@@ -68,6 +68,12 @@ export interface DraftFacts {
    * (itemised, adds up, a stated total), in cents. Never that dealer's name.
    */
   otherBestTotalCents: number | null;
+  /**
+   * The stored quotes those figures are read from, which a draft that names them is held to until
+   * the buyer's YES (replyMayStillGo): never slots, never shown to the model.
+   */
+  quoteId?: string | null | undefined;
+  otherBestQuoteId?: string | null | undefined;
 }
 
 /** The slot table from stored facts: a slot is in it only when its value is on file. */
@@ -279,13 +285,28 @@ export function checkDraft(
 }
 
 /**
- * The stop line a draft ends on.
- * PHASE 2 SEAM: becomes optOutLine("draft") once "draft" is a DealerEmailKind in
- * src/dealers/reply-wording.ts (EMAILS_WITH_STOP_LINK lists every kind, so the line is the same).
+ * Every stored quote a checked draft's filled slots read from: this thread's current quote when the
+ * body names quote_total or any line slot, and the other dealer's quote when it names
+ * other_best_total. The email is held to each until the buyer's YES (replyMayStillGo), so a figure
+ * superseded meanwhile never goes.
  */
-const draftOptOutLine = (): string => REPLY_OPT_OUT;
+export function draftQuoteIds(body: string, facts: DraftFacts): string[] {
+  const names = new Set([...body.matchAll(SLOT)].map((match) => match[1] ?? ""));
+  const ids: string[] = [];
+  const ownQuote = [...names].some((name) => name === "quote_total" || LINE_SLOT.test(name));
+  if (ownQuote && facts.quoteId) {
+    ids.push(facts.quoteId);
+  }
+  if (names.has("other_best_total") && facts.otherBestQuoteId) {
+    ids.push(facts.otherBestQuoteId);
+  }
+  return ids;
+}
 
-/** A checked draft's whole email: the greeting, its paragraphs, the stop line and the sign-off. */
+/**
+ * A checked draft's whole email: the greeting, its paragraphs, the stop line of a "draft" email
+ * (with DEALER_STOP_MARKER, which the dealer's own link replaces when it is sent) and the sign-off.
+ */
 export function draftEmailText(paragraphs: readonly string[]): string {
-  return ["Hello,", ...paragraphs, draftOptOutLine(), REPLY_SIGN_OFF].join("\n\n");
+  return ["Hello,", ...paragraphs, optOutLine("draft"), REPLY_SIGN_OFF].join("\n\n");
 }

@@ -42,6 +42,7 @@ export async function draftFactsOf(
         .limit(1)
     : [];
   const current = currentQuote(await threadQuotes(tx, input.threadId));
+  const best = thread?.passId ? await otherBest(tx, thread.passId, input.threadId) : null;
   return {
     car: car?.year && car.make && car.model ? carName(car) : null,
     vin: car?.vin ?? null,
@@ -49,9 +50,9 @@ export async function draftFactsOf(
     zip: input.withZip ? ((await passZipOf(tx, input.customerId)) ?? null) : null,
     quoteTotalCents: current?.statedTotalCents ?? null,
     quoteLines: (current?.lines ?? []).map((line) => ({ label: line.label, cents: line.cents })),
-    otherBestTotalCents: thread?.passId
-      ? await otherBestTotal(tx, thread.passId, input.threadId)
-      : null,
+    otherBestTotalCents: best?.totalCents ?? null,
+    quoteId: current?.id ?? null,
+    otherBestQuoteId: best?.id ?? null,
   };
 }
 
@@ -92,19 +93,25 @@ export async function draftBannedNames(tx: Tx, input: { threadId: string }): Pro
 
 /**
  * The lowest current out-the-door total, in cents, among the pass's other threads whose current
- * quote passes (itemised, adds up, a stated total); null when none has one.
+ * quote passes (itemised, adds up, a stated total), with that quote's id; null when none has one.
  */
-async function otherBestTotal(tx: Tx, passId: string, threadId: string): Promise<number | null> {
+async function otherBest(
+  tx: Tx,
+  passId: string,
+  threadId: string,
+): Promise<{ totalCents: number; id: string } | null> {
   const others = await tx
     .select({ id: dealerThreads.id })
     .from(dealerThreads)
     .where(and(eq(dealerThreads.passId, passId), ne(dealerThreads.id, threadId)));
-  let best: number | null = null;
+  let best: { totalCents: number; id: string } | null = null;
   for (const other of others) {
     const quote = currentQuote(await threadQuotes(tx, other.id));
     if (quote && passes(quote)) {
       const total = quote.statedTotalCents as number;
-      best = best === null ? total : Math.min(best, total);
+      if (best === null || total < best.totalCents) {
+        best = { totalCents: total, id: quote.id };
+      }
     }
   }
   return best;

@@ -37,7 +37,14 @@ import { actions, listings } from "../db/schema.js";
 import { carName } from "../listings/wording.js";
 import type { DealerRuns, RunClass } from "./dealer-runs.js";
 import { RUN_CLASSES } from "./dealer-runs.js";
-import { checkDraft, DRAFT_MAX_CHARS_DEFAULT, DRAFT_REFUSALS, draftSlots } from "./draft.js";
+import {
+  checkDraft,
+  DRAFT_MAX_CHARS_DEFAULT,
+  DRAFT_REFUSALS,
+  draftEmailText,
+  draftQuoteIds,
+  draftSlots,
+} from "./draft.js";
 import { draftBannedNames, draftFactsOf } from "./draft-facts.js";
 import type { DealerNewsDesk } from "./news.js";
 import { NEWS_REFUSED } from "./news.js";
@@ -46,6 +53,7 @@ import { DEALER_EMAIL_REFUSED } from "./outgoing.js";
 import type { DealerOutreach } from "./outreach.js";
 import { passes } from "./quote-facts.js";
 import { threadQuotes } from "./quote-store.js";
+import type { ReplyAskRefusal, ReplyAsks } from "./reply-asks.js";
 import {
   DEALER_REPLY_KINDS,
   type DealerReplyKind,
@@ -71,6 +79,13 @@ export interface DealerRunState {
     outreach: DealerOutreach;
     /** DEALER_EMAILS_PER_THREAD_PER_DAY. */
     emailsPerDay: number;
+    /**
+     * The emails that wait for the buyer's YES, where draft_reply stores a draft (src/dealers/
+     * reply-asks.ts). Left out (the dealer channel off), draft_reply stores nothing.
+     */
+    asks?: Pick<ReplyAsks, "create"> | undefined;
+    /** DEALER_DRAFT_MAX_CHARS. Left out, DRAFT_MAX_CHARS_DEFAULT. */
+    draftMaxChars?: number | undefined;
   };
 }
 
@@ -99,10 +114,6 @@ const AFTER_NO = refused(
 const FIXED_ONLY = refused(
   "an email of this class is answered by code's fixed reply or by none, never by a draft. Nothing was stored.",
 );
-/** PHASE 2 SEAM's answer until a draft can be stored for the buyer's YES. */
-const NOT_BUILT = refused(
-  "a drafted reply cannot be stored for the buyer yet in this build. Nothing was stored or sent.",
-);
 const UNCONFIRMED = refused(
   "a text to the buyer could not be confirmed, so nothing more is started for this email. Nothing was sent.",
 );
@@ -120,6 +131,22 @@ const REPLY_REFUSALS: Record<string, string> = {
   [DEALER_EMAIL_REFUSED.dailyCap]:
     "this thread has sent as many emails as it may today, so nothing was sent. Do not try again in this run.",
   [DEALER_EMAIL_REFUSED.off]: "the dealer channel is off, so nothing was sent.",
+};
+
+/** What the model is told when a draft is not stored for the buyer, in fixed words, by the reason. */
+const DRAFT_STORE_REFUSALS: Record<ReplyAskRefusal, string> = {
+  off: "the dealer channel is off, so nothing was stored or sent.",
+  thread: "this thread cannot be written to. Nothing was stored or sent.",
+  closed:
+    "the thread is closed, so nothing can be written to this dealer. Nothing was stored. Do not try again.",
+  suppressed: "this dealer asked not to be written to, so nothing was stored. Do not try again.",
+  outreach:
+    "the buyer's Buying Pass does not allow writing to dealers now, so nothing was stored. Do not try again.",
+  dailyCap:
+    "this thread has sent as many emails as it may today, so nothing was stored. Do not try again in this run.",
+  shape: "code could not store this draft. Nothing was stored or sent. Do not try again.",
+  otherWaiting:
+    "the buyer is already being asked about an email to another dealer, so this draft was not stored and nothing was sent. If the dealer asked something only the buyer can answer, use note_for_buyer.",
 };
 
 /** What the model is told of a refused piece of news, by the reason code gave. */
@@ -397,16 +424,43 @@ export function dealerRunTools(kit: ToolKit): ToolDef<any>[] {
         banned: await draftBannedNames(tx, { threadId: state.threadId }),
       }));
       const checked = checkDraft(args.body, draftSlots(facts), banned, {
-        maxChars: DRAFT_MAX_CHARS_DEFAULT,
+        maxChars: state.deps.draftMaxChars ?? DRAFT_MAX_CHARS_DEFAULT,
       });
       if (!checked.ok) {
         const words = DRAFT_REFUSALS[checked.reason];
         return refused(checked.slot ? `slot ${checked.slot}: ${words}` : words);
       }
-      // PHASE 2 SEAM: store draftEmailText(checked.paragraphs) as an email.send awaiting the
-      // buyer's YES with its ask row (src/dealers/reply-asks.ts), set state.replied, and queue the
-      // question as dealer news. Until then nothing is stored and nothing is sent.
-      return NOT_BUILT;
+      const asks = state.deps.asks;
+      if (!asks) {
+        return refused(DRAFT_STORE_REFUSALS.off);
+      }
+      // Stored by the owner's side, under the buyer's lock with the run's claim renewed: the email
+      // waits for the buyer's YES to its exact words, and is never sent from this run. Its question
+      // is news, which code records after the run (recordAfterRun) and sends alone.
+      const stored = await asks.create({
+        customerId: ctx.scope.customerId,
+        claim,
+        runId: ctx.runId,
+        threadId: state.threadId,
+        kind: "draft",
+        // One draft for one dealer's email, whatever try of its event stores it.
+        emailKey: idempotencyKey("dealer_draft", ctx.eventId),
+        text: draftEmailText(checked.paragraphs),
+        quoteIds: draftQuoteIds(args.body, facts),
+        question: { by: "news" },
+        basisEmailId: state.emailId,
+      });
+      if (stored.status === "refused") {
+        return refused(DRAFT_STORE_REFUSALS[stored.reason]);
+      }
+      state.replied = true;
+      return {
+        ok: true,
+        status: "stored_for_buyer",
+        note: stored.again
+          ? "A draft for this email was already stored by an earlier try. Nothing more was stored, and nothing was sent."
+          : "Code stored the draft. Nothing was sent: code shows it to the buyer word for word, and it goes only on their YES. Do not tell the buyer about it.",
+      };
     },
   };
 
@@ -420,7 +474,7 @@ export function dealerRunTools(kit: ToolKit): ToolDef<any>[] {
         .enum(NEWS_TOPICS)
         .optional()
         .describe(
-          "For needs_buyer: what the dealer asked about. payment: how the buyer will pay or finance; trade_in; contact: the buyer's name, phone or email; visit: a visit, a test drive or an appointment; deposit: a deposit or a hold; car_choice: color, options or another car; other: anything else only the buyer can answer. Null for any other kind.",
+          "For needs_buyer: what the dealer asked about. payment: how the buyer will pay or finance; trade_in; contact: the buyer's name, phone or email; visit: a visit, a test drive or an appointment; deposit: a deposit or a hold; car_choice: color, options or another car; program: whether the buyer qualifies for a program, such as a military, recent-graduate or loyalty offer; other: anything else only the buyer can answer. Null for any other kind.",
         ),
     }),
     trust: ["dealer"],

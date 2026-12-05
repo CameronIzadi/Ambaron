@@ -951,6 +951,8 @@ export const dealerQuoteLines = pgTable(
  * "quote_arrived" is code's alone: it is written when a quote that passes is recorded.
  * "second_wave" is code's alone too: that the second group of dealers the buyer approved is now
  * being emailed, recorded once for a pass with its first wave-two thread and no email.
+ * "reply_question" is code's alone too: the question that shows the buyer a reply the run drafted
+ * (draft_reply), about the run's own email, sent alone and only while that draft's ask waits.
  */
 export type DealerNewsKind =
   | "asked_to_talk"
@@ -960,7 +962,8 @@ export type DealerNewsKind =
   | "quote_arrived"
   | "quote_in_attachment"
   | "needs_buyer"
-  | "second_wave";
+  | "second_wave"
+  | "reply_question";
 
 /** What a dealer asked that only the buyer can answer (needs_buyer), each in code's words. */
 export type DealerNewsTopic =
@@ -970,6 +973,7 @@ export type DealerNewsTopic =
   | "visit"
   | "deposit"
   | "car_choice"
+  | "program"
   | "other";
 
 /**
