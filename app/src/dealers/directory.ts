@@ -1974,7 +1974,14 @@ async function actOnReceipt(
 ): Promise<void> {
   const source = { reportRef };
   const address = receipt.recipient;
-  await lockDealerKeys(tx, { dealerIds: [receipt.dealerId], addresses: [address] });
+  // A permanent bounce of a thread's email changes the row of every dealer whose published or
+  // agreed address it is. Those dealers are read first, with no lock, and locked before the
+  // address and before any row, in the one order (src/dealers/locks.ts): a dealer's lock taken
+  // after its row could deadlock with a stop link's press for it, which holds the dealer's lock
+  // and waits for the row.
+  const bounced = kind === "bounce" && receipt.kind === "email";
+  const others = bounced ? await dealersWithAddress(tx, address) : [];
+  await lockDealerKeys(tx, { dealerIds: [receipt.dealerId, ...others], addresses: [address] });
   if (receipt.kind === "email" && receipt.actionId) {
     // A complaint outranks a bounce on the same email; a bounce never overwrites a complaint.
     await tx
@@ -2016,32 +2023,52 @@ async function actOnReceipt(
     await closeThreads(tx, { dealerId: receipt.dealerId, addresses: [address] }, "complaint");
     return;
   }
-  await bounceAddress(tx, address, source);
+  await bounceAddress(tx, address, source, [receipt.dealerId, ...others]);
 }
 
-/** A permanent bounce of an address: suppressed, cleared from every dealer's row, its threads closed. */
-async function bounceAddress(tx: Tx, address: string, source: NoSource): Promise<void> {
-  await suppress(tx, { scope: "address", address }, "bounce", source);
-  await tx
-    .update(dealers)
-    .set({
-      publishedAddress: null,
-      addressKind: null,
-      addressSourceUrl: null,
-      addressVisible: null,
-      addressTitle: null,
-      addressFoundAt: null,
-      addressMail: null,
-      addressMailCheckedAt: null,
-    })
-    .where(eq(dealers.publishedAddress, address));
-  const agreedBy = await tx
+/** The dealers whose published or agreed address this is, read with no lock. */
+async function dealersWithAddress(tx: Tx, address: string): Promise<string[]> {
+  const found = await tx
     .select({ id: dealers.id })
     .from(dealers)
-    .where(eq(dealers.agreedAddress, address));
-  for (const dealer of agreedBy) {
-    await lockDealerKeys(tx, { dealerIds: [dealer.id] });
-    await withdrawOptIns(tx, dealer.id, "bounce");
+    .where(or(eq(dealers.publishedAddress, address), eq(dealers.agreedAddress, address)));
+  return found.map((row) => row.id);
+}
+
+/**
+ * A permanent bounce of an address: suppressed, cleared from the rows of the dealers the caller
+ * locked, its threads closed. A dealer that took the address after they were read keeps it on its
+ * row, and the address's suppression passes it over all the same (reachOf, isSuppressed).
+ */
+async function bounceAddress(
+  tx: Tx,
+  address: string,
+  source: NoSource,
+  locked: readonly (string | null)[],
+): Promise<void> {
+  await suppress(tx, { scope: "address", address }, "bounce", source);
+  const ids = locked.filter((id): id is string => !!id);
+  if (ids.length > 0) {
+    await tx
+      .update(dealers)
+      .set({
+        publishedAddress: null,
+        addressKind: null,
+        addressSourceUrl: null,
+        addressVisible: null,
+        addressTitle: null,
+        addressFoundAt: null,
+        addressMail: null,
+        addressMailCheckedAt: null,
+      })
+      .where(and(eq(dealers.publishedAddress, address), inArray(dealers.id, ids)));
+    const agreedBy = await tx
+      .select({ id: dealers.id })
+      .from(dealers)
+      .where(and(eq(dealers.agreedAddress, address), inArray(dealers.id, ids)));
+    for (const dealer of agreedBy) {
+      await withdrawOptIns(tx, dealer.id, "bounce");
+    }
   }
   await closeThreads(tx, { addresses: [address] }, "bounce");
 }
@@ -2104,8 +2131,9 @@ async function applyHeldReport(tx: Tx, reportId: string): Promise<boolean> {
         ),
       );
     const addresses = [...new Set(unknown.map((row) => row.recipient))];
+    // All at once, in the one order, so that two workers never take two addresses each way round.
+    await lockDealerKeys(tx, { addresses });
     for (const address of addresses) {
-      await lockDealerKeys(tx, { addresses: [address] });
       await suppress(tx, { scope: "address", address }, report.kind, { reportRef });
       await closeThreads(tx, { addresses: [address] }, report.kind);
     }

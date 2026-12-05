@@ -556,6 +556,22 @@ describe("a complaint or a bounce", () => {
     expect((await sentEmail(s.actionId))?.delivery).toBe("complained");
   });
 
+  it("clears a permanent bounce's address from every dealer that published or agreed to it", async () => {
+    const s = await sentThread();
+    const other = await listedDealer(s.h, { address: s.address });
+    await systemRun(database.db, (tx) =>
+      tx.execute(sql`update dealers set agreed_address = ${s.address}, agreed_via = 'invite',
+        agreed_at = now(), agreed_optin_id = gen_random_uuid() where id = ${other.id}`),
+    );
+    await post(s.h, s.fake.report(s.ref, "Bounce", { at: s.h.clock.now() }));
+    expect((await dealerNow(s.dealer.id))?.publishedAddress).toBeNull();
+    expect(await dealerNow(other.id)).toMatchObject({
+      publishedAddress: null,
+      agreedAddress: null,
+    });
+    expect(await suppressionsOf({ dealerId: other.id })).toEqual([]);
+  });
+
   it("changes nothing for a temporary bounce", async () => {
     const s = await sentThread();
     await post(
