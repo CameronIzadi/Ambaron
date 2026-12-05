@@ -112,6 +112,7 @@ After the rows are gone, everything about the buyer is dropped with no row left,
 - **`owner_faults`:** a `deletion_stuck` fault names the deletion's id, never the buyer's.
 - **A neighbour's unused sign-up** with the same email, until its own expiry within a day.
 - **A `turned_away` row** for the number, only if it texts again after the rows are gone (above).
+- **`picture_uploads`:** each picture uploaded to the texting provider for one of their texts, by the provider's id and the text's action id, with no customer id (`docs/listings.md`, "Photos sent as bytes"). The rows step makes every one not yet asked about due at once, and the next housekeeping pass deletes the picture at the provider and the row with it; one the provider refused to delete, or that got no clear answer, is kept seven days and then removed.
 - Nothing else. **Nothing reads the hash yet:** holding a number that deletes and signs up again to the texts it had already used that month is not built.
 
 ## What is not deleted, because code cannot
