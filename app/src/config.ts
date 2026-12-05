@@ -328,6 +328,15 @@ const Env = z.object({
     .refine((value) => value.startsWith("https://") && URL.canParse(value))
     .default(LINQ_DEFAULT_BASE_URL),
   /**
+   * How a car's photo reaches Linq (docs/listings.md, "Photos sent as bytes"). "link", the
+   * default, hands Linq the photo's address and Linq fetches it, as before. "upload" has the app
+   * read each photo itself (src/listings/photo-fetch.ts) and hand Linq the bytes through its
+   * pre-upload, so a dealer's host that refuses Linq's fetcher costs that one picture and not the
+   * whole text. Needs Linq's settings. It stays "link" until the listings provider has answered
+   * whether its licence allows the app to read a photo and pass it on.
+   */
+  PHOTO_DELIVERY: z.enum(["link", "upload"]).default("link"),
+  /**
    * Whether a run the buyer's own text started is offered the tool that asks to pay for them.
    * "stand-in" offers it, and every payment then fails in fixed words when it is sent,
    * because no payment provider is connected. Off unless it is set, and production
@@ -1105,6 +1114,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
         "LINQ_WEBHOOK_SECRET must be whsec_ followed by base64 of at least 16 bytes, as Linq returned it",
       );
     }
+  }
+  // Photos are uploaded only to Linq: with no Linq connected the setting would do nothing.
+  if (config.PHOTO_DELIVERY === "upload" && linqMissing.length > 0) {
+    throw new SettingsError("PHOTO_DELIVERY=upload needs Linq's settings");
   }
   // A key with nothing to use it, or a provider named with no key, would be ignored in silence
   // or fail on the first call. Either is refused at start.

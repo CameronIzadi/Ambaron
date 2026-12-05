@@ -40,7 +40,7 @@ import { StripePayments } from "./billing/stripe.js";
 import type { PlanLinks, ProviderChange } from "./billing/types.js";
 import { FakeMessaging } from "./channels/fake.js";
 import { type LinqHealthReading, LinqMessaging } from "./channels/linq.js";
-import type { Adapters } from "./channels/types.js";
+import type { Adapters, PictureSource } from "./channels/types.js";
 import {
   type Config,
   googleSignInOn,
@@ -84,6 +84,7 @@ import { databaseHealth } from "./http/health.js";
 import { ListingCalls } from "./listings/calls.js";
 import { ListingDesk } from "./listings/desk.js";
 import { FakeListings } from "./listings/fake.js";
+import { DealerPhotoSource } from "./listings/photo-fetch.js";
 import { ListingSweep } from "./listings/sweep.js";
 import type { ListingProvider } from "./listings/types.js";
 import { VisorListings } from "./listings/visor.js";
@@ -149,6 +150,11 @@ export interface Overrides {
   welcome?: boolean;
   /** What the Linq adapter and the OpenAI client send their requests with. Tests pass their own, so nothing reaches the network. */
   fetch?: typeof fetch;
+  /**
+   * Where the Linq adapter reads a photo with PHOTO_DELIVERY=upload. Tests pass one built on their
+   * own lookup and transport, so no photo host is asked.
+   */
+  photoSource?: PictureSource;
   /**
    * The gates a buyer's text passes before any model is asked, in place of the ones wired
    * here. Only for tests of the runner's seam. Nothing else may pass it.
@@ -430,6 +436,10 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
             fromNumber: linq.fromNumber,
             baseUrl: config.LINQ_BASE_URL,
             ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
+            // PHOTO_DELIVERY=upload: the app reads each photo and hands Linq the bytes.
+            ...(config.PHOTO_DELIVERY === "upload"
+              ? { pictures: overrides.photoSource ?? new DealerPhotoSource() }
+              : {}),
           }),
         }
       : (fakes as Adapters));

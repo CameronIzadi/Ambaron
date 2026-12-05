@@ -74,6 +74,23 @@ describe("settings", () => {
     expect(config.LINQ_FROM_NUMBER).toBe("+15550109999");
   });
 
+  it("hands Linq photos by address unless PHOTO_DELIVERY says upload, which needs Linq", () => {
+    const linq = {
+      LINQ_API_KEY: "k",
+      LINQ_WEBHOOK_SECRET: SIGNING,
+      LINQ_FROM_NUMBER: "+15550109999",
+    };
+    expect(loadConfig(env(linq)).PHOTO_DELIVERY).toBe("link");
+    expect(loadConfig(env({})).PHOTO_DELIVERY).toBe("link");
+    expect(loadConfig(env({ ...linq, PHOTO_DELIVERY: "upload" })).PHOTO_DELIVERY).toBe("upload");
+    expect(whatItSays(() => loadConfig(env({ PHOTO_DELIVERY: "upload" })))).toContain(
+      "PHOTO_DELIVERY=upload needs Linq's settings",
+    );
+    expect(whatItSays(() => loadConfig(env({ ...linq, PHOTO_DELIVERY: "bytes" })))).toContain(
+      "PHOTO_DELIVERY",
+    );
+  });
+
   it("refuses part of the Linq settings, naming what is missing and no value", () => {
     const all = {
       LINQ_API_KEY: LOOKS_SECRET,
