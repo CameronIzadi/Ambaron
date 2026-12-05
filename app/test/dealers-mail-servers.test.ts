@@ -45,6 +45,23 @@ describe("what an MX answer says", () => {
     ).toBe("accepts");
   });
 
+  it("reads only RFC 7505's one shape as a null MX: root exchanges in any other shape are not known", () => {
+    for (const records of [
+      [{ priority: 10, exchange: "." }],
+      [{ priority: 10, exchange: "" }],
+      [
+        { priority: 0, exchange: "." },
+        { priority: 0, exchange: "" },
+      ],
+      [
+        { priority: 0, exchange: "." },
+        { priority: 5, exchange: "." },
+      ],
+    ]) {
+      expect(checkOfRecords(records), JSON.stringify(records)).toBe("not_known");
+    }
+  });
+
   it("takes only no data and not found as answers; every other failure is not known", () => {
     expect(checkOfError(failure("ENODATA"))).toBe("no_mx");
     expect(checkOfError(failure("ENOTFOUND"))).toBe("no_domain");

@@ -11,7 +11,7 @@
  * no loop of tries. The answers, from Node's dns page and RFC 7505 (read 2026-12-05):
  * - "accepts": at least one MX record names a host.
  * - "null_mx": the only MX is RFC 7505's null MX, preference 0 and the root "." as its exchange:
- *   "a domain does not accept email".
+ *   "a domain does not accept email". Root exchanges in any other shape are "not_known".
  * - "no_mx": the domain exists and has no MX record (ENODATA, or an empty answer). A domain with an
  *   A record and no MX may still take mail by RFC 5321's fallback; it is counted as not taking it
  *   here, a known limit.
@@ -38,16 +38,24 @@ export const MX_LOOKUP_MS = 5_000;
 
 type MxRecord = { priority: number; exchange: string };
 
-/** What an MX answer says, by RFC 7505: a null MX is the root as exchange, at preference 0. */
+/**
+ * What an MX answer says. By RFC 7505, section 3, a null MX is a single record with preference 0
+ * and the root as its exchange (Node gives the root as "", a zone file writes "."): only that
+ * shape is "null_mx". An answer of root exchanges in any other shape (another preference, or more
+ * than one record) is malformed, and is "not_known", never a no.
+ */
 export function checkOfRecords(records: readonly MxRecord[]): MailServerCheck {
   if (records.length === 0) {
     return "no_mx";
   }
-  const named = records.some((record) => {
+  const isRoot = (record: MxRecord) => {
     const exchange = record.exchange.trim();
-    return exchange !== "" && exchange !== ".";
-  });
-  return named ? "accepts" : "null_mx";
+    return exchange === "" || exchange === ".";
+  };
+  if (records.some((record) => !isRoot(record))) {
+    return "accepts";
+  }
+  return records.length === 1 && records[0]?.priority === 0 ? "null_mx" : "not_known";
 }
 
 /** What a failed lookup says, by Node's error codes: only "no data" and "not found" are answers. */
