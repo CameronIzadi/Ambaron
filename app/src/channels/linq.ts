@@ -819,6 +819,13 @@ export class LinqMessaging implements MessagingAdapter {
       const prepared = await this.prepare(parts, abort.signal);
       const notSent = prepared.leftOut.length > 0 ? { picturesNotSent: prepared.leftOut } : {};
       const wire = prepared.parts;
+      // Past the limit already, the text's request is not started: nothing of it has gone out.
+      // The clock is read as well as the timer's flag, as before the second request below.
+      if (abort.signal.aborted || this.now() >= deadline) {
+        throw new DefiniteFailure(
+          "not sent to Linq: the send's time limit passed before the text's request was made",
+        );
+      }
       try {
         // The override, when asked for, goes on this first request and on no other.
         return { ...taken(await post(wire, idempotencyKey, override)), ...notSent };

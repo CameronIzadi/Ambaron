@@ -161,6 +161,8 @@ export class DealerPhotoSource implements PictureSource {
     if (signal.aborted) {
       return done(leftOut("timed_out"));
     }
+    // The wait is cut at the deadline, but the lookup itself cannot be cancelled: node:dns/promises'
+    // lookup takes no signal, so one that hangs runs on in the background, holding nothing of ours.
     const looked = this.lookup(checked.hostname).catch(() => "noName" as const);
     const found = await Promise.race([looked, late]);
     if (found === "late" || signal.aborted) {

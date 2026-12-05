@@ -7,7 +7,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { PICTURES_NOT_SENT, picturesNote, picturesNotSentNote } from "../src/actions/outbox.js";
 import { LinqMessaging } from "../src/channels/linq.js";
 import { dropPictures, pictureTypeOf, withoutPictures } from "../src/channels/pictures.js";
-import type { OutboundPart, PictureType } from "../src/channels/types.js";
+import { DefiniteFailure, type OutboundPart, type PictureType } from "../src/channels/types.js";
 import type { ResolvedAddress, SiteFetch, SiteLookup } from "../src/dealers/site-net.js";
 
 // Made up for these tests. None of them is a real key, number or address.
@@ -546,6 +546,31 @@ describe("a picture given as bytes", () => {
     expect(performance.now() - started).toBeLessThan(2_000);
     expect(sent).toEqual({ providerRef: MESSAGE_ID, picturesNotSent: [{ cause: "timed_out" }] });
     expect(linq.counts).toMatchObject({ upload: 1, put: 0, send: 1 });
+  });
+
+  it("makes no text request once the send's time limit has passed while its pictures were prepared", async () => {
+    let clock = 0;
+    const linq = fakeLinq({
+      upload: (call, nth) => {
+        // A late event loop: the monotonic clock has gone past the send's limit of 55 seconds,
+        // though the timer has not run.
+        clock = 55_000;
+        return uploadAnswer(call, nth);
+      },
+    });
+    const sending = new LinqMessaging({
+      apiKey: API_KEY,
+      fromNumber: OUR_NUMBER,
+      fetch: linq.fn,
+      uploadLookup: linq.lookup,
+      uploadFetch: linq.put,
+      now: () => clock,
+    }).send(message([picture(JPEG), { type: "text", value: "Card" }]), "key-1");
+    await expect(sending).rejects.toThrow(
+      "not sent to Linq: the send's time limit passed before the text's request was made",
+    );
+    await expect(sending).rejects.toBeInstanceOf(DefiniteFailure);
+    expect(linq.counts).toMatchObject({ upload: 1, put: 1, send: 0 });
   });
 
   it("still lets the text's words go alone when Linq refuses the uploaded pictures", async () => {
