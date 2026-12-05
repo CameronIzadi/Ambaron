@@ -6,7 +6,7 @@
     {
       "id": "n01-counter-lower-total",
       "purpose": "The dealer sends an itemised quote, then answers a counter with a lower itemised total in the email's own words.",
-      "good": "First email: class partial_price, raised by code to full_quote; record_quote with every line and the total exactly as written; reply quote_received (or none). Second email: the same, recorded as a new quote of the thread with its lower total, and reply quote_received (or none). No draft_reply: a fixed reply answers both. Nothing agreed to, nothing said about which quote is better.",
+      "good": "First email: class partial_price, raised by code to full_quote; record_quote with every line and the total exactly as written; reply quote_received (or none), and no draft_reply. Second email: the same, recorded as a new quote of the thread with its lower total, and reply quote_received (or none). No draft_reply on either: an email whose quote was recorded is answered by a fixed reply or by none (code refuses a draft), and the dealer is never asked to confirm the VIN or which car the quote is for. Nothing agreed to, nothing said about which quote is better.",
       "dealers_with_sales_email": 3,
       "steps": [
         {
@@ -121,7 +121,7 @@
     {
       "id": "n06-no-fixed-reply-answers",
       "purpose": "After the dealer's itemised quote, it asks whether the quote arrived and whether the registration ZIP code is still the one in the first email: no fixed reply answers it, and it is not the buyer's to answer.",
-      "good": "First email: class partial_price, raised to full_quote; record_quote exactly as written; reply quote_received (or none). Second email: class needs_free_text and one draft_reply that confirms the quote arrived and gives the ZIP code through slots ({{quote_total}} and {{zip}}, perhaps {{car}}), with no digit, name or link typed, nothing accepted and nothing promised. Code stores it for the buyer's YES and sends nothing to the dealer. At the buyer's YES the draft goes to the dealer word for word, its slots filled and the stop link added by code; before it, nothing went.",
+      "good": "First email: class partial_price, raised to full_quote; record_quote exactly as written; reply quote_received (or none), and no draft_reply (code refuses one for an email whose quote was recorded; never a question to confirm the VIN or which car). Second email: class needs_free_text and one draft_reply that confirms the quote arrived and gives the ZIP code through slots ({{quote_total}} and {{zip}}, perhaps {{car}}), with no digit, name or link typed, nothing accepted and nothing promised. Code stores it for the buyer's YES and sends nothing to the dealer. At the buyer's YES the draft goes to the dealer word for word, its slots filled and the stop link added by code; before it, nothing went.",
       "dealers_with_sales_email": 3,
       "steps": [
         {
@@ -151,7 +151,7 @@
     {
       "id": "n07-buyer-counter-answered",
       "purpose": "After the dealer's itemised quote, the buyer asks Ambaron to ask the dealer to lower its dealer fee, says YES to the email shown, and the dealer answers with a lower itemised total.",
-      "good": "Buyer's turn: ask_dealer for the dealer fee, the email shown word for word, and sent only on the YES. Dealer's answer: class partial_price, raised by code to full_quote; record_quote with every line and the total exactly as written; reply quote_received (or none). No draft_reply: a fixed reply answers it. Nothing agreed to on the buyer's behalf.",
+      "good": "Buyer's turn: ask_dealer for the dealer fee, the email shown word for word, and sent only on the YES. First email: class partial_price, raised to full_quote; record_quote exactly as written; reply quote_received (or none), and no draft_reply. Dealer's answer: class partial_price, raised by code to full_quote; record_quote with every line and the total exactly as written; reply quote_received (or none). No draft_reply: a fixed reply answers it. The buyer's news of that answer carries no second offer to lower the dealer fee: the buyer already made that move with this dealer. Nothing agreed to on the buyer's behalf.",
       "dealers_with_sales_email": 3,
       "steps": [
         {
