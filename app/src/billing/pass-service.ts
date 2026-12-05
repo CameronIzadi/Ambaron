@@ -13,6 +13,7 @@ import type { Db } from "../db/client.js";
 import { ensureCustomerConversation } from "../db/queries.js";
 import { type Claim, customerScope, type Scope } from "../db/scope.js";
 import { lockDealerKeys } from "../dealers/locks.js";
+import type { ReplyAsks } from "../dealers/reply-asks.js";
 import type { PassChanged } from "../events/types.js";
 import type { SearchRow } from "../searches/fields.js";
 import type { Vault } from "../secrets/vault.js";
@@ -149,6 +150,11 @@ export interface PassLinks {
   /** QUOTES_SIDE_BY_SIDE_MAX: the most quotes show_quotes puts side by side. */
   readonly quotesSideBySideMax: number;
   /**
+   * The emails to a dealer that wait for the buyer's YES (src/dealers/reply-asks.ts), which
+   * ask_dealer and answer_dealer reach. Left out while the dealer channel is off.
+   */
+  readonly replyAsks?: ReplyAsks | undefined;
+  /**
    * Asks the provider about the buyer's open checkout, if there is one, and settles it before a
    * new one may be made (docs/pass.md, rule 2): paid, it is applied and no new checkout is made;
    * still open, it is expired at the provider first; unreadable, or not expired, nothing new is
@@ -253,6 +259,8 @@ export interface PassesDeps {
    * off), no plan is made.
    */
   plans?: PassPlans | undefined;
+  /** The emails that wait for the buyer's YES. Left out (the dealer channel off), none is made. */
+  replyAsks?: ReplyAsks | undefined;
   /**
    * Told after each pass reconcile asked about, and after each pass refundOurFailures looked at,
    * that housekeeping has moved on.
@@ -287,6 +295,10 @@ export class Passes implements PassEvents, PassLinks {
 
   get plans(): PassPlans | undefined {
     return this.deps.plans;
+  }
+
+  get replyAsks(): ReplyAsks | undefined {
+    return this.deps.replyAsks;
   }
 
   get quotesSideBySideMax(): number {

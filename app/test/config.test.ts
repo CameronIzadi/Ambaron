@@ -1162,6 +1162,7 @@ describe("the settings of listings, searches and plans", () => {
       "DEALER_MODEL_CALLS",
       "PASS_NEWS_PER_DAY",
       "PASS_APPROVAL_HOURS",
+      "PASS_REPLY_APPROVAL_HOURS",
       "DEALER_SEND_DAYS",
       "DEALER_SEND_HOURS",
       "DEALER_FOLLOW_UP_AFTER_BUSINESS_DAYS",
@@ -1310,6 +1311,7 @@ describe("the settings of the Buying Pass", () => {
   it("asks dealers Monday to Saturday from 8:00 to 18:00, follows up once after two business days, unless set", () => {
     const config = loadConfig(env({}));
     expect(config.PASS_APPROVAL_HOURS).toBe(24);
+    expect(config.PASS_REPLY_APPROVAL_HOURS).toBe(24);
     expect([...config.DEALER_SEND_DAYS]).toEqual([1, 2, 3, 4, 5, 6]);
     expect(config.DEALER_SEND_HOURS).toEqual({ start: 8, end: 18 });
     expect([config.DEALER_FOLLOW_UP_AFTER_BUSINESS_DAYS, config.DEALER_FOLLOW_UPS_MAX]).toEqual([
@@ -1318,6 +1320,7 @@ describe("the settings of the Buying Pass", () => {
     expect(config.PASS_CLOSING_NOTE_HOURS).toBe(24);
     for (const name of [
       "PASS_APPROVAL_HOURS",
+      "PASS_REPLY_APPROVAL_HOURS",
       "DEALER_SEND_DAYS",
       "DEALER_SEND_HOURS",
       "DEALER_FOLLOW_UP_AFTER_BUSINESS_DAYS",
@@ -1364,6 +1367,8 @@ describe("the settings of the Buying Pass", () => {
       ["DEALER_SEND_HOURS", "8-18,20-22"],
       ["PASS_APPROVAL_HOURS", "0"],
       ["PASS_APPROVAL_HOURS", "73"],
+      ["PASS_REPLY_APPROVAL_HOURS", "0"],
+      ["PASS_REPLY_APPROVAL_HOURS", "73"],
       ["DEALER_FOLLOW_UP_AFTER_BUSINESS_DAYS", "0"],
       ["DEALER_FOLLOW_UP_AFTER_BUSINESS_DAYS", "11"],
       ["DEALER_FOLLOW_UPS_MAX", "-1"],

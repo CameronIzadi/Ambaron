@@ -820,6 +820,12 @@ const Env = z.object({
    */
   PASS_APPROVAL_HOURS: wholeNumber(1, 72, 24),
   /**
+   * How many hours after the question that shows the buyer an email to a dealer was sent their
+   * whole-message YES may still approve it (docs/dealers.md, "Negotiation"). Later, the email is
+   * withdrawn and a YES goes to the model as any text does.
+   */
+  PASS_REPLY_APPROVAL_HOURS: wholeNumber(1, 72, 24),
+  /**
    * The days of the week a first email or a follow-up is recorded for a dealer, on Florida's
    * clock: ISO weekdays, Monday 1 to Sunday 7, as a list or ranges ("1-6", "1-5", "1,2,3,5").
    * Outside them a due email waits in the plan, never in the outbox.
