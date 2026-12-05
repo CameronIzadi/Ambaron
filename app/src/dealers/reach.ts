@@ -130,10 +130,13 @@ export function reachOf(dealer: DealerRow, suppressions: readonly SuppressionRow
   if (candidates.length > 0) {
     return { kind: "suppressed" };
   }
+  const reason = whyNotReachable(dealer);
   return {
     kind: "not_reachable",
-    reason: whyNotReachable(dealer),
-    refusedAt: dealer.siteState === "refused" ? (dealer.siteRefusedStep ?? null) : null,
+    reason,
+    // Only with site_refused, which the stored reach row's CHECK holds it to: a site refused on a
+    // later page after a visible address was read gives a mail server's reason, and no step.
+    refusedAt: reason === "site_refused" ? (dealer.siteRefusedStep ?? null) : null,
     ...formFactsOf(dealer),
   };
 }

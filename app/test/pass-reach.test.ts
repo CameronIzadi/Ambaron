@@ -37,6 +37,7 @@ import { ensureDealer, logReply, storeSiteReading } from "../src/dealers/directo
 import { FakeSiteReader } from "../src/dealers/fake-site.js";
 import { isFloridaDealerState } from "../src/dealers/florida.js";
 import { StandInMailServers } from "../src/dealers/mail-servers.js";
+import { dealerById, reachOfDealer, recordReach } from "../src/dealers/reach.js";
 import { type DealerSiteReader, SITE_REASONS, type SiteReading } from "../src/dealers/site.js";
 import { ListingCalls } from "../src/listings/calls.js";
 import { ListingDesk } from "../src/listings/desk.js";
@@ -314,6 +315,44 @@ describe("the reach's numbers", () => {
     );
     expect(recorded).toHaveLength(7);
     expect(recorded.every((row) => row.passId === null && row.listingId !== null)).toBe(true);
+  });
+
+  it("stores a mail server's reason with no refused step for a site that refused a later page after its address was read", async () => {
+    const s = setUp({ reader: null });
+    const buyer = await newBuyer();
+    const found = dealerWithCar(s);
+    const listed = await ensureDealer(database.db, {
+      provider: "stand-in",
+      providerRef: found.ref,
+      name: found.name,
+      website: found.website,
+    });
+    await systemRun(database.db, (tx) =>
+      tx.execute(sql`update dealers set published_address = 'sales@refusing.example',
+        address_kind = 'role', address_visible = true, address_mail = 'no_mx',
+        address_mail_checked_at = now(), site_state = 'refused', site_refused_step = 'later_page'
+        where id = ${listed.id}`),
+    );
+    await systemRun(database.db, async (tx) => {
+      const dealer = await dealerById(tx, listed.id);
+      if (!dealer) {
+        throw new Error("no dealer");
+      }
+      const reach = await reachOfDealer(tx, dealer);
+      expect(reach).toMatchObject({ reason: "no_mail_server", refusedAt: null });
+      await recordReach(tx, {
+        customerId: buyer.customerId,
+        key: { searchId: buyer.search.id },
+        dealer,
+        listingId: null,
+        reach,
+        at: new Date(),
+      });
+    });
+    const [row] = await systemRun(database.db, (tx) =>
+      tx.select().from(passDealers).where(eq(passDealers.searchId, buyer.search.id)),
+    );
+    expect([row?.reachReason, row?.refusedStep]).toEqual(["no_mail_server", null]);
   });
 
   it("counts two cars at one dealer once, keeps the cheaper, and stores only the cars it keeps", async () => {

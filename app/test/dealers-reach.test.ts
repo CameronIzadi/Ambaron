@@ -197,6 +197,19 @@ describe("reachOf", () => {
     expect(
       reachOf(dealer({ ...withForm, siteState: "refused", siteRefusedStep: "later_page" }), []),
     ).toMatchObject({ reason: "site_refused", refusedAt: "later_page", hasForm: true });
+    // A later page refused after a visible address was read: the address's reason, and no step,
+    // since the stored row takes a step only with site_refused.
+    for (const addressMail of ["no_mx", "not_known"] as const) {
+      expect(
+        reachOf(
+          dealer({ ...ROLE, addressMail, siteState: "refused", siteRefusedStep: "later_page" }),
+          [],
+        ),
+      ).toMatchObject({
+        reason: addressMail === "no_mx" ? "no_mail_server" : "mail_server_not_known",
+        refusedAt: null,
+      });
+    }
   });
 
   it("gives the form's facts for every dealer, reachable or not", () => {
