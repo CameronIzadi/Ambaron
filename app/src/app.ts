@@ -59,6 +59,7 @@ import {
   applyDeliveryReport,
   applyOptOutReply,
   applyPendingReports,
+  applyStopLink,
   confirmDealerAddress,
   readDealerConfirmation,
   readDealerInvite,
@@ -77,7 +78,7 @@ import type { SesInboundOptions } from "./dealers/ses-inbound.js";
 import { agentNameFault, type DealerSiteReader } from "./dealers/site.js";
 import type { SiteFetch, SiteLookup } from "./dealers/site-net.js";
 import { SnsVerifier } from "./dealers/sns.js";
-import { dealerStopUrl } from "./dealers/stop-link.js";
+import { dealerOfStopToken, dealerStopUrl } from "./dealers/stop-link.js";
 import { type DeletionPass, Deletions } from "./deletion/deletions.js";
 import { PASS_REFUSAL_TEXT } from "./deletion/wording.js";
 import { Router } from "./events/router.js";
@@ -292,6 +293,12 @@ export interface Ambaron {
     ) => ReturnType<typeof acceptDealerInvite>;
     readDealerConfirmation: (token: string) => ReturnType<typeof readDealerConfirmation>;
     confirmDealerAddress: (token: string) => ReturnType<typeof confirmDealerAddress>;
+    /**
+     * The press of a dealership's stop link (docs/dealers.md, "The stop link"): "stopped" when the
+     * token's mac checks and names a dealer on the list, whose no is then recorded for every buyer;
+     * else "invalid", with nothing recorded.
+     */
+    stopDealer: (token: string) => Promise<"stopped" | "invalid">;
   };
   /**
    * The whole messages code acts on by itself past the allowance's grace. A later slice
@@ -1312,6 +1319,13 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       }),
     readDealerConfirmation: (token) => readDealerConfirmation(db, token),
     confirmDealerAddress: (token) => confirmDealerAddress(db, token),
+    stopDealer: async (token) => {
+      const dealerId = dealerOfStopToken(vault, token);
+      if (!dealerId) {
+        return "invalid";
+      }
+      return (await applyStopLink(db, dealerId)) === "stopped" ? "stopped" : "invalid";
+    },
   };
 
   const http = createHttpApp({

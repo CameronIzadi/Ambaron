@@ -143,6 +143,13 @@ export interface PagePolicy {
   baseUrl: string;
   /** The page answered, with 403, to a form posted from another site. Fixed words. */
   refused: () => string;
+  /**
+   * True only for a path whose POST must be taken from any site, because a token in the address
+   * is its whole authority and a mail program posts to it from its own servers: the dealership's
+   * stop link, whose one-click POST (RFC 8058) carries no cookie and no Origin of ours. Every
+   * other path refuses a POST from another site.
+   */
+  postsFromAnySite?: true | undefined;
 }
 
 /**
@@ -170,7 +177,8 @@ export function fromThisSite(c: Context, baseUrl: string): boolean {
 
 /**
  * Gives a path (a Hono pattern, such as "/account/*") the headers of its class, refuses a POST
- * to it from another site, and turns away a posted form over MAX_FORM_BYTES. Call it before the
+ * to it from another site (unless the policy says postsFromAnySite), and turns away a posted form
+ * over MAX_FORM_BYTES. Call it before the
  * path's own routes are added.
  */
 export function registerPagePath(
@@ -192,7 +200,7 @@ export function registerPagePath(
       // kept by a browser or anything in between.
       c.header("Cache-Control", "no-store");
     }
-    if (c.req.method === "POST" && !fromThisSite(c, policy.baseUrl)) {
+    if (c.req.method === "POST" && !policy.postsFromAnySite && !fromThisSite(c, policy.baseUrl)) {
       return c.html(policy.refused(), 403);
     }
     await next();

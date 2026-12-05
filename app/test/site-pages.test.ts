@@ -52,6 +52,8 @@ const PRIVATE_GETS = ["/signup", "/signin", `/sign-in-link/${"x".repeat(43)}`, "
 PRIVATE_GETS.push("/account/details", "/account/privacy");
 PRIVATE_GETS.push(`/dealer-invite/${"x".repeat(43)}`, `/dealer-confirm/${"x".repeat(43)}`);
 PRIVATE_GETS.push(`/join/${"x".repeat(43)}`);
+// A dealer's stop link (docs/dealers.md, "The stop link"): the same button for every token.
+PRIVATE_GETS.push(`/dealer-stop/${"x".repeat(43)}`);
 // The Buying Pass's waitlist from the website (docs/pass-waitlist.md).
 PRIVATE_GETS.push("/waitlist", "/waitlist/leave");
 // The plan's two GETs. Without a session the card page is an ordinary private answer (a redirect
@@ -74,6 +76,9 @@ const PRIVATE_POSTS = [
   `/join/${"x".repeat(43)}`,
   `/dealer-invite/${"x".repeat(43)}`,
   `/dealer-confirm/${"x".repeat(43)}`,
+  // Its POST takes a form from any site (a mail program's one-click), so it is not among the
+  // refusals below: a token it does not know is the dead link's 404.
+  `/dealer-stop/${"x".repeat(43)}`,
   "/calculator",
   "/account/plan/cancel",
   "/account/plan/cancel-now",

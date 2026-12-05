@@ -1841,8 +1841,7 @@ export async function recordDealerNo(
     await suppress(tx, { scope: "address", address: thread.theirAddress }, "opt_out", source);
   }
   if (thread.dealerId) {
-    await suppress(tx, { scope: "dealer", dealerId: thread.dealerId }, "opt_out", source);
-    await withdrawOptIns(tx, thread.dealerId, "opt_out");
+    await dealerSaidNo(tx, thread.dealerId, source);
   }
   await closeThreads(
     tx,
@@ -1860,6 +1859,46 @@ export async function recordDealerNo(
         or(isNull(dealerThreads.reply), eq(dealerThreads.reply, "no_reply")),
       ),
     );
+}
+
+/**
+ * The dealer's part of a dealership's no, shared by a stop from its own sender (recordDealerNo)
+ * and by its stop link (applyStopLink): the dealer is suppressed for every buyer, its opt-ins are
+ * withdrawn and its agreed address cleared. The caller holds the dealer's lock and closes the
+ * threads.
+ */
+async function dealerSaidNo(tx: Tx, dealerId: string, source: NoSource): Promise<void> {
+  await suppress(tx, { scope: "dealer", dealerId }, "opt_out", source);
+  await withdrawOptIns(tx, dealerId, "opt_out");
+}
+
+/** What a suppression recorded from a press of the stop link is kept as read from: no buyer. */
+export const STOP_LINK_SOURCE = "the stop link in an email from Ambaron";
+
+/**
+ * A press of a dealership's stop link (docs/dealers.md, "The stop link"), as the owner, under the
+ * dealer's lock (the one order, src/dealers/locks.ts): when the dealer is on the list, its no is
+ * recorded for every buyer by the rule a stop from its own sender follows for the dealer
+ * (dealerSaidNo), and every buyer's open thread with it is closed with the reason "opt_out". The
+ * buyers are not texted, as for a stop by reply. The source names no buyer and no email. A second
+ * press changes nothing: a suppression is added once, and only open threads are closed. A dealer
+ * not on the list is "unknown", with nothing recorded. The caller has checked the link's mac.
+ */
+export async function applyStopLink(db: Db, dealerId: string): Promise<"stopped" | "unknown"> {
+  return systemRun(db, async (tx) => {
+    await lockDealerKeys(tx, { dealerIds: [dealerId] });
+    const [dealer] = await tx
+      .select({ id: dealers.id })
+      .from(dealers)
+      .where(eq(dealers.id, dealerId))
+      .limit(1);
+    if (!dealer) {
+      return "unknown" as const;
+    }
+    await dealerSaidNo(tx, dealer.id, { note: STOP_LINK_SOURCE });
+    await closeThreads(tx, { dealerId: dealer.id }, "opt_out");
+    return "stopped" as const;
+  });
 }
 
 /**

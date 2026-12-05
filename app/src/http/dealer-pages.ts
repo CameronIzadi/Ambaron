@@ -1,7 +1,8 @@
-// The routes behind a dealer's two links (docs/dealers.md, "The invite and confirmation pages"):
-// GET and POST /dealer-invite/<token>, GET and POST /dealer-confirm/<token>. They are private
-// pages (src/site/policy.ts): no script, no-store, no referrer, and a form posted from another
-// site is refused. The token is in the address and nowhere else: it is handed to the directory's
+// The routes behind a dealer's three links (docs/dealers.md, "The invite and confirmation pages"
+// and "The stop link"): GET and POST /dealer-invite/<token>, /dealer-confirm/<token> and
+// /dealer-stop/<token>. They are private pages (src/site/policy.ts): no script, no-store, no
+// referrer, and a form posted from another site is refused, but on the stop link's path, whose
+// token is its authority. The token is in the address and nowhere else: it is handed to the directory's
 // functions and never logged or written into a page, and the app's error handler logs the route as
 // registered (":token"), never the path as requested.
 //
@@ -19,7 +20,10 @@ import {
   dealerRefusedPage,
   inviteAcceptedPage,
   invitePage,
+  stopPage,
+  stoppedPage,
 } from "../dealers/invite-pages.js";
+import { DEALER_STOP_PATH } from "../dealers/stop-link.js";
 import { registerPagePath } from "../site/policy.js";
 
 /** The three functions the pages call, bound to the app's database and settings (Ambaron.dealerInvitePage). */
@@ -39,6 +43,8 @@ export interface DealerPagesDeps {
   confirmDealerAddress: (
     token: string,
   ) => Promise<{ status: "confirmed"; dealershipName: string } | { status: "invalid" }>;
+  /** The press of a stop link: "stopped" once the dealer's no is recorded, else "invalid". */
+  stopDealer: (token: string) => Promise<"stopped" | "invalid">;
 }
 
 /** The fields of the invite form, in the order the page shows them. */
@@ -77,8 +83,13 @@ export function registerDealerPages(app: Hono, deps: DealerPagesDeps & { baseUrl
   const invitePath = `${DEALER_INVITE_PATH}:token`;
   const confirmPath = `${DEALER_CONFIRM_PATH}:token`;
 
+  const stop = stopPage();
+  const stopped = stoppedPage();
+  const stopPath = `${DEALER_STOP_PATH}:token`;
+
   registerPagePath(app, `${DEALER_INVITE_PATH}*`, "private", policy);
   registerPagePath(app, `${DEALER_CONFIRM_PATH}*`, "private", policy);
+  registerPagePath(app, `${DEALER_STOP_PATH}*`, "private", { ...policy, postsFromAnySite: true });
 
   app.get(invitePath, async (c) => {
     const invite = await deps.readDealerInvite(c.req.param("token"));
@@ -135,8 +146,23 @@ export function registerDealerPages(app: Hono, deps: DealerPagesDeps & { baseUrl
       : c.html(dead, 404);
   });
 
-  // Anything else under either path (no token, or more after it) is a link that does not work.
-  for (const path of [`${DEALER_INVITE_PATH}*`, `${DEALER_CONFIRM_PATH}*`]) {
+  // The stop link (docs/dealers.md, "The stop link"). Its GET stops nothing and reads nothing of
+  // the token: every link gets the same button. Its POST is the one way a no is recorded, from the
+  // button and from a mail program's one-click POST (RFC 8058) alike, which comes from another
+  // site with no cookie: so this path alone takes a POST from any site, and the token's mac is its
+  // authority. The body is not read. The answer is 200 with the page, never a redirect.
+  app.get(stopPath, (c) => c.html(stop));
+  app.post(stopPath, async (c) => {
+    const outcome = await deps.stopDealer(c.req.param("token"));
+    return outcome === "stopped" ? c.html(stopped) : c.html(dead, 404);
+  });
+
+  // Anything else under each path (no token, or more after it) is a link that does not work.
+  for (const path of [
+    `${DEALER_INVITE_PATH}*`,
+    `${DEALER_CONFIRM_PATH}*`,
+    `${DEALER_STOP_PATH}*`,
+  ]) {
     app.on(["GET", "POST"], path, (c) => c.html(dead, 404));
   }
 }
