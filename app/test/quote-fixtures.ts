@@ -8,6 +8,7 @@ import { type DealerEmailVerdicts, dealerEmails } from "../src/db/schema/pass.js
 import { customers, events, listings, searches } from "../src/db/schema.js";
 import { type Claim, customerScope, type Scope, systemRun } from "../src/db/scope.js";
 import type { QuoteLine } from "../src/dealers/quotes.js";
+import { domainOf } from "../src/dealers/sender.js";
 import { openThread } from "../src/dealers/threads.js";
 
 export const NOW = new Date("2026-11-29T17:00:00Z");
@@ -93,9 +94,14 @@ export async function addInbound(
     from?: string;
     verdicts?: DealerEmailVerdicts | null;
     theirAddress?: string;
+    /** The envelope sender's domain; the From address's own domain unless given. */
+    envelopeDomain?: string | null;
+    /** The DKIM signatures' domains; one, the From address's own domain, unless given. */
+    dkimDomains?: string[];
   } = {},
 ): Promise<{ eventId: string; emailId: string }> {
   const eventId = await addEvent(database, scope.customerId, to);
+  const fromDomain = domainOf(over.from ?? DEALER);
   const [email] = await scope.run((tx) =>
     tx
       .insert(dealerEmails)
@@ -113,6 +119,8 @@ export async function addInbound(
         ],
         eventId,
         verdicts: over.verdicts === undefined ? PASS : over.verdicts,
+        envelopeDomain: over.envelopeDomain === undefined ? fromDomain : over.envelopeDomain,
+        dkimDomains: over.dkimDomains ?? [fromDomain],
         senderMatches: (over.from ?? DEALER) === (over.theirAddress ?? DEALER),
         afterClose: false,
       })
@@ -165,6 +173,8 @@ export async function newBuyer(
     vin?: string;
     /** The thread's dealer address, when not DEALER. */
     theirAddress?: string;
+    envelopeDomain?: string | null;
+    dkimDomains?: string[];
   } = {},
 ): Promise<Buyer> {
   const [customer] = await systemRun(database.db, (tx) =>

@@ -344,6 +344,20 @@
       "when": 1796434554115,
       "tag": "0048_picture_uploads_rights",
       "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "7",
+      "when": 1796491202242,
+      "tag": "0049_dealer_email_authentication",
+      "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1796491212216,
+      "tag": "0050_dealer_email_authentication_rights",
+      "breakpoints": true
     }
   ]
 }

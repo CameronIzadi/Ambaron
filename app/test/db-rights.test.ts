@@ -2304,6 +2304,73 @@ describe("the dealer channel's tables", () => {
     }
   });
 
+  it("lets a run read the two authentication facts where it reads the verdicts, and change neither", async () => {
+    const scope = await newScope();
+    const thread = await addThread(scope);
+    const eventId = await addDealerEvent(scope, thread.ourAddress);
+    const [email] = await scope.run((tx) =>
+      tx
+        .insert(dealerEmails)
+        .values({
+          customerId: scope.customerId,
+          threadId: thread.id,
+          direction: "in",
+          fromAddress: "sales@dealer.example",
+          toAddress: thread.ourAddress,
+          subject: "Re: quote",
+          text: "Out the door is $27,412.",
+          eventId,
+          verdicts: { spam: "pass", virus: "pass", spf: "pass", dkim: "pass", dmarc: "gray" },
+          envelopeDomain: "bounce.dealer.example",
+          dkimDomains: ["dealer.example"],
+          senderMatches: true,
+          afterClose: false,
+        })
+        .returning({ id: dealerEmails.id }),
+    );
+    const read = await scope.run((tx) =>
+      tx
+        .select({ envelope: dealerEmails.envelopeDomain, dkim: dealerEmails.dkimDomains })
+        .from(dealerEmails)
+        .where(eq(dealerEmails.id, email?.id ?? "")),
+    );
+    expect(read).toEqual([{ envelope: "bounce.dealer.example", dkim: ["dealer.example"] }]);
+    for (const set of [{ envelopeDomain: "other.example" }, { dkimDomains: ["other.example"] }]) {
+      expect(
+        await refusal(
+          scope.run((tx) =>
+            tx
+              .update(dealerEmails)
+              .set(set)
+              .where(eq(dealerEmails.id, email?.id ?? "")),
+          ),
+        ),
+      ).toContain("permission denied");
+    }
+    // The facts are an inbound email's, in lower case.
+    const another = await addDealerEvent(scope, thread.ourAddress);
+    expect(
+      await refusal(
+        scope.run((tx) =>
+          tx.insert(dealerEmails).values({
+            customerId: scope.customerId,
+            threadId: thread.id,
+            direction: "in",
+            fromAddress: "sales@dealer.example",
+            toAddress: thread.ourAddress,
+            subject: "Re: quote",
+            text: "Hello",
+            eventId: another,
+            verdicts: { spam: "pass", virus: "pass", spf: "pass", dkim: "pass", dmarc: "gray" },
+            envelopeDomain: "Dealer.example",
+            senderMatches: true,
+            afterClose: false,
+          }),
+        ),
+      ),
+    ).toContain("dealer_emails_authentication_check");
+  });
+
   it("lets a run store an email only on its own link, and never name its place in the order", async () => {
     const scope = await newScope();
     const thread = await addThread(scope);

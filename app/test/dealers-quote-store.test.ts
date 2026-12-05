@@ -365,7 +365,19 @@ describe("who a quote is from, and which run", () => {
     expect(await quotesOf(buyer)).toEqual([]);
   });
 
+  it("takes an email whose DMARC was gray when SPF or DKIM passed for the From domain itself", async () => {
+    const gray = { spam: "pass", virus: "pass", spf: "pass", dkim: "pass", dmarc: "gray" } as const;
+    for (const over of [
+      { verdicts: gray, envelopeDomain: "coral-springs-honda.example", dkimDomains: [] },
+      { verdicts: gray, envelopeDomain: null, dkimDomains: ["mail.coral-springs-honda.example"] },
+    ]) {
+      const buyer = await newBuyer(database, over);
+      expect((await store.record(draft(buyer))).status, JSON.stringify(over)).toBe("recorded");
+    }
+  });
+
   it("refuses an email that is not the dealership's own, and so does the database", async () => {
+    const gray = { spam: "pass", virus: "pass", spf: "pass", dkim: "pass", dmarc: "gray" } as const;
     for (const over of [
       { from: "someone@other-domain.example" },
       {
@@ -377,6 +389,14 @@ describe("who a quote is from, and which run", () => {
           dmarc: "fail",
         } as const,
       },
+      // DMARC gray, and neither SPF nor DKIM for the From domain: the dealer's mail vendor's.
+      {
+        verdicts: gray,
+        envelopeDomain: "bounce.dealer-crm.example",
+        dkimDomains: ["dealer-crm.example"],
+      },
+      // Stored before the two facts were kept.
+      { verdicts: gray, envelopeDomain: null, dkimDomains: [] },
     ]) {
       const buyer = await newBuyer(database, over);
       expect(await store.record(draft(buyer)), JSON.stringify(over)).toEqual({

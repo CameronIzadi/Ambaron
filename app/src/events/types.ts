@@ -117,6 +117,8 @@ export type BillingChanged = z.infer<typeof BillingChanged>;
 export const DEALER_TEXT_MAX = 20_000;
 /** The most attachments of one dealer's email that are listed. */
 export const DEALER_ATTACHMENTS_MAX = 20;
+/** The most DKIM signatures of one dealer's email that are kept (src/dealers/ses-inbound.ts). */
+export const DKIM_DOMAINS_MAX = 10;
 /** The words a provider's verdict on a dealer's email is kept in. */
 export const VERDICT_WORDS = ["pass", "fail", "gray", "unknown"] as const;
 
@@ -176,6 +178,17 @@ export const DealerMessage = z.object({
       dmarc: z.enum(VERDICT_WORDS),
     })
     .optional(),
+  /**
+   * The domain of the envelope sender, lower case, as the provider's signed notice gives it (SES's
+   * `mail.source`), when it gives one. With dkimDomains, what code holds the From domain against
+   * when DMARC was gray or not reported (src/dealers/sender.ts).
+   */
+  envelopeDomain: z.string().min(1).max(253).optional(),
+  /**
+   * The `d=` domain of each DKIM-Signature header of the mail, lower case, "" for a header whose
+   * domain could not be read, at most DKIM_DOMAINS_MAX; left out when the mail was not signed.
+   */
+  dkimDomains: z.array(z.string().max(253)).max(DKIM_DOMAINS_MAX).optional(),
 });
 export type DealerMessage = z.infer<typeof DealerMessage>;
 export type DealerVerdicts = NonNullable<DealerMessage["verdicts"]>;

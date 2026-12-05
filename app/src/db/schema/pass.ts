@@ -423,6 +423,19 @@ export const dealerEmails = pgTable(
     /** The provider's verdicts on an inbound email. Null for an outgoing one. */
     verdicts: jsonb("verdicts").$type<DealerEmailVerdicts>(),
     /**
+     * For an inbound email: the domain of its envelope sender as the provider's signed notice gave
+     * it (SES's `mail.source`), lower case; null when it gave none, for one stored before the
+     * column, and for an outgoing one. Kept raw, beside the verdicts: who the dealership is is
+     * worked out from it when asked (src/dealers/sender.ts).
+     */
+    envelopeDomain: text("envelope_domain"),
+    /**
+     * For an inbound email: the `d=` domain of each DKIM-Signature header, lower case, "" for one
+     * that could not be read; empty when unsigned, for one stored before the column, and for an
+     * outgoing one.
+     */
+    dkimDomains: text("dkim_domains").array().notNull().default([]),
+    /**
      * For an inbound email: whether its sender is the thread's other side. Mail to a thread's
      * address from anyone else is kept, and marked so. Null for an outgoing one.
      */

@@ -200,25 +200,31 @@ export async function sendInThread(
   return { status: sent.status, actionId: recorded.action.id };
 }
 
-/** A dealer's reply to a thread, delivered to the webhook as SES and SNS would deliver it. */
+/**
+ * A dealer's reply to a thread, delivered to the webhook as SES and SNS would deliver it. Its
+ * envelope sender is the stand-in's, `bounce@dealer.example`, aligned with the default sender's
+ * domain, unless `source` is given; it carries a DKIM signature for each of `dkim`'s domains.
+ */
 export async function replyFromDealer(
   h: Harness,
   fake: FakeDealerEmail,
   thread: { ourAddress: string },
   text: string,
   from = "Pat at the dealer <sales@dealer.example>",
-  options: { dmarc?: string; html?: string } = {},
+  options: { dmarc?: string; html?: string; source?: string; dkim?: string[] } = {},
 ): Promise<Response> {
   const { body } = fake.receive(
     rawMail({
       to: thread.ourAddress,
       from,
       ...(options.html !== undefined ? { html: options.html } : { text }),
+      ...(options.dkim ? { dkimSignatures: options.dkim.map((d) => `v=1; d=${d}; b=q`) } : {}),
     }),
     [thread.ourAddress],
     {
       at: h.clock.now(),
       ...(options.dmarc ? { verdicts: { dmarc: options.dmarc } } : {}),
+      ...(options.source !== undefined ? { source: options.source } : {}),
     },
   );
   return h.ambaron.http.request("/webhooks/dealer-email", {

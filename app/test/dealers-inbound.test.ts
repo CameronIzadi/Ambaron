@@ -107,7 +107,54 @@ describe("a mail SES received for one of our addresses", () => {
       inReplyTo: "<first@email.amazonses.com>",
       references: ["<first@email.amazonses.com>", "<reply.0@mail.dealer.example>"],
       verdicts: { spam: "gray", virus: "pass", spf: "pass", dkim: "unknown", dmarc: "fail" },
+      // The stand-in's envelope sender is bounce@dealer.example; the mail carries no signature.
+      envelopeDomain: "dealer.example",
     });
+  });
+
+  it("keeps the envelope sender's domain from the notice and every DKIM signature's d= domain", async () => {
+    const fake = new FakeDealerEmail();
+    const { body } = fake.receive(
+      rawMail({
+        text: "Hello",
+        dkimSignatures: [
+          "v=1; a=rsa-sha256; c=relaxed/relaxed; d=Mail.Dealer.example; s=sel;\r\n h=from:to; bh=abc=; b=xyz",
+          "d=amazonses.com; v=1; a=rsa-sha256; s=x; b=q",
+          "v=1; a=rsa-sha256; s=nodomain; b=q",
+          "v=1; d=not a domain; b=q",
+        ],
+      }),
+      [OURS],
+      { source: "Bounces+123@Bounce.Dealer.example" },
+    );
+    const event = onlyEvent(
+      await readSesNotice(options(fake.store), STAND_IN_SES.topicArn, messageOf(body)),
+    );
+    expect(event.envelopeDomain).toBe("bounce.dealer.example");
+    expect(event.dkimDomains).toEqual(["mail.dealer.example", "amazonses.com", "", ""]);
+  });
+
+  it("keeps no envelope domain for an empty or unreadable envelope sender, and no list when unsigned", async () => {
+    for (const source of ["", "<>", "no-at-sign", "x@under_score.example", "x@-bad.example"]) {
+      const fake = new FakeDealerEmail();
+      const { body } = fake.receive(rawMail({ text: "Hello" }), [OURS], { source });
+      const event = onlyEvent(
+        await readSesNotice(options(fake.store), STAND_IN_SES.topicArn, messageOf(body)),
+      );
+      expect(event.envelopeDomain, source).toBeUndefined();
+      expect(event.dkimDomains, source).toBeUndefined();
+    }
+  });
+
+  it("marks a list of signatures cut at the cap, so that it can never be read as all aligned", async () => {
+    const fake = new FakeDealerEmail();
+    const many = Array.from({ length: 12 }, () => "v=1; d=dealer.example; b=q");
+    const { body } = fake.receive(rawMail({ text: "Hello", dkimSignatures: many }), [OURS]);
+    const event = onlyEvent(
+      await readSesNotice(options(fake.store), STAND_IN_SES.topicArn, messageOf(body)),
+    );
+    expect(event.dkimDomains).toHaveLength(10);
+    expect(event.dkimDomains?.at(-1)).toBe("");
   });
 
   it("takes the plain text over the HTML, and the library's text when there is only HTML", async () => {

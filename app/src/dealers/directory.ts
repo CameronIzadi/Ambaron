@@ -49,7 +49,7 @@ import { cleanMailText } from "./clean-mail.js";
 import { lockDealerKeys } from "./locks.js";
 import { holdsOptOutPhrase, isOptOutReply } from "./no.js";
 import { type DealerRecord, isSuppressed } from "./reach.js";
-import { domainOf, isDealershipSender } from "./sender.js";
+import { authFactsOf, domainOf, isDealershipSender } from "./sender.js";
 import type { SendOutcome } from "./ses-inbound.js";
 import type { SiteReading } from "./site.js";
 import { type DealerEmailAdapter, isSendableAddress } from "./types.js";
@@ -1143,7 +1143,12 @@ export async function recordThreadOptInIn(
     !event ||
     !sender ||
     !isDealershipSender(
-      { direction: "in", fromAddress: sender, verdicts: event.verdicts ?? null },
+      {
+        direction: "in",
+        fromAddress: sender,
+        verdicts: event.verdicts ?? null,
+        ...authFactsOf(event),
+      },
       email,
     )
   ) {
@@ -1710,7 +1715,12 @@ export async function applyOptOutReply(
     const authenticated =
       sender !== undefined &&
       isDealershipSender(
-        { direction: "in", fromAddress: sender, verdicts: event.verdicts ?? null },
+        {
+          direction: "in",
+          fromAddress: sender,
+          verdicts: event.verdicts ?? null,
+          ...authFactsOf(event),
+        },
         thread,
       );
     if (!authenticated) {
@@ -1826,7 +1836,12 @@ export async function applyOptOutPhrase(
       !thread ||
       sender === undefined ||
       !isDealershipSender(
-        { direction: "in", fromAddress: sender, verdicts: event.verdicts ?? null },
+        {
+          direction: "in",
+          fromAddress: sender,
+          verdicts: event.verdicts ?? null,
+          ...authFactsOf(event),
+        },
         thread,
       )
     ) {

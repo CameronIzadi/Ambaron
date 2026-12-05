@@ -113,3 +113,18 @@ export function cleanSender(address: string | undefined): string {
   const lower = (address ?? "").trim().toLowerCase();
   return lower.length <= 254 && SENDER.test(lower) ? lower : DEALER_NO_SENDER;
 }
+
+// A domain name as DNS writes one: two labels or more of letters, digits and inner hyphens, each
+// at most 63 long. No trailing dot, no underscore, no space.
+const DOMAIN_NAME =
+  /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+
+/**
+ * An authenticated domain (an envelope sender's, a DKIM signature's) in lower case, or undefined
+ * when it is not a domain name in DNS's own form. Only compared with a From address's domain
+ * (src/dealers/sender.ts), never sent to or looked up.
+ */
+export function cleanDomainName(domain: string | undefined): string | undefined {
+  const lower = (domain ?? "").trim().toLowerCase();
+  return lower.length <= 253 && DOMAIN_NAME.test(lower) ? lower : undefined;
+}

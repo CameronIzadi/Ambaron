@@ -16,6 +16,8 @@ export interface RawMailParts {
   /** The HTML part. Left out, the mail has none. */
   html?: string | undefined;
   attachments?: { name: string; contentType: string; bytes: Uint8Array; inline?: boolean }[];
+  /** Whole DKIM-Signature header values, each written as its own header above the rest. */
+  dkimSignatures?: string[];
 }
 
 /** A whole message in MIME, as bytes. */
@@ -23,6 +25,7 @@ export function rawMail(parts: RawMailParts): Uint8Array {
   const boundary = "----=_Part_0_ambaron_test";
   const alternative = "----=_Alt_0_ambaron_test";
   const headers = [
+    ...(parts.dkimSignatures ?? []).map((value) => `DKIM-Signature: ${value}`),
     `From: ${parts.from ?? "Pat at Northside <sales@dealer.example>"}`,
     `To: ${parts.to ?? "q-abcdefghijkmnpqr@deals.example.org"}`,
     `Subject: ${parts.subject ?? "Re: 2024 Honda CR-V EX"}`,

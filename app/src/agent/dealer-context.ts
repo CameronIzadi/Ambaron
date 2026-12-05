@@ -123,6 +123,8 @@ export async function dealerRunContext(
         direction: dealerEmails.direction,
         fromAddress: dealerEmails.fromAddress,
         verdicts: dealerEmails.verdicts,
+        envelopeDomain: dealerEmails.envelopeDomain,
+        dkimDomains: dealerEmails.dkimDomains,
       })
       .from(dealerEmails)
       .where(eq(dealerEmails.threadId, input.threadId))

@@ -63,6 +63,35 @@ export interface MailSummary {
   inReplyTo: string | undefined;
   references: string[];
   attachments: { filename: string | undefined; contentType: string; size: number }[];
+  /**
+   * The `d=` tag of each DKIM-Signature header of the message itself, in the order they came, as
+   * written (dkimDomainsOf); empty when it has none.
+   */
+  dkimSigners: (string | undefined)[];
+}
+
+/**
+ * The `d=` tag of each DKIM-Signature header, from the value mailparser gives for the header:
+ * the library parses its tag list (libmime's parseHeaderValue, comments kept), the first tag as
+ * `value` and the rest in `params` by lower-cased name. Undefined for a header with no `d=` that
+ * can be read. Nothing else of the signature is read, and nothing is checked here.
+ */
+export function dkimDomainsOf(header: unknown): (string | undefined)[] {
+  const list = header === undefined ? [] : Array.isArray(header) ? header : [header];
+  return list.map((entry) => {
+    if (typeof entry !== "object" || entry === null) {
+      return undefined;
+    }
+    const { value, params } = entry as { value?: unknown; params?: Record<string, unknown> };
+    const tagged = params?.d;
+    if (typeof tagged === "string") {
+      return tagged;
+    }
+    // A signature whose first tag is d= (the order of tags is free): the library keeps the first
+    // as the header's value.
+    const first = typeof value === "string" ? /^\s*d\s*=(.*)$/i.exec(value) : null;
+    return first?.[1];
+  });
 }
 
 /**
@@ -140,6 +169,7 @@ export function summarizeRawMessage(bytes: Uint8Array): Promise<MailSummary> {
           (value): value is string => typeof value === "string",
         ),
         attachments,
+        dkimSigners: dkimDomainsOf(header("dkim-signature")),
       });
     });
     parser.end(Buffer.from(bytes));

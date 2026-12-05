@@ -23,9 +23,15 @@
  * here; the router removes card numbers and our own links before anything is stored.
  */
 
-import { DEALER_ATTACHMENTS_MAX, DealerMessage, type DealerVerdicts } from "../events/types.js";
+import {
+  DEALER_ATTACHMENTS_MAX,
+  DealerMessage,
+  type DealerVerdicts,
+  DKIM_DOMAINS_MAX,
+} from "../events/types.js";
 import {
   cleanContentType,
+  cleanDomainName,
   cleanFileName,
   cleanMailText,
   cleanSender,
@@ -191,6 +197,31 @@ function threadingOf(
 }
 
 /**
+ * The two facts code holds a From domain against when DMARC was gray or not reported
+ * (src/dealers/sender.ts): the domain of the envelope sender, from the signed notification's
+ * `mail.source` ("the envelope MAIL FROM address", SES's developer guide, read 2026-12-05), and
+ * the `d=` domain of every DKIM-Signature header of the mail itself, each in DNS's form or ""
+ * (never aligned) when it is not, at most DKIM_DOMAINS_MAX: one more than that makes the last ""
+ * so that "every signature is the From domain's" can never hold for a list cut short.
+ */
+export function authenticationOf(
+  source: unknown,
+  signers: readonly (string | undefined)[],
+): Pick<DealerMessage, "envelopeDomain" | "dkimDomains"> {
+  // An empty envelope sender (a bounce's "<>") or one with no "@" names no domain.
+  const at = typeof source === "string" && source.length <= 254 ? source.lastIndexOf("@") : -1;
+  const envelopeDomain =
+    typeof source === "string" && at > 0 ? cleanDomainName(source.slice(at + 1)) : undefined;
+  const signed = signers.map((signer) => cleanDomainName(signer) ?? "");
+  const dkimDomains =
+    signed.length > DKIM_DOMAINS_MAX ? [...signed.slice(0, DKIM_DOMAINS_MAX - 1), ""] : signed;
+  return {
+    ...(envelopeDomain !== undefined ? { envelopeDomain } : {}),
+    ...(dkimDomains.length > 0 ? { dkimDomains } : {}),
+  };
+}
+
+/**
  * Reads one SNS Notification's Message, already checked, from the topic it came from. Throws
  * only when the stored message cannot be read from the store, so that the route answers with an
  * error and SNS sends the notification again.
@@ -311,6 +342,7 @@ async function readReceipt(
     bytes: part.size,
   }));
   const threading = threadingOf(parsed);
+  const authentication = authenticationOf(mail?.source, parsed.dkimSigners);
   const events: DealerMessage[] = [];
   for (const to of recipients) {
     const event = DealerMessage.safeParse({
@@ -325,6 +357,7 @@ async function readReceipt(
       attachments,
       ...threading,
       verdicts,
+      ...authentication,
     });
     if (!event.success) {
       // Checked here so the router never drops, in silence, an event this file built.
