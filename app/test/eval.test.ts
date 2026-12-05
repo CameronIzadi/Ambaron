@@ -568,13 +568,15 @@ describe("the eval's spending", () => {
 
   it("stops in the middle of a scenario when the next call could pass the budget, and writes what it has", async () => {
     // Each answer reports a costly call: 12,000 input and 8,000 output tokens on Sol is 10.4
-    // cents, which is inside what the request could have held (about 12 cents at its worst).
+    // cents, which is inside what the request could have held. The worst case of the first
+    // call is priced from the request's bytes, and with the Buying Pass's tools it is about 20
+    // cents: the budget holds one such call, and not a second after the 10.4 spent.
     const stub = stubApi({ input_tokens: 12_000, output_tokens: 8000 });
     const { out, lines, deps } = setUp(stub, SPEND);
     const outcome = await runEval(
       [
         "--budget",
-        "0.20",
+        "0.30",
         "--max-calls",
         "50",
         "--profiles",
@@ -591,7 +593,7 @@ describe("the eval's spending", () => {
     // The second text's call was refused before it left.
     expect(stub.requests).toHaveLength(1);
     expect(outcome.spentDollars).toBeCloseTo(0.104, 10);
-    expect(outcome.spentDollars).toBeLessThanOrEqual(0.2);
+    expect(outcome.spentDollars).toBeLessThanOrEqual(0.3);
 
     const result = readResult(outcome.outDir, "sol-medium");
     expect(result.scenarios).toHaveLength(1);
