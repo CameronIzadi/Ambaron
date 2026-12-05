@@ -50,16 +50,38 @@ export interface SendResult {
   /**
    * Set when the provider definitely refused the text with its pictures, so that nothing of it
    * was queued, and then took the text's words alone in a second request (src/channels/linq.ts).
-   * The text went out without its pictures. What the first refusal was, as two numbers: the
-   * HTTP status and the provider's own code. Never the provider's words.
+   * The text went out without its pictures. What the first refusal was: the HTTP status, the
+   * provider's own code and, when it gave one in a plain form, its id for the request. Never the
+   * provider's words.
    */
-  picturesLeftOut?: { status: number; code: number } | undefined;
+  picturesLeftOut?: ProviderRefusal | undefined;
   /**
    * The provider's word on the chat's health, when its answer carried one in a form the adapter
    * could read whole (Linq's chat.health_status, read strictly by readLinqHealth). Never a
    * reason to fail a send: an answer without one, or with one that cannot be read, leaves it out.
    */
   chatHealth?: ChatHealth | undefined;
+}
+
+/**
+ * What is kept of a provider's definite refusal: two numbers and, when the provider gave one that
+ * passes isProviderTraceId, its own id for the refused request (Linq's `trace_id`, or its
+ * `X-Trace-ID` header), so that the refusal can be looked up with the provider's support. The id
+ * is the provider's label for its request, not its words: no message of the provider's is kept.
+ */
+export interface ProviderRefusal {
+  status: number;
+  code: number;
+  traceId?: string | undefined;
+}
+
+/**
+ * True for a provider's id of a request that is safe to store and print: 1 to 64 letters, digits,
+ * dashes and underscores, the form of a W3C trace id (32 hexadecimal characters) or a UUID. Any
+ * other value is dropped, never stored.
+ */
+export function isProviderTraceId(value: unknown): value is string {
+  return typeof value === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(value);
 }
 
 /**

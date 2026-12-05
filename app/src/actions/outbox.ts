@@ -15,7 +15,9 @@ import {
   type Adapters,
   type ChatHealth,
   DefiniteFailure,
+  isProviderTraceId,
   type OutboundPart,
+  type ProviderRefusal,
   RecipientOptedOut,
 } from "../channels/types.js";
 import type { Clock } from "../core/clock.js";
@@ -387,14 +389,17 @@ interface Sent {
 
 /**
  * Kept on a text recorded as sent whose pictures the provider refused, so that it went out as
- * its words alone (SendResult.picturesLeftOut): fixed words and the two numbers of the refusal,
- * never the provider's words. The status stays "sent", which is what every reader of an
- * action goes by; the note is for a person reading the record.
+ * its words alone (SendResult.picturesLeftOut): fixed words, the two numbers of the refusal and
+ * the provider's id for the refused request when it is in the plain form isProviderTraceId
+ * takes, so that the refusal can be looked up with the provider; never the provider's words. The
+ * status stays "sent", which is what every reader of an action goes by; the note is for a person
+ * reading the record.
  */
-export function picturesLeftOutNote(refusal: { status: number; code: number }): string {
+export function picturesLeftOutNote(refusal: ProviderRefusal): string {
   const numbers = [
     ...(smallWhole(refusal.status) ? [`HTTP ${refusal.status}`] : []),
     ...(smallWhole(refusal.code) ? [`code ${refusal.code}`] : []),
+    ...(isProviderTraceId(refusal.traceId) ? [`trace ${refusal.traceId}`] : []),
   ];
   return `${PICTURES_LEFT_OUT}${numbers.length > 0 ? ` (${numbers.join(", ")})` : ""}`;
 }

@@ -5,7 +5,12 @@
 
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { carParts, inCarOrder, picturesLeftOutNote } from "../src/actions/outbox.js";
+import {
+  carParts,
+  inCarOrder,
+  PICTURES_LEFT_OUT,
+  picturesLeftOutNote,
+} from "../src/actions/outbox.js";
 import { MessagePayload } from "../src/actions/payloads.js";
 import type { ModelRequest } from "../src/agent/model.js";
 import { call } from "../src/agent/models/scripted.js";
@@ -33,6 +38,9 @@ import {
   toolOutputs,
 } from "./helpers.js";
 import { DOT, realPhotos, visorRow } from "./listing-fixtures.js";
+
+/** A provider's id for a refused request, in the form of a W3C trace id. Made up. */
+const TRACE = "2eff5df5c6f688733c007523c4d61cd9";
 
 let database: Database;
 beforeAll(async () => {
@@ -345,7 +353,7 @@ describe("a text that carries cars", () => {
       { photo_urls: realPhotos(6, "crv") },
       { photo_urls: realPhotos(6, "cx5") },
     ]);
-    h.messaging.refusePictures = { status: 400, code: 1005 };
+    h.messaging.refusePictures = { status: 400, code: 1005, traceId: TRACE };
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
       const { action, result } = await sendCars(
@@ -372,17 +380,34 @@ describe("a text that carries cars", () => {
         tx.select().from(actions).where(eq(actions.id, action.id)),
       );
       expect(stored?.status).toBe("sent");
-      expect(stored?.error).toBe(picturesLeftOutNote({ status: 400, code: 1005 }));
-      expect(stored?.error).toContain("(HTTP 400, code 1005)");
+      const note = picturesLeftOutNote({ status: 400, code: 1005, traceId: TRACE });
+      expect(stored?.error).toBe(note);
+      // The provider's id for the refused request rides with the numbers, in the record and the
+      // log line, so that the refusal can be looked up with the provider.
+      expect(stored?.error).toContain(`(HTTP 400, code 1005, trace ${TRACE})`);
       // The buyer read the cards, so the cars count as shown.
       for (const row of rows) {
         expect((await statusOf(scope, row.id))?.status).toBe("shown");
       }
       expect(warn.mock.calls.map((args) => String(args[0]))).toEqual([
-        `outbox: text ${action.id} ${picturesLeftOutNote({ status: 400, code: 1005 })}`,
+        `outbox: text ${action.id} ${note}`,
       ]);
     } finally {
       warn.mockRestore();
+    }
+  });
+
+  it("writes the note of a refusal from its numbers and a plain trace id, and drops anything else", () => {
+    expect(picturesLeftOutNote({ status: 400, code: 1005 })).toBe(
+      `${PICTURES_LEFT_OUT} (HTTP 400, code 1005)`,
+    );
+    expect(picturesLeftOutNote({ status: 400, code: 1005, traceId: TRACE })).toBe(
+      `${PICTURES_LEFT_OUT} (HTTP 400, code 1005, trace ${TRACE})`,
+    );
+    for (const traceId of ["", "has spaces", "x".repeat(65), "a<b>", "https://p.test/x"]) {
+      expect(picturesLeftOutNote({ status: 400, code: 1005, traceId })).toBe(
+        `${PICTURES_LEFT_OUT} (HTTP 400, code 1005)`,
+      );
     }
   });
 

@@ -476,6 +476,130 @@ describe("the Linq adapter", () => {
     expect(result.message).not.toContain(note);
   });
 
+  describe("Linq's trace id of a refused request", () => {
+    // In the form Linq's API contract shows one (a W3C trace id), made up for these tests.
+    const BODY_TRACE = "2eff5df5c6f688733c007523c4d61cd9";
+    const HEADER_TRACE = "8af9171a45022df2eb74ba4e4c83be0f";
+
+    /** Linq's error body with `trace` as its trace_id (left out when undefined) and a header. */
+    function refusedWith(
+      status: number,
+      code: number,
+      trace: unknown,
+      header?: string,
+      message = "Linq said no",
+    ): Response {
+      return new Response(
+        JSON.stringify({
+          success: false,
+          error: { status, code, message, doc_url: "https://docs.linqapp.com/error/" },
+          ...(trace === undefined ? {} : { trace_id: trace }),
+        }),
+        { status, headers: header === undefined ? {} : { "X-Trace-ID": header } },
+      );
+    }
+
+    it("is kept from the error body, before the header", async () => {
+      const { fn } = fakeFetch(() => refusedWith(400, 1005, BODY_TRACE, HEADER_TRACE));
+      const result = await outcome(adapter(fn).send(hello, "k"));
+      expect(result.definite).toBe(true);
+      expect(result.message).toContain(
+        `Linq refused the text and nothing was queued: HTTP 400, Linq code 1005, Linq trace ${BODY_TRACE}`,
+      );
+      expect(result.message).not.toContain(HEADER_TRACE);
+    });
+
+    it("is kept from the X-Trace-ID header when the body has none that can be kept", async () => {
+      for (const body of [undefined, null, 42, "not a plain id", "x".repeat(65)]) {
+        const { fn } = fakeFetch(() => refusedWith(400, 1005, body, HEADER_TRACE));
+        const result = await outcome(adapter(fn).send(hello, "k"));
+        expect(result.definite).toBe(true);
+        expect(result.message).toContain(`Linq code 1005, Linq trace ${HEADER_TRACE}`);
+      }
+    });
+
+    it("is dropped when neither is in the plain form, and the refusal stands without it", async () => {
+      const malformed = [
+        "has spaces in it",
+        "a<b>",
+        "x".repeat(65),
+        "",
+        "dot.ted",
+        "https://linq.test/t",
+      ];
+      for (const body of malformed) {
+        for (const header of [undefined, ...malformed]) {
+          const { fn } = fakeFetch(() => refusedWith(400, 1005, body, header));
+          const result = await outcome(adapter(fn).send(hello, "k"));
+          expect(result.definite).toBe(true);
+          expect(result.message).toContain(
+            "Linq refused the text and nothing was queued: HTTP 400, Linq code 1005",
+          );
+          expect(result.message).not.toContain("trace");
+        }
+      }
+    });
+
+    it("is dropped when it is something we sent: the API key, the key or the words", async () => {
+      for (const echoed of [API_KEY, API_KEY.toUpperCase(), "the-action-key", "Hello"]) {
+        const { fn } = fakeFetch(() => refusedWith(400, 1005, echoed, echoed));
+        const result = await outcome(adapter(fn).send(hello, "the-action-key"));
+        expect(result.definite).toBe(true);
+        expect(result.message).not.toContain("trace");
+        expect(result.message).not.toContain(echoed);
+      }
+    });
+
+    it("never brings Linq's message with it", async () => {
+      const words = "Parameter validation failed for the attachment";
+      const { fn } = fakeFetch(() => refusedWith(400, 1005, BODY_TRACE, HEADER_TRACE, words));
+      const result = await outcome(adapter(fn).send(hello, "k"));
+      expect(result.message).toContain(BODY_TRACE);
+      expect(result.message).not.toContain("validation");
+      expect(result.message).not.toContain("docs.linqapp.com");
+    });
+
+    it("is kept on a refusal because the buyer opted out, and on an answer that is not a clear refusal", async () => {
+      const optedOut = fakeFetch(() => refusedWith(403, 2024, BODY_TRACE));
+      const refused = await outcome(adapter(optedOut.fn).send(hello, "k"));
+      expect(refused.definite).toBe(true);
+      expect(refused.message).toContain(`Linq code 2024, Linq trace ${BODY_TRACE}`);
+
+      const unclear = fakeFetch(() => refusedWith(503, 2005, undefined, HEADER_TRACE));
+      const unknown = await outcome(adapter(unclear.fn).send(hello, "k"));
+      expect(unknown.definite).toBe(false);
+      expect(unknown.message).toContain(
+        `HTTP 503 is not a clear refusal by Linq, so it is not known whether the text went out (Linq code 2005, Linq trace ${HEADER_TRACE})`,
+      );
+    });
+
+    it("comes back with the words alone after a refusal of the pictures", async () => {
+      let tries = 0;
+      const { fn } = fakeFetch(() => {
+        tries += 1;
+        return tries === 1 ? refusedWith(400, 1005, BODY_TRACE) : acceptedResponse(uuid(77));
+      });
+      const sent = await adapter(fn).send(
+        { ...hello, media: [{ url: "https://cdn.test/a.jpg" }] },
+        "k",
+      );
+      expect(sent).toEqual({
+        providerRef: uuid(77),
+        picturesLeftOut: { status: 400, code: 1005, traceId: BODY_TRACE },
+      });
+      // A refusal with no trace id that can be kept leaves the field out.
+      tries = 0;
+      const none = fakeFetch(() => {
+        tries += 1;
+        return tries === 1 ? refusedWith(400, 1005, "not plain") : acceptedResponse(uuid(78));
+      });
+      expect(
+        (await adapter(none.fn).send({ ...hello, media: [{ url: "https://cdn.test/a.jpg" }] }, "k"))
+          .picturesLeftOut,
+      ).toEqual({ status: 400, code: 1005 });
+    });
+  });
+
   it("refuses before sending what Linq would not take, without calling fetch", async () => {
     const { fn, calls } = fakeFetch(() => acceptedResponse());
     const linq = adapter(fn);
@@ -996,7 +1120,7 @@ describe("a chat's health, as Linq gives it", () => {
       await adapter(fn).send({ ...hello, media: [{ url: "https://cdn.test/a.jpg" }] }, "k"),
     ).toEqual({
       providerRef: uuid(42),
-      picturesLeftOut: { status: 400, code: 1005 },
+      picturesLeftOut: { status: 400, code: 1005, traceId: "trace-1" },
       chatHealth: { status: "healthy", updatedAt: new Date("2026-02-05T19:52:17.000Z") },
     });
   });
@@ -1959,6 +2083,8 @@ describe("the whole app on Linq", () => {
     for (const action of texts) {
       expect(action.status).toBe("failed");
       expect(action.error).toContain("Linq code 2024");
+      // Linq's id for the request is kept with the refusal, so it can be looked up with Linq.
+      expect(action.error).toContain("Linq trace trace-1");
       expect(action.error).not.toContain("opted out");
       expect(action.error).not.toContain(API_KEY);
     }
@@ -2415,7 +2541,8 @@ describe("a search's first cards whose photos Linq refuses", () => {
     );
     expect(readBack).toMatchObject({ status: "sent", idempotencyKey: key });
     expect(readBack?.error).toContain("without its pictures");
-    expect(readBack?.error).toContain("(HTTP 400, code 1005)");
+    // With Linq's id for the refused request, so that the refusal can be looked up with Linq.
+    expect(readBack?.error).toContain("(HTTP 400, code 1005, trace trace-1)");
     expect(readBack?.error).not.toContain("validation");
   });
 

@@ -86,9 +86,11 @@ import { WITHOUT_PICTURES_KEY_SUFFIX, withoutPictures } from "./pictures.js";
 import {
   type ChatHealth,
   DefiniteFailure,
+  isProviderTraceId,
   type MessagingAdapter,
   type OutboundMessage,
   type OutboundPart,
+  type ProviderRefusal,
   RecipientOptedOut,
   type SendResult,
 } from "./types.js";
@@ -344,13 +346,62 @@ export interface LinqHealthReading extends ChatHealth {
   chatId: string;
 }
 
-/** A refusal that REFUSALS proves: nothing was queued. Its status and code are kept, as numbers. */
+/**
+ * A refusal that REFUSALS proves: nothing was queued. Its status and code are kept, as numbers,
+ * and Linq's id for the request when it gave one in a plain form (traceIdOf).
+ */
 class LinqRefusal extends DefiniteFailure {
   constructor(
     readonly status: number,
     readonly code: number,
+    readonly traceId: string | undefined,
   ) {
-    super(`Linq refused the text and nothing was queued: HTTP ${status}, Linq code ${code}`);
+    super(refusalText(status, code, traceId));
+  }
+}
+
+/** The fixed words of a refusal Linq made definite, with its numbers and its trace id. */
+function refusalText(status: number, code: number, traceId: string | undefined): string {
+  return `Linq refused the text and nothing was queued: HTTP ${status}, Linq code ${code}${traceWords(traceId)}`;
+}
+
+/** ", Linq trace <id>", or nothing when Linq gave none that could be kept. */
+function traceWords(traceId: string | undefined): string {
+  return traceId ? `, Linq trace ${traceId}` : "";
+}
+
+/**
+ * Linq's own id for a request it answered with an error, so that the answer can be looked up with
+ * Linq's support: by its API contract (read on 2026-12-04), "Every API response includes an
+ * `X-Trace-ID` response header" and "Error responses ... also include `trace_id` in the response
+ * body". The body's is taken first and the header's otherwise, each only in the plain form of
+ * isProviderTraceId, and only when it is nothing we sent: not the API key and nothing found in the
+ * request's body, so that an answer that echoes the request cannot store a word of it. Any other
+ * value is dropped. Linq's message beside it is never read.
+ */
+function traceIdOf(
+  body: unknown,
+  header: string | null,
+  request: string,
+  apiKey: string,
+): string | undefined {
+  const sent = request.toLowerCase();
+  const ours = (id: string) =>
+    id.toLowerCase() === apiKey.toLowerCase() || sent.includes(id.toLowerCase());
+  for (const candidate of [isRecord(body) ? body.trace_id : undefined, header]) {
+    if (isProviderTraceId(candidate) && !ours(candidate)) {
+      return candidate;
+    }
+  }
+  return undefined;
+}
+
+/** The X-Trace-ID header of an answer, or null. Never throws: an answer with none gives null. */
+function traceHeaderOf(response: Response): string | null {
+  try {
+    return response.headers.get("x-trace-id");
+  } catch {
+    return null;
   }
 }
 
@@ -434,7 +485,7 @@ function wordsOnlyRetry(
   parts: readonly OutboundPart[],
   idempotencyKey: string,
   to: string,
-): { parts: OutboundPart[]; key: string; refusal: { status: number; code: number } } | undefined {
+): { parts: OutboundPart[]; key: string; refusal: ProviderRefusal } | undefined {
   if (
     // A recipient's opt-out is final for the send: nothing follows it, as words or otherwise.
     error instanceof RecipientOptedOut ||
@@ -452,7 +503,15 @@ function wordsOnlyRetry(
   } catch {
     return undefined;
   }
-  return { parts: words, key, refusal: { status: error.status, code: error.code } };
+  return {
+    parts: words,
+    key,
+    refusal: {
+      status: error.status,
+      code: error.code,
+      ...(error.traceId ? { traceId: error.traceId } : {}),
+    },
+  };
 }
 
 /** A request Linq took, as the send reports it: the message's id, and the chat's health if read. */
@@ -521,7 +580,8 @@ export class LinqMessaging implements MessagingAdapter {
    * error means the outcome is unknown.
    *
    * No error from here carries words that Linq or anything else on the way wrote: only
-   * fixed wording, the HTTP status and Linq's numeric code. An answer can repeat what it
+   * fixed wording, the HTTP status, Linq's numeric code and Linq's id for the request in the
+   * plain form traceIdOf takes, when it is nothing that was sent. An answer can repeat what it
    * was sent, an approval link included.
    */
   async send(message: OutboundMessage, idempotencyKey: string): Promise<SendResult> {
@@ -613,9 +673,10 @@ export class LinqMessaging implements MessagingAdapter {
 
     let status: number;
     let text: string;
+    let traceHeader: string | null;
     try {
       // The signal stays live until the body has been read, so the timeout covers both.
-      [status, text] = await Promise.race([
+      [status, text, traceHeader] = await Promise.race([
         this.fetch(this.url, {
           method: "POST",
           headers: {
@@ -625,7 +686,10 @@ export class LinqMessaging implements MessagingAdapter {
           body: request,
           redirect: "error",
           signal,
-        }).then(async (response) => [response.status, await response.text()] as const),
+        }).then(
+          async (response) =>
+            [response.status, await response.text(), traceHeaderOf(response)] as const,
+        ),
         tooLong,
       ]);
     } catch {
@@ -680,6 +744,8 @@ export class LinqMessaging implements MessagingAdapter {
         `Linq answered HTTP ${status} with an error and a message id together, so it is not known whether the text went out`,
       );
     }
+    // Linq's id for this request, kept with the refusal so that it can be looked up with Linq.
+    const traceId = traceIdOf(body, traceHeader, request, this.options.apiKey);
     const refusal = Refusal.safeParse(body);
     // A refusal is believed only when everything about it agrees: Linq's whole error body,
     // the same status inside it, and a code its docs give for that status.
@@ -690,20 +756,25 @@ export class LinqMessaging implements MessagingAdapter {
     ) {
       if (status === LINQ_OPTED_OUT.status && refusal.data.error.code === LINQ_OPTED_OUT.code) {
         throw new RecipientOptedOut(
-          `Linq refused the text and nothing was queued: HTTP ${status}, Linq code ${refusal.data.error.code}`,
+          refusalText(status, refusal.data.error.code, traceId),
           status,
           refusal.data.error.code,
         );
       }
-      throw new LinqRefusal(status, refusal.data.error.code);
+      throw new LinqRefusal(status, refusal.data.error.code, traceId);
     }
     // Everything else leaves it open. 404 can be a reused key whose message was deleted,
     // 409 a chat that a concurrent request is still creating, a 5xx a failure part-way,
-    // and a malformed or contradictory answer may not be Linq's at all.
+    // and a malformed or contradictory answer may not be Linq's at all. Its trace id is kept
+    // too, under the same test, so that Linq can say what became of it.
     const code = isRecord(body) && isRecord(body.error) ? body.error.code : undefined;
+    const numbers = [
+      ...(Number.isSafeInteger(code) ? [`Linq code ${code}`] : []),
+      ...(traceId ? [`Linq trace ${traceId}`] : []),
+    ];
     throw new Error(
       `HTTP ${status} is not a clear refusal by Linq, so it is not known whether the text went out${
-        Number.isSafeInteger(code) ? ` (Linq code ${code})` : ""
+        numbers.length > 0 ? ` (${numbers.join(", ")})` : ""
       }`,
     );
   }

@@ -7,6 +7,7 @@ import {
   type MessagingAdapter,
   type OutboundMessage,
   type OutboundPart,
+  type ProviderRefusal,
   RecipientOptedOut,
   type SendResult,
 } from "./types.js";
@@ -38,7 +39,7 @@ export class FakeMessaging implements MessagingAdapter {
    * (400 with 1005 or 5007, say). The boundary cases are tested against the Linq adapter with a
    * stubbed transport (test/linq-media.test.ts).
    */
-  refusePictures: { status: number; code: number } | undefined;
+  refusePictures: ProviderRefusal | undefined;
   /** The texts refused for their pictures, as they were offered. */
   readonly refusedForPictures: { message: OutboundMessage; idempotencyKey: string }[] = [];
 
