@@ -30,13 +30,16 @@
  * text with two pictures, both at addresses ending in .jpg, was refused by Linq in the same way
  * (HTTP 400, Linq code 1005), and that second request, the text's words alone, was taken by
  * Linq and delivered: the second request has met the live service, once. No text with a
- * picture has yet been delivered by this code. The cause of the refusals is open: a .webp
- * ending is not the whole of it. One of the two photos' hosts was seen, when asked from this
- * machine, to serve a WebP file at its .jpg address to an asker that says it accepts WebP;
- * whether that is why Linq refused is not proven. Linq's own words for a refusal are not kept,
- * by design.
+ * picture has yet been delivered by this code. The cause was found on 2026-12-04, by three
+ * requests the build's lead made by hand, outside this code: Linq answered a picture at a
+ * dealer's own photo address with HTTP 400, code 1005 and "media URL returned 403 - access
+ * denied", although the photo answered 200 from this machine, and took a picture from another
+ * dealer's host (201). So some dealers' photo hosts refuse Linq's fetcher, and Linq refuses the
+ * whole text. With PHOTO_DELIVERY=upload the app reads each photo itself and hands Linq the
+ * bytes through its pre-upload (prepare and upload, below), which has never met Linq. Linq's own
+ * words for a refusal are not kept, by design.
  *
- * Still not run by this code: a text with a picture delivered, the contact card's share,
+ * Still not run by this code: a text with a picture delivered, the pre-upload, the contact card's share,
  * message.failed, and a delivery signed by Linq's own servers. A hand-written probe on 2026-11-27, outside this code, sent one text of words
  * then a photo, which Linq took (docs/listings.md).
  *
@@ -219,7 +222,8 @@ const REFUSALS: Readonly<Record<number, readonly number[]>> = {
  * "Create a new chat" and the guide "Attachments"), gives each as HTTP 400 in answer to the
  * request itself, and REFUSALS takes each as proof that nothing was queued. On 2026-11-29 two
  * texts with pictures were refused whole with 1005, the second with both its photos at .jpg
- * addresses; the cause is open (docs/listings.md).
+ * addresses; on 2026-12-04 the cause was found to be a dealer's photo host refusing Linq's
+ * fetcher (docs/listings.md, "Photos sent as bytes").
  */
 const PICTURE_REFUSALS: readonly number[] = [1004, 1005, 5004, 5005, 5006, 5007];
 
