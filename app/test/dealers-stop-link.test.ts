@@ -28,6 +28,7 @@ import { DEALER_STOP_WORDS } from "../src/dealers/invite-pages.js";
 import { dealerEmailFor } from "../src/dealers/outgoing.js";
 import { isSuppressed } from "../src/dealers/reach.js";
 import { DEALER_STOP_MARKER } from "../src/dealers/reply-wording.js";
+import { oneClickHeaders } from "../src/dealers/ses.js";
 import {
   DEALER_STOP_PATH,
   dealerOfStopToken,
@@ -172,6 +173,19 @@ describe("the stop link's token", () => {
     // The same dealer, the same link, every time: nothing is stored when an email is sent.
     expect(dealerStopToken(vault, id.toUpperCase())).toBe(token);
     expect(dealerStopUrl(`${BASE}/`, vault, id)).toBe(`${BASE}${DEALER_STOP_PATH}${token}`);
+    // Built by the URL parser: a base address's query, fragment or path never takes the page's
+    // path in, and an upper-case scheme or host comes out in lower case, so the headers go too.
+    for (const base of [
+      "https://app.example?tag=test",
+      "https://app.example/?tag=test#top",
+      "https://app.example/some/path/",
+      "HTTPS://App.Example",
+    ]) {
+      const link = dealerStopUrl(base, vault, id);
+      expect(link, base).toBe(`https://app.example${DEALER_STOP_PATH}${token}`);
+      expect(new URL(link).pathname, base).toBe(`${DEALER_STOP_PATH}${token}`);
+      expect(oneClickHeaders(link), base).toHaveLength(2);
+    }
 
     const other = new Vault(Buffer.alloc(32, 7));
     expect(dealerOfStopToken(other, token)).toBeUndefined();

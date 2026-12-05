@@ -262,7 +262,8 @@ function referencesValue(references: readonly string[]): string | undefined {
  * not known until a live send (docs/deploy.md, "Live checks").
  */
 export function oneClickHeaders(url: string | undefined): { Name: string; Value: string }[] {
-  if (url === undefined || !/^https:\/\//.test(url)) {
+  // Decided on the parsed address's scheme, which the parser writes in lower case.
+  if (url === undefined || !URL.canParse(url) || new URL(url).protocol !== "https:") {
     return [];
   }
   return [

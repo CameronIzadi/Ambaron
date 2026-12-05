@@ -30,9 +30,15 @@ export function dealerStopToken(vault: Vault, dealerId: string): string {
   return `${dealerId.toLowerCase()}.${macOf(vault, dealerId)}`;
 }
 
-/** The whole stop link of a dealer, on the site's own base address. */
+/**
+ * The whole stop link of a dealer, on the site's own base address, built by the URL parser: the
+ * page's path replaces whatever path, query or fragment the base address has (the route is at the
+ * site's root), and the scheme and host come out in the parser's lower case. The settings loader
+ * holds PUBLIC_BASE_URL to an http or https address and not to a bare origin, so this is where a
+ * query or an upper-case scheme is dealt with.
+ */
 export function dealerStopUrl(baseUrl: string, vault: Vault, dealerId: string): string {
-  return `${baseUrl.replace(/\/+$/, "")}${DEALER_STOP_PATH}${dealerStopToken(vault, dealerId)}`;
+  return new URL(`${DEALER_STOP_PATH}${dealerStopToken(vault, dealerId)}`, baseUrl).href;
 }
 
 /**

@@ -167,6 +167,12 @@ describe("a send through SES", () => {
     // RFC 8058 asks for an https address; a server on http (development) sends no pair.
     expect(oneClickHeaders("http://localhost:3000/dealer-stop/x")).toEqual([]);
     expect(oneClickHeaders(undefined)).toEqual([]);
+    // Decided on the parsed scheme: in any case an https address carries the pair, and anything
+    // that does not parse as an address carries none.
+    expect(oneClickHeaders("HTTPS://ambaron.example/dealer-stop/x")).toHaveLength(2);
+    for (const other of ["HTTP://ambaron.example/x", "https//ambaron.example/x", "not a link"]) {
+      expect(oneClickHeaders(other), other).toEqual([]);
+    }
   });
 
   it("keeps the first reference and the latest that fit inside SES's limit on a header", async () => {
