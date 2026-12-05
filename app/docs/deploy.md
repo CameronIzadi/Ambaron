@@ -369,6 +369,13 @@ That was Windows and Node 26, not Render's Linux, and a real model's answers are
 
 So nothing is done about them before hosting. Two ways to be rid of them later, both Cameron's to choose: update `inngest` when it ships with the fixed packages, or take the Inngest adapter out of the code, which the hosting decision of 2026-11-29 said to leave in place.
 
+## Live checks
+
+What only real mail can show, to look at once dealer email is switched on (`docs/dealers.md`, "Setting up Amazon SES"):
+
+- **The DKIM signature covers the stop link's two headers.** Send the first real email to a dealer, or a test one to a mailbox of Cameron's, open its raw source ("Show original" in Gmail) and read the `h=` tag of the `DKIM-Signature` whose `d=` is `deals.ambaron.ai`: it must name both `List-Unsubscribe` and `List-Unsubscribe-Post`. RFC 8058 asks for that, and Gmail and Yahoo offer their one-click unsubscribe only then. SES's pages do not say which headers Easy DKIM signs. If it does not, the link in the email's words still works; the mail program's own button does not (`docs/dealers.md`, "The stop link").
+- **`mail.source` is the envelope sender.** On the first real mail a dealer sends in, compare the domain stored on the inbound email as `envelope_domain` (read from the `mail.source` of SES's notification) with the domain of the `Return-Path` header of the raw message in the bucket. They must be the same: the sender rule aligns SPF on it (`docs/dealers.md`, rule 23, and its known limit on `mail.source`). If `mail.source` is the From address instead, an SPF pass is being compared with the wrong domain, and the rule needs changing before a "stop" by reply is trusted.
+
 ## What has never been run
 
 Everything in this file past the laptop. In particular:
