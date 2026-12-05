@@ -224,6 +224,24 @@ describe("how an argument the model had nothing for is read", () => {
     });
   });
 
+  it("takes the all-zeros id given for a choice of fixed values as absent, and drops it from a list of them", () => {
+    const answer = ALL.find((tool) => tool.name === "answer_dealer")?.parameters ?? {};
+    const thread = REAL;
+    expect(
+      readArguments(answer, {
+        thread,
+        payment: ZERO,
+        trade_in: ` ${ZERO} `,
+        programs: ["military", ZERO],
+      }),
+    ).toEqual({ ok: true, value: { thread, programs: ["military"] } });
+    // A real choice is kept as given.
+    expect(readArguments(answer, { thread, payment: "cash" })).toEqual({
+      ok: true,
+      value: { thread, payment: "cash" },
+    });
+  });
+
   it("leaves a required argument that is null or blank for the tool's schema to refuse", () => {
     const given = { id: null, title: "  " };
     expect(readArguments(schema, given)).toEqual({ ok: true, value: given });
