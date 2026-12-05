@@ -721,7 +721,16 @@ describe("the note of a text with pictures left out", () => {
       { cause: "not_a_type", host: "https://evil.test/x?y", traceId: "Bearer_x" },
     ]);
     expect(note).toBe(
-      `${PICTURES_NOT_SENT}: vehicle-images.dealer.test: refused by its host (HTTP 403); its upload was refused (HTTP 400, code 1005, trace ${TRACE}); not ready in time; not a picture type the texting provider takes`,
+      `${PICTURES_NOT_SENT}: dealer.test: refused by its host (HTTP 403); its upload was refused (HTTP 400, code 1005, trace ${TRACE}); not ready in time; not a picture type the texting provider takes`,
+    );
+    // A host is named by its last two labels only, and a host of one label as it is.
+    expect(
+      picturesNotSentNote([
+        { cause: "too_many", host: "a.b.cdn.dealer.example" },
+        { cause: "unreachable", host: "dealer" },
+      ]),
+    ).toBe(
+      `${PICTURES_NOT_SENT}: dealer.example: more pictures than one text prepares; dealer: its host could not be reached`,
     );
   });
 

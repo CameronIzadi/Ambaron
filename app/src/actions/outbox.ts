@@ -429,10 +429,22 @@ export const PICTURE_LEFT_OUT_WORDS: Readonly<Record<PictureLeftOutCause, string
 };
 
 /**
+ * A host name cut to its last two labels ("vehicle-images.dealer.com" is "dealer.com"), or
+ * undefined for anything that is not a plain host name.
+ */
+function siteOf(host: string | undefined): string | undefined {
+  if (typeof host !== "string" || !/^[a-z0-9.-]{1,253}$/.test(host)) {
+    return undefined;
+  }
+  const labels = host.split(".").filter((label) => label !== "");
+  return labels.length > 0 ? labels.slice(-2).join(".") : undefined;
+}
+
+/**
  * Kept on a text recorded as sent with pictures left out before it was sent
  * (SendResult.picturesNotSent): fixed words, then for each picture in the text's order its
- * cause in fixed words, the host name of its address when there was one (never the rest of the
- * address), and its numbers: the HTTP status, the provider's code and the provider's id for its
+ * cause in fixed words, the last two labels of its address's host when there was one (never the
+ * whole host name or the rest of the address), and its numbers: the HTTP status, the provider's code and the provider's id for its
  * request when it passes isProviderTraceId. Never anyone's words.
  */
 export function picturesNotSentNote(leftOut: readonly PictureLeftOut[]): string {
@@ -443,10 +455,8 @@ export function picturesNotSentNote(leftOut: readonly PictureLeftOut[]): string 
       ...(smallWhole(picture.code) ? [`code ${picture.code}`] : []),
       ...(isProviderTraceId(picture.traceId) ? [`trace ${picture.traceId}`] : []),
     ];
-    const host =
-      typeof picture.host === "string" && /^[a-z0-9.-]{1,253}$/.test(picture.host)
-        ? `${picture.host}: `
-        : "";
+    const site = siteOf(picture.host);
+    const host = site ? `${site}: ` : "";
     return `${host}${words}${numbers.length > 0 ? ` (${numbers.join(", ")})` : ""}`;
   });
   return `${PICTURES_NOT_SENT}: ${each.join("; ")}`;

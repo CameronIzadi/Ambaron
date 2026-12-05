@@ -249,8 +249,9 @@ describe("PHOTO_DELIVERY=upload through the outbox", () => {
       tx.select().from(actions).where(eq(actions.id, action.id)),
     );
     const note = picturesNotSentNote([{ cause: "host_refused", host: PHOTO_HOST, status: 403 }]);
+    // The host is named by its last two labels only.
     expect(note).toBe(
-      `sent with pictures left out before sending, their words kept: ${PHOTO_HOST}: refused by its host (HTTP 403)`,
+      "sent with pictures left out before sending, their words kept: example-cdn.test: refused by its host (HTTP 403)",
     );
     expect(stored?.error).toBe(note);
     expect(warn.mock.calls.map((args) => String(args[0]))).toEqual([
