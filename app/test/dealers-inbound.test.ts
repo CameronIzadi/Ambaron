@@ -157,6 +157,57 @@ describe("a mail SES received for one of our addresses", () => {
     expect(event.dkimDomains?.at(-1)).toBe("");
   });
 
+  it("reads d= by RFC 6376's tag-list rules: names in their case, a repeated tag or a broken list unread", async () => {
+    const fake = new FakeDealerEmail();
+    const { body } = fake.receive(
+      rawMail({
+        text: "Hello",
+        dkimSignatures: [
+          "v=1; D=shop.example; d=other.example; b=q",
+          "v=1; D=shop.example; b=q",
+          "v=1; d=shop.example; d=other.example; b=q",
+          "v=1; d=dealer.example; b=q; b=r",
+          "v=1;; d=dealer.example; b=q",
+          "v=1; d=dealer.example; =x",
+          "v=1; 1x=y; d=dealer.example",
+          "v=1; d=; b=q",
+          "v=1; a=rsa-sha256; d=dealer.example;\r\n\ts=sel; b=q;",
+        ],
+      }),
+      [OURS],
+    );
+    const event = onlyEvent(
+      await readSesNotice(options(fake.store), STAND_IN_SES.topicArn, messageOf(body)),
+    );
+    expect(event.dkimDomains).toEqual([
+      "other.example",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "dealer.example",
+    ]);
+  });
+
+  it("reads no sender from a mail that does not name exactly one mailbox in exactly one From", async () => {
+    const twoFroms = (raw: Uint8Array) =>
+      new Uint8Array(Buffer.concat([Buffer.from("From: sales@other.example\r\n"), raw]));
+    for (const raw of [
+      rawMail({ text: "Hello", from: "sales@dealer.example, sender@other.example" }),
+      rawMail({ text: "Hello", from: "Dealers: sales@dealer.example;" }),
+      rawMail({ text: "Hello", from: "undisclosed" }),
+      twoFroms(rawMail({ text: "Hello" })),
+    ]) {
+      expect(onlyEvent((await deliver(raw)).notice).from).toBe(DEALER_NO_SENDER);
+    }
+    expect(onlyEvent((await deliver(rawMail({ text: "Hello" }))).notice).from).toBe(
+      "sales@dealer.example",
+    );
+  });
+
   it("takes the plain text over the HTML, and the library's text when there is only HTML", async () => {
     const both = onlyEvent(
       (await deliver(rawMail({ text: "The plain words.", html: "<p>The <b>HTML</b> words.</p>" })))
