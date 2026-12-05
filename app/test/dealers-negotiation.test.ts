@@ -568,6 +568,29 @@ describe("the buyer's YES or NO", () => {
     expect(lastText(h, buyer)).toBe(ASK_ANSWERS.sent(DEALER_NAME));
   });
 
+  it("counts a sign-in link sent after the question as a text between", async () => {
+    const h = app();
+    const { buyer } = await quoted(h);
+    const ask = await asked(h, buyer);
+    const question = await actionOf(ask.questionId);
+    await systemRun(database.db, (tx) =>
+      tx.insert(actions).values({
+        customerId: buyer.customerId,
+        kind: "signin.link",
+        idempotencyKey: unique("signin"),
+        payload: { conversationId: question?.payload.conversationId, body: "Sign in here" },
+        status: "sent",
+        policyReason: "for a test",
+        sentAt: new Date(h.clock.now().getTime() + 30_000),
+        updatedAt: new Date(h.clock.now().getTime() + 30_000),
+      }),
+    );
+    h.clock.advanceMinutes(2);
+    await h.text(buyer.phone, "YES");
+    expect(lastText(h, buyer)).toBe(question?.payload.body);
+    expect((await actionOf(ask.emailId))?.status).toBe("awaiting_approval");
+  });
+
   it("lets an ask expire after PASS_REPLY_APPROVAL_HOURS: the YES goes to the model and nothing is sent", async () => {
     const h = app();
     const { buyer } = await quoted(h);
