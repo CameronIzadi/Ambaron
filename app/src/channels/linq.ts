@@ -115,6 +115,9 @@ import {
   type ProviderRefusal,
   RecipientOptedOut,
   type SendResult,
+  type SendUploads,
+  type UploadDeletion,
+  withUploads,
 } from "./types.js";
 
 export const LINQ_DEFAULT_BASE_URL = "https://api.linqapp.com/api/partner";
@@ -590,6 +593,9 @@ export const LINQ_PICTURES_AT_ONCE = 3;
  */
 export const LINQ_PICTURES_PER_TEXT = 10;
 
+/** How long the one request to delete a picture uploaded to Linq may take. */
+export const LINQ_DELETE_TIMEOUT_MS = 10_000;
+
 /** The most of Linq's answer to a pre-upload that is read; its documented answer is a few hundred bytes. */
 const UPLOAD_ANSWER_MAX = 16 * 1024;
 
@@ -694,6 +700,11 @@ function hostOf(url: string): string | undefined {
 /** A request Linq took, as the send reports it: the message's id, and the chat's health if read. */
 function taken(answer: { id: string; health: ChatHealth | undefined }): SendResult {
   return { providerRef: answer.id, ...(answer.health ? { chatHealth: answer.health } : {}) };
+}
+
+/** The attachment ids of a request's parts, each once (cards that share a photo share its id). */
+function attachmentsIn(parts: readonly WirePart[]): string[] {
+  return [...new Set(parts.flatMap((part) => ("attachmentId" in part ? [part.attachmentId] : [])))];
 }
 
 export interface LinqMessagingOptions {
@@ -820,11 +831,24 @@ export class LinqMessaging implements MessagingAdapter {
     const bodies: string[] = [];
     const post = (sent: WirePart[], key: string, withOverride: boolean) =>
       this.post(message.to, sent, key, withOverride, abort.signal, tooLong, bodies);
+    // Every picture Linq made an attachment for in this send, and those of them in the request
+    // that went out or may have: the rest went out in nothing and can be deleted at once.
+    const created: string[] = [];
+    let atRisk: string[] = [];
+    const uploads = (): { uploads?: SendUploads } =>
+      created.length === 0
+        ? {}
+        : {
+            uploads: {
+              used: [...atRisk],
+              unused: created.filter((id) => !atRisk.includes(id)),
+            },
+          };
     try {
       // Before the one message request: each picture to be uploaded is fetched and handed to
       // Linq, side by side, inside one limit; one that cannot be is left out, with its words
       // kept, and never tried again. A text is never refused for a picture.
-      const prepared = await this.prepare(parts, abort.signal);
+      const prepared = await this.prepare(parts, abort.signal, created);
       const notSent = prepared.leftOut.length > 0 ? { picturesNotSent: prepared.leftOut } : {};
       const wire = prepared.parts;
       // Past the limit already, the text's request is not started: nothing of it has gone out.
@@ -835,9 +859,14 @@ export class LinqMessaging implements MessagingAdapter {
         );
       }
       try {
+        atRisk = attachmentsIn(wire);
         // The override, when asked for, goes on this first request and on no other.
-        return { ...taken(await post(wire, idempotencyKey, override)), ...notSent };
+        return { ...taken(await post(wire, idempotencyKey, override)), ...notSent, ...uploads() };
       } catch (error) {
+        // A definite refusal queued nothing: the first request's pictures went out in nothing.
+        if (error instanceof DefiniteFailure) {
+          atRisk = [];
+        }
         const words = wordsOnlyRetry(error, wire, idempotencyKey, message.to);
         // Past the limit already, a second request could not be answered, and it is not
         // made: the first refusal stands, and nothing went out. The clock is read as well as
@@ -847,13 +876,17 @@ export class LinqMessaging implements MessagingAdapter {
           throw error;
         }
         // Never with the override: a text that asks for it has no picture, so it never gets
-        // here, and the override is asked for once for one opt-out.
+        // here, and the override is asked for once for one opt-out. It carries no picture.
         return {
           ...taken(await post(words.parts, words.key, false)),
           picturesLeftOut: words.refusal,
           ...notSent,
+          ...uploads(),
         };
       }
+    } catch (error) {
+      // The outbox deletes them: at once those in no request that went out, the rest later.
+      throw withUploads(error, uploads().uploads);
     } finally {
       clearTimeout(timer);
     }
@@ -1024,6 +1057,7 @@ export class LinqMessaging implements MessagingAdapter {
   private async prepare(
     parts: readonly OutboundPart[],
     signal: AbortSignal,
+    created: string[],
   ): Promise<{ parts: WirePart[]; leftOut: PictureLeftOut[] }> {
     const source = this.options.pictures;
     const work = parts.some(
@@ -1077,7 +1111,7 @@ export class LinqMessaging implements MessagingAdapter {
                 (): Promise<Ready> =>
                   stop.signal.aborted
                     ? Promise.resolve({ ok: false, leftOut: { cause: "timed_out" } })
-                    : this.pictureFor(part, nth, source, stop.signal),
+                    : this.pictureFor(part, nth, source, stop.signal, created),
               ).catch((): Ready => ({ ok: false, leftOut: { cause: "upload_unknown" } }));
         const task = Promise.race([work, late]).then(
           (outcome): Ready =>
@@ -1130,6 +1164,7 @@ export class LinqMessaging implements MessagingAdapter {
     number: number,
     source: PictureSource | undefined,
     signal: AbortSignal,
+    created: string[],
   ): Promise<{ ok: true; part: WirePart } | { ok: false; leftOut: PictureLeftOut }> {
     let bytes: Uint8Array;
     let filename: string;
@@ -1157,7 +1192,7 @@ export class LinqMessaging implements MessagingAdapter {
     if (contentType === undefined) {
       return { ok: false, leftOut: { cause: "not_a_type" } };
     }
-    const uploaded = await this.upload(bytes, contentType, filename, signal);
+    const uploaded = await this.upload(bytes, contentType, filename, signal, created);
     return uploaded.ok
       ? { ok: true, part: { type: "media", attachmentId: uploaded.attachmentId } }
       : uploaded;
@@ -1176,6 +1211,7 @@ export class LinqMessaging implements MessagingAdapter {
     contentType: PictureType,
     filename: string,
     signal: AbortSignal,
+    created: string[],
   ): Promise<{ ok: true; attachmentId: string } | { ok: false; leftOut: PictureLeftOut }> {
     const unknown = (status?: number): { ok: false; leftOut: PictureLeftOut } => ({
       ok: false,
@@ -1240,7 +1276,13 @@ export class LinqMessaging implements MessagingAdapter {
       return unknown(status);
     }
     const answer = UploadAnswer.safeParse(body);
-    if (!answer.success || !isHttpsWithHost(answer.data.upload_url)) {
+    if (!answer.success) {
+      return unknown(status);
+    }
+    // Linq has made the attachment, whatever comes of the PUT: it is listed so that it is deleted.
+    const attachmentId = answer.data.attachment_id.toLowerCase();
+    created.push(attachmentId);
+    if (!isHttpsWithHost(answer.data.upload_url)) {
       return unknown(status);
     }
     // The presigned address is held to the public web as a dealer's photo is (rule 8): https on
@@ -1306,11 +1348,92 @@ export class LinqMessaging implements MessagingAdapter {
       return unknown();
     }
     if (putStatus >= 200 && putStatus < 300) {
-      return { ok: true, attachmentId: answer.data.attachment_id.toLowerCase() };
+      return { ok: true, attachmentId };
     }
     return putStatus >= 400 && putStatus < 500
       ? { ok: false, leftOut: { cause: "upload_refused", status: putStatus } }
       : unknown(putStatus);
+  }
+
+  /**
+   * NEVER RUN against Linq. Deletes one picture this adapter uploaded:
+   * DELETE /v3/attachments/{attachmentId} (Linq's API contract, "Deleting an Attachment", read
+   * 2026-12-04: 204 deleted; 404 "does not exist or is not owned by your account"; 400 not a UUID;
+   * 401; 500). One request and never a second, whatever came of it (AGENTS.md, rule 3), inside
+   * LINQ_DELETE_TIMEOUT_MS. 204: deleted. 404 with Linq's whole error body for that status: Linq
+   * has no such attachment for this account, so it is gone already. Any other 4xx with Linq's
+   * whole error body for its status: refused. Everything else, a 5xx included, is unknown. Kept
+   * of an answer: its status, Linq's code and Linq's id for the request (traceIdOf); never words.
+   * Never throws.
+   */
+  async deleteUpload(attachmentId: string): Promise<UploadDeletion> {
+    // The id goes into the path, so nothing but a UUID is ever put there. Every stored id is one
+    // (picture_uploads.attachment_id is a uuid), so this asks nothing and says nothing is known.
+    if (!UUID.test(attachmentId)) {
+      return { outcome: "unknown" };
+    }
+    const abort = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tooLong = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        abort.abort();
+        reject(new Error("timed out"));
+      }, LINQ_DELETE_TIMEOUT_MS);
+    });
+    tooLong.catch(() => {});
+    const path = `/v3/attachments/${attachmentId.toLowerCase()}`;
+    let status: number;
+    let text: string | undefined;
+    let traceHeader: string | null;
+    try {
+      [status, text, traceHeader] = await Promise.race([
+        this.fetch(`${this.base}${path}`, {
+          method: "DELETE",
+          headers: {
+            Authorization: `Bearer ${this.options.apiKey}`,
+            "Accept-Encoding": "identity",
+          },
+          redirect: "error",
+          signal: abort.signal,
+        }).then(
+          async (response) =>
+            [
+              response.status,
+              response.status === 204 ? "" : await readAnswer(response, UPLOAD_ANSWER_MAX),
+              traceHeaderOf(response),
+            ] as const,
+        ),
+        tooLong,
+      ]);
+    } catch {
+      return { outcome: "unknown" };
+    } finally {
+      clearTimeout(timer);
+    }
+    if (status === 204) {
+      return { outcome: "deleted" };
+    }
+    let body: unknown;
+    try {
+      body = text === undefined ? undefined : JSON.parse(text);
+    } catch {
+      body = undefined;
+    }
+    const code = linqCodeOf(body);
+    const traceId = traceIdOf(body, traceHeader, [path], this.options.apiKey);
+    const numbers = {
+      ...(code !== undefined ? { code } : {}),
+      ...(traceId ? { traceId } : {}),
+    };
+    const refusal = Refusal.safeParse(body);
+    const clear = refusal.success && refusal.data.error.status === status;
+    if (clear && status === 404) {
+      return { outcome: "gone" };
+    }
+    if (clear && status >= 400 && status < 500) {
+      return { outcome: "refused", status, ...numbers };
+    }
+    return { outcome: "unknown", status, ...numbers };
   }
 
   /**
@@ -1512,6 +1635,12 @@ export type LinqEvent = (
       reason: string;
       /** Set for message.failed, when both are in a form that is safe to log. */
       failed?: { messageId: string; code: number };
+      /**
+       * Linq's id for a text of ours whose delivery is settled: delivered (message.delivered), or
+       * failed with a code that says it will not arrive (any but LINQ_MAY_STILL_ARRIVE). The pictures
+       * it carried are then deleted at Linq (docs/listings.md, "Photos sent as bytes").
+       */
+      settled?: string;
     }
   | { kind: "unreadable"; reason: string; eventId: string }
 ) & {
@@ -1545,6 +1674,13 @@ const ReceivedData = z.object({
   sent_at: z.unknown().optional(),
   reconciled_at: z.unknown().optional(),
 });
+
+/**
+ * The one code of a message.failed after which the text may still arrive (Linq's API contract,
+ * message.failed, read 2026-12-04: "4006 if it may still arrive, never on SMS; a later
+ * `message.delivered` can follow a 4006"). Its pictures are not deleted for it.
+ */
+export const LINQ_MAY_STILL_ARRIVE = 4006;
 
 /** Why a message.failed is called out: see ignoredFailure. */
 export const LINQ_FAILED_REASON =
@@ -1599,6 +1735,7 @@ function ignoredFailure(data: unknown): LinqEvent {
       kind: "ignored",
       reason: LINQ_FAILED_REASON,
       failed: { messageId, code: code as number },
+      ...(code === LINQ_MAY_STILL_ARRIVE ? {} : { settled: messageId }),
     };
   }
   return { kind: "ignored", reason: LINQ_FAILED_REASON };
@@ -1614,6 +1751,14 @@ function read(raw: unknown, options: { ourNumber: string; now: Date }): LinqEven
   }
   if (raw.event_type === "message.failed") {
     return ignoredFailure(raw.data);
+  }
+  if (raw.event_type === "message.delivered") {
+    // Delivered to the recipient's device (Linq: "Only available for iMessage conversations with
+    // delivery receipts"). Only the message's id is read, for the pictures it carried.
+    const id = isRecord(raw.data) ? raw.data.id : undefined;
+    return typeof id === "string" && PLAIN_ID.test(id)
+      ? { kind: "ignored", reason: "not a message.received event", settled: id }
+      : ignored("not a message.received event");
   }
   if (raw.event_type !== "message.received") {
     return ignored("not a message.received event");

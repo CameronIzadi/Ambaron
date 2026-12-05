@@ -1239,6 +1239,8 @@ describe("a chat's health, as Linq gives it", () => {
       kind: "ignored",
       reason: LINQ_FAILED_REASON,
       failed: { messageId: uuid(3), code: 4005 },
+      // A failure that is final settles the text, whose pictures are then deleted at Linq.
+      settled: uuid(3),
     });
   });
 

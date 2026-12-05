@@ -138,7 +138,65 @@ export interface SendResult {
    * reason to fail a send: an answer without one, or with one that cannot be read, leaves it out.
    */
   chatHealth?: ChatHealth | undefined;
+  /**
+   * The pictures this send uploaded to the provider, by the provider's ids for them, so that each
+   * is deleted there once its text is settled (docs/listings.md, "Photos sent as bytes"). Left out
+   * when the send uploaded none.
+   */
+  uploads?: SendUploads | undefined;
 }
+
+/**
+ * The provider's ids of the pictures one send uploaded. `used`: those in the request that went
+ * out, or whose outcome is not known, which are deleted once the provider reports the text
+ * delivered or failed, or after a while. `unused`: those in no request that can have gone out
+ * (a request the provider definitely refused, or none made), which are deleted at once.
+ */
+export interface SendUploads {
+  used: string[];
+  unused: string[];
+}
+
+// The uploads of a send that ended in an error, kept beside the error and read by the outbox.
+const errorUploads = new WeakMap<object, SendUploads>();
+
+/**
+ * Gives an error the uploads of the send it ended, and hands the error back. Nothing is kept
+ * for an error that is not an object or for a send that uploaded nothing.
+ */
+export function withUploads<E>(error: E, uploads: SendUploads | undefined): E {
+  if (
+    uploads !== undefined &&
+    uploads.used.length + uploads.unused.length > 0 &&
+    typeof error === "object" &&
+    error !== null
+  ) {
+    errorUploads.set(error, uploads);
+  }
+  return error;
+}
+
+/** The uploads of the send an error ended (withUploads), or undefined. */
+export function uploadsOf(error: unknown): SendUploads | undefined {
+  return typeof error === "object" && error !== null ? errorUploads.get(error) : undefined;
+}
+
+/**
+ * What became of the one request to delete a picture uploaded to the provider. `deleted`: the
+ * provider deleted it. `gone`: the provider refused because it has no such picture, so it is
+ * gone already. `refused`: any other clear refusal. `unknown`: no clear answer. Only numbers and
+ * the provider's id for the request are kept (isProviderTraceId), never its words.
+ */
+export type UploadDeletion =
+  | { outcome: "deleted" }
+  | { outcome: "gone" }
+  | { outcome: "refused"; status: number; code?: number | undefined; traceId?: string | undefined }
+  | {
+      outcome: "unknown";
+      status?: number | undefined;
+      code?: number | undefined;
+      traceId?: string | undefined;
+    };
 
 /**
  * What is kept of a provider's definite refusal: two numbers and, when the provider gave one that
@@ -187,6 +245,11 @@ export interface MessagingAdapter {
    * DefiniteFailure means the provider clearly refused. Any other error means "unknown".
    */
   shareContactCard(chatId: string): Promise<void>;
+  /**
+   * Deletes one picture this adapter uploaded, by the provider's id for it: one request and never
+   * a second, whatever came of it. Never throws. Left out by a provider that keeps no uploads.
+   */
+  deleteUpload?(attachmentId: string): Promise<UploadDeletion>;
 }
 
 export interface Adapters {

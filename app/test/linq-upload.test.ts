@@ -5,13 +5,14 @@
 
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { PICTURES_NOT_SENT, picturesNote, picturesNotSentNote } from "../src/actions/outbox.js";
-import { LinqMessaging } from "../src/channels/linq.js";
+import { LINQ_MAY_STILL_ARRIVE, LinqMessaging, readLinqEvent } from "../src/channels/linq.js";
 import { dropPictures, pictureTypeOf, withoutPictures } from "../src/channels/pictures.js";
 import {
   DefiniteFailure,
   type OutboundPart,
   type PictureSource,
   type PictureType,
+  uploadsOf,
 } from "../src/channels/types.js";
 import type { ResolvedAddress, SiteFetch, SiteLookup } from "../src/dealers/site-net.js";
 
@@ -107,10 +108,10 @@ const UPLOAD_ADDRESS: ResolvedAddress = { address: "93.184.215.14", family: 4 };
  * checked path's own lookup and transport (src/dealers/site-net.ts), which the stand-in answers.
  */
 function fakeLinq(
-  over: { upload?: Answer; put?: Answer; send?: Answer; lookup?: SiteLookup } = {},
+  over: { upload?: Answer; put?: Answer; send?: Answer; remove?: Answer; lookup?: SiteLookup } = {},
 ) {
   const calls: Call[] = [];
-  const counts = { upload: 0, put: 0, send: 0, released: 0, bodyRead: 0 };
+  const counts = { upload: 0, put: 0, send: 0, remove: 0, released: 0, bodyRead: 0 };
   const looked: string[] = [];
   const fn = (async (input: unknown, init?: RequestInit) => {
     const url = String(input);
@@ -132,6 +133,10 @@ function fakeLinq(
       return over.send
         ? over.send(call, counts.send)
         : json(201, { chat: { id: "chat-1", message: { id: MESSAGE_ID } } });
+    }
+    if (method === "DELETE" && url.startsWith(`${UPLOADS_URL}/`)) {
+      counts.remove += 1;
+      return over.remove ? over.remove(call, counts.remove) : new Response(null, { status: 204 });
     }
     throw new Error(`unexpected request ${method} ${url}`);
   }) as typeof fetch;
@@ -249,7 +254,11 @@ describe("a picture given as bytes", () => {
       message([picture(JPEG), { type: "text", value: "Card one" }]),
       "key-1",
     );
-    expect(sent).toEqual({ providerRef: MESSAGE_ID });
+    // The picture went out in the request Linq took, so it is kept until the text is settled.
+    expect(sent).toEqual({
+      providerRef: MESSAGE_ID,
+      uploads: { used: [attachmentId(1)], unused: [] },
+    });
     expect(linq.calls.map((call) => `${call.method} ${call.url.split("?")[0]}`)).toEqual([
       `POST ${UPLOADS_URL}`,
       "PUT https://uploads.linq.test/attachments/1",
@@ -650,7 +659,11 @@ describe("a picture by address read by a source (PHOTO_DELIVERY=upload)", () => 
       ]),
       "key-1",
     );
-    expect(sent).toEqual({ providerRef: MESSAGE_ID });
+    // One attachment, used by both cards, listed once.
+    expect(sent).toEqual({
+      providerRef: MESSAGE_ID,
+      uploads: { used: [attachmentId(1)], unused: [] },
+    });
     expect(photos.asked).toEqual(["https://photos.dealer.test/a.jpg"]);
     expect(linq.counts).toMatchObject({ upload: 1, put: 1, send: 1 });
     expect(sentParts(linq.calls)).toEqual([
@@ -745,5 +758,174 @@ describe("the note of a text with pictures left out", () => {
     );
     expect(picturesNote({})).toBeUndefined();
     expect(picturesNote({ picturesNotSent: [] })).toBeUndefined();
+  });
+});
+
+describe("the pictures a send uploaded, reported so that each is deleted at Linq", () => {
+  const refused = (code: number) =>
+    json(400, { success: false, error: { status: 400, code, message: "x", doc_url: "x" } });
+
+  it("lists as used those in the request Linq took, and as unused one whose PUT failed", async () => {
+    const linq = fakeLinq({
+      put: (_, nth) => new Response(null, { status: nth === 2 ? 403 : 200 }),
+    });
+    const sent = await adapter(linq).send(
+      message([
+        picture(JPEG),
+        { type: "text", value: "Card one" },
+        picture(JPEG, "card-2.jpg"),
+        { type: "text", value: "Card two" },
+      ]),
+      "key-1",
+    );
+    // Linq made an attachment for the second picture, whose bytes its host refused: it went out
+    // in nothing, so it is deleted at once.
+    expect(sent.uploads).toEqual({ used: [attachmentId(1)], unused: [attachmentId(2)] });
+  });
+
+  it("lists every upload as unused when the words went alone after Linq refused the pictures", async () => {
+    const linq = fakeLinq({
+      send: (_, nth) =>
+        nth === 1 ? refused(1005) : json(201, { chat: { message: { id: MESSAGE_ID } } }),
+    });
+    const sent = await adapter(linq).send(
+      message([picture(JPEG), { type: "text", value: "Card" }]),
+      "key-1",
+    );
+    expect(sent.picturesLeftOut).toMatchObject({ status: 400, code: 1005 });
+    expect(sent.uploads).toEqual({ used: [], unused: [attachmentId(1)] });
+  });
+
+  it("gives a definite refusal every upload as unused, and an unknown outcome its used ones", async () => {
+    const refusedLinq = fakeLinq({ send: () => refused(1002) });
+    const refusal = adapter(refusedLinq).send(
+      message([picture(JPEG), { type: "text", value: "Card" }]),
+      "key-1",
+    );
+    await expect(refusal).rejects.toBeInstanceOf(DefiniteFailure);
+    expect(uploadsOf(await refusal.catch((error: unknown) => error))).toEqual({
+      used: [],
+      unused: [attachmentId(1)],
+    });
+
+    const unknownLinq = fakeLinq({ send: () => json(500, { anything: true }) });
+    const unknown = await adapter(unknownLinq)
+      .send(message([picture(JPEG), { type: "text", value: "Card" }]), "key-1")
+      .catch((error: unknown) => error);
+    expect(unknown).not.toBeInstanceOf(DefiniteFailure);
+    // The text may have gone out with it, so it is kept until it is settled or its time is up.
+    expect(uploadsOf(unknown)).toEqual({ used: [attachmentId(1)], unused: [] });
+  });
+
+  it("gives a text refused at its deadline every upload as unused", async () => {
+    let clock = 0;
+    const linq = fakeLinq({
+      upload: (call, nth) => {
+        clock = 55_000;
+        return uploadAnswer(call, nth);
+      },
+    });
+    const error = await new LinqMessaging({
+      apiKey: API_KEY,
+      fromNumber: OUR_NUMBER,
+      fetch: linq.fn,
+      uploadLookup: linq.lookup,
+      uploadFetch: linq.put,
+      now: () => clock,
+    })
+      .send(message([picture(JPEG), { type: "text", value: "Card" }]), "key-1")
+      .catch((thrown: unknown) => thrown);
+    expect(error).toBeInstanceOf(DefiniteFailure);
+    expect(uploadsOf(error)).toEqual({ used: [], unused: [attachmentId(1)] });
+  });
+
+  it("reports none for a text with no upload", async () => {
+    const linq = fakeLinq();
+    const sent = await adapter(linq).send(message([{ type: "text", value: "Words" }]), "key-1");
+    expect(sent).not.toHaveProperty("uploads");
+    const error = await adapter(fakeLinq({ send: () => refused(1002) }))
+      .send(message([{ type: "text", value: "Words" }]), "key-1")
+      .catch((thrown: unknown) => thrown);
+    expect(uploadsOf(error)).toBeUndefined();
+  });
+});
+
+describe("deleting a picture uploaded to Linq", () => {
+  const id = attachmentId(7);
+  const linqError = (status: number, code: number, headers: Record<string, string> = {}) =>
+    json(status, { success: false, error: { status, code, message: "x", doc_url: "x" } }, headers);
+
+  it("makes one DELETE of the attachment, with our key and no redirect, and 204 is deleted", async () => {
+    const linq = fakeLinq();
+    expect(await adapter(linq).deleteUpload(id)).toEqual({ outcome: "deleted" });
+    expect(linq.calls).toHaveLength(1);
+    expect(linq.calls[0]).toMatchObject({
+      method: "DELETE",
+      url: `${UPLOADS_URL}/${id}`,
+      redirect: "error",
+    });
+    expect(linq.calls[0]?.headers.Authorization).toBe(`Bearer ${API_KEY}`);
+  });
+
+  it("takes Linq's own 404 for an attachment it has not as gone already", async () => {
+    const linq = fakeLinq({ remove: () => linqError(404, 2001) });
+    expect(await adapter(linq).deleteUpload(id)).toEqual({ outcome: "gone" });
+    // A 404 that is not Linq's error body is no word of Linq's, and is not known.
+    const bare = fakeLinq({ remove: () => new Response("not here", { status: 404 }) });
+    expect(await adapter(bare).deleteUpload(id)).toEqual({ outcome: "unknown", status: 404 });
+  });
+
+  it("keeps a refusal's status, code and trace id, and calls any other answer unknown", async () => {
+    const linq = fakeLinq({ remove: () => linqError(401, 2004, { "X-Trace-ID": TRACE }) });
+    expect(await adapter(linq).deleteUpload(id)).toEqual({
+      outcome: "refused",
+      status: 401,
+      code: 2004,
+      traceId: TRACE,
+    });
+    const failing = fakeLinq({ remove: () => linqError(500, 3001) });
+    expect(await adapter(failing).deleteUpload(id)).toEqual({
+      outcome: "unknown",
+      status: 500,
+      code: 3001,
+    });
+    const broken = fakeLinq({
+      remove: () => {
+        throw new Error("socket hang up");
+      },
+    });
+    expect(await adapter(broken).deleteUpload(id)).toEqual({ outcome: "unknown" });
+    // One request each, never a second, whatever came of it.
+    expect([linq.counts.remove, failing.counts.remove, broken.counts.remove]).toEqual([1, 1, 1]);
+  });
+
+  it("asks nothing for an id that is not a UUID", async () => {
+    const linq = fakeLinq();
+    expect(await adapter(linq).deleteUpload("../chats")).toEqual({ outcome: "unknown" });
+    expect(linq.calls).toHaveLength(0);
+  });
+});
+
+describe("a text Linq reports settled", () => {
+  const read = (payload: unknown) =>
+    readLinqEvent(payload, { ourNumber: OUR_NUMBER, now: new Date() });
+
+  it("is settled when delivered, and when it failed with any code but the one that may still arrive", () => {
+    expect(
+      read({ event_type: "message.delivered", data: { id: MESSAGE_ID, parts: [] } }),
+    ).toMatchObject({ kind: "ignored", settled: MESSAGE_ID });
+    expect(
+      read({ event_type: "message.failed", data: { message_id: MESSAGE_ID, code: 4007 } }),
+    ).toMatchObject({ kind: "ignored", settled: MESSAGE_ID });
+    const mayArrive = read({
+      event_type: "message.failed",
+      data: { message_id: MESSAGE_ID, code: LINQ_MAY_STILL_ARRIVE },
+    });
+    expect(mayArrive).toMatchObject({ kind: "ignored" });
+    expect(mayArrive).not.toHaveProperty("settled");
+    // An id in no shape Linq gives settles nothing.
+    expect(read({ event_type: "message.delivered", data: { id: "a b" } })).not.toHaveProperty(
+      "settled",
+    );
   });
 });
