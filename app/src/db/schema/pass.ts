@@ -480,6 +480,9 @@ export const dealerEmails = pgTable(
 /** Where the reader of a dealer's site stopped when the site refused it (SiteReading.stoppedAt). */
 export type SiteStep = "robots" | "home" | "later_page";
 
+/** What one MX lookup said of a published address's domain (src/dealers/mail-servers.ts). */
+export type MailServerCheck = "accepts" | "null_mx" | "no_mx" | "no_domain" | "not_known";
+
 /** A field of a dealer's inquiry form, as the reader found it (FormField in src/dealers/site.ts). */
 export type StoredFormField = {
   kind:
@@ -529,6 +532,14 @@ export const dealers = pgTable(
     /** The words beside it, cleaned and capped: a title, never a person's name. */
     addressTitle: text("address_title"),
     addressFoundAt: ts("address_found_at"),
+    /**
+     * Whether the published address's domain accepts mail, as one MX lookup answered when the
+     * address was taken (src/dealers/mail-servers.ts). Set exactly when an address is. Only
+     * "accepts" lets the address be used.
+     */
+    addressMail: text("address_mail").$type<MailServerCheck>(),
+    /** When that lookup was made. */
+    addressMailCheckedAt: ts("address_mail_checked_at"),
     formUrl: text("form_url"),
     formFields: jsonb("form_fields").$type<StoredFormField[]>(),
     /** True when the form's page loads a known challenge script. Recorded, never acted on. */

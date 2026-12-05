@@ -358,6 +358,13 @@
       "when": 1796491212216,
       "tag": "0050_dealer_email_authentication_rights",
       "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "7",
+      "when": 1796492472147,
+      "tag": "0051_dealer_address_mail",
+      "breakpoints": true
     }
   ]
 }

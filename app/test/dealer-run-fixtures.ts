@@ -86,6 +86,8 @@ export async function dealerBuyer(
         publishedAddress: DEALER,
         addressKind: "role",
         addressVisible: true,
+        addressMail: "accepts",
+        addressMailCheckedAt: new Date(),
       })
       .returning({ id: dealers.id }),
   );

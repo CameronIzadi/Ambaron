@@ -47,6 +47,7 @@ import { cleanListingAddress, websiteHost } from "../listings/desk.js";
 import { tellOwner } from "../owner/tell.js";
 import { cleanMailText } from "./clean-mail.js";
 import { lockDealerKeys } from "./locks.js";
+import type { MailServerCheck, MailServers } from "./mail-servers.js";
 import { holdsOptOutPhrase, isOptOutReply } from "./no.js";
 import { type DealerRecord, isSuppressed } from "./reach.js";
 import { authFactsOf, domainOf, isDealershipSender } from "./sender.js";
@@ -261,13 +262,22 @@ export async function dealerOf(
  * With `claim`, the reading is stored only while the claim on reading the site (the reach's,
  * src/billing/pass-reach.ts) is still this token's, still live, for that website, and (`live`)
  * before the claimant's own deadline. True when it was stored.
+ *
+ * An address is kept with what one MX lookup of its domain answered (`mailServers`, asked before
+ * the transaction opens, so no lock is held across it): only "accepts" lets it be used (reachOf).
+ * A lookup that failed is "not_known", never a no; when the same address is already stored with
+ * an answer, that answer and its day are kept.
  */
 export async function storeSiteReading(
   db: Db,
   dealerId: string,
   reading: SiteReading,
-  claim?: { token: string; website: string; live?: () => boolean },
+  options: {
+    mailServers: MailServers;
+    claim?: { token: string; website: string; live?: () => boolean };
+  },
 ): Promise<boolean> {
+  const claim = options.claim;
   const address = reading.address ? listAddress(reading.address.address) : undefined;
   const sourceUrl = reading.address ? cleanListingAddress(reading.address.sourceUrl) : null;
   const kind = reading.address?.kind;
@@ -312,10 +322,33 @@ export async function storeSiteReading(
       ? reading.stoppedAt
       : "home";
   const read = reading.state === "read";
+  // The one lookup, outside any transaction.
+  const mail: MailServerCheck | undefined = keptAddress
+    ? await options.mailServers.check(domainOf(keptAddress.publishedAddress))
+    : undefined;
   return systemRun(db, async (tx) => {
     // The dealer's lock first (src/dealers/locks.ts): a no or a thread's opening for this dealer
     // never sees half of a reading.
     await lockDealerKeys(tx, { dealerIds: [dealerId] });
+    // A lookup that failed leaves an earlier answer for the same address as it was.
+    const [before] =
+      mail === "not_known" && keptAddress
+        ? await tx
+            .select({ address: dealers.publishedAddress, mail: dealers.addressMail })
+            .from(dealers)
+            .where(eq(dealers.id, dealerId))
+        : [];
+    const keepEarlier =
+      before?.address === keptAddress?.publishedAddress &&
+      before?.mail !== null &&
+      before?.mail !== undefined &&
+      before.mail !== "not_known";
+    const keptMail = keptAddress
+      ? keepEarlier
+        ? {}
+        : { addressMail: mail ?? "not_known", addressMailCheckedAt: sql`now()` }
+      : undefined;
+    const keptAddressWithMail = keptAddress ? { ...keptAddress, ...keptMail } : undefined;
     // The claimant's own deadline, asked at the moment of writing.
     if (claim?.live && !claim.live()) {
       return false;
@@ -338,15 +371,17 @@ export async function storeSiteReading(
         ...(siteMaker ? { siteMaker } : {}),
         // A site read from start to end is the latest word on its address and its form.
         ...(read
-          ? (keptAddress ?? {
+          ? (keptAddressWithMail ?? {
               publishedAddress: null,
               addressKind: null,
               addressSourceUrl: null,
               addressVisible: null,
               addressTitle: null,
               addressFoundAt: null,
+              addressMail: null,
+              addressMailCheckedAt: null,
             })
-          : (keptAddress ?? {})),
+          : (keptAddressWithMail ?? {})),
         ...(read
           ? {
               ...(keptForm ?? {
@@ -1957,6 +1992,8 @@ async function bounceAddress(tx: Tx, address: string, source: NoSource): Promise
       addressVisible: null,
       addressTitle: null,
       addressFoundAt: null,
+      addressMail: null,
+      addressMailCheckedAt: null,
     })
     .where(eq(dealers.publishedAddress, address));
   const agreedBy = await tx

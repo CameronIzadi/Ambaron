@@ -38,6 +38,7 @@ import {
   withdrawDealer,
 } from "../src/dealers/directory.js";
 import { FakeDealerEmail } from "../src/dealers/fake.js";
+import { StandInMailServers } from "../src/dealers/mail-servers.js";
 import { type DealerRow, reachOf, suppressionsFor } from "../src/dealers/reach.js";
 import {
   boundThread,
@@ -193,21 +194,31 @@ describe("what the list keeps of a dealer", () => {
     });
     expect(stored?.formFields?.[2]).toMatchObject({ kind: "other", required: true });
     expect(stored?.formFields?.[2]?.label?.length).toBeLessThanOrEqual(40);
-    await storeSiteReading(database.db, dealer.id, {
-      ...readingWith("x@y.example"),
-      state: "refused",
-      stoppedAt: "home",
-      address: null,
-    });
+    await storeSiteReading(
+      database.db,
+      dealer.id,
+      {
+        ...readingWith("x@y.example"),
+        state: "refused",
+        stoppedAt: "home",
+        address: null,
+      },
+      { mailServers: new StandInMailServers() },
+    );
     expect(await dealerNow(dealer.id)).toMatchObject({
       siteState: "refused",
       siteRefusedStep: "home",
       publishedAddress: "sales@bayside.example",
     });
-    await storeSiteReading(database.db, dealer.id, {
-      ...readingWith("x@y.example"),
-      address: null,
-    });
+    await storeSiteReading(
+      database.db,
+      dealer.id,
+      {
+        ...readingWith("x@y.example"),
+        address: null,
+      },
+      { mailServers: new StandInMailServers() },
+    );
     expect(await dealerNow(dealer.id)).toMatchObject({
       siteState: "read",
       siteRefusedStep: null,
@@ -215,17 +226,24 @@ describe("what the list keeps of a dealer", () => {
       formUrl: null,
     });
     // An address that is not one the channel writes to, or a page off the public web, is not kept.
-    await storeSiteReading(database.db, dealer.id, readingWith("not an address"));
-    expect((await dealerNow(dealer.id))?.publishedAddress).toBeNull();
-    await storeSiteReading(database.db, dealer.id, {
-      ...readingWith("sales@bayside.example"),
-      address: {
-        address: "sales@bayside.example",
-        kind: "role",
-        sourceUrl: "http://10.0.0.1/",
-        title: null,
-      },
+    await storeSiteReading(database.db, dealer.id, readingWith("not an address"), {
+      mailServers: new StandInMailServers(),
     });
+    expect((await dealerNow(dealer.id))?.publishedAddress).toBeNull();
+    await storeSiteReading(
+      database.db,
+      dealer.id,
+      {
+        ...readingWith("sales@bayside.example"),
+        address: {
+          address: "sales@bayside.example",
+          kind: "role",
+          sourceUrl: "http://10.0.0.1/",
+          title: null,
+        },
+      },
+      { mailServers: new StandInMailServers() },
+    );
     expect((await dealerNow(dealer.id))?.publishedAddress).toBeNull();
   });
 });

@@ -23,6 +23,7 @@ function dealer(over: Partial<DealerRow> = {}): DealerRow {
     publishedAddress: null,
     addressKind: null,
     addressVisible: null,
+    addressMail: null,
     formUrl: null,
     formFields: null,
     formByScript: false,
@@ -39,12 +40,14 @@ const ROLE = {
   publishedAddress: "sales@bayside.example",
   addressKind: "role" as const,
   addressVisible: true,
+  addressMail: "accepts" as const,
   siteState: "read" as const,
 };
 const STAFF = {
   publishedAddress: "pat@bayside.example",
   addressKind: "internet_sales_staff" as const,
   addressVisible: true,
+  addressMail: "accepts" as const,
   siteState: "read" as const,
 };
 
@@ -80,6 +83,28 @@ describe("reachOf", () => {
     });
     expect(reachOf(dealer({ ...STAFF, ...AGREED }), [])).toMatchObject({
       kind: "agreed_address",
+    });
+  });
+
+  it("uses a published address only when its domain's mail servers were found; an agreed one needs none", () => {
+    for (const addressMail of ["null_mx", "no_mx", "no_domain"] as const) {
+      expect(reachOf(dealer({ ...ROLE, addressMail }), []), addressMail).toMatchObject({
+        kind: "not_reachable",
+        reason: "no_mail_server",
+      });
+      expect(reachOf(dealer({ ...STAFF, addressMail }), [])).toMatchObject({
+        reason: "no_mail_server",
+      });
+    }
+    for (const addressMail of ["not_known", null] as const) {
+      expect(reachOf(dealer({ ...ROLE, addressMail }), [])).toMatchObject({
+        kind: "not_reachable",
+        reason: "mail_server_not_known",
+      });
+    }
+    expect(reachOf(dealer({ ...ROLE, addressMail: "no_mx", ...AGREED }), [])).toEqual({
+      kind: "agreed_address",
+      address: "quotes@bayside.example",
     });
   });
 

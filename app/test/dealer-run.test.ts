@@ -107,6 +107,8 @@ async function openDealerThread(
         publishedAddress: theirAddress,
         addressKind: "role",
         addressVisible: true,
+        addressMail: "accepts",
+        addressMailCheckedAt: new Date(),
       })
       .returning({ id: dealers.id }),
   );

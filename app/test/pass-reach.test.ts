@@ -36,6 +36,7 @@ import { customerScope, systemRun } from "../src/db/scope.js";
 import { ensureDealer, logReply, storeSiteReading } from "../src/dealers/directory.js";
 import { FakeSiteReader } from "../src/dealers/fake-site.js";
 import { isFloridaDealerState } from "../src/dealers/florida.js";
+import { StandInMailServers } from "../src/dealers/mail-servers.js";
 import { type DealerSiteReader, SITE_REASONS, type SiteReading } from "../src/dealers/site.js";
 import { ListingCalls } from "../src/listings/calls.js";
 import { ListingDesk } from "../src/listings/desk.js";
@@ -117,6 +118,7 @@ function setUp(
     db: database.db,
     desk,
     siteReader: reader ?? undefined,
+    mailServers: new StandInMailServers(),
     clock,
     settings: { ...SETTINGS, ...options.settings },
     after: deadline.after,
@@ -213,13 +215,27 @@ async function onList(
   });
   const address = `sales@${found.ref.slice(-4)}.example`;
   if (as === "published") {
-    await storeSiteReading(database.db, dealer.id, readingWith(address));
+    await storeSiteReading(database.db, dealer.id, readingWith(address), {
+      mailServers: new StandInMailServers(),
+    });
   } else if (as === "staff") {
-    await storeSiteReading(database.db, dealer.id, readingWith(address, "internet_sales_staff"));
+    await storeSiteReading(database.db, dealer.id, readingWith(address, "internet_sales_staff"), {
+      mailServers: new StandInMailServers(),
+    });
   } else if (as === "read_nothing") {
-    await storeSiteReading(database.db, dealer.id, { ...readingWith(address), address: null });
+    await storeSiteReading(
+      database.db,
+      dealer.id,
+      { ...readingWith(address), address: null },
+      { mailServers: new StandInMailServers() },
+    );
   } else if (as === "agreed") {
-    await storeSiteReading(database.db, dealer.id, { ...readingWith(address), address: null });
+    await storeSiteReading(
+      database.db,
+      dealer.id,
+      { ...readingWith(address), address: null },
+      { mailServers: new StandInMailServers() },
+    );
     await systemRun(database.db, (tx) =>
       tx.execute(sql`update dealers set agreed_address = ${`quotes@${found.ref.slice(-4)}.example`},
         agreed_via = 'invite', agreed_at = now(), agreed_optin_id = gen_random_uuid()
@@ -872,7 +888,9 @@ describe("start_buying_pass with the reach", () => {
         name: found?.name ?? "x",
         website: found?.website ?? null,
       });
-      await storeSiteReading(h.ambaron.db, row.id, readingWith(`sales@${ref.slice(-4)}.example`));
+      await storeSiteReading(h.ambaron.db, row.id, readingWith(`sales@${ref.slice(-4)}.example`), {
+        mailServers: new StandInMailServers(),
+      });
     }
     await h.text(who.phone, ASK);
     const checkouts = h.ambaron.fakePayments?.passCheckouts ?? [];
@@ -1265,6 +1283,7 @@ describe("a fresh reach counted again", () => {
       database.db,
       row.id,
       readingWith(`sales@${claimed.ref.slice(-4)}.example`),
+      { mailServers: new StandInMailServers() },
     );
     s.clock.advanceMinutes(30);
     expect(counted(await s.reach.workOut(buyer))).toMatchObject({ reachable: 0, notKnown: 1 });
@@ -1349,6 +1368,7 @@ describe("a claim on reading a site", () => {
       db: database.db,
       desk: s.desk,
       siteReader: slow,
+      mailServers: new StandInMailServers(),
       clock: s.clock,
       settings: SETTINGS,
       after: s.deadline.after,
@@ -1398,7 +1418,10 @@ describe("a claim on reading a site", () => {
         database.db,
         row.id,
         { ...readingWith("x@late.example"), address: null },
-        { token: old, website: dealer.website ?? "" },
+        {
+          mailServers: new StandInMailServers(),
+          claim: { token: old, website: dealer.website ?? "" },
+        },
       ),
     ).toBe(false);
     expect(await releaseClaim(database.db, row.id, old)).toBe(false);

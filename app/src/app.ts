@@ -66,6 +66,7 @@ import {
 } from "./dealers/directory.js";
 import { FakeDealerEmail, STAND_IN_DOMAIN, STAND_IN_SES } from "./dealers/fake.js";
 import { FakeSiteReader } from "./dealers/fake-site.js";
+import { DnsMailServers, type MailServers, StandInMailServers } from "./dealers/mail-servers.js";
 import { DealerNewsDesk, newsWaitsOnPacing } from "./dealers/news.js";
 import { closingNoteRecorder } from "./dealers/outgoing.js";
 import type { DealerOutreach } from "./dealers/outreach.js";
@@ -122,6 +123,8 @@ export interface Overrides {
   listingsLog?: (line: string) => void;
   /** The reader of dealers' sites, in place of the one DEALER_SITE_READER names. For tests. */
   siteReader?: DealerSiteReader;
+  /** The MX lookup of a published address's domain, in place of the one the reader implies. For tests. */
+  mailServers?: MailServers;
   /** The reach's deadline timer (docs/pass.md, "The reach shown before paying"). For tests. */
   reachAfter?: (ms: number, cancel: AbortSignal) => Promise<void>;
   /** The recalls provider, in place of the one RECALLS names. `fakeRecalls` is then undefined. */
@@ -784,10 +787,15 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   });
   // The reader of dealers' sites: one for the app, which the reach shown before paying reads with.
   const siteReader = overrides.siteReader ?? siteReaderFrom(config);
+  // The real lookup goes with the real reader; the stand-in reader's sites are all made up.
+  const mailServers =
+    overrides.mailServers ??
+    (config.DEALER_SITE_READER === "own-site" ? new DnsMailServers() : new StandInMailServers());
   const passReach = new PassReach({
     db,
     desk: listings,
     siteReader,
+    mailServers,
     clock,
     settings: config,
     ...(overrides.reachAfter ? { after: overrides.reachAfter } : {}),

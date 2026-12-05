@@ -34,6 +34,7 @@ export const REACH_COLUMNS = {
   publishedAddress: dealers.publishedAddress,
   addressKind: dealers.addressKind,
   addressVisible: dealers.addressVisible,
+  addressMail: dealers.addressMail,
   agreedAddress: dealers.agreedAddress,
   siteState: dealers.siteState,
   siteRefusedStep: dealers.siteRefusedStep,
@@ -57,6 +58,8 @@ export type SuppressionRow = Pick<
 /** Why a dealer cannot be written to, in fixed words the counts and the buyer's text are built from. */
 export type NotReachableReason =
   | "no_visible_address"
+  | "no_mail_server"
+  | "mail_server_not_known"
   | "site_refused"
   | "site_unreadable"
   | "no_website"
@@ -86,7 +89,8 @@ export type Reach =
 /**
  * How a dealer is to be reached, in this order of preference: the address it agreed to on
  * Ambaron's list (set only once that agreement is confirmed); its own published sales address; a
- * person it lists as internet sales manager or director, at an address a visitor can see. The two
+ * person it lists as internet sales manager or director, at an address a visitor can see, whose
+ * domain's mail servers one lookup found when it was taken (address_mail "accepts"). The two
  * kinds of published address are kept apart because the counts are wanted apart. A published
  * address is used only when it is stored as visible: not visible and not known are the same here.
  * An address that said no is passed over for the next; a dealer that said no, or whose every
@@ -106,7 +110,11 @@ export function reachOf(dealer: DealerRow, suppressions: readonly SuppressionRow
   if (dealer.agreedAddress) {
     candidates.push({ kind: "agreed_address", address: dealer.agreedAddress });
   }
-  if (dealer.publishedAddress && dealer.addressVisible === true) {
+  if (
+    dealer.publishedAddress &&
+    dealer.addressVisible === true &&
+    dealer.addressMail === "accepts"
+  ) {
     candidates.push({
       kind:
         dealer.addressKind === "internet_sales_staff"
@@ -131,6 +139,12 @@ export function reachOf(dealer: DealerRow, suppressions: readonly SuppressionRow
 }
 
 function whyNotReachable(dealer: DealerRow): NotReachableReason {
+  // A visible address whose domain's mail servers were not found, or not known, is the reason.
+  if (dealer.publishedAddress && dealer.addressVisible === true) {
+    return dealer.addressMail === "not_known" || dealer.addressMail === null
+      ? "mail_server_not_known"
+      : "no_mail_server";
+  }
   if (!dealer.website) {
     return "no_website";
   }

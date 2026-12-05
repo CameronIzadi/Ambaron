@@ -12,6 +12,7 @@ import { listings, searches } from "../src/db/schema.js";
 import { type Scope, systemRun } from "../src/db/scope.js";
 import { ensureDealer, storeSiteReading } from "../src/dealers/directory.js";
 import type { FakeDealerEmail } from "../src/dealers/fake.js";
+import { StandInMailServers } from "../src/dealers/mail-servers.js";
 import { recordDealerEmail } from "../src/dealers/outgoing.js";
 import type { DealerOutreach } from "../src/dealers/outreach.js";
 import type { DealerRow } from "../src/dealers/reach.js";
@@ -131,7 +132,9 @@ export async function listedDealer(
     options.address === undefined ? `sales@${ref.toLowerCase()}.example` : options.address;
   const reading = options.reading ?? (address ? readingWith(address) : undefined);
   if (reading) {
-    await storeSiteReading(h.ambaron.db, dealer.id, reading);
+    await storeSiteReading(h.ambaron.db, dealer.id, reading, {
+      mailServers: new StandInMailServers(),
+    });
   }
   const [stored] = await systemRun(h.ambaron.db, (tx) =>
     tx.select().from(dealers).where(eq(dealers.id, dealer.id)),
@@ -297,7 +300,8 @@ export async function boundThread(
       dealerId = made?.id ?? "";
     }
     await tx.execute(sql`update dealers set published_address = ${theirAddress},
-      address_kind = 'role', address_visible = true, site_state = 'read'
+      address_kind = 'role', address_visible = true, site_state = 'read',
+      address_mail = 'accepts', address_mail_checked_at = now()
       where id = ${dealerId} and published_address is null and agreed_address is null`);
     return openThread(tx, {
       customerId,
