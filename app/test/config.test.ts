@@ -1163,6 +1163,7 @@ describe("the settings of listings, searches and plans", () => {
       "PASS_NEWS_PER_DAY",
       "PASS_APPROVAL_HOURS",
       "PASS_REPLY_APPROVAL_HOURS",
+      "DEALER_DRAFT_MAX_CHARS",
       "DEALER_SEND_DAYS",
       "DEALER_SEND_HOURS",
       "DEALER_FOLLOW_UP_AFTER_BUSINESS_DAYS",
@@ -1312,6 +1313,8 @@ describe("the settings of the Buying Pass", () => {
     const config = loadConfig(env({}));
     expect(config.PASS_APPROVAL_HOURS).toBe(24);
     expect(config.PASS_REPLY_APPROVAL_HOURS).toBe(24);
+    expect(config.DEALER_DRAFT_MAX_CHARS).toBe(900);
+    expect(loadConfig(env({ DEALER_DRAFT_MAX_CHARS: "1200" })).DEALER_DRAFT_MAX_CHARS).toBe(1200);
     expect([...config.DEALER_SEND_DAYS]).toEqual([1, 2, 3, 4, 5, 6]);
     expect(config.DEALER_SEND_HOURS).toEqual({ start: 8, end: 18 });
     expect([config.DEALER_FOLLOW_UP_AFTER_BUSINESS_DAYS, config.DEALER_FOLLOW_UPS_MAX]).toEqual([
@@ -1321,6 +1324,7 @@ describe("the settings of the Buying Pass", () => {
     for (const name of [
       "PASS_APPROVAL_HOURS",
       "PASS_REPLY_APPROVAL_HOURS",
+      "DEALER_DRAFT_MAX_CHARS",
       "DEALER_SEND_DAYS",
       "DEALER_SEND_HOURS",
       "DEALER_FOLLOW_UP_AFTER_BUSINESS_DAYS",
@@ -1369,6 +1373,8 @@ describe("the settings of the Buying Pass", () => {
       ["PASS_APPROVAL_HOURS", "73"],
       ["PASS_REPLY_APPROVAL_HOURS", "0"],
       ["PASS_REPLY_APPROVAL_HOURS", "73"],
+      ["DEALER_DRAFT_MAX_CHARS", "199"],
+      ["DEALER_DRAFT_MAX_CHARS", "2001"],
       ["DEALER_FOLLOW_UP_AFTER_BUSINESS_DAYS", "0"],
       ["DEALER_FOLLOW_UP_AFTER_BUSINESS_DAYS", "11"],
       ["DEALER_FOLLOW_UPS_MAX", "-1"],

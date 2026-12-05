@@ -826,6 +826,12 @@ const Env = z.object({
    */
   PASS_REPLY_APPROVAL_HOURS: wholeNumber(1, 72, 24),
   /**
+   * The longest reply a dealer's run may draft in its own words (draft_reply), in characters once
+   * its slots are filled, before code adds the greeting, the stop line and the sign-off
+   * (docs/dealers.md, "Negotiation"). A longer draft is refused and nothing is stored.
+   */
+  DEALER_DRAFT_MAX_CHARS: wholeNumber(200, 2000, 900),
+  /**
    * The days of the week a first email or a follow-up is recorded for a dealer, on Florida's
    * clock: ISO weekdays, Monday 1 to Sunday 7, as a list or ranges ("1-6", "1-5", "1,2,3,5").
    * Outside them a due email waits in the plan, never in the outbox.
