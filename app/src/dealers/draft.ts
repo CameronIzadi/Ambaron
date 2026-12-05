@@ -5,8 +5,11 @@
 // The model writes the body; every amount, the car, the VIN, the stock number and the ZIP code come
 // in only through slots written {{name}}, which code fills from stored rows. So what the model typed
 // may hold no digit of any script, no currency sign, no "@", no web address, no brace, no bracket
-// and no control character, and no stored name of the buyer's and no other dealer of the pass by
-// name. The greeting, the stop line and the sign-off are code's (draftEmailText). A draft is never
+// and no control or default-ignorable character, and no stored name of the buyer's and no other
+// dealer of the pass by name. Every check reads the NFKC form, names compared in lower case, and
+// the draft goes in that form. The address, name and marker checks are run again on the draft as
+// filled, so nothing is put together across a slot's edge, and a slot whose stored value holds a
+// name, an address, a stop phrase or a marker cannot be used (it is never rewritten). The greeting, the stop line and the sign-off are code's (draftEmailText). A draft is never
 // sent by the run that wrote it: it waits for the buyer's whole-message YES to the exact words.
 //
 // These checks are the floor and not the guard. A number written out in words ("five hundred
@@ -112,6 +115,7 @@ export type DraftRefusal =
   | "stop_marker"
   | "unknown_slot"
   | "no_value"
+  | "slot_unusable"
   | "brace"
   | "number"
   | "currency"
@@ -135,6 +139,8 @@ export const DRAFT_REFUSALS: Record<DraftRefusal, string> = {
     "the draft names a slot that does not exist. Use only the slots listed in known.slots. Nothing was stored.",
   no_value:
     "the draft names a slot with no stored value for this thread. Use only the slots listed in known.slots. Nothing was stored.",
+  slot_unusable:
+    "the draft names a slot whose stored words may not go in an email: a name, an address, a stop phrase or something code would remove. Write the draft without that slot. Nothing was stored.",
   brace:
     "the draft holds a brace outside a slot. Write a slot as two braces, its name and two braces. Nothing was stored.",
   number:
@@ -166,23 +172,73 @@ export type DraftCheck =
 // Control, format, private-use, surrogate and unassigned characters. Line feeds and tabs are
 // taken out before this is applied, as white space.
 const CONTROL = /[\p{Cc}\p{Cf}\p{Co}\p{Cs}\p{Cn}]/u;
+// Every default-ignorable code point (U+034F, the zero-width characters, the soft hyphen, the
+// variation selectors and the like): nothing a reader sees, and enough to split a name or an
+// address so a check of the text misses it.
+const IGNORABLE = /\p{Default_Ignorable_Code_Point}/u;
 // Every digit, of any script, and every other number character (a superscript, a fraction, a
 // Roman numeral): a figure the model typed is a figure no stored row vouches for.
 const NUMBER = /\p{N}/u;
 const CURRENCY = /\p{Sc}/u;
 const BRACKETS = /[[\]<>]/;
-const WWW = /(?:^|[^\p{L}\p{N}])www\./iu;
+// A dot, after NFKC: the full stop and the ideographic one (the full-width and half-width forms
+// become these two under NFKC).
+const WWW = /(?:^|[^\p{L}\p{N}])www[.。]/iu;
 // A dot inside a word with two letters or more after it: something.tld, as cleanLabel reads one.
 // "e.g." and "U.S." pass; "car.Thanks" with no space does not.
-const DOMAIN = /[\p{L}\p{M}\p{N}-]\.(?:\p{L}\p{M}*){2,}/u;
+const DOMAIN = /[\p{L}\p{M}\p{N}-][.。](?:\p{L}\p{M}*){2,}/u;
 
-/** Words as names are compared with them: lower case, anything but letters and digits one space. */
+/** A text as every check reads it: NFKC, so a full-width "@" or a decomposed letter is the plain one. */
+const normal = (text: string) => text.normalize("NFKC");
+
+/** Words as names are compared with them: NFKC, lower case, anything but letters and digits one space. */
 function nameWords(text: string): string {
-  const words = text
+  const words = normal(text)
     .toLowerCase()
     .replace(/[^\p{L}\p{M}\p{N}]+/gu, " ")
     .trim();
   return ` ${words} `;
+}
+
+/**
+ * The first reason a text, in NFKC, holds an email address, a web address or a banned name: what
+ * neither the words the model typed, nor the draft as filled, nor a slot's stored value may hold.
+ */
+function addressOrName(
+  text: string,
+  banned: readonly string[],
+): "at_sign" | "web_address" | "name" | undefined {
+  if (text.includes("@")) {
+    return "at_sign";
+  }
+  if (text.includes("://") || WWW.test(text) || DOMAIN.test(text)) {
+    return "web_address";
+  }
+  const words = nameWords(text);
+  for (const name of banned) {
+    const named = nameWords(name);
+    if (named.trim().length >= 2 && words.includes(named)) {
+      return "name";
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Whether a slot's stored value may go in a draft: nothing invisible, no address, no banned name,
+ * no stop phrase and nothing code would take out of an email. A value that fails makes its slot
+ * unusable; it is never rewritten.
+ */
+function sendable(value: string, banned: readonly string[]): boolean {
+  const text = normal(value);
+  return !(
+    CONTROL.test(value) ||
+    IGNORABLE.test(value) ||
+    addressOrName(text, banned) !== undefined ||
+    holdsOptOutPhrase(text) ||
+    OPT_OUT_LINES.includes(firstLineOf(text) ?? "") ||
+    redactInbound(text) !== text
+  );
 }
 
 /** The safe form of a slot name the model wrote, to repeat back to it, or undefined. */
@@ -204,15 +260,18 @@ export function checkDraft(
 ): DraftCheck {
   const maxChars = options.maxChars ?? DRAFT_MAX_CHARS_DEFAULT;
   // Line breaks of every kind as one line feed; a tab as a space.
-  const text = body.replace(/\r\n|[\r\u2028\u2029\u0085]/g, "\n").replace(/\t/g, " ");
-  if (text.trim() === "") {
+  const raw = body.replace(/\r\n|[\r\u2028\u2029\u0085]/g, "\n").replace(/\t/g, " ");
+  if (raw.trim() === "") {
     return { ok: false, reason: "empty" };
   }
-  if (CONTROL.test(text.replace(/\n/g, " "))) {
+  if (CONTROL.test(raw.replace(/\n/g, " ")) || IGNORABLE.test(raw)) {
     return { ok: false, reason: "control" };
   }
+  // Checked, filled and sent in its NFKC form: what the checks read is what goes.
+  const text = normal(raw);
 
-  // The slots, each a name code knows and has a value for; what the model typed is the rest.
+  // The slots, each a name code knows and has a value for that may go in an email; what the
+  // model typed is the rest.
   for (const match of text.matchAll(SLOT)) {
     const name = match[1] ?? "";
     if (`{{${name}}}` === DEALER_STOP_MARKER) {
@@ -223,8 +282,12 @@ export function checkDraft(
     if (!known) {
       return { ok: false, reason: "unknown_slot", ...(slot ? { slot } : {}) };
     }
-    if (!Object.hasOwn(slots, name)) {
+    const value = slots[name];
+    if (!Object.hasOwn(slots, name) || value === undefined) {
       return { ok: false, reason: "no_value", ...(slot ? { slot } : {}) };
+    }
+    if (!sendable(value, banned)) {
+      return { ok: false, reason: "slot_unusable", ...(slot ? { slot } : {}) };
     }
   }
   const typed = text.replace(SLOT, " ");
@@ -237,21 +300,12 @@ export function checkDraft(
   if (CURRENCY.test(typed)) {
     return { ok: false, reason: "currency" };
   }
-  if (typed.includes("@")) {
-    return { ok: false, reason: "at_sign" };
-  }
-  if (typed.includes("://") || WWW.test(typed) || DOMAIN.test(typed)) {
-    return { ok: false, reason: "web_address" };
+  const typedHolds = addressOrName(typed, banned);
+  if (typedHolds) {
+    return { ok: false, reason: typedHolds };
   }
   if (BRACKETS.test(typed)) {
     return { ok: false, reason: "bracket" };
-  }
-  const typedWords = nameWords(typed);
-  for (const name of banned) {
-    const words = nameWords(name);
-    if (words.trim().length >= 2 && typedWords.includes(words)) {
-      return { ok: false, reason: "name" };
-    }
   }
 
   // Filled, then cut into paragraphs at blank lines, each one line of single spaces.
@@ -269,6 +323,12 @@ export function checkDraft(
   }
   if (Array.from(joined).length > maxChars) {
     return { ok: false, reason: "too_long" };
+  }
+  // The draft as it would go, slots filled: no address or name made across a slot's edge. Digits
+  // and currency signs are allowed here, since only a slot's text can have put them in.
+  const filledHolds = addressOrName(joined, banned);
+  if (filledHolds) {
+    return { ok: false, reason: filledHolds };
   }
   // Nothing a dealer's reply could quote back and be read as its no by (src/dealers/no.ts).
   if (

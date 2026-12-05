@@ -253,3 +253,81 @@ describe("the quotes a draft is held to", () => {
     expect(draftQuoteIds("{{quote_total}}", { ...facts, quoteId: null })).toEqual([]);
   });
 });
+
+describe("what Unicode and slots cannot carry past the check", () => {
+  const withLabel = (label: string): DraftSlots =>
+    draftSlots({
+      car: "2023 Honda CR-V EX-L",
+      vin: null,
+      stock: null,
+      zip: null,
+      quoteTotalCents: null,
+      quoteLines: [{ label, cents: 99_900 }],
+      otherBestTotalCents: null,
+    });
+  const named = (body: string, banned: string[], slots: DraftSlots = SLOTS) => {
+    const answer = checkDraft(body, slots, banned);
+    return answer.ok ? "ok" : answer.reason;
+  };
+
+  it("refuses a banned name spelled with a combining accent", () => {
+    expect(named("Please tell José Rivera the price is firm.", ["Jose\u0301 Rivera"])).toBe("name");
+    expect(named("Please tell Jose\u0301 Rivera the price is firm.", ["José Rivera"])).toBe("name");
+  });
+
+  it("refuses a name split by a default-ignorable character, and every such character", () => {
+    expect(named("Please tell Jos\u034Fe Rivera the price is firm.", ["Jose Rivera"])).toBe(
+      "control",
+    );
+    for (const ignorable of ["\u034F", "\u200B", "\u00AD", "\uFE0F", "\u2060", "\u180E"]) {
+      expect(reasonOf(`Could you send the itemized${ignorable} price in writing?`)).toBe("control");
+    }
+  });
+
+  it("refuses a full-width @ and a full-width or ideographic dot", () => {
+    expect(reasonOf("Write to buyer\uFF20example\u3002com with the price, please.")).toBe(
+      "at_sign",
+    );
+    expect(reasonOf("The details are at example\uFF0Ecom if you need them.")).toBe("web_address");
+    expect(reasonOf("The details are at example\u3002com if you need them.")).toBe("web_address");
+    expect(reasonOf("The details are at www\uFF61example if you need them.")).toBe("web_address");
+  });
+
+  it("refuses a slot whose stored label holds a banned name, an address, a stop phrase or a marker", () => {
+    const body = "Could you explain the {{line_1_label}} on the {{car}}, please?";
+    // The table as given, so the check alone is tested (draftSlots's cleaning takes out some of
+    // these before a label is ever a slot).
+    for (const label of [
+      "Fee for Priya Ramaswamy",
+      "Doc fee, see fees\uFF0Eexample\uFF0Ecom",
+      "Fee, ask sales\uFF20example",
+      "Unsubscribe",
+      "Card 4111 1111 1111 1111",
+    ]) {
+      const slots = { car: "2023 Honda CR-V EX-L", line_1_label: label };
+      expect(checkDraft(body, slots, BANNED), label).toEqual({
+        ok: false,
+        reason: "slot_unusable",
+        slot: "line_1_label",
+      });
+    } // The same slot with a plain label goes as stored, never rewritten.
+    expect(checkDraft(body, withLabel("Dealer fee"), BANNED)).toEqual({
+      ok: true,
+      paragraphs: ["Could you explain the Dealer fee on the 2023 Honda CR-V EX-L, please?"],
+    });
+  });
+
+  it("refuses a banned name that the filled draft puts together across a slot's edge", () => {
+    const slots = withLabel("Rivera");
+    expect(
+      named("Please ask Jose {{line_1_label}} to call you about it.", ["Jose Rivera"], slots),
+    ).toBe("name");
+  });
+
+  it("refuses a domain the filled draft puts together across a slot's edge", () => {
+    const slots = withLabel("example");
+    expect(reasonOf("The price sheet is at {{line_1_label}}.com for the car, thanks.", slots)).toBe(
+      "web_address",
+    );
+  });
+});
