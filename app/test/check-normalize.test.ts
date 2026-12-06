@@ -4,6 +4,7 @@
 import { describe, expect, it } from "vitest";
 import {
   cleanText,
+  keptLabel,
   normalizeCarQuote,
   normalizeMoney,
   normalizeNumber,
@@ -106,7 +107,7 @@ describe("normalizeMoney", () => {
     const disagree = normalizeMoney(money("$1,299.00", 12_990));
     expect(disagree).toMatchObject({ state: "unreadable", amountCents: null });
     const refused = normalizeMoney(money("12,99", 1_299));
-    expect(refused).toMatchObject({ state: "unreadable", amountCents: null });
+    expect(refused).toMatchObject({ state: "unreadable", amountCents: null, printed: null });
     const noAmount = normalizeMoney({ ...money("$5.00", 500), amountCents: null });
     expect(noAmount.state).toBe("unreadable");
     const noPrinted = normalizeMoney({ ...money("$5.00", 500), printed: null });
@@ -168,6 +169,32 @@ describe("cleaning texts", () => {
 function notOnText() {
   return { state: "not_on_document" as const, value: "ghost", page: null };
 }
+
+describe("keptLabel", () => {
+  it("keeps an ordinary label", () => {
+    expect(keptLabel("Doc Fee")).toBe("Doc Fee");
+    expect(keptLabel("Dealer Svc Fee 2026")).toBe("Dealer Svc Fee 2026");
+    expect(keptLabel("Stock #123456")).toBe("Stock #123456");
+  });
+
+  it("drops a label that can hold a person's details", () => {
+    expect(keptLabel("Call 305-555-1234")).toBeNull();
+    expect(keptLabel("Acct (305) 555 1234")).toBeNull();
+    expect(keptLabel("1234567")).toBeNull();
+    expect(keptLabel("jane@example.com")).toBeNull();
+    expect(keptLabel("GAP for 1HGCM82633A004352")).toBeNull();
+    expect(keptLabel("vin: 1hgcm82633a004352")).toBeNull();
+  });
+
+  it("is what normalize keeps of a money label and a text, and the VIN field is still cut", () => {
+    expect(normalizeMoney(money("$5.00", 500, "Jane 305 555 1234")).label).toBeNull();
+    expect(normalizeText(text("jane@example.com"))).toMatchObject({
+      state: "unreadable",
+      value: null,
+    });
+    expect(normalizeVin(text("1HGCM82633A004352")).value).toBe("1HGCM82633A");
+  });
+});
 
 describe("the VIN", () => {
   it("keeps the first eleven characters only", () => {

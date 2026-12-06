@@ -65,6 +65,22 @@ describe("each finding's words, word for word", () => {
     expect(ASK_WHICH).toBe("Ask which figure is right before you agree to it.");
   });
 
+  it("puts no label read off the page into a shared sentence", () => {
+    const labelled = WORDING_CASES.filter(([finding]) => finding.words.label !== undefined);
+    expect(labelled.length).toBeGreaterThan(3);
+    for (const [finding] of labelled) {
+      const shared = findingWords(finding, { share: true }).sentence;
+      expect(shared).not.toContain(finding.words.label as string);
+      expect(shared).not.toContain('"');
+    }
+    const tax = labelled.find(([finding]) => finding.code === "tax_does_not_match_rate");
+    expect(findingWords(tax?.[0] as Finding, { share: true }).sentence).toMatch(/^The tax line /);
+    const gap = labelled.find(([finding]) => finding.words.kind === "gap");
+    expect(findingWords(gap?.[0] as Finding, { share: true }).sentence).toBe(
+      "The $895 for GAP coverage is optional in most situations, the CFPB says. Unless the contract says it is required, you can decline it.",
+    );
+  });
+
   it("refuses a finding that lacks what its sentence needs", () => {
     const bare: Finding = {
       code: "doc_fee_above_cap",

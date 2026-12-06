@@ -138,7 +138,7 @@ export const FLORIDA_STATEMENT_SENTENCE =
 /** A fault in the checks, not in the visitor's page: a figure or word a sentence needs is missing. */
 export class WordingFault extends Error {}
 
-function reader(finding: Finding) {
+function reader(finding: Finding, share: boolean) {
   const figure = (name: string): number => {
     const value = finding.figures[name];
     if (value === undefined || !Number.isFinite(value)) {
@@ -155,6 +155,10 @@ function reader(finding: Finding) {
     return value;
   };
   const maybe = (name: string): string | undefined => {
+    // A share drops every label read off the page: the sentence takes its label-free form.
+    if (share && name === "label") {
+      return undefined;
+    }
     const value = finding.words[name];
     return value === undefined || value === "" ? undefined : value;
   };
@@ -163,8 +167,8 @@ function reader(finding: Finding) {
   return { figure, has, word, maybe, money, apart };
 }
 
-function sentenceOf(finding: Finding): string {
-  const { figure, has, word, maybe, money, apart } = reader(finding);
+function sentenceOf(finding: Finding, share: boolean): string {
+  const { figure, has, word, maybe, money, apart } = reader(finding, share);
   switch (finding.code) {
     case "lines_do_not_add_up": {
       const lead = {
@@ -351,11 +355,13 @@ function sentenceOf(finding: Finding): string {
 /**
  * A finding's words: its severity's word, its title and its one sentence. Throws WordingFault
  * when the finding lacks a figure or word its sentence needs, which is a fault in the checks.
+ * With `share`, for the share page and the card, no label read off the page reaches a sentence:
+ * "The tax line", "A parts line" and "The {amount} for {kind}" stand in for it.
  */
-export function findingWords(finding: Finding): FindingWords {
+export function findingWords(finding: Finding, options: { share?: boolean } = {}): FindingWords {
   return {
     severity: finding.severity === "check" ? CHECK : NOTE,
     title: TITLES[finding.code],
-    sentence: sentenceOf(finding),
+    sentence: sentenceOf(finding, options.share === true),
   };
 }
