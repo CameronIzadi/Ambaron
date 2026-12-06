@@ -193,6 +193,8 @@ describe("Florida's tax", () => {
       expectedHighCents: 193_994,
       surtaxLowBp: 100,
       surtaxHighBp: 100,
+      rateBp: 600,
+      surtaxCapCents: 500_000,
     });
     expect(item.source?.citation).toContain("212.05");
   });

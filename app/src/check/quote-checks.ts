@@ -689,6 +689,8 @@ function floridaTaxCheck(
         expectedHighCents: expectedHigh,
         surtaxLowBp: surtax.low,
         surtaxHighBp: surtax.high,
+        rateBp: rate,
+        surtaxCapCents: FLORIDA_SURTAX_CAP_CENTS,
       },
       {},
       tradeAllowance > 0
