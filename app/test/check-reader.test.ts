@@ -435,6 +435,34 @@ describe("a failed read", () => {
     });
   });
 
+  it("is unknown when the provider answers with a redirect, which is never followed", async () => {
+    const seen: RequestInit[] = [];
+    // As fetch does under redirect "error": a 3xx answer rejects, and nothing is sent again.
+    const redirects = (async (_url: string, init: RequestInit) => {
+      seen.push(init);
+      if (init.redirect === "error") {
+        throw new TypeError("fetch failed: unexpected redirect");
+      }
+      return new Response(null, {
+        status: 307,
+        headers: { location: "https://elsewhere.example/" },
+      });
+    }) as unknown as typeof fetch;
+    expect(await readerWith(redirects).read({ pages: [JPEG] })).toEqual({
+      ok: false,
+      cause: "unknown",
+    });
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.redirect).toBe("error");
+    // A fetch that hands back the 3xx itself is read as an error status.
+    const { fn } = answering("", 308);
+    expect(await readerWith(fn).read({ pages: [JPEG] })).toEqual({
+      ok: false,
+      cause: "unknown",
+      httpStatus: 308,
+    });
+  });
+
   it("is unknown when the request runs past its time, or the caller gives up", async () => {
     const hangs = ((_url: string, init: RequestInit) =>
       new Promise((_resolve, reject) => {
