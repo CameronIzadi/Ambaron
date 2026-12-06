@@ -1,12 +1,15 @@
 {
   "id": "other-03-parking-ticket",
-  "kind": "none",
   "description": "A city parking citation from a made-up city, photographed on a dashboard: not a quote or an estimate. It has a fine and a total-like late amount, which must not be read as a quote.",
-  "pages": 1,
-  "degradations": ["phone_photo", "rotation:6.0", "uneven_lighting"],
+  "input": {
+    "pages": ["page-1.jpg"]
+  },
+  "kindHint": null,
   "expected": {
+    "kind": "none",
     "documentType": "not_a_quote_or_estimate",
     "legibility": "clear"
   },
+  "degradations": ["phone_photo", "rotation:6.0", "uneven_lighting"],
   "plantedErrors": []
 }

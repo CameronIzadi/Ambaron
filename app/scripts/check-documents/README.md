@@ -34,6 +34,7 @@ python -I app/scripts/check-documents/make_documents.py --out <another folder> -
 
 ## How a key is made
 
+- **The format.** A key follows the eval's case format (`app/eval/check/README.md`, "case.json"): `id`, `description`, `input.pages` (the page files the case has), `kindHint` (always `null` here), and `expected`. `expected` is either `{ kind, reading }` or, for a page that is no quote or estimate, `{ kind: "none", documentType, legibility }`. After those come our own keys, `dealerState` or `shopState`, `degradations`, `plantedErrors` and `cutOff`; the eval lets them through and does not grade them. Check a run with `npm run eval:check -- --dry-run` from `app/`.
 - **The three states.**
   - A field drawn and readable is `read`, with its printed text and its value.
   - A field the layout never draws is `not_on_document`.
@@ -43,7 +44,7 @@ python -I app/scripts/check-documents/make_documents.py --out <another folder> -
 - **A crop of the bottom.**
   - A field cut through by the crop line is `unreadable`. The run stops if more than 45% of a cut field would still show.
   - A field wholly below the line is not in the picture. It is keyed `not_on_document`, or left out of a line array, and listed in the key's `cutOff` with its label.
-  - `cutOff` is an extra key beside the schema's. It tells the grader that the field exists on the paper and that the reader must not invent it.
+  - `cutOff` is an extra key beside the schema's. It records that the field exists on the paper; the eval grades it through the field's own state, so a reader that invents it is counted as inventing.
 - **Corrections by hand.** When a printed figure is struck through and a new one is written beside it, the key holds the new figure, and every later figure follows it.
 - **Money and numbers.**
   - Amounts are in cents, rounded half up.

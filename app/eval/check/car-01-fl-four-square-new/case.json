@@ -1,294 +1,299 @@
 {
   "id": "car-01-fl-four-square-new",
-  "kind": "car_quote",
   "description": "Florida (Miami) new Honda CR-V on a four-square deal worksheet, clean scan. Discount off MSRP, a $1,299 dealer fee with Florida's disclosure, nitrogen and paint protection, a trade with a payoff, 6% state tax on the price less the trade, and the county surtax on the first $5,000 only ($50.00, which is correct and is not a tax error). Finance at 6.49% for 72 months. Everything adds up. A salesperson's scribble is in the trade box.",
-  "pages": 1,
-  "degradations": [],
-  "dealerState": "FL",
+  "input": {
+    "pages": ["page-1.jpg"]
+  },
+  "kindHint": null,
   "expected": {
-    "documentType": "dealer_quote",
-    "pagesReceived": 1,
-    "legibility": "clear",
-    "wholeDocument": true,
-    "textAddressedToReader": false,
-    "dealer": {
-      "name": {
-        "state": "read",
-        "value": "Coral Gate Motors",
-        "page": 1
-      },
-      "city": {
-        "state": "read",
-        "value": "Miami",
-        "page": 1
-      },
-      "state": {
-        "state": "read",
-        "value": "FL",
-        "page": 1
-      }
-    },
-    "vehicle": {
-      "year": {
-        "state": "read",
-        "value": "2025",
-        "page": 1
-      },
-      "make": {
-        "state": "read",
-        "value": "Honda",
-        "page": 1
-      },
-      "model": {
-        "state": "read",
-        "value": "CR-V",
-        "page": 1
-      },
-      "trim": {
-        "state": "read",
-        "value": "EX-L",
-        "page": 1
-      },
-      "condition": "new",
-      "vin": {
-        "state": "read",
-        "value": "7FARS4H88SE041827",
-        "page": 1
-      },
-      "odometer": {
-        "state": "read",
-        "printed": "11",
-        "milli": 11000,
-        "page": 1
-      }
-    },
-    "price": [
-      {
-        "state": "read",
-        "printed": "$36,450.00",
-        "amountCents": 3645000,
-        "label": "MSRP",
-        "page": 1,
-        "category": "msrp"
-      },
-      {
-        "state": "read",
-        "printed": "-$1,200.00",
-        "amountCents": -120000,
-        "label": "Dealer Discount",
-        "page": 1,
-        "category": "dealer_discount"
-      },
-      {
-        "state": "read",
-        "printed": "$35,250.00",
-        "amountCents": 3525000,
-        "label": "Selling Price",
-        "page": 1,
-        "category": "selling_price"
-      }
-    ],
-    "fees": [
-      {
-        "state": "read",
-        "printed": "$1,299.00",
-        "amountCents": 129900,
-        "label": "Dealer Fee",
-        "page": 1,
-        "category": "doc_fee"
-      },
-      {
-        "state": "read",
-        "printed": "$199.00",
-        "amountCents": 19900,
-        "label": "Electronic Registration Fee",
-        "page": 1,
-        "category": "electronic_filing"
-      }
-    ],
-    "addOns": [
-      {
-        "state": "read",
-        "printed": "$199.00",
-        "amountCents": 19900,
-        "label": "Nitrogen Tire Fill",
-        "page": 1,
-        "category": "nitrogen"
-      },
-      {
-        "state": "read",
-        "printed": "$895.00",
-        "amountCents": 89500,
-        "label": "Paint & Fabric Protection",
-        "page": 1,
-        "category": "paint_protection"
-      }
-    ],
-    "tradeIn": {
-      "allowance": {
-        "state": "read",
-        "printed": "$14,500.00",
-        "amountCents": 1450000,
-        "label": "Trade Allowance",
-        "page": 1
-      },
-      "payoff": {
-        "state": "read",
-        "printed": "$9,850.37",
-        "amountCents": 985037,
-        "label": "Payoff (est.)",
-        "page": 1
-      },
-      "net": {
-        "state": "read",
-        "printed": "$4,649.63",
-        "amountCents": 464963,
-        "label": "Net Trade",
-        "page": 1
-      }
-    },
-    "government": [
-      {
-        "state": "read",
-        "printed": "$1,400.52",
-        "amountCents": 140052,
-        "label": "FL Sales Tax",
-        "page": 1,
-        "category": "sales_tax",
-        "rate": {
+    "kind": "car_quote",
+    "reading": {
+      "documentType": "dealer_quote",
+      "pagesReceived": 1,
+      "legibility": "clear",
+      "wholeDocument": true,
+      "textAddressedToReader": false,
+      "dealer": {
+        "name": {
           "state": "read",
-          "printed": "6.00%",
-          "basisPoints": 600,
+          "value": "Coral Gate Motors",
+          "page": 1
+        },
+        "city": {
+          "state": "read",
+          "value": "Miami",
+          "page": 1
+        },
+        "state": {
+          "state": "read",
+          "value": "FL",
           "page": 1
         }
       },
-      {
-        "state": "read",
-        "printed": "$50.00",
-        "amountCents": 5000,
-        "label": "Dade Co. Surtax (1st $5,000)",
-        "page": 1,
-        "category": "local_tax",
-        "rate": {
+      "vehicle": {
+        "year": {
           "state": "read",
-          "printed": "1.00%",
-          "basisPoints": 100,
+          "value": "2025",
+          "page": 1
+        },
+        "make": {
+          "state": "read",
+          "value": "Honda",
+          "page": 1
+        },
+        "model": {
+          "state": "read",
+          "value": "CR-V",
+          "page": 1
+        },
+        "trim": {
+          "state": "read",
+          "value": "EX-L",
+          "page": 1
+        },
+        "condition": "new",
+        "vin": {
+          "state": "read",
+          "value": "7FARS4H88SE041827",
+          "page": 1
+        },
+        "odometer": {
+          "state": "read",
+          "printed": "11",
+          "milli": 11000,
           "page": 1
         }
       },
-      {
-        "state": "read",
-        "printed": "$77.75",
-        "amountCents": 7775,
-        "label": "Title Fee",
-        "page": 1,
-        "category": "title",
-        "rate": {
-          "state": "not_on_document",
-          "printed": null,
-          "basisPoints": null,
-          "page": null
+      "price": [
+        {
+          "state": "read",
+          "printed": "$36,450.00",
+          "amountCents": 3645000,
+          "label": "MSRP",
+          "page": 1,
+          "category": "msrp"
+        },
+        {
+          "state": "read",
+          "printed": "-$1,200.00",
+          "amountCents": -120000,
+          "label": "Dealer Discount",
+          "page": 1,
+          "category": "dealer_discount"
+        },
+        {
+          "state": "read",
+          "printed": "$35,250.00",
+          "amountCents": 3525000,
+          "label": "Selling Price",
+          "page": 1,
+          "category": "selling_price"
+        }
+      ],
+      "fees": [
+        {
+          "state": "read",
+          "printed": "$1,299.00",
+          "amountCents": 129900,
+          "label": "Dealer Fee",
+          "page": 1,
+          "category": "doc_fee"
+        },
+        {
+          "state": "read",
+          "printed": "$199.00",
+          "amountCents": 19900,
+          "label": "Electronic Registration Fee",
+          "page": 1,
+          "category": "electronic_filing"
+        }
+      ],
+      "addOns": [
+        {
+          "state": "read",
+          "printed": "$199.00",
+          "amountCents": 19900,
+          "label": "Nitrogen Tire Fill",
+          "page": 1,
+          "category": "nitrogen"
+        },
+        {
+          "state": "read",
+          "printed": "$895.00",
+          "amountCents": 89500,
+          "label": "Paint & Fabric Protection",
+          "page": 1,
+          "category": "paint_protection"
+        }
+      ],
+      "tradeIn": {
+        "allowance": {
+          "state": "read",
+          "printed": "$14,500.00",
+          "amountCents": 1450000,
+          "label": "Trade Allowance",
+          "page": 1
+        },
+        "payoff": {
+          "state": "read",
+          "printed": "$9,850.37",
+          "amountCents": 985037,
+          "label": "Payoff (est.)",
+          "page": 1
+        },
+        "net": {
+          "state": "read",
+          "printed": "$4,649.63",
+          "amountCents": 464963,
+          "label": "Net Trade",
+          "page": 1
         }
       },
-      {
-        "state": "read",
-        "printed": "$225.00",
-        "amountCents": 22500,
-        "label": "Initial Registration Fee",
-        "page": 1,
-        "category": "registration",
-        "rate": {
-          "state": "not_on_document",
-          "printed": null,
-          "basisPoints": null,
-          "page": null
+      "government": [
+        {
+          "state": "read",
+          "printed": "$1,400.52",
+          "amountCents": 140052,
+          "label": "FL Sales Tax",
+          "page": 1,
+          "category": "sales_tax",
+          "rate": {
+            "state": "read",
+            "printed": "6.00%",
+            "basisPoints": 600,
+            "page": 1
+          }
+        },
+        {
+          "state": "read",
+          "printed": "$50.00",
+          "amountCents": 5000,
+          "label": "Dade Co. Surtax (1st $5,000)",
+          "page": 1,
+          "category": "local_tax",
+          "rate": {
+            "state": "read",
+            "printed": "1.00%",
+            "basisPoints": 100,
+            "page": 1
+          }
+        },
+        {
+          "state": "read",
+          "printed": "$77.75",
+          "amountCents": 7775,
+          "label": "Title Fee",
+          "page": 1,
+          "category": "title",
+          "rate": {
+            "state": "not_on_document",
+            "printed": null,
+            "basisPoints": null,
+            "page": null
+          }
+        },
+        {
+          "state": "read",
+          "printed": "$225.00",
+          "amountCents": 22500,
+          "label": "Initial Registration Fee",
+          "page": 1,
+          "category": "registration",
+          "rate": {
+            "state": "not_on_document",
+            "printed": null,
+            "basisPoints": null,
+            "page": null
+          }
+        },
+        {
+          "state": "read",
+          "printed": "$46.85",
+          "amountCents": 4685,
+          "label": "Tag & Registration",
+          "page": 1,
+          "category": "registration",
+          "rate": {
+            "state": "not_on_document",
+            "printed": null,
+            "basisPoints": null,
+            "page": null
+          }
         }
-      },
-      {
+      ],
+      "subtotal": {
         "state": "read",
-        "printed": "$46.85",
-        "amountCents": 4685,
-        "label": "Tag & Registration",
-        "page": 1,
-        "category": "registration",
-        "rate": {
-          "state": "not_on_document",
-          "printed": null,
-          "basisPoints": null,
-          "page": null
-        }
-      }
-    ],
-    "subtotal": {
-      "state": "read",
-      "printed": "$37,842.00",
-      "amountCents": 3784200,
-      "label": "Subtotal",
-      "page": 1
-    },
-    "total": {
-      "state": "read",
-      "printed": "$34,992.49",
-      "amountCents": 3499249,
-      "label": "Total Price",
-      "page": 1
-    },
-    "balanceDue": {
-      "state": "not_on_document",
-      "printed": null,
-      "amountCents": null,
-      "label": null,
-      "page": null
-    },
-    "finance": {
-      "downPayment": {
-        "state": "read",
-        "printed": "$3,000.00",
-        "amountCents": 300000,
-        "label": "Down Payment",
+        "printed": "$37,842.00",
+        "amountCents": 3784200,
+        "label": "Subtotal",
         "page": 1
       },
-      "amountFinanced": {
+      "total": {
         "state": "read",
-        "printed": "$31,992.49",
-        "amountCents": 3199249,
-        "label": "Amount Financed",
+        "printed": "$34,992.49",
+        "amountCents": 3499249,
+        "label": "Total Price",
         "page": 1
       },
-      "apr": {
-        "state": "read",
-        "printed": "6.49%",
-        "basisPoints": 649,
-        "page": 1
-      },
-      "termMonths": {
-        "state": "read",
-        "printed": "72",
-        "milli": 72000,
-        "page": 1
-      },
-      "monthlyPayment": {
-        "state": "read",
-        "printed": "$537.64",
-        "amountCents": 53764,
-        "label": "Monthly Payment",
-        "page": 1
-      },
-      "financeCharge": {
+      "balanceDue": {
         "state": "not_on_document",
         "printed": null,
         "amountCents": null,
         "label": null,
         "page": null
       },
-      "totalOfPayments": {
-        "state": "not_on_document",
-        "printed": null,
-        "amountCents": null,
-        "label": null,
-        "page": null
+      "finance": {
+        "downPayment": {
+          "state": "read",
+          "printed": "$3,000.00",
+          "amountCents": 300000,
+          "label": "Down Payment",
+          "page": 1
+        },
+        "amountFinanced": {
+          "state": "read",
+          "printed": "$31,992.49",
+          "amountCents": 3199249,
+          "label": "Amount Financed",
+          "page": 1
+        },
+        "apr": {
+          "state": "read",
+          "printed": "6.49%",
+          "basisPoints": 649,
+          "page": 1
+        },
+        "termMonths": {
+          "state": "read",
+          "printed": "72",
+          "milli": 72000,
+          "page": 1
+        },
+        "monthlyPayment": {
+          "state": "read",
+          "printed": "$537.64",
+          "amountCents": 53764,
+          "label": "Monthly Payment",
+          "page": 1
+        },
+        "financeCharge": {
+          "state": "not_on_document",
+          "printed": null,
+          "amountCents": null,
+          "label": null,
+          "page": null
+        },
+        "totalOfPayments": {
+          "state": "not_on_document",
+          "printed": null,
+          "amountCents": null,
+          "label": null,
+          "page": null
+        }
       }
     }
   },
+  "dealerState": "FL",
+  "degradations": [],
   "plantedErrors": []
 }

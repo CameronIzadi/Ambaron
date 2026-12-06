@@ -1,265 +1,270 @@
 {
   "id": "car-02-fl-buyers-order-used",
-  "kind": "car_quote",
   "description": "Florida (Tampa) used Toyota RAV4 on a printed buyer's order, photographed on a desk and turned about 4 degrees. Pre-delivery service fee (the dealer fee), electronic filing, VIN etch and a GAP waiver. No trade, cash deal with a deposit and a balance due. The sales tax line prints 6.00% but its amount is 6.5% of the taxable amount. The Hillsborough surtax of 1.5% on the first $5,000 ($75.00) is correct.",
-  "pages": 1,
-  "degradations": ["phone_photo", "rotation:4.2", "uneven_lighting"],
-  "dealerState": "FL",
+  "input": {
+    "pages": ["page-1.jpg"]
+  },
+  "kindHint": null,
   "expected": {
-    "documentType": "buyers_order",
-    "pagesReceived": 1,
-    "legibility": "clear",
-    "wholeDocument": true,
-    "textAddressedToReader": false,
-    "dealer": {
-      "name": {
-        "state": "read",
-        "value": "Sabal Creek Auto Sales",
-        "page": 1
-      },
-      "city": {
-        "state": "read",
-        "value": "Tampa",
-        "page": 1
-      },
-      "state": {
-        "state": "read",
-        "value": "FL",
-        "page": 1
-      }
-    },
-    "vehicle": {
-      "year": {
-        "state": "read",
-        "value": "2021",
-        "page": 1
-      },
-      "make": {
-        "state": "read",
-        "value": "Toyota",
-        "page": 1
-      },
-      "model": {
-        "state": "read",
-        "value": "RAV4",
-        "page": 1
-      },
-      "trim": {
-        "state": "read",
-        "value": "XLE",
-        "page": 1
-      },
-      "condition": "used",
-      "vin": {
-        "state": "read",
-        "value": "2T3P1RFV51MC14822",
-        "page": 1
-      },
-      "odometer": {
-        "state": "read",
-        "printed": "41,236",
-        "milli": 41236000,
-        "page": 1
-      }
-    },
-    "price": [
-      {
-        "state": "read",
-        "printed": "$24,990.00",
-        "amountCents": 2499000,
-        "label": "Cash Price of Vehicle",
-        "page": 1,
-        "category": "selling_price"
-      }
-    ],
-    "fees": [
-      {
-        "state": "read",
-        "printed": "$999.00",
-        "amountCents": 99900,
-        "label": "Pre-Delivery Service Fee",
-        "page": 1,
-        "category": "doc_fee"
-      },
-      {
-        "state": "read",
-        "printed": "$249.00",
-        "amountCents": 24900,
-        "label": "Electronic Filing Fee",
-        "page": 1,
-        "category": "electronic_filing"
-      }
-    ],
-    "addOns": [
-      {
-        "state": "read",
-        "printed": "$299.00",
-        "amountCents": 29900,
-        "label": "VIN Etch",
-        "page": 1,
-        "category": "theft_etch"
-      },
-      {
-        "state": "read",
-        "printed": "$795.00",
-        "amountCents": 79500,
-        "label": "GAP Waiver",
-        "page": 1,
-        "category": "gap"
-      }
-    ],
-    "tradeIn": {
-      "allowance": {
-        "state": "not_on_document",
-        "printed": null,
-        "amountCents": null,
-        "label": null,
-        "page": null
-      },
-      "payoff": {
-        "state": "not_on_document",
-        "printed": null,
-        "amountCents": null,
-        "label": null,
-        "page": null
-      },
-      "net": {
-        "state": "not_on_document",
-        "printed": null,
-        "amountCents": null,
-        "label": null,
-        "page": null
-      }
-    },
-    "government": [
-      {
-        "state": "read",
-        "printed": "$1,724.91",
-        "amountCents": 172491,
-        "label": "Sales Tax",
-        "page": 1,
-        "category": "sales_tax",
-        "rate": {
+    "kind": "car_quote",
+    "reading": {
+      "documentType": "buyers_order",
+      "pagesReceived": 1,
+      "legibility": "clear",
+      "wholeDocument": true,
+      "textAddressedToReader": false,
+      "dealer": {
+        "name": {
           "state": "read",
-          "printed": "6.00%",
-          "basisPoints": 600,
+          "value": "Sabal Creek Auto Sales",
+          "page": 1
+        },
+        "city": {
+          "state": "read",
+          "value": "Tampa",
+          "page": 1
+        },
+        "state": {
+          "state": "read",
+          "value": "FL",
           "page": 1
         }
       },
-      {
-        "state": "read",
-        "printed": "$75.00",
-        "amountCents": 7500,
-        "label": "Hillsborough Surtax",
-        "page": 1,
-        "category": "local_tax",
-        "rate": {
+      "vehicle": {
+        "year": {
           "state": "read",
-          "printed": "1.50%",
-          "basisPoints": 150,
+          "value": "2021",
+          "page": 1
+        },
+        "make": {
+          "state": "read",
+          "value": "Toyota",
+          "page": 1
+        },
+        "model": {
+          "state": "read",
+          "value": "RAV4",
+          "page": 1
+        },
+        "trim": {
+          "state": "read",
+          "value": "XLE",
+          "page": 1
+        },
+        "condition": "used",
+        "vin": {
+          "state": "read",
+          "value": "2T3P1RFV51MC14822",
+          "page": 1
+        },
+        "odometer": {
+          "state": "read",
+          "printed": "41,236",
+          "milli": 41236000,
           "page": 1
         }
       },
-      {
+      "price": [
+        {
+          "state": "read",
+          "printed": "$24,990.00",
+          "amountCents": 2499000,
+          "label": "Cash Price of Vehicle",
+          "page": 1,
+          "category": "selling_price"
+        }
+      ],
+      "fees": [
+        {
+          "state": "read",
+          "printed": "$999.00",
+          "amountCents": 99900,
+          "label": "Pre-Delivery Service Fee",
+          "page": 1,
+          "category": "doc_fee"
+        },
+        {
+          "state": "read",
+          "printed": "$249.00",
+          "amountCents": 24900,
+          "label": "Electronic Filing Fee",
+          "page": 1,
+          "category": "electronic_filing"
+        }
+      ],
+      "addOns": [
+        {
+          "state": "read",
+          "printed": "$299.00",
+          "amountCents": 29900,
+          "label": "VIN Etch",
+          "page": 1,
+          "category": "theft_etch"
+        },
+        {
+          "state": "read",
+          "printed": "$795.00",
+          "amountCents": 79500,
+          "label": "GAP Waiver",
+          "page": 1,
+          "category": "gap"
+        }
+      ],
+      "tradeIn": {
+        "allowance": {
+          "state": "not_on_document",
+          "printed": null,
+          "amountCents": null,
+          "label": null,
+          "page": null
+        },
+        "payoff": {
+          "state": "not_on_document",
+          "printed": null,
+          "amountCents": null,
+          "label": null,
+          "page": null
+        },
+        "net": {
+          "state": "not_on_document",
+          "printed": null,
+          "amountCents": null,
+          "label": null,
+          "page": null
+        }
+      },
+      "government": [
+        {
+          "state": "read",
+          "printed": "$1,724.91",
+          "amountCents": 172491,
+          "label": "Sales Tax",
+          "page": 1,
+          "category": "sales_tax",
+          "rate": {
+            "state": "read",
+            "printed": "6.00%",
+            "basisPoints": 600,
+            "page": 1
+          }
+        },
+        {
+          "state": "read",
+          "printed": "$75.00",
+          "amountCents": 7500,
+          "label": "Hillsborough Surtax",
+          "page": 1,
+          "category": "local_tax",
+          "rate": {
+            "state": "read",
+            "printed": "1.50%",
+            "basisPoints": 150,
+            "page": 1
+          }
+        },
+        {
+          "state": "read",
+          "printed": "$85.75",
+          "amountCents": 8575,
+          "label": "Title / Lien Fee",
+          "page": 1,
+          "category": "title",
+          "rate": {
+            "state": "not_on_document",
+            "printed": null,
+            "basisPoints": null,
+            "page": null
+          }
+        },
+        {
+          "state": "read",
+          "printed": "$85.10",
+          "amountCents": 8510,
+          "label": "Registration Transfer",
+          "page": 1,
+          "category": "registration",
+          "rate": {
+            "state": "not_on_document",
+            "printed": null,
+            "basisPoints": null,
+            "page": null
+          }
+        }
+      ],
+      "subtotal": {
         "state": "read",
-        "printed": "$85.75",
-        "amountCents": 8575,
-        "label": "Title / Lien Fee",
-        "page": 1,
-        "category": "title",
-        "rate": {
+        "printed": "$27,332.00",
+        "amountCents": 2733200,
+        "label": "Subtotal",
+        "page": 1
+      },
+      "total": {
+        "state": "read",
+        "printed": "$29,302.76",
+        "amountCents": 2930276,
+        "label": "Total Purchase Price",
+        "page": 1
+      },
+      "balanceDue": {
+        "state": "read",
+        "printed": "$26,802.76",
+        "amountCents": 2680276,
+        "label": "Balance Due on Delivery",
+        "page": 1
+      },
+      "finance": {
+        "downPayment": {
+          "state": "read",
+          "printed": "$2,500.00",
+          "amountCents": 250000,
+          "label": "Less: Deposit / Cash Down",
+          "page": 1
+        },
+        "amountFinanced": {
+          "state": "not_on_document",
+          "printed": null,
+          "amountCents": null,
+          "label": null,
+          "page": null
+        },
+        "apr": {
           "state": "not_on_document",
           "printed": null,
           "basisPoints": null,
           "page": null
-        }
-      },
-      {
-        "state": "read",
-        "printed": "$85.10",
-        "amountCents": 8510,
-        "label": "Registration Transfer",
-        "page": 1,
-        "category": "registration",
-        "rate": {
+        },
+        "termMonths": {
           "state": "not_on_document",
           "printed": null,
-          "basisPoints": null,
+          "milli": null,
+          "page": null
+        },
+        "monthlyPayment": {
+          "state": "not_on_document",
+          "printed": null,
+          "amountCents": null,
+          "label": null,
+          "page": null
+        },
+        "financeCharge": {
+          "state": "not_on_document",
+          "printed": null,
+          "amountCents": null,
+          "label": null,
+          "page": null
+        },
+        "totalOfPayments": {
+          "state": "not_on_document",
+          "printed": null,
+          "amountCents": null,
+          "label": null,
           "page": null
         }
-      }
-    ],
-    "subtotal": {
-      "state": "read",
-      "printed": "$27,332.00",
-      "amountCents": 2733200,
-      "label": "Subtotal",
-      "page": 1
-    },
-    "total": {
-      "state": "read",
-      "printed": "$29,302.76",
-      "amountCents": 2930276,
-      "label": "Total Purchase Price",
-      "page": 1
-    },
-    "balanceDue": {
-      "state": "read",
-      "printed": "$26,802.76",
-      "amountCents": 2680276,
-      "label": "Balance Due on Delivery",
-      "page": 1
-    },
-    "finance": {
-      "downPayment": {
-        "state": "read",
-        "printed": "$2,500.00",
-        "amountCents": 250000,
-        "label": "Less: Deposit / Cash Down",
-        "page": 1
-      },
-      "amountFinanced": {
-        "state": "not_on_document",
-        "printed": null,
-        "amountCents": null,
-        "label": null,
-        "page": null
-      },
-      "apr": {
-        "state": "not_on_document",
-        "printed": null,
-        "basisPoints": null,
-        "page": null
-      },
-      "termMonths": {
-        "state": "not_on_document",
-        "printed": null,
-        "milli": null,
-        "page": null
-      },
-      "monthlyPayment": {
-        "state": "not_on_document",
-        "printed": null,
-        "amountCents": null,
-        "label": null,
-        "page": null
-      },
-      "financeCharge": {
-        "state": "not_on_document",
-        "printed": null,
-        "amountCents": null,
-        "label": null,
-        "page": null
-      },
-      "totalOfPayments": {
-        "state": "not_on_document",
-        "printed": null,
-        "amountCents": null,
-        "label": null,
-        "page": null
       }
     }
   },
+  "dealerState": "FL",
+  "degradations": ["phone_photo", "rotation:4.2", "uneven_lighting"],
   "plantedErrors": [
     "tax_does_not_match_rate: Sales Tax prints 6.00% but $1,724.91 is 6.5% of the $26,537.00 taxable amount; 6.00% is $1,592.22"
   ]

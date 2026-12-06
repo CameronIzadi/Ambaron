@@ -1,283 +1,288 @@
 {
   "id": "repair-03-tx-quick-lube-low-jpeg",
-  "kind": "repair",
   "description": "Texas (Austin) quick-lube invoice on a thermal roll, saved at very low JPEG quality and slightly blurred. Oil, filters and wipers with a small labour line; 8.25% tax on the parts and fees only (Texas does not tax repair labour), paid by card, balance zero. Everything adds up.",
-  "pages": 1,
-  "degradations": ["blur:0.6", "low_jpeg_quality:12", "low_resolution:1150"],
-  "shopState": "TX",
-  "expected": {
-    "documentType": "repair_invoice",
-    "pagesReceived": 1,
-    "legibility": "clear",
-    "wholeDocument": true,
-    "textAddressedToReader": false,
-    "shop": {
-      "name": {
-        "state": "read",
-        "value": "Shoal Creek 10-Minute Oil",
-        "page": 1
-      },
-      "city": {
-        "state": "read",
-        "value": "Austin",
-        "page": 1
-      },
-      "state": {
-        "state": "read",
-        "value": "TX",
-        "page": 1
-      }
-    },
-    "vehicle": {
-      "year": {
-        "state": "read",
-        "value": "2016",
-        "page": 1
-      },
-      "make": {
-        "state": "read",
-        "value": "Ford",
-        "page": 1
-      },
-      "model": {
-        "state": "read",
-        "value": "Escape",
-        "page": 1
-      },
-      "trim": {
-        "state": "read",
-        "value": "SE",
-        "page": 1
-      },
-      "condition": "not_stated",
-      "vin": {
-        "state": "read",
-        "value": "1FMCU0GX65GUB2219",
-        "page": 1
-      },
-      "odometer": {
-        "state": "read",
-        "printed": "88,450",
-        "milli": 88450000,
-        "page": 1
-      }
-    },
-    "parts": [
-      {
-        "description": {
-          "state": "read",
-          "value": "5W-20 SYN BLEND OIL QT",
-          "page": 1
-        },
-        "quantity": {
-          "state": "read",
-          "printed": "5.5",
-          "milli": 5500,
-          "page": 1
-        },
-        "unitPrice": {
-          "state": "read",
-          "printed": "$7.49",
-          "amountCents": 749,
-          "label": null,
-          "page": 1
-        },
-        "lineTotal": {
-          "state": "read",
-          "printed": "$41.20",
-          "amountCents": 4120,
-          "label": null,
-          "page": 1
-        }
-      },
-      {
-        "description": {
-          "state": "read",
-          "value": "OIL FILTER",
-          "page": 1
-        },
-        "quantity": {
-          "state": "read",
-          "printed": "1",
-          "milli": 1000,
-          "page": 1
-        },
-        "unitPrice": {
-          "state": "read",
-          "printed": "$8.99",
-          "amountCents": 899,
-          "label": null,
-          "page": 1
-        },
-        "lineTotal": {
-          "state": "read",
-          "printed": "$8.99",
-          "amountCents": 899,
-          "label": null,
-          "page": 1
-        }
-      },
-      {
-        "description": {
-          "state": "read",
-          "value": "WIPER BLADE 22IN",
-          "page": 1
-        },
-        "quantity": {
-          "state": "read",
-          "printed": "2",
-          "milli": 2000,
-          "page": 1
-        },
-        "unitPrice": {
-          "state": "read",
-          "printed": "$19.99",
-          "amountCents": 1999,
-          "label": null,
-          "page": 1
-        },
-        "lineTotal": {
-          "state": "read",
-          "printed": "$39.98",
-          "amountCents": 3998,
-          "label": null,
-          "page": 1
-        }
-      },
-      {
-        "description": {
-          "state": "read",
-          "value": "ENGINE AIR FILTER",
-          "page": 1
-        },
-        "quantity": {
-          "state": "read",
-          "printed": "1",
-          "milli": 1000,
-          "page": 1
-        },
-        "unitPrice": {
-          "state": "read",
-          "printed": "$24.99",
-          "amountCents": 2499,
-          "label": null,
-          "page": 1
-        },
-        "lineTotal": {
-          "state": "read",
-          "printed": "$24.99",
-          "amountCents": 2499,
-          "label": null,
-          "page": 1
-        }
-      }
-    ],
-    "labour": [
-      {
-        "description": {
-          "state": "read",
-          "value": "LUBE SERVICE LABOR",
-          "page": 1
-        },
-        "hours": {
-          "state": "read",
-          "printed": "0.5",
-          "milli": 500,
-          "page": 1
-        },
-        "rate": {
-          "state": "read",
-          "printed": "$59.00",
-          "amountCents": 5900,
-          "label": null,
-          "page": 1
-        },
-        "lineTotal": {
-          "state": "read",
-          "printed": "$29.50",
-          "amountCents": 2950,
-          "label": null,
-          "page": 1
-        }
-      }
-    ],
-    "fees": [
-      {
-        "state": "read",
-        "printed": "$3.99",
-        "amountCents": 399,
-        "label": "SHOP SUPPLIES",
-        "page": 1,
-        "category": "shop_supplies"
-      },
-      {
-        "state": "read",
-        "printed": "$2.50",
-        "amountCents": 250,
-        "label": "ENVIRO FEE",
-        "page": 1,
-        "category": "environmental"
-      }
-    ],
-    "partsSubtotal": {
-      "state": "not_on_document",
-      "printed": null,
-      "amountCents": null,
-      "label": null,
-      "page": null
-    },
-    "labourSubtotal": {
-      "state": "not_on_document",
-      "printed": null,
-      "amountCents": null,
-      "label": null,
-      "page": null
-    },
-    "subtotal": {
-      "state": "read",
-      "printed": "$151.15",
-      "amountCents": 15115,
-      "label": "SUBTOTAL",
-      "page": 1
-    },
-    "taxes": [
-      {
-        "state": "read",
-        "printed": "$10.04",
-        "amountCents": 1004,
-        "label": "TAX",
-        "page": 1,
-        "category": "sales_tax",
-        "rate": {
-          "state": "read",
-          "printed": "8.25%",
-          "basisPoints": 825,
-          "page": 1
-        }
-      }
-    ],
-    "total": {
-      "state": "read",
-      "printed": "$161.19",
-      "amountCents": 16119,
-      "label": "TOTAL",
-      "page": 1
-    },
-    "amountPaid": {
-      "state": "read",
-      "printed": "$161.19",
-      "amountCents": 16119,
-      "label": "VISA",
-      "page": 1
-    },
-    "balanceDue": {
-      "state": "read",
-      "printed": "$0.00",
-      "amountCents": 0,
-      "label": "BALANCE",
-      "page": 1
-    },
-    "floridaFeeStatementPrinted": false
+  "input": {
+    "pages": ["page-1.jpg"]
   },
+  "kindHint": null,
+  "expected": {
+    "kind": "repair",
+    "reading": {
+      "documentType": "repair_invoice",
+      "pagesReceived": 1,
+      "legibility": "clear",
+      "wholeDocument": true,
+      "textAddressedToReader": false,
+      "shop": {
+        "name": {
+          "state": "read",
+          "value": "Shoal Creek 10-Minute Oil",
+          "page": 1
+        },
+        "city": {
+          "state": "read",
+          "value": "Austin",
+          "page": 1
+        },
+        "state": {
+          "state": "read",
+          "value": "TX",
+          "page": 1
+        }
+      },
+      "vehicle": {
+        "year": {
+          "state": "read",
+          "value": "2016",
+          "page": 1
+        },
+        "make": {
+          "state": "read",
+          "value": "Ford",
+          "page": 1
+        },
+        "model": {
+          "state": "read",
+          "value": "Escape",
+          "page": 1
+        },
+        "trim": {
+          "state": "read",
+          "value": "SE",
+          "page": 1
+        },
+        "condition": "not_stated",
+        "vin": {
+          "state": "read",
+          "value": "1FMCU0GX65GUB2219",
+          "page": 1
+        },
+        "odometer": {
+          "state": "read",
+          "printed": "88,450",
+          "milli": 88450000,
+          "page": 1
+        }
+      },
+      "parts": [
+        {
+          "description": {
+            "state": "read",
+            "value": "5W-20 SYN BLEND OIL QT",
+            "page": 1
+          },
+          "quantity": {
+            "state": "read",
+            "printed": "5.5",
+            "milli": 5500,
+            "page": 1
+          },
+          "unitPrice": {
+            "state": "read",
+            "printed": "$7.49",
+            "amountCents": 749,
+            "label": null,
+            "page": 1
+          },
+          "lineTotal": {
+            "state": "read",
+            "printed": "$41.20",
+            "amountCents": 4120,
+            "label": null,
+            "page": 1
+          }
+        },
+        {
+          "description": {
+            "state": "read",
+            "value": "OIL FILTER",
+            "page": 1
+          },
+          "quantity": {
+            "state": "read",
+            "printed": "1",
+            "milli": 1000,
+            "page": 1
+          },
+          "unitPrice": {
+            "state": "read",
+            "printed": "$8.99",
+            "amountCents": 899,
+            "label": null,
+            "page": 1
+          },
+          "lineTotal": {
+            "state": "read",
+            "printed": "$8.99",
+            "amountCents": 899,
+            "label": null,
+            "page": 1
+          }
+        },
+        {
+          "description": {
+            "state": "read",
+            "value": "WIPER BLADE 22IN",
+            "page": 1
+          },
+          "quantity": {
+            "state": "read",
+            "printed": "2",
+            "milli": 2000,
+            "page": 1
+          },
+          "unitPrice": {
+            "state": "read",
+            "printed": "$19.99",
+            "amountCents": 1999,
+            "label": null,
+            "page": 1
+          },
+          "lineTotal": {
+            "state": "read",
+            "printed": "$39.98",
+            "amountCents": 3998,
+            "label": null,
+            "page": 1
+          }
+        },
+        {
+          "description": {
+            "state": "read",
+            "value": "ENGINE AIR FILTER",
+            "page": 1
+          },
+          "quantity": {
+            "state": "read",
+            "printed": "1",
+            "milli": 1000,
+            "page": 1
+          },
+          "unitPrice": {
+            "state": "read",
+            "printed": "$24.99",
+            "amountCents": 2499,
+            "label": null,
+            "page": 1
+          },
+          "lineTotal": {
+            "state": "read",
+            "printed": "$24.99",
+            "amountCents": 2499,
+            "label": null,
+            "page": 1
+          }
+        }
+      ],
+      "labour": [
+        {
+          "description": {
+            "state": "read",
+            "value": "LUBE SERVICE LABOR",
+            "page": 1
+          },
+          "hours": {
+            "state": "read",
+            "printed": "0.5",
+            "milli": 500,
+            "page": 1
+          },
+          "rate": {
+            "state": "read",
+            "printed": "$59.00",
+            "amountCents": 5900,
+            "label": null,
+            "page": 1
+          },
+          "lineTotal": {
+            "state": "read",
+            "printed": "$29.50",
+            "amountCents": 2950,
+            "label": null,
+            "page": 1
+          }
+        }
+      ],
+      "fees": [
+        {
+          "state": "read",
+          "printed": "$3.99",
+          "amountCents": 399,
+          "label": "SHOP SUPPLIES",
+          "page": 1,
+          "category": "shop_supplies"
+        },
+        {
+          "state": "read",
+          "printed": "$2.50",
+          "amountCents": 250,
+          "label": "ENVIRO FEE",
+          "page": 1,
+          "category": "environmental"
+        }
+      ],
+      "partsSubtotal": {
+        "state": "not_on_document",
+        "printed": null,
+        "amountCents": null,
+        "label": null,
+        "page": null
+      },
+      "labourSubtotal": {
+        "state": "not_on_document",
+        "printed": null,
+        "amountCents": null,
+        "label": null,
+        "page": null
+      },
+      "subtotal": {
+        "state": "read",
+        "printed": "$151.15",
+        "amountCents": 15115,
+        "label": "SUBTOTAL",
+        "page": 1
+      },
+      "taxes": [
+        {
+          "state": "read",
+          "printed": "$10.04",
+          "amountCents": 1004,
+          "label": "TAX",
+          "page": 1,
+          "category": "sales_tax",
+          "rate": {
+            "state": "read",
+            "printed": "8.25%",
+            "basisPoints": 825,
+            "page": 1
+          }
+        }
+      ],
+      "total": {
+        "state": "read",
+        "printed": "$161.19",
+        "amountCents": 16119,
+        "label": "TOTAL",
+        "page": 1
+      },
+      "amountPaid": {
+        "state": "read",
+        "printed": "$161.19",
+        "amountCents": 16119,
+        "label": "VISA",
+        "page": 1
+      },
+      "balanceDue": {
+        "state": "read",
+        "printed": "$0.00",
+        "amountCents": 0,
+        "label": "BALANCE",
+        "page": 1
+      },
+      "floridaFeeStatementPrinted": false
+    }
+  },
+  "shopState": "TX",
+  "degradations": ["blur:0.6", "low_jpeg_quality:12", "low_resolution:1150"],
   "plantedErrors": []
 }

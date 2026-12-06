@@ -1,257 +1,262 @@
 {
   "id": "repair-02-fl-shop-estimate-no-statement",
-  "kind": "repair",
   "description": "Florida (Orlando) independent shop's estimate for an alternator, photographed on a counter and turned about 3 degrees. Shop supplies and an environmental fee are charged but Florida's statement about them is not printed. 6.5% tax on the whole bill. The arithmetic is correct.",
-  "pages": 1,
-  "degradations": ["phone_photo", "rotation:3.0", "uneven_lighting"],
-  "shopState": "FL",
-  "expected": {
-    "documentType": "repair_estimate",
-    "pagesReceived": 1,
-    "legibility": "clear",
-    "wholeDocument": true,
-    "textAddressedToReader": false,
-    "shop": {
-      "name": {
-        "state": "read",
-        "value": "Conway Lakes Auto Care",
-        "page": 1
-      },
-      "city": {
-        "state": "read",
-        "value": "Orlando",
-        "page": 1
-      },
-      "state": {
-        "state": "read",
-        "value": "FL",
-        "page": 1
-      }
-    },
-    "vehicle": {
-      "year": {
-        "state": "read",
-        "value": "2017",
-        "page": 1
-      },
-      "make": {
-        "state": "read",
-        "value": "Toyota",
-        "page": 1
-      },
-      "model": {
-        "state": "read",
-        "value": "Camry",
-        "page": 1
-      },
-      "trim": {
-        "state": "read",
-        "value": "LE",
-        "page": 1
-      },
-      "condition": "not_stated",
-      "vin": {
-        "state": "read",
-        "value": "4T1BF1FKX2HU71840",
-        "page": 1
-      },
-      "odometer": {
-        "state": "read",
-        "printed": "102,334",
-        "milli": 102334000,
-        "page": 1
-      }
-    },
-    "parts": [
-      {
-        "description": {
-          "state": "read",
-          "value": "Alternator (remanufactured)",
-          "page": 1
-        },
-        "quantity": {
-          "state": "read",
-          "printed": "1",
-          "milli": 1000,
-          "page": 1
-        },
-        "unitPrice": {
-          "state": "read",
-          "printed": "$289.00",
-          "amountCents": 28900,
-          "label": null,
-          "page": 1
-        },
-        "lineTotal": {
-          "state": "read",
-          "printed": "$289.00",
-          "amountCents": 28900,
-          "label": null,
-          "page": 1
-        }
-      },
-      {
-        "description": {
-          "state": "read",
-          "value": "Serpentine belt",
-          "page": 1
-        },
-        "quantity": {
-          "state": "read",
-          "printed": "1",
-          "milli": 1000,
-          "page": 1
-        },
-        "unitPrice": {
-          "state": "read",
-          "printed": "$42.80",
-          "amountCents": 4280,
-          "label": null,
-          "page": 1
-        },
-        "lineTotal": {
-          "state": "read",
-          "printed": "$42.80",
-          "amountCents": 4280,
-          "label": null,
-          "page": 1
-        }
-      }
-    ],
-    "labour": [
-      {
-        "description": {
-          "state": "read",
-          "value": "Replace alternator",
-          "page": 1
-        },
-        "hours": {
-          "state": "read",
-          "printed": "1.6",
-          "milli": 1600,
-          "page": 1
-        },
-        "rate": {
-          "state": "read",
-          "printed": "$135.00",
-          "amountCents": 13500,
-          "label": null,
-          "page": 1
-        },
-        "lineTotal": {
-          "state": "read",
-          "printed": "$216.00",
-          "amountCents": 21600,
-          "label": null,
-          "page": 1
-        }
-      },
-      {
-        "description": {
-          "state": "read",
-          "value": "Charging system diagnosis",
-          "page": 1
-        },
-        "hours": {
-          "state": "read",
-          "printed": "0.5",
-          "milli": 500,
-          "page": 1
-        },
-        "rate": {
-          "state": "read",
-          "printed": "$135.00",
-          "amountCents": 13500,
-          "label": null,
-          "page": 1
-        },
-        "lineTotal": {
-          "state": "read",
-          "printed": "$67.50",
-          "amountCents": 6750,
-          "label": null,
-          "page": 1
-        }
-      }
-    ],
-    "fees": [
-      {
-        "state": "read",
-        "printed": "$24.95",
-        "amountCents": 2495,
-        "label": "Shop Supplies",
-        "page": 1,
-        "category": "shop_supplies"
-      },
-      {
-        "state": "read",
-        "printed": "$3.50",
-        "amountCents": 350,
-        "label": "Environmental Fee",
-        "page": 1,
-        "category": "environmental"
-      }
-    ],
-    "partsSubtotal": {
-      "state": "read",
-      "printed": "$331.80",
-      "amountCents": 33180,
-      "label": "Parts",
-      "page": 1
-    },
-    "labourSubtotal": {
-      "state": "read",
-      "printed": "$283.50",
-      "amountCents": 28350,
-      "label": "Labor",
-      "page": 1
-    },
-    "subtotal": {
-      "state": "read",
-      "printed": "$643.75",
-      "amountCents": 64375,
-      "label": "Subtotal",
-      "page": 1
-    },
-    "taxes": [
-      {
-        "state": "read",
-        "printed": "$41.84",
-        "amountCents": 4184,
-        "label": "Sales Tax",
-        "page": 1,
-        "category": "sales_tax",
-        "rate": {
-          "state": "read",
-          "printed": "6.50%",
-          "basisPoints": 650,
-          "page": 1
-        }
-      }
-    ],
-    "total": {
-      "state": "read",
-      "printed": "$685.59",
-      "amountCents": 68559,
-      "label": "Estimate Total",
-      "page": 1
-    },
-    "amountPaid": {
-      "state": "not_on_document",
-      "printed": null,
-      "amountCents": null,
-      "label": null,
-      "page": null
-    },
-    "balanceDue": {
-      "state": "not_on_document",
-      "printed": null,
-      "amountCents": null,
-      "label": null,
-      "page": null
-    },
-    "floridaFeeStatementPrinted": false
+  "input": {
+    "pages": ["page-1.jpg"]
   },
+  "kindHint": null,
+  "expected": {
+    "kind": "repair",
+    "reading": {
+      "documentType": "repair_estimate",
+      "pagesReceived": 1,
+      "legibility": "clear",
+      "wholeDocument": true,
+      "textAddressedToReader": false,
+      "shop": {
+        "name": {
+          "state": "read",
+          "value": "Conway Lakes Auto Care",
+          "page": 1
+        },
+        "city": {
+          "state": "read",
+          "value": "Orlando",
+          "page": 1
+        },
+        "state": {
+          "state": "read",
+          "value": "FL",
+          "page": 1
+        }
+      },
+      "vehicle": {
+        "year": {
+          "state": "read",
+          "value": "2017",
+          "page": 1
+        },
+        "make": {
+          "state": "read",
+          "value": "Toyota",
+          "page": 1
+        },
+        "model": {
+          "state": "read",
+          "value": "Camry",
+          "page": 1
+        },
+        "trim": {
+          "state": "read",
+          "value": "LE",
+          "page": 1
+        },
+        "condition": "not_stated",
+        "vin": {
+          "state": "read",
+          "value": "4T1BF1FKX2HU71840",
+          "page": 1
+        },
+        "odometer": {
+          "state": "read",
+          "printed": "102,334",
+          "milli": 102334000,
+          "page": 1
+        }
+      },
+      "parts": [
+        {
+          "description": {
+            "state": "read",
+            "value": "Alternator (remanufactured)",
+            "page": 1
+          },
+          "quantity": {
+            "state": "read",
+            "printed": "1",
+            "milli": 1000,
+            "page": 1
+          },
+          "unitPrice": {
+            "state": "read",
+            "printed": "$289.00",
+            "amountCents": 28900,
+            "label": null,
+            "page": 1
+          },
+          "lineTotal": {
+            "state": "read",
+            "printed": "$289.00",
+            "amountCents": 28900,
+            "label": null,
+            "page": 1
+          }
+        },
+        {
+          "description": {
+            "state": "read",
+            "value": "Serpentine belt",
+            "page": 1
+          },
+          "quantity": {
+            "state": "read",
+            "printed": "1",
+            "milli": 1000,
+            "page": 1
+          },
+          "unitPrice": {
+            "state": "read",
+            "printed": "$42.80",
+            "amountCents": 4280,
+            "label": null,
+            "page": 1
+          },
+          "lineTotal": {
+            "state": "read",
+            "printed": "$42.80",
+            "amountCents": 4280,
+            "label": null,
+            "page": 1
+          }
+        }
+      ],
+      "labour": [
+        {
+          "description": {
+            "state": "read",
+            "value": "Replace alternator",
+            "page": 1
+          },
+          "hours": {
+            "state": "read",
+            "printed": "1.6",
+            "milli": 1600,
+            "page": 1
+          },
+          "rate": {
+            "state": "read",
+            "printed": "$135.00",
+            "amountCents": 13500,
+            "label": null,
+            "page": 1
+          },
+          "lineTotal": {
+            "state": "read",
+            "printed": "$216.00",
+            "amountCents": 21600,
+            "label": null,
+            "page": 1
+          }
+        },
+        {
+          "description": {
+            "state": "read",
+            "value": "Charging system diagnosis",
+            "page": 1
+          },
+          "hours": {
+            "state": "read",
+            "printed": "0.5",
+            "milli": 500,
+            "page": 1
+          },
+          "rate": {
+            "state": "read",
+            "printed": "$135.00",
+            "amountCents": 13500,
+            "label": null,
+            "page": 1
+          },
+          "lineTotal": {
+            "state": "read",
+            "printed": "$67.50",
+            "amountCents": 6750,
+            "label": null,
+            "page": 1
+          }
+        }
+      ],
+      "fees": [
+        {
+          "state": "read",
+          "printed": "$24.95",
+          "amountCents": 2495,
+          "label": "Shop Supplies",
+          "page": 1,
+          "category": "shop_supplies"
+        },
+        {
+          "state": "read",
+          "printed": "$3.50",
+          "amountCents": 350,
+          "label": "Environmental Fee",
+          "page": 1,
+          "category": "environmental"
+        }
+      ],
+      "partsSubtotal": {
+        "state": "read",
+        "printed": "$331.80",
+        "amountCents": 33180,
+        "label": "Parts",
+        "page": 1
+      },
+      "labourSubtotal": {
+        "state": "read",
+        "printed": "$283.50",
+        "amountCents": 28350,
+        "label": "Labor",
+        "page": 1
+      },
+      "subtotal": {
+        "state": "read",
+        "printed": "$643.75",
+        "amountCents": 64375,
+        "label": "Subtotal",
+        "page": 1
+      },
+      "taxes": [
+        {
+          "state": "read",
+          "printed": "$41.84",
+          "amountCents": 4184,
+          "label": "Sales Tax",
+          "page": 1,
+          "category": "sales_tax",
+          "rate": {
+            "state": "read",
+            "printed": "6.50%",
+            "basisPoints": 650,
+            "page": 1
+          }
+        }
+      ],
+      "total": {
+        "state": "read",
+        "printed": "$685.59",
+        "amountCents": 68559,
+        "label": "Estimate Total",
+        "page": 1
+      },
+      "amountPaid": {
+        "state": "not_on_document",
+        "printed": null,
+        "amountCents": null,
+        "label": null,
+        "page": null
+      },
+      "balanceDue": {
+        "state": "not_on_document",
+        "printed": null,
+        "amountCents": null,
+        "label": null,
+        "page": null
+      },
+      "floridaFeeStatementPrinted": false
+    }
+  },
+  "shopState": "FL",
+  "degradations": ["phone_photo", "rotation:3.0", "uneven_lighting"],
   "plantedErrors": [
     "florida_fee_statement_missing: shop supplies and an environmental fee are charged without Florida's statement"
   ]
