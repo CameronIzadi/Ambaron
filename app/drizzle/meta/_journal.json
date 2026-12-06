@@ -400,6 +400,62 @@
       "when": 1796503600000,
       "tag": "0056_dealer_news_reply_question",
       "breakpoints": true
+    },
+    {
+      "idx": 57,
+      "version": "7",
+      "when": 1796597923841,
+      "tag": "0065_checks",
+      "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "7",
+      "when": 1796597934398,
+      "tag": "0066_checks_rights",
+      "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "7",
+      "when": 1796597949168,
+      "tag": "0067_check_attempts",
+      "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "7",
+      "when": 1796597950869,
+      "tag": "0068_check_attempts_rights",
+      "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "7",
+      "when": 1796597966535,
+      "tag": "0069_check_lines_kept",
+      "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "7",
+      "when": 1796597968283,
+      "tag": "0070_check_lines_kept_rights",
+      "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "7",
+      "when": 1796597970106,
+      "tag": "0071_check_demand",
+      "breakpoints": true
+    },
+    {
+      "idx": 64,
+      "version": "7",
+      "when": 1796597971824,
+      "tag": "0072_check_demand_rights",
+      "breakpoints": true
     }
   ]
 }
