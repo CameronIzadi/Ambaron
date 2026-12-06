@@ -1726,8 +1726,8 @@ function checkHttpFrom(
     clientAddressHeader: config.CLIENT_ADDRESS_HEADER,
     vault,
     check: service,
-    wordsOf: (finding) => {
-      const words = findingWords(finding);
+    wordsOf: (finding, options) => {
+      const words = findingWords(finding, options);
       return { headline: words.title, detail: words.sentence };
     },
     keepDays: config.CHECK_KEEP_DAYS,

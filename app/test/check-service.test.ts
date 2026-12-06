@@ -216,7 +216,10 @@ describe("the pages", () => {
       clientAddressHeader: undefined,
       vault: { keyedHash: (_label: string, value: string) => `hash:${value}` },
       check: service(),
-      wordsOf: (finding) => ({ headline: `Headline ${finding.code}`, detail: "Detail line." }),
+      wordsOf: (finding, options) => ({
+        headline: `Headline ${finding.code}`,
+        detail: options?.share ? "Shared line." : "Detail line.",
+      }),
       keepDays: 30,
     });
     return hono;
@@ -270,6 +273,7 @@ describe("the pages", () => {
     const html = await result.text();
     expect(html).toContain("From Made Up Motors");
     expect(html).toContain("Headline doc_fee_against_typical");
+    expect(html).toContain("Detail line.");
     expect(html).toContain('<meta name="robots" content="noindex">');
 
     const card = await hono.request(`${BASE}${where}/card.png`);
@@ -285,6 +289,9 @@ describe("the pages", () => {
     expect(share).toContain("Headline doc_fee_against_typical");
     expect(share).not.toContain("Made Up Motors");
     expect(share).not.toContain("Tampa");
+    // The share page takes the findings' share form, which carries no label read off the page.
+    expect(share).toContain("Shared line.");
+    expect(share).not.toContain("Detail line.");
     expect(share).toContain('<meta name="robots" content="noindex">');
 
     const quotes = await post(hono, `${where}/quotes`);

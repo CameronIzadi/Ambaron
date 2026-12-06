@@ -73,6 +73,10 @@ function kindOf(value: unknown): CheckKind | undefined {
   return value === "car_quote" || value === "repair" ? value : undefined;
 }
 
+// The card and the share page carry no label read off the page (src/check/wording.ts): a label
+// can hold a name, and both are seen by people the visitor sends them to.
+const SHARED = { share: true } as const;
+
 // A card is a private page's picture: never kept by a cache, never indexed.
 const PNG_HEADERS = {
   "Content-Type": "image/png",
@@ -171,7 +175,7 @@ export function registerCheck(app: Hono, deps: CheckHttpDeps): void {
     if (!check) {
       return lost(c);
     }
-    const png = await renderCard(cardDataOf(check.result, (f) => deps.wordsOf(f).headline));
+    const png = await renderCard(cardDataOf(check.result, (f) => deps.wordsOf(f, SHARED).headline));
     return c.body(png as Uint8Array<ArrayBuffer>, 200, PNG_HEADERS);
   });
 
@@ -192,7 +196,9 @@ export function registerCheck(app: Hono, deps: CheckHttpDeps): void {
 
   app.get(`${SHARE_PATH}/:token`, async (c) => {
     const check = await shared(c);
-    return check ? c.html(sharePage(check, c.req.param("token"), deps.wordsOf)) : lost(c);
+    return check
+      ? c.html(sharePage(check, c.req.param("token"), (f) => deps.wordsOf(f, SHARED)))
+      : lost(c);
   });
 
   app.get(`${SHARE_PATH}/:token/card.png`, async (c) => {
@@ -200,7 +206,7 @@ export function registerCheck(app: Hono, deps: CheckHttpDeps): void {
     if (!check) {
       return lost(c);
     }
-    const png = await renderCard(cardDataOf(check.result, (f) => deps.wordsOf(f).headline));
+    const png = await renderCard(cardDataOf(check.result, (f) => deps.wordsOf(f, SHARED).headline));
     return c.body(png as Uint8Array<ArrayBuffer>, 200, PNG_HEADERS);
   });
 }

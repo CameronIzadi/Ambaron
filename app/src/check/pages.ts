@@ -33,7 +33,8 @@ export interface FindingWords {
   headline: string;
   detail: string | null;
 }
-export type WordsOf = (finding: Finding) => FindingWords;
+/** A finding's words; with `share`, none of them is a label read off the page. */
+export type WordsOf = (finding: Finding, options?: { share?: boolean }) => FindingWords;
 
 export const CHECK_PAGE_WORDS = {
   title: "Check a quote or a repair estimate | Ambaron",
