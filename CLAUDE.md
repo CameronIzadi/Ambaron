@@ -260,7 +260,11 @@ Settled with Cameron before the parallel build started. His words are quoted whe
 
 - **Ambaron is restructured into the owner's side for every car a household or small business owns:** buying it, repairs, recalls, loans, insurance, selling it. The reason is that a buyer comes back only every several years. The plan he shared is `output/strategy/restructure-plan-2026-12-06.md`. The lead's assessment and the build steps are beside it in `restructure-assessment-2026-12-06.md`. Neither file is committed. It replaces these earlier decisions:
   - Plus at $20 a month is removed.
-  - The pass at $199 becomes $99, with 90 days of Garage after a purchase.
+  - The pass at $199 becomes $99. Each pass carries one free quarter (90 days) of the Individual owner plan, which the buyer redeems whenever they choose within 6 months of buying the pass, whether or not a car is bought. This replaces the plan's "90 days of Garage after a purchase" and the lead's question of whether a pass that ends without a car gives the 90 days. Cameron: "We can just make it like a redeem. She gets a quarter owner plan free (not the 49.99 one), and can redeem anytime within 6 months of getting the pass". The lead's defaults, all settings, which step 1 may change on research:
+    - Ambaron offers the quarter when a purchase is confirmed, and when a pass ends without a car.
+    - One reminder goes by email 14 days before an unredeemed credit lapses.
+    - A buyer already paying for the Individual plan has their next charge moved 90 days later.
+    - A pass refunded in full voids an unredeemed credit.
   - Free users no longer text: free is web and email, and texting is for payers.
   - "There is no calling" is replaced: an AI voice engine calls dealers and shops.
   - Dealer email only is replaced: dealers are also reached by a Desk link where they type a structured quote, their own web forms, texts and voice.
