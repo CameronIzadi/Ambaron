@@ -265,9 +265,15 @@ function shopFeeChecks(
  * Whether the tax lines show labour taxed. A tax line is placed only by its own printed rate: its
  * amount is matched against that rate on bases with labour (parts and labour, with and without
  * the fees) and without it (parts, with and without the fees). Only a line that matches a base
- * with labour and none without it shows labour taxed; anything else places nothing.
+ * with labour and none without it shows labour taxed, and that line, its rate and the base it
+ * matched are returned; anything else, or any tax line unreadable, places nothing.
  */
-function labourTaxed(reading: RepairReading): "with_labour" | "unplaced" {
+function labourTaxed(
+  reading: RepairReading,
+): { taxCents: number; rateBp: number; baseCents: number } | null {
+  if (reading.taxes.some((line) => line.state === "unreadable")) {
+    return null;
+  }
   const parts = isRead(reading.partsSubtotal)
     ? cents(reading.partsSubtotal)
     : sumOf(reading.parts.map((part) => part.lineTotal));
@@ -278,7 +284,7 @@ function labourTaxed(reading: RepairReading): "with_labour" | "unplaced" {
     ? null
     : reading.fees.filter(isRead).reduce((total, line) => total + feeCents(line), 0);
   if (parts === null || labour === null || fees === null || labour <= 0) {
-    return "unplaced";
+    return null;
   }
   const withLabour = [parts + labour, parts + labour + fees];
   const without = [parts, parts + fees];
@@ -287,11 +293,12 @@ function labourTaxed(reading: RepairReading): "with_labour" | "unplaced" {
     if (!isRead(line) || line.rate.state !== "read" || rate === null || rate <= 0) continue;
     const matches = (base: number) =>
       Math.abs(taxCents(base, rate) - cents(line)) <= REPAIR_TAX_CENTS;
-    if (withLabour.some(matches) && !without.some(matches)) {
-      return "with_labour";
+    const base = withLabour.find(matches);
+    if (base !== undefined && !without.some(matches)) {
+      return { taxCents: cents(line), rateBp: rate, baseCents: base };
     }
   }
-  return "unplaced";
+  return null;
 }
 
 function repairTaxChecks(
@@ -301,16 +308,16 @@ function repairTaxChecks(
 ): Finding[] {
   const condition = options.condition ?? reading.vehicle.condition;
   const rule = rules.repairLabourTax(options.shopState, condition);
-  if (rule === undefined || labourTaxed(reading) !== "with_labour") {
+  const matched = labourTaxed(reading);
+  if (rule === undefined || matched === null) {
     return [];
   }
   if (rule.kind === "labour_exempt") {
-    const taxes = sumOf(reading.taxes) ?? 0;
     return [
       finding(
         "labour_taxed_where_exempt",
         "check",
-        { taxCents: taxes },
+        { ...matched },
         { state: rule.name, why: rule.why },
         rule.source,
       ),

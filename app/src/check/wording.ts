@@ -332,7 +332,7 @@ function sentenceOf(finding: Finding, share: boolean): string {
       if (rule === undefined) {
         throw new WordingFault("labour_taxed_where_exempt has a reason with no words");
       }
-      return `The tax on this bill, ${money("taxCents")}, matches its rate on parts and labour together, and ${rule}. Ask how the tax was worked out.`;
+      return `A tax line on this bill, ${money("taxCents")}, comes to its printed rate of ${percent(figure("rateBp"))} on parts and labour together, ${money("baseCents")}, which suggests labour was taxed, and ${rule}. Ask how the tax was worked out.`;
     }
     case "whole_bill_taxed_as_expected":
       return word("when") === "parts_supplied"
