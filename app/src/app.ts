@@ -112,6 +112,7 @@ import { TimerHandlers } from "./timers/handlers.js";
 import { pacingSettingsFrom } from "./timers/pacing.js";
 import { timerSettingsFrom } from "./timers/settings.js";
 import { TimerSweep } from "./timers/sweep.js";
+import { Cars, type CarsMaxFor } from "./vehicles/cars.js";
 import { VinDesk } from "./vehicles/desk.js";
 import { FakeVinDecoder } from "./vehicles/fake.js";
 import { NhtsaVpic } from "./vehicles/nhtsa.js";
@@ -144,6 +145,8 @@ export interface Overrides {
   vinDecoder?: VinDecoder;
   /** Where the VIN desk's line about its daily cap goes. For tests. */
   vinsLog?: (line: string) => void;
+  /** How many cars a customer may keep, in place of the plan's. For tests. */
+  carsMaxFor?: CarsMaxFor;
   clock?: Clock;
   /**
    * The time the scheduled check paces its provider requests by, in place of the real one.
@@ -344,6 +347,8 @@ export interface Ambaron {
   vins: VinDesk;
   /** The stand-in VIN decoder, when it is the one in use. Never in production. */
   fakeVins: FakeVinDecoder | undefined;
+  /** The cars a household keeps (docs/vehicles.md): the page's and a payer's tools' one way in. */
+  cars: Cars;
   /** The in-process queue, when one is in use. */
   inlineQueue: InlineQueue | undefined;
   /** The server's worker pool, when it is built with `background` and QUEUE=inline. */
@@ -656,6 +661,9 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     dailyMax: config.VIN_DECODES_DAILY_MAX,
     ...(overrides.vinsLog ? { log: overrides.vinsLog } : {}),
   });
+  // piece A wires entitlements here: until then every customer may keep CARS_MAX_FREE cars.
+  const carsMaxFor: CarsMaxFor = overrides.carsMaxFor ?? (async () => config.CARS_MAX_FREE);
+  const cars = new Cars({ vins, carsMaxFor, clock });
 
   const timerSettings = timerSettingsFrom(config);
   // The ladder of unasked texts while the provider marks a chat as one-sided (docs/alerts.md,
@@ -1527,6 +1535,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     fakeRecalls,
     vins,
     fakeVins,
+    cars,
     inlineQueue,
     pool,
     fakes,
