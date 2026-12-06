@@ -133,7 +133,7 @@ export type LinkRefusal =
   | "robots_forbid"
   | "refused"
   | "not_a_page"
-  | "too_large"
+  | "page_too_large"
   | "unreadable"
   | "no_words";
 
@@ -331,7 +331,7 @@ export class LinkReader {
       }
       const body = await readCapped(response, maxBytes);
       if (body === "tooLarge") {
-        return { kind: "stop", refusal: "too_large" };
+        return { kind: "stop", refusal: "page_too_large" };
       }
       return { kind: "body", status, contentType: response.headers.get("content-type"), body };
     } finally {

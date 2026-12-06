@@ -150,6 +150,11 @@ export interface PagePolicy {
    * other path refuses a POST from another site.
    */
   postsFromAnySite?: true | undefined;
+  /**
+   * The largest posted body the path takes, when it is not MAX_FORM_BYTES: only the free check's
+   * form, which carries the pictures of a document (docs/check.md).
+   */
+  maxFormBytes?: number | undefined;
 }
 
 /**
@@ -208,7 +213,7 @@ export function registerPagePath(
   app.post(
     path,
     bodyLimit({
-      maxSize: MAX_FORM_BYTES,
+      maxSize: policy.maxFormBytes ?? MAX_FORM_BYTES,
       // An answer made here goes out through this request's own context, so it carries the
       // headers set above. The limit's own answer is a bare response without them.
       onError: (c) => c.text(FORM_TOO_LARGE, 413),

@@ -1,0 +1,61 @@
+/* The free check's pages: the form, the private result, the share page and the answer to "Get me
+   other quotes". A first build in the site's frame, plain on purpose: the examination and the
+   mocks for these pages go to Cameron at the step's second stop, and the look is built on his
+   word. */
+.kt-check__frame {
+  display: grid;
+  gap: 20px;
+  max-width: 760px;
+  padding-block: clamp(40px, 6vw, 96px) clamp(72px, 7.5vw, 116px);
+}
+.kt-check__form {
+  display: grid;
+  gap: 12px;
+}
+.kt-check__label {
+  font-weight: 600;
+}
+.kt-check__hint,
+.kt-check__kept,
+.kt-check__source {
+  color: var(--muted, #5d5a6e);
+  font-size: 15px;
+}
+.kt-check__input {
+  font: inherit;
+  padding: 12px 14px;
+  border: 1px solid rgba(29, 27, 42, 0.2);
+  border-radius: 10px;
+}
+.kt-check__kind {
+  border: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.kt-check__problem {
+  color: #b4411f;
+  font-weight: 600;
+}
+.kt-check__card {
+  width: 100%;
+  height: auto;
+  border-radius: 16px;
+}
+.kt-check__findings {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: 16px;
+}
+.kt-check__finding {
+  border-left: 4px solid #3b5b8c;
+  padding-left: 16px;
+}
+.kt-check__finding--check {
+  border-left-color: #b4411f;
+}
+.kt-check__h2 {
+  font-size: 24px;
+  margin-top: 16px;
+}

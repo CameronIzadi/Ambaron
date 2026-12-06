@@ -1,0 +1,246 @@
+// The free check's pages (docs/check.md, "The pages"): the form at /check, the private result at
+// /check/r/<id>, the share page at /c/<token>, and the answers to the result's two buttons. Every
+// sentence here is in the step's wording list. Every value written into a page is escaped. The
+// share page and the card name no business, person, city or VIN; the private result may name the
+// business (the lead's answer B8 of 2026-12-06).
+//
+// The look is a first build in the site's frame, plain on purpose: the examination and the mocks
+// for these pages go to Cameron at the step's second stop, and the look is built on his word.
+
+import { escapeHtml } from "../site/html.js";
+import { sitePage } from "../site/layout.js";
+import type { CheckRefusal } from "./service.js";
+import type { StoredCheck } from "./store.js";
+import type { CheckKind, Finding } from "./types.js";
+
+export const CHECK_PATH = "/check";
+export const RESULT_PATH = "/check/r";
+export const SHARE_PATH = "/c";
+export const CHECK_STYLES = ["css/check.css"] as const;
+
+/**
+ * How the paid way to get other quotes is named. A placeholder: Cameron has not chosen the names
+ * of the restructure's plans (the lead's message of 2026-12-06). Never put it in a route, a table
+ * or a file name.
+ */
+export const PLAN_NAME_PLACEHOLDER: Record<CheckKind, string> = {
+  car_quote: "the Buying Pass",
+  repair: "a repair job",
+};
+
+/** How one finding reads on a page: wording.ts's headline and its longer line. */
+export interface FindingWords {
+  headline: string;
+  detail: string | null;
+}
+export type WordsOf = (finding: Finding) => FindingWords;
+
+export const CHECK_PAGE_WORDS = {
+  title: "Check a quote or a repair estimate | Ambaron",
+  heading: "Check a dealer quote or a repair estimate",
+  lead: "Add a photo of each page, or paste a link. Ambaron reads every figure, checks the arithmetic, the fees and the tax against the rules where the business is, and marks what to ask about.",
+  pictures: "Photos of the document",
+  picturesHint: "Up to 6 pages, in order. JPEG, PNG or WebP.",
+  link: "Or a link to it",
+  kind: "What is it?",
+  kindCar: "A dealer's quote or buyer's order",
+  kindRepair: "A repair estimate or invoice",
+  kindEither: "Not sure",
+  button: "Check it",
+  kept: "We don't keep your photos. We keep the document's line items, with names, phone numbers, addresses and the end of the VIN taken out, to make the checks better.",
+} as const;
+
+/** One sentence for each reason there is no result. */
+export const REFUSAL_WORDS: Record<CheckRefusal, string> = {
+  no_picture: "Add a photo of the document, or paste a link to it.",
+  too_many: "That's more than 6 photos. Add up to 6 pages of one document.",
+  too_large: "One of the photos is over 10 MB. Try a smaller photo of that page.",
+  total_too_large: "The photos come to more than 30 MB in all. Try smaller photos.",
+  heic: "That photo is in the HEIC format. Choose it again from Photos so your phone sends a JPEG, or take a screenshot of it.",
+  not_a_picture: "One of the files isn't a photo we can read. Use JPEG, PNG or WebP.",
+  not_a_link: "That link can't be read. Use the full https address of the page.",
+  links_off: "Links can't be checked right now. Add a photo of the document instead.",
+  robots_forbid:
+    "That site asks automated readers not to open this page. Add a photo of it instead.",
+  refused: "That site turned our reader away. Add a photo of the page instead.",
+  not_a_page: "That link isn't a web page we can read. Add a photo of the document instead.",
+  page_too_large: "That page is too large to read. Add a photo of the document instead.",
+  unreadable: "That page couldn't be read. Add a photo of the document instead.",
+  no_words: "That page shows no figures we can read. Add a photo of the document instead.",
+  limit_address: "You've checked a lot of documents in a short time. Try again later today.",
+  limit_everyone: "The check is busier than usual. Try again in a little while.",
+  not_a_document:
+    "That doesn't look like a dealer quote or a repair estimate. Try a photo of the whole page.",
+  not_read: "The document couldn't be read this time. Try again, or try a clearer photo.",
+};
+
+export const RESULT_WORDS = {
+  titleCar: "Your dealer quote, checked | Ambaron",
+  titleRepair: "Your repair estimate, checked | Ambaron",
+  headingCar: "Your dealer quote, checked",
+  headingRepair: "Your repair estimate, checked",
+  from: (name: string) => `From ${name}`,
+  card: "The check at a glance",
+  checks: "To ask about",
+  notes: "Notes",
+  none: "Nothing to ask about in the figures we could read.",
+  source: "Source",
+  shareHeading: "Share it",
+  shareLine: "A share link shows the check without the business's name.",
+  shareButton: "Make a share link",
+  quotesHeadingCar: "Get quotes from other dealers",
+  quotesHeadingRepair: "Get quotes from other shops",
+  quotesButton: "Get me other quotes",
+  kept: (days: number) => `This page is kept for ${days} days, then deleted.`,
+  again: "Check another document",
+} as const;
+
+export const SHARE_WORDS = {
+  titleCar: "A dealer quote, checked by Ambaron",
+  titleRepair: "A repair estimate, checked by Ambaron",
+  own: "Check your own quote or estimate",
+} as const;
+
+export const QUOTES_WORDS = {
+  title: "Other quotes | Ambaron",
+  heading: "Other quotes",
+  car: `Ambaron asks other dealers for itemised written quotes for you, with ${PLAN_NAME_PLACEHOLDER.car_quote}. Start with a free account.`,
+  repair: `Ambaron asks other shops for quotes for you, with ${PLAN_NAME_PLACEHOLDER.repair}. Start with a free account.`,
+  button: "Create a free account",
+} as const;
+
+function page(options: { kind: "public" | "private"; title: string; body: string }): string {
+  return sitePage({
+    kind: options.kind,
+    title: escapeHtml(options.title),
+    styles: CHECK_STYLES,
+    body: options.body,
+  });
+}
+
+/** The form, with a sentence above it when the last try had no result. */
+export function checkFormPage(refusal?: CheckRefusal): string {
+  const w = CHECK_PAGE_WORDS;
+  const problem =
+    refusal === undefined
+      ? ""
+      : `<p class="kt-check__problem" role="alert">${escapeHtml(REFUSAL_WORDS[refusal])}</p>`;
+  return page({
+    kind: refusal === undefined ? "public" : "private",
+    title: w.title,
+    body: `<section class="kt-check" aria-labelledby="check-h">
+  <div class="wrap kt-check__frame">
+    <h1 class="h1" id="check-h">${escapeHtml(w.heading)}</h1>
+    <p class="lead">${escapeHtml(w.lead)}</p>
+    ${problem}
+    <form class="kt-check__form" method="post" action="${CHECK_PATH}" enctype="multipart/form-data">
+      <label class="kt-check__label" for="check-pictures">${escapeHtml(w.pictures)}</label>
+      <input class="kt-check__file" id="check-pictures" name="pictures" type="file" multiple accept="image/jpeg,image/png,image/webp" aria-describedby="check-pictures-hint">
+      <p class="kt-check__hint" id="check-pictures-hint">${escapeHtml(w.picturesHint)}</p>
+      <label class="kt-check__label" for="check-link">${escapeHtml(w.link)}</label>
+      <input class="kt-check__input" id="check-link" name="link" type="url" inputmode="url" autocomplete="off" placeholder="https://">
+      <fieldset class="kt-check__kind">
+        <legend class="kt-check__label">${escapeHtml(w.kind)}</legend>
+        <label><input type="radio" name="kind" value="car_quote"> ${escapeHtml(w.kindCar)}</label>
+        <label><input type="radio" name="kind" value="repair"> ${escapeHtml(w.kindRepair)}</label>
+        <label><input type="radio" name="kind" value="" checked> ${escapeHtml(w.kindEither)}</label>
+      </fieldset>
+      <button class="btn btn--dark" type="submit">${escapeHtml(w.button)}</button>
+      <p class="kt-check__kept">${escapeHtml(w.kept)}</p>
+    </form>
+  </div>
+</section>`,
+  });
+}
+
+function findingsList(findings: readonly Finding[], wordsOf: WordsOf, withSource: boolean): string {
+  return findings
+    .map((finding) => {
+      const words = wordsOf(finding);
+      const detail = words.detail ? `<p>${escapeHtml(words.detail)}</p>` : "";
+      const source =
+        withSource && finding.source
+          ? `<p class="kt-check__source">${escapeHtml(RESULT_WORDS.source)}: ${escapeHtml(finding.source.citation)}</p>`
+          : "";
+      return `<li class="kt-check__finding kt-check__finding--${finding.severity}"><h3>${escapeHtml(words.headline)}</h3>${detail}${source}</li>`;
+    })
+    .join("\n");
+}
+
+function findingsSections(stored: StoredCheck, wordsOf: WordsOf): string {
+  const checks = stored.result.findings.filter((finding) => finding.severity === "check");
+  const notes = stored.result.findings.filter((finding) => finding.severity === "note");
+  const r = RESULT_WORDS;
+  const checksBody =
+    checks.length === 0
+      ? `<p>${escapeHtml(r.none)}</p>`
+      : `<ul class="kt-check__findings">${findingsList(checks, wordsOf, true)}</ul>`;
+  const notesBody =
+    notes.length === 0
+      ? ""
+      : `<h2 class="kt-check__h2">${escapeHtml(r.notes)}</h2><ul class="kt-check__findings">${findingsList(notes, wordsOf, true)}</ul>`;
+  return `<h2 class="kt-check__h2">${escapeHtml(r.checks)}</h2>${checksBody}${notesBody}`;
+}
+
+/** The private result: the business's name when it was read, the card, the findings, the buttons. */
+export function resultPage(stored: StoredCheck, wordsOf: WordsOf, keepDays: number): string {
+  const r = RESULT_WORDS;
+  const car = stored.result.kind === "car_quote";
+  const business =
+    stored.result.kind === "car_quote" ? stored.result.reading.dealer : stored.result.reading.shop;
+  const name = business.name.state === "read" ? business.name.value : null;
+  const id = escapeHtml(stored.id);
+  return page({
+    kind: "private",
+    title: car ? r.titleCar : r.titleRepair,
+    body: `<section class="kt-check" aria-labelledby="result-h">
+  <div class="wrap kt-check__frame">
+    <h1 class="h1" id="result-h">${escapeHtml(car ? r.headingCar : r.headingRepair)}</h1>
+    ${name ? `<p class="lead">${escapeHtml(r.from(name))}</p>` : ""}
+    <img class="kt-check__card" src="${RESULT_PATH}/${id}/card.png" width="1200" height="630" alt="${escapeHtml(r.card)}">
+    ${findingsSections(stored, wordsOf)}
+    <h2 class="kt-check__h2">${escapeHtml(car ? r.quotesHeadingCar : r.quotesHeadingRepair)}</h2>
+    <form method="post" action="${RESULT_PATH}/${id}/quotes"><button class="btn btn--dark" type="submit">${escapeHtml(r.quotesButton)}</button></form>
+    <h2 class="kt-check__h2">${escapeHtml(r.shareHeading)}</h2>
+    <p>${escapeHtml(r.shareLine)}</p>
+    <form method="post" action="${RESULT_PATH}/${id}/share"><button class="btn" type="submit">${escapeHtml(r.shareButton)}</button></form>
+    <p class="kt-check__kept">${escapeHtml(r.kept(keepDays))}</p>
+    <p><a href="${CHECK_PATH}">${escapeHtml(r.again)}</a></p>
+  </div>
+</section>`,
+  });
+}
+
+/** The share page: the findings and the card, with no business's name. */
+export function sharePage(stored: StoredCheck, token: string, wordsOf: WordsOf): string {
+  const s = SHARE_WORDS;
+  const car = stored.result.kind === "car_quote";
+  return page({
+    kind: "private",
+    title: car ? s.titleCar : s.titleRepair,
+    body: `<section class="kt-check" aria-labelledby="share-h">
+  <div class="wrap kt-check__frame">
+    <h1 class="h1" id="share-h">${escapeHtml(car ? s.titleCar : s.titleRepair)}</h1>
+    <img class="kt-check__card" src="${SHARE_PATH}/${escapeHtml(token)}/card.png" width="1200" height="630" alt="${escapeHtml(RESULT_WORDS.card)}">
+    ${findingsSections(stored, wordsOf)}
+    <p><a class="btn btn--dark" href="${CHECK_PATH}">${escapeHtml(s.own)}</a></p>
+  </div>
+</section>`,
+  });
+}
+
+/** The answer to "Get me other quotes": what does it, and the way to a free account. */
+export function quotesPage(kind: CheckKind): string {
+  const q = QUOTES_WORDS;
+  return page({
+    kind: "private",
+    title: q.title,
+    body: `<section class="kt-check" aria-labelledby="quotes-h">
+  <div class="wrap kt-check__frame">
+    <h1 class="h1" id="quotes-h">${escapeHtml(q.heading)}</h1>
+    <p class="lead">${escapeHtml(kind === "car_quote" ? q.car : q.repair)}</p>
+    <p><a class="btn btn--dark" href="/signup">${escapeHtml(q.button)}</a></p>
+  </div>
+</section>`,
+  });
+}
