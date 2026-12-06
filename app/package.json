@@ -15,6 +15,7 @@
     "faults": "tsx scripts/faults.ts",
     "deletions": "tsx scripts/deletions.ts",
     "eval": "tsx scripts/eval.ts",
+    "eval:check": "tsx scripts/eval-check.ts",
     "build": "tsc -p tsconfig.build.json",
     "start": "node dist/server.js",
     "typecheck": "tsc --noEmit",
