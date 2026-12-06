@@ -130,6 +130,37 @@ describe("Florida's statement on shop fees", () => {
     );
     expect(codes(run(repair(missing), "GA"))).not.toContain("florida_fee_statement_missing");
   });
+
+  it("is nothing on an invoice, or on a bill of $150 or less, where no estimate is required", () => {
+    const missing = { floridaFeeStatementPrinted: false };
+    expect(codes(run(repair({ ...missing, documentType: "repair_invoice" })))).not.toContain(
+      "florida_fee_statement_missing",
+    );
+    // $85 of parts and $5 of supplies: a $90 job.
+    const small = repair({
+      ...missing,
+      parts: [
+        {
+          description: text("Wiper blades"),
+          quantity: number("1", 1_000),
+          unitPrice: cents(8_500),
+          lineTotal: cents(8_500),
+        },
+      ],
+      labour: [],
+      fees: [{ ...cents(500, "Shop Supplies"), category: "shop_supplies" }],
+      partsSubtotal: notOn(),
+      labourSubtotal: notOn(),
+      subtotal: cents(9_000),
+      taxes: [],
+      total: cents(9_000),
+    });
+    expect(codes(run(small))).not.toContain("florida_fee_statement_missing");
+    // A bill of $150.01 is over the line.
+    expect(codes(run(repair({ ...missing, total: cents(15_001), subtotal: notOn() })))).toContain(
+      "florida_fee_statement_missing",
+    );
+  });
 });
 
 describe("tax on labour", () => {

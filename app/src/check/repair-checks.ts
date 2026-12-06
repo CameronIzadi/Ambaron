@@ -9,7 +9,12 @@
 
 import { normalizeRepair } from "./normalize.js";
 import { nearest, ordered, taxCents } from "./quote-checks.js";
-import { type StateRules, tableRules, type VehicleCondition } from "./rules.js";
+import {
+  FLORIDA_ESTIMATE_OVER_CENTS,
+  type StateRules,
+  tableRules,
+  type VehicleCondition,
+} from "./rules.js";
 import type { Finding, FindingCode, MoneyField, RepairReading, Severity } from "./types.js";
 
 export interface RepairCheckOptions {
@@ -216,8 +221,18 @@ function shopFeeChecks(
   const environmental = reading.fees.filter((line) => line.category === "environmental");
   const found: Finding[] = [];
   const anyRead = [...supplies, ...environmental].some(isRead);
+  const bill = isRead(reading.total)
+    ? cents(reading.total)
+    : isRead(reading.subtotal)
+      ? cents(reading.subtotal)
+      : null;
+  // The statement belongs on a written estimate, which the law asks for over $150; an invoice
+  // or a smaller job need not carry it.
   if (
     options.shopState.trim().toUpperCase() === "FL" &&
+    reading.documentType === "repair_estimate" &&
+    bill !== null &&
+    bill > FLORIDA_ESTIMATE_OVER_CENTS &&
     anyRead &&
     reading.wholeDocument &&
     !reading.floridaFeeStatementPrinted
@@ -238,11 +253,6 @@ function shopFeeChecks(
   const figures: Record<string, number> = { togetherCents: together };
   if (supplies.some(isRead)) figures.suppliesCents = suppliesCents;
   if (environmental.some(isRead)) figures.environmentalCents = environmentalCents;
-  const bill = isRead(reading.total)
-    ? cents(reading.total)
-    : isRead(reading.subtotal)
-      ? cents(reading.subtotal)
-      : null;
   if (bill !== null && bill > 0) {
     figures.billCents = bill;
     figures.shareBp = Math.round((together * 10_000) / bill);
