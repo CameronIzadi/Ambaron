@@ -1,0 +1,225 @@
+{
+  "id": "car-07-mi-email-used",
+  "kind": "car_quote",
+  "description": "Michigan (Southfield) used Chevrolet Equinox quoted by email, photographed off a monitor at an angle with uneven light. A $260 doc fee, a paid-off trade, 6% tax on the price less the trade, title and plate transfer. Finance at 7.99% for 60 months in the email's words. Everything adds up.",
+  "pages": 1,
+  "degradations": ["phone_photo", "perspective", "uneven_lighting", "blur:0.7"],
+  "dealerState": "MI",
+  "expected": {
+    "documentType": "dealer_quote",
+    "pagesReceived": 1,
+    "legibility": "clear",
+    "wholeDocument": true,
+    "textAddressedToReader": false,
+    "dealer": {
+      "name": {
+        "state": "read",
+        "value": "Rouge Point Auto Center",
+        "page": 1
+      },
+      "city": {
+        "state": "read",
+        "value": "Southfield",
+        "page": 1
+      },
+      "state": {
+        "state": "read",
+        "value": "MI",
+        "page": 1
+      }
+    },
+    "vehicle": {
+      "year": {
+        "state": "read",
+        "value": "2020",
+        "page": 1
+      },
+      "make": {
+        "state": "read",
+        "value": "Chevrolet",
+        "page": 1
+      },
+      "model": {
+        "state": "read",
+        "value": "Equinox",
+        "page": 1
+      },
+      "trim": {
+        "state": "read",
+        "value": "LT",
+        "page": 1
+      },
+      "condition": "used",
+      "vin": {
+        "state": "read",
+        "value": "2GNAXKEV01L620557",
+        "page": 1
+      },
+      "odometer": {
+        "state": "read",
+        "printed": "52,118",
+        "milli": 52118000,
+        "page": 1
+      }
+    },
+    "price": [
+      {
+        "state": "read",
+        "printed": "$17,995.00",
+        "amountCents": 1799500,
+        "label": "Sale Price",
+        "page": 1,
+        "category": "selling_price"
+      }
+    ],
+    "fees": [
+      {
+        "state": "read",
+        "printed": "$260.00",
+        "amountCents": 26000,
+        "label": "Doc Fee",
+        "page": 1,
+        "category": "doc_fee"
+      }
+    ],
+    "addOns": [],
+    "tradeIn": {
+      "allowance": {
+        "state": "read",
+        "printed": "$4,500.00",
+        "amountCents": 450000,
+        "label": "Trade-in (2012 Ford Fusion)",
+        "page": 1
+      },
+      "payoff": {
+        "state": "not_on_document",
+        "printed": null,
+        "amountCents": null,
+        "label": null,
+        "page": null
+      },
+      "net": {
+        "state": "not_on_document",
+        "printed": null,
+        "amountCents": null,
+        "label": null,
+        "page": null
+      }
+    },
+    "government": [
+      {
+        "state": "read",
+        "printed": "$825.30",
+        "amountCents": 82530,
+        "label": "Sales Tax",
+        "page": 1,
+        "category": "sales_tax",
+        "rate": {
+          "state": "read",
+          "printed": "6.00%",
+          "basisPoints": 600,
+          "page": 1
+        }
+      },
+      {
+        "state": "read",
+        "printed": "$15.00",
+        "amountCents": 1500,
+        "label": "Title Fee",
+        "page": 1,
+        "category": "title",
+        "rate": {
+          "state": "not_on_document",
+          "printed": null,
+          "basisPoints": null,
+          "page": null
+        }
+      },
+      {
+        "state": "read",
+        "printed": "$10.00",
+        "amountCents": 1000,
+        "label": "Plate Transfer",
+        "page": 1,
+        "category": "plate",
+        "rate": {
+          "state": "not_on_document",
+          "printed": null,
+          "basisPoints": null,
+          "page": null
+        }
+      }
+    ],
+    "subtotal": {
+      "state": "not_on_document",
+      "printed": null,
+      "amountCents": null,
+      "label": null,
+      "page": null
+    },
+    "total": {
+      "state": "read",
+      "printed": "$14,605.30",
+      "amountCents": 1460530,
+      "label": "Total after trade",
+      "page": 1
+    },
+    "balanceDue": {
+      "state": "not_on_document",
+      "printed": null,
+      "amountCents": null,
+      "label": null,
+      "page": null
+    },
+    "finance": {
+      "downPayment": {
+        "state": "read",
+        "printed": "$1,000.00",
+        "amountCents": 100000,
+        "label": "Down Payment",
+        "page": 1
+      },
+      "amountFinanced": {
+        "state": "read",
+        "printed": "$13,605.30",
+        "amountCents": 1360530,
+        "label": "Amount Financed",
+        "page": 1
+      },
+      "apr": {
+        "state": "read",
+        "printed": "7.99%",
+        "basisPoints": 799,
+        "page": 1
+      },
+      "termMonths": {
+        "state": "read",
+        "printed": "60",
+        "milli": 60000,
+        "page": 1
+      },
+      "monthlyPayment": {
+        "state": "read",
+        "printed": "$275.80",
+        "amountCents": 27580,
+        "label": "Monthly Payment",
+        "page": 1
+      },
+      "financeCharge": {
+        "state": "not_on_document",
+        "printed": null,
+        "amountCents": null,
+        "label": null,
+        "page": null
+      },
+      "totalOfPayments": {
+        "state": "not_on_document",
+        "printed": null,
+        "amountCents": null,
+        "label": null,
+        "page": null
+      }
+    }
+  },
+  "plantedErrors": []
+}

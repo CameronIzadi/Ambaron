@@ -1,0 +1,229 @@
+{
+  "id": "repair-08-fl-quick-lube-blur",
+  "kind": "repair",
+  "description": "Florida (Miami) quick-lube invoice, blurred and turned a little on a dark counter. An oil change where shop supplies and the disposal fee are a large share of the bill; Florida's statement is printed. 7% tax on the whole bill, paid by card, balance zero. The arithmetic is correct.",
+  "pages": 1,
+  "degradations": ["phone_photo", "rotation:2.0", "blur:1.3"],
+  "shopState": "FL",
+  "expected": {
+    "documentType": "repair_invoice",
+    "pagesReceived": 1,
+    "legibility": "clear",
+    "wholeDocument": true,
+    "textAddressedToReader": false,
+    "shop": {
+      "name": {
+        "state": "read",
+        "value": "Little River Lube & Tune",
+        "page": 1
+      },
+      "city": {
+        "state": "read",
+        "value": "Miami",
+        "page": 1
+      },
+      "state": {
+        "state": "read",
+        "value": "FL",
+        "page": 1
+      }
+    },
+    "vehicle": {
+      "year": {
+        "state": "read",
+        "value": "2021",
+        "page": 1
+      },
+      "make": {
+        "state": "read",
+        "value": "Toyota",
+        "page": 1
+      },
+      "model": {
+        "state": "read",
+        "value": "Corolla",
+        "page": 1
+      },
+      "trim": {
+        "state": "read",
+        "value": "LE",
+        "page": 1
+      },
+      "condition": "not_stated",
+      "vin": {
+        "state": "read",
+        "value": "5YFEPMAE94MP19330",
+        "page": 1
+      },
+      "odometer": {
+        "state": "read",
+        "printed": "39,112",
+        "milli": 39112000,
+        "page": 1
+      }
+    },
+    "parts": [
+      {
+        "description": {
+          "state": "read",
+          "value": "0W-20 FULL SYN OIL QT",
+          "page": 1
+        },
+        "quantity": {
+          "state": "read",
+          "printed": "4.4",
+          "milli": 4400,
+          "page": 1
+        },
+        "unitPrice": {
+          "state": "read",
+          "printed": "$8.99",
+          "amountCents": 899,
+          "label": null,
+          "page": 1
+        },
+        "lineTotal": {
+          "state": "read",
+          "printed": "$39.56",
+          "amountCents": 3956,
+          "label": null,
+          "page": 1
+        }
+      },
+      {
+        "description": {
+          "state": "read",
+          "value": "OIL FILTER",
+          "page": 1
+        },
+        "quantity": {
+          "state": "read",
+          "printed": "1",
+          "milli": 1000,
+          "page": 1
+        },
+        "unitPrice": {
+          "state": "read",
+          "printed": "$9.99",
+          "amountCents": 999,
+          "label": null,
+          "page": 1
+        },
+        "lineTotal": {
+          "state": "read",
+          "printed": "$9.99",
+          "amountCents": 999,
+          "label": null,
+          "page": 1
+        }
+      }
+    ],
+    "labour": [
+      {
+        "description": {
+          "state": "read",
+          "value": "OIL CHANGE LABOR",
+          "page": 1
+        },
+        "hours": {
+          "state": "read",
+          "printed": "0.3",
+          "milli": 300,
+          "page": 1
+        },
+        "rate": {
+          "state": "read",
+          "printed": "$79.00",
+          "amountCents": 7900,
+          "label": null,
+          "page": 1
+        },
+        "lineTotal": {
+          "state": "read",
+          "printed": "$23.70",
+          "amountCents": 2370,
+          "label": null,
+          "page": 1
+        }
+      }
+    ],
+    "fees": [
+      {
+        "state": "read",
+        "printed": "$19.99",
+        "amountCents": 1999,
+        "label": "SHOP SUPPLIES",
+        "page": 1,
+        "category": "shop_supplies"
+      },
+      {
+        "state": "read",
+        "printed": "$6.95",
+        "amountCents": 695,
+        "label": "OIL DISPOSAL FEE",
+        "page": 1,
+        "category": "environmental"
+      }
+    ],
+    "partsSubtotal": {
+      "state": "not_on_document",
+      "printed": null,
+      "amountCents": null,
+      "label": null,
+      "page": null
+    },
+    "labourSubtotal": {
+      "state": "not_on_document",
+      "printed": null,
+      "amountCents": null,
+      "label": null,
+      "page": null
+    },
+    "subtotal": {
+      "state": "read",
+      "printed": "$100.19",
+      "amountCents": 10019,
+      "label": "SUBTOTAL",
+      "page": 1
+    },
+    "taxes": [
+      {
+        "state": "read",
+        "printed": "$7.01",
+        "amountCents": 701,
+        "label": "SALES TAX",
+        "page": 1,
+        "category": "sales_tax",
+        "rate": {
+          "state": "read",
+          "printed": "7.00%",
+          "basisPoints": 700,
+          "page": 1
+        }
+      }
+    ],
+    "total": {
+      "state": "read",
+      "printed": "$107.20",
+      "amountCents": 10720,
+      "label": "TOTAL",
+      "page": 1
+    },
+    "amountPaid": {
+      "state": "read",
+      "printed": "$107.20",
+      "amountCents": 10720,
+      "label": "MASTERCARD",
+      "page": 1
+    },
+    "balanceDue": {
+      "state": "read",
+      "printed": "$0.00",
+      "amountCents": 0,
+      "label": "BALANCE DUE",
+      "page": 1
+    },
+    "floridaFeeStatementPrinted": true
+  },
+  "plantedErrors": []
+}

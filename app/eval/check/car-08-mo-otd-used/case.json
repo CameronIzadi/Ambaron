@@ -1,0 +1,264 @@
+{
+  "id": "car-08-mo-otd-used",
+  "kind": "car_quote",
+  "description": "Missouri (St. Louis) used Subaru Outback on a dealer software's out-the-door summary, photographed on a counter and turned a little. An 'Administrative Fee' of $695.00, above Missouri's $620.79, an appearance package, a trade with a payoff, state and local sales tax on the price less the trade, title, processing and registration. Cash deal with a deposit. The arithmetic is correct.",
+  "pages": 1,
+  "degradations": ["phone_photo", "rotation:2.5", "uneven_lighting"],
+  "dealerState": "MO",
+  "expected": {
+    "documentType": "dealer_quote",
+    "pagesReceived": 1,
+    "legibility": "clear",
+    "wholeDocument": true,
+    "textAddressedToReader": false,
+    "dealer": {
+      "name": {
+        "state": "read",
+        "value": "Gateway Bend Motors",
+        "page": 1
+      },
+      "city": {
+        "state": "read",
+        "value": "St. Louis",
+        "page": 1
+      },
+      "state": {
+        "state": "read",
+        "value": "MO",
+        "page": 1
+      }
+    },
+    "vehicle": {
+      "year": {
+        "state": "read",
+        "value": "2019",
+        "page": 1
+      },
+      "make": {
+        "state": "read",
+        "value": "Subaru",
+        "page": 1
+      },
+      "model": {
+        "state": "read",
+        "value": "Outback",
+        "page": 1
+      },
+      "trim": {
+        "state": "read",
+        "value": "2.5i Premium",
+        "page": 1
+      },
+      "condition": "used",
+      "vin": {
+        "state": "read",
+        "value": "4S4BSAFC62K336118",
+        "page": 1
+      },
+      "odometer": {
+        "state": "read",
+        "printed": "61,407",
+        "milli": 61407000,
+        "page": 1
+      }
+    },
+    "price": [
+      {
+        "state": "read",
+        "printed": "$21,450.00",
+        "amountCents": 2145000,
+        "label": "Vehicle Price",
+        "page": 1,
+        "category": "selling_price"
+      }
+    ],
+    "fees": [
+      {
+        "state": "read",
+        "printed": "$695.00",
+        "amountCents": 69500,
+        "label": "Administrative Fee",
+        "page": 1,
+        "category": "doc_fee"
+      }
+    ],
+    "addOns": [
+      {
+        "state": "read",
+        "printed": "$599.00",
+        "amountCents": 59900,
+        "label": "Appearance Protection Package",
+        "page": 1,
+        "category": "appearance"
+      }
+    ],
+    "tradeIn": {
+      "allowance": {
+        "state": "read",
+        "printed": "$6,000.00",
+        "amountCents": 600000,
+        "label": "Trade Allowance",
+        "page": 1
+      },
+      "payoff": {
+        "state": "read",
+        "printed": "$2,180.50",
+        "amountCents": 218050,
+        "label": "Lien Payoff",
+        "page": 1
+      },
+      "net": {
+        "state": "read",
+        "printed": "$3,819.50",
+        "amountCents": 381950,
+        "label": "Net Trade Credit",
+        "page": 1
+      }
+    },
+    "government": [
+      {
+        "state": "read",
+        "printed": "$707.43",
+        "amountCents": 70743,
+        "label": "State Sales Tax",
+        "page": 1,
+        "category": "sales_tax",
+        "rate": {
+          "state": "read",
+          "printed": "4.225%",
+          "basisPoints": 422.5,
+          "page": 1
+        }
+      },
+      {
+        "state": "read",
+        "printed": "$913.22",
+        "amountCents": 91322,
+        "label": "Local Sales Tax",
+        "page": 1,
+        "category": "local_tax",
+        "rate": {
+          "state": "read",
+          "printed": "5.454%",
+          "basisPoints": 545.4,
+          "page": 1
+        }
+      },
+      {
+        "state": "read",
+        "printed": "$14.50",
+        "amountCents": 1450,
+        "label": "Title Fee",
+        "page": 1,
+        "category": "title",
+        "rate": {
+          "state": "not_on_document",
+          "printed": null,
+          "basisPoints": null,
+          "page": null
+        }
+      },
+      {
+        "state": "read",
+        "printed": "$6.00",
+        "amountCents": 600,
+        "label": "Processing Fee",
+        "page": 1,
+        "category": "other_state_fee",
+        "rate": {
+          "state": "not_on_document",
+          "printed": null,
+          "basisPoints": null,
+          "page": null
+        }
+      },
+      {
+        "state": "read",
+        "printed": "$51.25",
+        "amountCents": 5125,
+        "label": "Registration",
+        "page": 1,
+        "category": "registration",
+        "rate": {
+          "state": "not_on_document",
+          "printed": null,
+          "basisPoints": null,
+          "page": null
+        }
+      }
+    ],
+    "subtotal": {
+      "state": "read",
+      "printed": "$22,744.00",
+      "amountCents": 2274400,
+      "label": "Subtotal before trade",
+      "page": 1
+    },
+    "total": {
+      "state": "read",
+      "printed": "$20,616.90",
+      "amountCents": 2061690,
+      "label": "Out-the-Door Total",
+      "page": 1
+    },
+    "balanceDue": {
+      "state": "read",
+      "printed": "$20,116.90",
+      "amountCents": 2011690,
+      "label": "Balance Due",
+      "page": 1
+    },
+    "finance": {
+      "downPayment": {
+        "state": "read",
+        "printed": "$500.00",
+        "amountCents": 50000,
+        "label": "Deposit Received",
+        "page": 1
+      },
+      "amountFinanced": {
+        "state": "not_on_document",
+        "printed": null,
+        "amountCents": null,
+        "label": null,
+        "page": null
+      },
+      "apr": {
+        "state": "not_on_document",
+        "printed": null,
+        "basisPoints": null,
+        "page": null
+      },
+      "termMonths": {
+        "state": "not_on_document",
+        "printed": null,
+        "milli": null,
+        "page": null
+      },
+      "monthlyPayment": {
+        "state": "not_on_document",
+        "printed": null,
+        "amountCents": null,
+        "label": null,
+        "page": null
+      },
+      "financeCharge": {
+        "state": "not_on_document",
+        "printed": null,
+        "amountCents": null,
+        "label": null,
+        "page": null
+      },
+      "totalOfPayments": {
+        "state": "not_on_document",
+        "printed": null,
+        "amountCents": null,
+        "label": null,
+        "page": null
+      }
+    }
+  },
+  "plantedErrors": [
+    "doc_fee_above_cap: Administrative Fee $695.00 is above Missouri's $620.79 limit"
+  ]
+}

@@ -1,0 +1,84 @@
+/* Shared by every made-up document. Only fonts that ship with Windows are named, so the render
+   needs nothing downloaded; a machine without them falls back and makes different bytes. */
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: #ffffff;
+}
+body {
+  -webkit-font-smoothing: antialiased;
+}
+.sheet {
+  background: #ffffff;
+  color: #111;
+  position: relative;
+  overflow: hidden;
+}
+.letter {
+  width: 816px;
+  min-height: 1056px;
+}
+table {
+  border-collapse: collapse;
+}
+.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.nowrap {
+  white-space: nowrap;
+}
+
+/* A figure struck through by hand, with the new one written beside it in ink. */
+.struck {
+  position: relative;
+  color: inherit;
+}
+.struck::after {
+  content: "";
+  position: absolute;
+  left: -3px;
+  right: -3px;
+  top: 52%;
+  border-top: 2px solid #1f3a9a;
+  transform: rotate(-7deg);
+}
+.hand {
+  font-family: "Ink Free", "Segoe Print", cursive;
+  color: #1f3a9a;
+  font-weight: 700;
+  font-size: 1.25em;
+  display: inline-block;
+  transform: rotate(-3deg);
+  margin-left: 8px;
+}
+.scribble {
+  position: absolute;
+  font-family: "Ink Free", "Segoe Print", cursive;
+  color: #1f3a9a;
+  font-size: 20px;
+  transform: rotate(-6deg);
+  white-space: nowrap;
+}
+.scribble.circle {
+  border: 2px solid #1f3a9a;
+  border-radius: 50%;
+  padding: 6px 14px;
+}
+.stamp {
+  position: absolute;
+  border: 3px solid rgba(180, 30, 30, 0.75);
+  color: rgba(180, 30, 30, 0.75);
+  font:
+    700 22px "Arial Black",
+    Arial,
+    sans-serif;
+  padding: 4px 12px;
+  transform: rotate(-12deg);
+  letter-spacing: 2px;
+}

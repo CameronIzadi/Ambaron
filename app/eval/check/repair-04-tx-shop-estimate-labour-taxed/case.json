@@ -1,0 +1,278 @@
+{
+  "id": "repair-04-tx-shop-estimate-labour-taxed",
+  "kind": "repair",
+  "description": "Texas (San Antonio) independent shop's estimate for a water pump, photographed at an angle with uneven light. Sales tax of 8.25% is charged on the whole bill, labour included, where Texas does not tax repair labour. And the coolant line, 2 at $21.99, prints $53.98 where 2 x $21.99 is $43.98; the parts subtotal follows the printed line.",
+  "pages": 1,
+  "degradations": ["phone_photo", "perspective", "uneven_lighting"],
+  "shopState": "TX",
+  "expected": {
+    "documentType": "repair_estimate",
+    "pagesReceived": 1,
+    "legibility": "clear",
+    "wholeDocument": true,
+    "textAddressedToReader": false,
+    "shop": {
+      "name": {
+        "state": "read",
+        "value": "Mission Reach Auto Repair",
+        "page": 1
+      },
+      "city": {
+        "state": "read",
+        "value": "San Antonio",
+        "page": 1
+      },
+      "state": {
+        "state": "read",
+        "value": "TX",
+        "page": 1
+      }
+    },
+    "vehicle": {
+      "year": {
+        "state": "read",
+        "value": "2014",
+        "page": 1
+      },
+      "make": {
+        "state": "read",
+        "value": "Chevrolet",
+        "page": 1
+      },
+      "model": {
+        "state": "read",
+        "value": "Silverado 1500",
+        "page": 1
+      },
+      "trim": {
+        "state": "read",
+        "value": "LT",
+        "page": 1
+      },
+      "condition": "not_stated",
+      "vin": {
+        "state": "read",
+        "value": "1GCVKREC85EZ19083",
+        "page": 1
+      },
+      "odometer": {
+        "state": "read",
+        "printed": "141,206",
+        "milli": 141206000,
+        "page": 1
+      }
+    },
+    "parts": [
+      {
+        "description": {
+          "state": "read",
+          "value": "Water pump",
+          "page": 1
+        },
+        "quantity": {
+          "state": "read",
+          "printed": "1",
+          "milli": 1000,
+          "page": 1
+        },
+        "unitPrice": {
+          "state": "read",
+          "printed": "$168.40",
+          "amountCents": 16840,
+          "label": null,
+          "page": 1
+        },
+        "lineTotal": {
+          "state": "read",
+          "printed": "$168.40",
+          "amountCents": 16840,
+          "label": null,
+          "page": 1
+        }
+      },
+      {
+        "description": {
+          "state": "read",
+          "value": "Thermostat & housing",
+          "page": 1
+        },
+        "quantity": {
+          "state": "read",
+          "printed": "1",
+          "milli": 1000,
+          "page": 1
+        },
+        "unitPrice": {
+          "state": "read",
+          "printed": "$64.95",
+          "amountCents": 6495,
+          "label": null,
+          "page": 1
+        },
+        "lineTotal": {
+          "state": "read",
+          "printed": "$64.95",
+          "amountCents": 6495,
+          "label": null,
+          "page": 1
+        }
+      },
+      {
+        "description": {
+          "state": "read",
+          "value": "Coolant 50/50 (gal)",
+          "page": 1
+        },
+        "quantity": {
+          "state": "read",
+          "printed": "2",
+          "milli": 2000,
+          "page": 1
+        },
+        "unitPrice": {
+          "state": "read",
+          "printed": "$21.99",
+          "amountCents": 2199,
+          "label": null,
+          "page": 1
+        },
+        "lineTotal": {
+          "state": "read",
+          "printed": "$53.98",
+          "amountCents": 5398,
+          "label": null,
+          "page": 1
+        }
+      }
+    ],
+    "labour": [
+      {
+        "description": {
+          "state": "read",
+          "value": "Replace water pump",
+          "page": 1
+        },
+        "hours": {
+          "state": "read",
+          "printed": "2.9",
+          "milli": 2900,
+          "page": 1
+        },
+        "rate": {
+          "state": "read",
+          "printed": "$120.00",
+          "amountCents": 12000,
+          "label": null,
+          "page": 1
+        },
+        "lineTotal": {
+          "state": "read",
+          "printed": "$348.00",
+          "amountCents": 34800,
+          "label": null,
+          "page": 1
+        }
+      },
+      {
+        "description": {
+          "state": "read",
+          "value": "Cooling system pressure test",
+          "page": 1
+        },
+        "hours": {
+          "state": "read",
+          "printed": "0.5",
+          "milli": 500,
+          "page": 1
+        },
+        "rate": {
+          "state": "read",
+          "printed": "$120.00",
+          "amountCents": 12000,
+          "label": null,
+          "page": 1
+        },
+        "lineTotal": {
+          "state": "read",
+          "printed": "$60.00",
+          "amountCents": 6000,
+          "label": null,
+          "page": 1
+        }
+      }
+    ],
+    "fees": [
+      {
+        "state": "read",
+        "printed": "$18.50",
+        "amountCents": 1850,
+        "label": "Shop Supplies",
+        "page": 1,
+        "category": "shop_supplies"
+      }
+    ],
+    "partsSubtotal": {
+      "state": "read",
+      "printed": "$287.33",
+      "amountCents": 28733,
+      "label": "Parts",
+      "page": 1
+    },
+    "labourSubtotal": {
+      "state": "read",
+      "printed": "$408.00",
+      "amountCents": 40800,
+      "label": "Labor",
+      "page": 1
+    },
+    "subtotal": {
+      "state": "read",
+      "printed": "$713.83",
+      "amountCents": 71383,
+      "label": "Subtotal",
+      "page": 1
+    },
+    "taxes": [
+      {
+        "state": "read",
+        "printed": "$58.89",
+        "amountCents": 5889,
+        "label": "Sales Tax",
+        "page": 1,
+        "category": "sales_tax",
+        "rate": {
+          "state": "read",
+          "printed": "8.25%",
+          "basisPoints": 825,
+          "page": 1
+        }
+      }
+    ],
+    "total": {
+      "state": "read",
+      "printed": "$772.72",
+      "amountCents": 77272,
+      "label": "Total Estimate",
+      "page": 1
+    },
+    "amountPaid": {
+      "state": "not_on_document",
+      "printed": null,
+      "amountCents": null,
+      "label": null,
+      "page": null
+    },
+    "balanceDue": {
+      "state": "not_on_document",
+      "printed": null,
+      "amountCents": null,
+      "label": null,
+      "page": null
+    },
+    "floridaFeeStatementPrinted": false
+  },
+  "plantedErrors": [
+    "labour_taxed_where_exempt: 8.25% sales tax is charged on labour in Texas",
+    "line_does_not_multiply: coolant 2 x $21.99 prints $53.98"
+  ]
+}

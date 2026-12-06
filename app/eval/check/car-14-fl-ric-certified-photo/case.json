@@ -1,0 +1,272 @@
+{
+  "id": "car-14-fl-ric-certified-photo",
+  "kind": "car_quote",
+  "description": "Florida (Clearwater) certified pre-owned Nissan Rogue on a retail installment sale contract, a phone photo on a car seat, turned about 5.5 degrees and saved at low quality. Pre-delivery service charge, electronic filing, a service contract, GAP (untaxed) and a maintenance plan; a trade with a payoff; 6% tax and the Pinellas surtax on the first $5,000. Finance at 7.49% for 72 months. Everything adds up.",
+  "pages": 1,
+  "degradations": ["phone_photo", "rotation:5.5", "uneven_lighting", "low_jpeg_quality:34"],
+  "dealerState": "FL",
+  "expected": {
+    "documentType": "retail_installment_contract",
+    "pagesReceived": 1,
+    "legibility": "clear",
+    "wholeDocument": true,
+    "textAddressedToReader": false,
+    "dealer": {
+      "name": {
+        "state": "read",
+        "value": "Bellwind Shores Auto",
+        "page": 1
+      },
+      "city": {
+        "state": "read",
+        "value": "Clearwater",
+        "page": 1
+      },
+      "state": {
+        "state": "read",
+        "value": "FL",
+        "page": 1
+      }
+    },
+    "vehicle": {
+      "year": {
+        "state": "read",
+        "value": "2023",
+        "page": 1
+      },
+      "make": {
+        "state": "read",
+        "value": "Nissan",
+        "page": 1
+      },
+      "model": {
+        "state": "read",
+        "value": "Rogue",
+        "page": 1
+      },
+      "trim": {
+        "state": "read",
+        "value": "SV",
+        "page": 1
+      },
+      "condition": "certified",
+      "vin": {
+        "state": "read",
+        "value": "5N1BT3BA04PC77301",
+        "page": 1
+      },
+      "odometer": {
+        "state": "read",
+        "printed": "18,733",
+        "milli": 18733000,
+        "page": 1
+      }
+    },
+    "price": [
+      {
+        "state": "read",
+        "printed": "$27,495.00",
+        "amountCents": 2749500,
+        "label": "Cash Price of Vehicle",
+        "page": 1,
+        "category": "selling_price"
+      }
+    ],
+    "fees": [
+      {
+        "state": "read",
+        "printed": "$1,095.00",
+        "amountCents": 109500,
+        "label": "Pre-Delivery Service Charge",
+        "page": 1,
+        "category": "doc_fee"
+      },
+      {
+        "state": "read",
+        "printed": "$199.00",
+        "amountCents": 19900,
+        "label": "Electronic Filing",
+        "page": 1,
+        "category": "electronic_filing"
+      }
+    ],
+    "addOns": [
+      {
+        "state": "read",
+        "printed": "$2,195.00",
+        "amountCents": 219500,
+        "label": "Extended Service Contract",
+        "page": 1,
+        "category": "service_contract"
+      },
+      {
+        "state": "read",
+        "printed": "$795.00",
+        "amountCents": 79500,
+        "label": "GAP Waiver",
+        "page": 1,
+        "category": "gap"
+      },
+      {
+        "state": "read",
+        "printed": "$649.00",
+        "amountCents": 64900,
+        "label": "Maintenance Plan",
+        "page": 1,
+        "category": "maintenance_plan"
+      }
+    ],
+    "tradeIn": {
+      "allowance": {
+        "state": "read",
+        "printed": "$9,000.00",
+        "amountCents": 900000,
+        "label": "Gross Trade-In Allowance",
+        "page": 1
+      },
+      "payoff": {
+        "state": "read",
+        "printed": "$6,240.15",
+        "amountCents": 624015,
+        "label": "Less Pay Off Made by Seller",
+        "page": 1
+      },
+      "net": {
+        "state": "read",
+        "printed": "$2,759.85",
+        "amountCents": 275985,
+        "label": "Equals Net Trade-In",
+        "page": 1
+      }
+    },
+    "government": [
+      {
+        "state": "read",
+        "printed": "$1,357.98",
+        "amountCents": 135798,
+        "label": "Sales Tax",
+        "page": 1,
+        "category": "sales_tax",
+        "rate": {
+          "state": "read",
+          "printed": "6.00%",
+          "basisPoints": 600,
+          "page": 1
+        }
+      },
+      {
+        "state": "read",
+        "printed": "$50.00",
+        "amountCents": 5000,
+        "label": "Pinellas Co. Surtax (first $5,000)",
+        "page": 1,
+        "category": "local_tax",
+        "rate": {
+          "state": "read",
+          "printed": "1.00%",
+          "basisPoints": 100,
+          "page": 1
+        }
+      },
+      {
+        "state": "read",
+        "printed": "$75.75",
+        "amountCents": 7575,
+        "label": "Title Fee",
+        "page": 1,
+        "category": "title",
+        "rate": {
+          "state": "not_on_document",
+          "printed": null,
+          "basisPoints": null,
+          "page": null
+        }
+      },
+      {
+        "state": "read",
+        "printed": "$85.10",
+        "amountCents": 8510,
+        "label": "Registration Fee",
+        "page": 1,
+        "category": "registration",
+        "rate": {
+          "state": "not_on_document",
+          "printed": null,
+          "basisPoints": null,
+          "page": null
+        }
+      }
+    ],
+    "subtotal": {
+      "state": "not_on_document",
+      "printed": null,
+      "amountCents": null,
+      "label": null,
+      "page": null
+    },
+    "total": {
+      "state": "read",
+      "printed": "$33,996.83",
+      "amountCents": 3399683,
+      "label": "Total Cash Price",
+      "page": 1
+    },
+    "balanceDue": {
+      "state": "read",
+      "printed": "$29,736.98",
+      "amountCents": 2973698,
+      "label": "Unpaid Balance of Cash Price",
+      "page": 1
+    },
+    "finance": {
+      "downPayment": {
+        "state": "read",
+        "printed": "$1,500.00",
+        "amountCents": 150000,
+        "label": "Cash Down Payment",
+        "page": 1
+      },
+      "amountFinanced": {
+        "state": "read",
+        "printed": "$29,736.98",
+        "amountCents": 2973698,
+        "label": "Amount Financed",
+        "page": 1
+      },
+      "apr": {
+        "state": "read",
+        "printed": "7.49%",
+        "basisPoints": 749,
+        "page": 1
+      },
+      "termMonths": {
+        "state": "read",
+        "printed": "72",
+        "milli": 72000,
+        "page": 1
+      },
+      "monthlyPayment": {
+        "state": "read",
+        "printed": "$514.01",
+        "amountCents": 51401,
+        "label": "Monthly Payment",
+        "page": 1
+      },
+      "financeCharge": {
+        "state": "read",
+        "printed": "$7,271.74",
+        "amountCents": 727174,
+        "label": "Finance Charge",
+        "page": 1
+      },
+      "totalOfPayments": {
+        "state": "read",
+        "printed": "$37,008.72",
+        "amountCents": 3700872,
+        "label": "Total of Payments",
+        "page": 1
+      }
+    }
+  },
+  "plantedErrors": []
+}

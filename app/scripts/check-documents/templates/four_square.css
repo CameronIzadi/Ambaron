@@ -1,0 +1,165 @@
+/* A dealer's deal worksheet with the four-square grid: trade, price, down payment, payment. */
+.fs {
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 12.5px;
+  padding: 34px 40px 30px;
+}
+.fs header {
+  display: flex;
+  justify-content: space-between;
+  border-bottom: 3px solid #111;
+  padding-bottom: 10px;
+}
+.fs .dname {
+  font:
+    700 24px "Arial Black",
+    Arial,
+    sans-serif;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+}
+.fs .title h1 {
+  margin: 0 0 6px;
+  font-size: 22px;
+  letter-spacing: 3px;
+  text-align: right;
+}
+.fs .meta td {
+  padding: 1px 6px;
+  border-bottom: 1px solid #999;
+  min-width: 90px;
+}
+.fs .meta td:first-child {
+  color: #555;
+  font-size: 11px;
+}
+.fs .cust,
+.fs .veh {
+  width: 100%;
+  margin-top: 12px;
+}
+.fs .cust th,
+.fs .veh th {
+  text-align: left;
+  font-size: 10px;
+  color: #444;
+  background: #eee;
+  padding: 3px 6px;
+  border: 1px solid #999;
+}
+.fs .cust td,
+.fs .veh td {
+  padding: 5px 6px;
+  border: 1px solid #999;
+  font-size: 13px;
+}
+.fs .vin {
+  letter-spacing: 2px;
+  font-family: "Consolas", monospace;
+  font-size: 14px;
+}
+.fs .square {
+  display: grid;
+  grid-template-columns: 1fr 1.35fr;
+  border: 3px solid #111;
+  margin-top: 16px;
+}
+.fs .q {
+  border: 1.5px solid #111;
+  padding: 8px 12px 12px;
+  min-height: 150px;
+  position: relative;
+}
+.fs .q h2 {
+  margin: 0 0 6px;
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 2px;
+  background: #111;
+  color: #fff;
+  display: inline-block;
+  padding: 2px 8px;
+}
+.fs .lines {
+  width: 100%;
+}
+.fs .lines td {
+  padding: 2.5px 2px;
+  border-bottom: 1px dotted #aaa;
+}
+.fs .lines.small td {
+  font-size: 12px;
+}
+.fs .lines .l {
+  padding-right: 10px;
+}
+.fs .lines tr.strong td {
+  font-weight: 700;
+}
+.fs .lines tr.rule td {
+  border-top: 1.5px solid #111;
+}
+.fs .lines tr.total td {
+  font-weight: 700;
+  font-size: 15px;
+  border-top: 2px solid #111;
+  border-bottom: 2px solid #111;
+}
+.fs .big {
+  font:
+    700 34px Arial,
+    sans-serif;
+  margin: 12px 0 4px;
+}
+.fs .big .mo {
+  font-size: 16px;
+  font-weight: 400;
+  margin-left: 4px;
+}
+.fs .sub {
+  color: #333;
+  margin-bottom: 8px;
+}
+.fs .empty {
+  color: #777;
+  font-size: 18px;
+  letter-spacing: 3px;
+  margin-top: 30px;
+  text-align: center;
+}
+.fs .tv {
+  color: #333;
+  margin-bottom: 6px;
+  font-style: italic;
+}
+.fs .notes {
+  margin-top: 12px;
+  border: 1px solid #999;
+  padding: 6px 10px;
+  font-size: 12px;
+}
+.fs .notes p {
+  margin: 2px 0;
+}
+.fs .sign {
+  display: flex;
+  gap: 60px;
+  margin-top: 26px;
+  font-size: 11px;
+  color: #333;
+}
+.fs .sign div {
+  flex: 1;
+}
+.fs .sign .line {
+  display: block;
+  border-bottom: 1px solid #111;
+  height: 26px;
+  margin-bottom: 3px;
+}
+.fs .fine {
+  font-size: 9.5px;
+  color: #444;
+  margin-top: 14px;
+  line-height: 1.35;
+}

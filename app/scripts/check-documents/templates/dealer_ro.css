@@ -1,0 +1,129 @@
+/* A dealer service department's repair order: fixed-width type, op codes, a totals column. */
+.dro {
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 12px;
+  padding: 28px 30px 44px;
+  color: #121212;
+}
+.dro .hd {
+  display: flex;
+  justify-content: space-between;
+  border: 2px solid #000;
+  padding: 8px 12px;
+}
+.dro .dname {
+  font:
+    700 18px Arial,
+    sans-serif;
+}
+.dro .ro {
+  text-align: right;
+}
+.dro .ro .t {
+  font:
+    700 20px Arial,
+    sans-serif;
+  letter-spacing: 2px;
+}
+.dro .info {
+  width: 100%;
+  margin-top: 8px;
+}
+.dro .info th {
+  text-align: left;
+  font-size: 10px;
+  background: #e6e6e6;
+  border: 1px solid #000;
+  padding: 2px 5px;
+  width: 90px;
+}
+.dro .info td {
+  border: 1px solid #000;
+  padding: 3px 6px;
+  font-size: 12.5px;
+}
+.dro .lines {
+  width: 100%;
+  margin-top: 10px;
+}
+.dro .lines td {
+  padding: 3px 5px;
+  vertical-align: top;
+}
+.dro .tot td {
+  padding: 3px 8px;
+  border-bottom: 1px solid #bbb;
+  font-size: 12.5px;
+}
+.dro .lines .th td {
+  background: #000;
+  color: #fff;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+.dro .lines .job td {
+  font-weight: 700;
+  border-top: 1px dashed #000;
+  padding-top: 7px;
+}
+.dro .lines .desc {
+  width: 44%;
+}
+.dro .bottom {
+  display: flex;
+  gap: 18px;
+  margin-top: 16px;
+  border-top: 2px solid #000;
+  padding-top: 10px;
+}
+.dro .terms {
+  flex: 1;
+  font-size: 10px;
+  line-height: 1.35;
+}
+.dro .terms p {
+  margin: 0 0 6px;
+}
+.dro .flstmt {
+  font-weight: 700;
+}
+.dro .sig {
+  margin-top: 20px;
+  font-size: 9px;
+}
+.dro .sig .line {
+  display: block;
+  border-bottom: 1px solid #000;
+  height: 20px;
+}
+.dro .tot {
+  width: 290px;
+  border: 2px solid #000;
+}
+.dro .tot tr.rule td {
+  border-top: 1.5px solid #000;
+  font-weight: 700;
+}
+.dro .tot tr.grand td {
+  font-weight: 700;
+  font-size: 15px;
+  background: #eee;
+  border-top: 2px solid #000;
+}
+.dro .notes {
+  border: 1px dashed #000;
+  padding: 4px 6px;
+  margin-bottom: 6px;
+  font-size: 11px;
+}
+.dro .notes p {
+  margin: 2px 0;
+}
+.dro .foot {
+  position: absolute;
+  bottom: 14px;
+  left: 30px;
+  right: 30px;
+  text-align: right;
+  font-size: 10px;
+}
