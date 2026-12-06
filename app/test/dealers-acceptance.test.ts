@@ -502,7 +502,7 @@ describe("accept_quote and the YES", () => {
     }
   });
 
-  it("takes a checked quote that names no car as the thread's car, and its email states that car and VIN", async () => {
+  it("takes a checked quote whose email names no VIN as the thread's car, and its email states that car and VIN", async () => {
     const h = app();
     // The dealer's reply does not repeat the VIN: the common case. The thread is about one car.
     const buyer = await dealerBuyer(h, database, {
@@ -529,6 +529,43 @@ describe("accept_quote and the YES", () => {
     const rows = await acceptancesOf(buyer.customerId);
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ threadId: buyer.threadId, quoteId: quote.id, ordinal: 1 });
+  });
+
+  it("refuses a quote with no car whose email names a VIN that is none of the buyer's cars", async () => {
+    const h = app();
+    const buyer = await dealerBuyer(h, database, {
+      text: QUOTE_TEXT.replace(`VIN ${VIN}`, `VIN ${OTHER_VIN}`),
+    });
+    const quote = await record(buyer.customerId, buyer, PRINTED, PRINTED_TOTAL);
+    expect(quote.listingId).toBeNull();
+    expect(quote.sourceCheck).toBe("amounts_in_text");
+    await finishEvent(database, buyer.eventId);
+    await setCard(buyer.scope, { name: NAME });
+    await calls(h, buyer, "accept_quote", { thread: buyer.threadId });
+    expect(seen).toEqual([ACCEPT_OTHER_CAR]);
+    const asks = await systemRun(database.db, (tx) =>
+      tx.select().from(dealerReplyAsks).where(eq(dealerReplyAsks.customerId, buyer.customerId)),
+    );
+    expect(asks).toEqual([]);
+  });
+
+  it("refuses a quote with no car whose email names two stored cars' VINs", async () => {
+    const h = app();
+    const buyer = await dealerBuyer(h, database, {
+      text: QUOTE_TEXT.replace(`VIN ${VIN}`, `VIN ${VIN} or VIN ${OTHER_VIN}`),
+    });
+    await addListing(database, buyer.customerId, { vin: OTHER_VIN });
+    const quote = await record(buyer.customerId, buyer, PRINTED, PRINTED_TOTAL);
+    expect(quote.listingId).toBeNull();
+    expect(quote.sourceCheck).toBe("amounts_in_text");
+    await finishEvent(database, buyer.eventId);
+    await setCard(buyer.scope, { name: NAME });
+    await calls(h, buyer, "accept_quote", { thread: buyer.threadId });
+    expect(seen).toEqual([ACCEPT_OTHER_CAR]);
+    const asks = await systemRun(database.db, (tx) =>
+      tx.select().from(dealerReplyAsks).where(eq(dealerReplyAsks.customerId, buyer.customerId)),
+    );
+    expect(asks).toEqual([]);
   });
 
   it("sends nothing when the dealer wrote again before the YES", async () => {

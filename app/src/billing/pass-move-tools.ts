@@ -33,6 +33,7 @@ import {
   TRADE_IN_ANSWERS,
 } from "../dealers/negotiation-wording.js";
 import { threadNames } from "../dealers/news.js";
+import { vinsIn } from "../dealers/quote-store.js";
 import { REPLY_ASK_REFUSED, type ReplyAskResult } from "../dealers/reply-asks.js";
 
 /** What the model is told when no more texts may go in the run. */
@@ -334,10 +335,20 @@ export function passMoveTools(kit: ToolKit): ToolDef<never>[] {
         if (!checkedQuote(quote)) {
           return { kind: "refused", output: QUOTE_NOT_CHECKED };
         }
+        const [source] = await tx
+          .select({ at: dealerEmails.createdAt, text: dealerEmails.text })
+          .from(dealerEmails)
+          .where(and(eq(dealerEmails.id, quote.emailId), eq(dealerEmails.customerId, customerId)))
+          .limit(1);
         // A thread is about one car: its first email asked by stock number and VIN, and the
-        // acceptance itself states the car and VIN. A quote that names no car is taken as the
-        // thread's; only one code matched to another stored car is refused.
+        // acceptance itself states the car and VIN. A quote code matched to another stored car is
+        // refused. One with no car is taken as the thread's only when its email's own words, the
+        // text the store matched the car from, hold no VIN at all: a VIN there named a car code
+        // could not match to the thread's (another dealer car, one not stored, or several).
         if (quote.listingId !== null && quote.listingId !== moves.thread.listingId) {
+          return { kind: "refused", output: ACCEPT_OTHER_CAR };
+        }
+        if (quote.listingId === null && source && vinsIn(source.text).size > 0) {
           return { kind: "refused", output: ACCEPT_OTHER_CAR };
         }
         const [card] = await tx
@@ -369,11 +380,6 @@ export function passMoveTools(kit: ToolKit): ToolDef<never>[] {
               )
               .limit(1)
           : [];
-        const [source] = await tx
-          .select({ at: dealerEmails.createdAt })
-          .from(dealerEmails)
-          .where(and(eq(dealerEmails.id, quote.emailId), eq(dealerEmails.customerId, customerId)))
-          .limit(1);
         const names = await threadNames(tx, customerId, moves.thread.id);
         if (!phone || !car?.vin || !source || !names.car) {
           return { kind: "refused", output: ACCEPT_NO_QUOTE };
@@ -479,11 +485,14 @@ export const QUOTE_NOT_CHECKED: ToolOutput = {
     "code could not find every amount of that dealer's quote in the dealer's own email, so it makes no request or acceptance on it and nothing was sent. Tell the buyer, and do not offer one.",
 };
 
-/** What the model is told when code matched the dealer's current quote to another car. */
+/**
+ * What the model is told when the dealer's current quote names another car, or a VIN code could
+ * not match to the thread's car.
+ */
 export const ACCEPT_OTHER_CAR: ToolOutput = {
   ok: false,
   error:
-    "code matched that dealer's current quote to a different car from the one the buyer's thread with them is about, so nothing was sent. Tell the buyer, and never say a quote was accepted.",
+    "that dealer's current quote names a different car from the one the buyer's thread with them is about, or a VIN code could not match to it, so nothing was sent. Tell the buyer, and never say a quote was accepted.",
 };
 
 /** What the model is told when the buyer's card has no name to give the dealer. */
