@@ -20,7 +20,7 @@ describe("the files the tables are declared in", () => {
     .sort();
 
   it("are one for each later part of phase 1", () => {
-    expect(parts).toEqual(["features.ts", "live.ts", "pass.ts", "shipping.ts"]);
+    expect(parts).toEqual(["check.ts", "features.ts", "live.ts", "pass.ts", "shipping.ts"]);
   });
 
   it("are all handed to the database handle", () => {

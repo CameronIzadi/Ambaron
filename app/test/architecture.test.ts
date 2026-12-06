@@ -330,6 +330,12 @@ describe("boundaries in the code", () => {
       "dealer_invites",
       "dealer_pending_reports",
       "owner_faults",
+      // The free check's tables (docs/check.md): a visitor of /check has no account, so they name
+      // no customer, and only owner-role code in src/check/store.ts reaches them.
+      "checks",
+      "check_attempts",
+      "check_lines_kept",
+      "check_demand",
     ];
     // deletions (a buyer's deletion, docs/deletion.md) is closed the same way, and is the one
     // closed table that names a customer: its customer_id is a plain uuid with no foreign key,
