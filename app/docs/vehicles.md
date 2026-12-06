@@ -4,7 +4,7 @@ How Ambaron keeps the cars a household owns: added by VIN and decoded, or typed 
 
 What it is for: the base the owner's side is built on (the restructure of 6 December): recall, renewal and value alerts read a household's cars from here. Nothing here sends an alert yet.
 
-The decoder is NHTSA's vPIC (`https://vpic.nhtsa.dot.gov/api`, keyless, read-only GET requests). Read for this piece on 6 December 2026: vPIC's API page, its decoding manual (DOT HS 813 252, "Error Code") and the research's three recorded answers of `DecodeVinValues`, which are `test/fixtures/vpic-decodevinvalues-*.json` (`output/research/step-1-plans-and-garage.md`, part A, not committed). The VIN's check digit is 49 CFR 565.
+The decoder is NHTSA's vPIC (`https://vpic.nhtsa.dot.gov/api`, keyless, read-only GET requests). The code rests on the research of 6 December 2026 (`output/research/step-1-plans-and-garage.md`, part A, not committed), which read vPIC's API page and its decoding manual (DOT HS 813 252, "Error Code") and recorded three answers of `DecodeVinValues`, now `test/fixtures/vpic-decodevinvalues-*.json`. This piece read the research, not vPIC's pages themselves. The VIN's check digit is 49 CFR 565.
 
 **What has met the live service.** Nothing, through this code. `src/vehicles/nhtsa.ts` was written from vPIC's page and the three recorded answers, and has sent no request. Not known, because nothing showed it: the field names of the two lists (`MakeName` in `GetMakesForVehicleType`, `Model_Name` in `GetModelsForMakeYear`; no recorded answer holds either, and a list that cannot be read is not kept, so the page falls back to typed words); how long vPIC's list of makes is for each kind of vehicle; vPIC's rate limits, which it does not publish. Keep this paragraph and the notice at the top of `src/vehicles/nhtsa.ts` true as more is run.
 
@@ -77,6 +77,6 @@ The makes offered on the page are the three kinds' lists together: Jeep and Ram 
 
 - **A replayed run can add a typed car twice.** A typed car has no key, and an event run again after a crash may add it again; the buyer removes it. A VIN car is kept once.
 - **The buyer's-words check is a substring of letters and digits.** A make inside a longer word ("Ford" in "affordable") passes; the year and the model must pass too.
-- **The make field is a text field with suggestions, not a select,** because vPIC's lists of makes are long; any make can be typed.
+- **The make field is a text field with suggestions, not a select,** because the makes of three kinds of vehicle together are expected to be too many to choose from (their number has not been seen: no list has been read from vPIC); any make can be typed.
 - **A make in capitals is shown with each word capitalised** ("HONDA" as "Honda", "KIA" as "Kia") except a short list of initials (BMW, GMC and a few others, ours): a maker's initials that are not on the list are shown as a word.
 - **The day's cache and the count are in memory,** so a restart forgets both, and each server counts its own.
