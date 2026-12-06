@@ -469,6 +469,16 @@ describe("boundaries in the code", () => {
     ]);
   });
 
+  it("lets the run role read, add and remove a household's cars, and never change one", () => {
+    // A car's facts come from the decoder or the customer's own words (docs/vehicles.md), and a
+    // change is a remove and an add. A later migration that granted an update fails here.
+    const security = migrationsAsOneText();
+    const grants = [...security.matchAll(/GRANT[^;]* ON "?household_cars"?(?!\w)[^;]*;/g)].map(
+      (match) => match[0],
+    );
+    expect(grants).toEqual(["GRANT SELECT, INSERT, DELETE ON household_cars TO ambaron_app;"]);
+  });
+
   it("marks every tool that can propose an outside action as one that acts", () => {
     // Read from the source, so the marks are not kept right by memory: a tool's
     // declaration runs from its name to the closing line at the declaration's own depth.

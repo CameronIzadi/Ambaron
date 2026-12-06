@@ -400,6 +400,20 @@
       "when": 1796503600000,
       "tag": "0056_dealer_news_reply_question",
       "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "7",
+      "when": 1796700000000,
+      "tag": "0060_household_cars",
+      "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "7",
+      "when": 1796700000001,
+      "tag": "0061_household_cars_rights",
+      "breakpoints": true
     }
   ]
 }

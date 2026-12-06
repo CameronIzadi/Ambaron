@@ -46,6 +46,8 @@ export const DELETION_ORDER: readonly DeletionEntry[] = [
   { table: "listings", found: "customer_id", does: "delete" },
   // In one statement: a replaced search points at another, and the key is checked at its end.
   { table: "searches", found: "customer_id", does: "delete" },
+  // The cars the household keeps (docs/vehicles.md), which name nothing but the buyer.
+  { table: "household_cars", found: "customer_id", does: "delete" },
   { table: "actions", found: "customer_id", does: "delete" },
   { table: "runs", found: "customer_id", does: "delete" },
   { table: "events", found: "customer_id", does: "delete" },

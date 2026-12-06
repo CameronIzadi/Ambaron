@@ -13,6 +13,7 @@ import { ensureCustomerConversation } from "../src/db/queries.js";
 import { RunRoleRefused } from "../src/db/run-role.js";
 import { deletions, ownerFaults, pictureUploads } from "../src/db/schema/live.js";
 import { dealerEmails, dealerThreads, passes, passNotices } from "../src/db/schema/pass.js";
+import { householdCars } from "../src/db/schema/vehicles.js";
 import {
   type ActionKind,
   type ActionStatus,
@@ -203,6 +204,7 @@ const SCOPED_TABLES = [
   "dealer_threads",
   "events",
   "google_accounts",
+  "household_cars",
   "listing_calls",
   "listings",
   "messages",
@@ -3172,5 +3174,113 @@ describe("a buyer's deletion (docs/deletion.md)", () => {
       );
     await open();
     expect(await refusal(open())).toContain("deletions_one_open");
+  });
+});
+
+describe("the cars a household keeps (docs/vehicles.md)", () => {
+  const vinCar = (customerId: string, vin = "1HGCM82653A004353") => ({
+    customerId,
+    vin,
+    modelYear: 2003,
+    make: "HONDA",
+    model: "Accord",
+    trim: "EX-V6",
+    bodyClass: "Coupe",
+    fuel: "Gasoline",
+    entered: "vin" as const,
+    decodeCodes: "0",
+    decodedAt: new Date(),
+  });
+
+  it("gives the run role a read, an add and a remove of its own customer's cars, and no update", async () => {
+    const rights = await rightsOf("ambaron_app");
+    expect(rights.filter((line) => line.includes("household_cars")).sort()).toEqual([
+      "policy household_cars.customer_scope ALL {ambaron_app}",
+      "table household_cars DELETE",
+      "table household_cars INSERT",
+      "table household_cars SELECT",
+    ]);
+    const mine = await newScope();
+    const theirs = await newScope();
+    const [row] = await mine.run((tx) =>
+      tx.insert(householdCars).values(vinCar(mine.customerId)).returning({ id: householdCars.id }),
+    );
+    await theirs.run((tx) => tx.insert(householdCars).values(vinCar(theirs.customerId)));
+    // Each sees its own car only, and cannot write one for another customer.
+    expect(await mine.run((tx) => tx.select().from(householdCars))).toHaveLength(1);
+    expect(
+      await refusal(mine.run((tx) => tx.insert(householdCars).values(vinCar(theirs.customerId)))),
+    ).toContain("row-level security");
+    // No update, of a fact or of anything else.
+    expect(
+      await refusal(
+        mine.run((tx) =>
+          tx
+            .update(householdCars)
+            .set({ make: "TOYOTA" })
+            .where(eq(householdCars.id, row?.id ?? "")),
+        ),
+      ),
+    ).toContain("permission denied");
+    // Removing another customer's car removes nothing; its own goes.
+    await theirs.run((tx) => tx.delete(householdCars).where(eq(householdCars.id, row?.id ?? "")));
+    expect(await mine.run((tx) => tx.select().from(householdCars))).toHaveLength(1);
+    await mine.run((tx) => tx.delete(householdCars).where(eq(householdCars.id, row?.id ?? "")));
+    expect(await mine.run((tx) => tx.select().from(householdCars))).toHaveLength(0);
+  });
+
+  it("keeps a VIN once for a customer, and holds a car to what the way it was added carries", async () => {
+    const scope = await newScope();
+    const add = (values: Partial<typeof householdCars.$inferInsert>) =>
+      refusal(
+        scope.run((tx) =>
+          tx.insert(householdCars).values({ ...vinCar(scope.customerId), ...values }),
+        ),
+      );
+    expect(await add({})).toBe("nothing was refused");
+    expect(await add({})).toContain("household_cars_customer_vin");
+    const typed = {
+      vin: null,
+      trim: null,
+      bodyClass: null,
+      fuel: null,
+      entered: "typed" as const,
+      decodeCodes: null,
+      decodedAt: null,
+    };
+    // Two typed cars alike are two cars.
+    expect(await add(typed)).toBe("nothing was refused");
+    expect(await add(typed)).toBe("nothing was refused");
+    const refusedFor: Partial<typeof householdCars.$inferInsert>[] = [
+      { vin: "1HGCM82653A00435" },
+      { vin: "1HGCM82653A0043530" },
+      { vin: "1hgcm82653a004353" },
+      { vin: "IHGCM82653A004353" },
+      { vin: "1HGCM82653A0O4353" },
+      { vin: "1HGCQ82653A004353" },
+      { modelYear: 1899 },
+      { modelYear: 2101 },
+      { make: "" },
+      { make: "x".repeat(61) },
+      { model: "Ac\ncord" },
+      { trim: "" },
+      { bodyClass: "y".repeat(101) },
+      { decodeCodes: "0, 400" },
+      { decodeCodes: "abc" },
+      { entered: "guessed" as "vin" },
+      { decodeCodes: null },
+      { decodedAt: null },
+      { vin: null },
+      { ...typed, vin: "2HGCM82653A004353" },
+      { ...typed, trim: "EX" },
+      { ...typed, decodeCodes: "0" },
+      { ...typed, decodedAt: new Date() },
+    ];
+    for (const values of refusedFor) {
+      expect(await add(values), JSON.stringify(values)).toContain("household_cars_values_check");
+    }
+    expect(await add({ vin: "2HGCM82653A004353", decodeCodes: "0,400" })).toBe(
+      "nothing was refused",
+    );
   });
 });
