@@ -94,7 +94,7 @@ export function taxCents(baseCents: number, rateBp: number): number {
 }
 
 /** The candidate closest to a printed figure, and whether any lies within the tolerance. */
-function nearest(
+export function nearest(
   printed: number,
   candidates: readonly number[],
   tolerance: number,
