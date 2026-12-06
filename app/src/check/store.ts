@@ -23,6 +23,11 @@ import type {
 const MINUTE_MS = 60_000;
 const DAY_MS = 24 * 60 * MINUTE_MS;
 
+/** The start of the UTC day an instant falls in: the only time kept beside analytics rows. */
+export function startOfUtcDay(at: Date): Date {
+  return new Date(Math.floor(at.getTime() / DAY_MS) * DAY_MS);
+}
+
 /** Attempts are kept this long, longer than the longest window a limit reads. */
 export const ATTEMPTS_KEEP_MS = 2 * DAY_MS;
 
@@ -68,7 +73,7 @@ export async function beginAttempt(
       .where(gt(checkAttempts.createdAt, dayAgo));
     if (
       (all?.total ?? 0) >= settings.CHECK_DAILY_MAX ||
-      Number(all?.spent ?? 0) >= settings.CHECK_DAILY_SPEND_MICROS
+      Number(all?.spent ?? 0) + READ_RESERVE_MICROS > settings.CHECK_DAILY_SPEND_MICROS
     ) {
       return { ok: false, reached: "everyone" } as const;
     }
@@ -92,7 +97,7 @@ export async function beginAttempt(
     }
     const [row] = await tx
       .insert(checkAttempts)
-      .values({ addressHash: addressHash ?? null, createdAt: now })
+      .values({ addressHash: addressHash ?? null, createdAt: now, costMicros: READ_RESERVE_MICROS })
       .returning({ id: checkAttempts.id });
     if (!row) {
       throw new Error("the attempt was not stored");
@@ -101,16 +106,28 @@ export async function beginAttempt(
   });
 }
 
-/** Writes what a read came to and what it cost, once. */
+/**
+ * What one read is held to cost until it is settled: more than a read of six pictures has been
+ * priced at. It is written on the attempt when it begins, under the limits' lock, so reads in
+ * flight count against the day's spend, and it stays when what a read cost is not known.
+ */
+export const READ_RESERVE_MICROS = 250_000;
+
+/** Writes what a read came to and what it cost, once; an unknown cost keeps the reserve. */
 export async function settleAttempt(
   db: Db,
-  input: { attemptId: string; outcome: AttemptOutcome; costMicros: number },
+  input: { attemptId: string; outcome: AttemptOutcome; costMicros: number | null },
 ): Promise<void> {
-  const costMicros = Math.max(0, Math.round(input.costMicros));
+  const costMicros =
+    input.costMicros === null ? undefined : Math.max(0, Math.round(input.costMicros));
   await systemRun(db, (tx) =>
     tx
       .update(checkAttempts)
-      .set({ outcome: input.outcome, costMicros })
+      .set(
+        costMicros === undefined
+          ? { outcome: input.outcome }
+          : { outcome: input.outcome, costMicros },
+      )
       .where(and(eq(checkAttempts.id, input.attemptId), sql`${checkAttempts.outcome} is null`)),
   );
 }
@@ -180,7 +197,8 @@ export async function saveCheck(
       throw new Error("the check was not stored");
     }
     const kept = keptOf(result);
-    await tx.insert(checkLinesKept).values({ ...kept, state, createdAt: now });
+    // Kept at the day's start, so a kept row cannot be joined to its result by the time.
+    await tx.insert(checkLinesKept).values({ ...kept, state, createdAt: startOfUtcDay(now) });
     return { id: row.id, result, state, shareToken: null, createdAt: now, expiresAt };
   });
 }
@@ -261,11 +279,12 @@ export async function recordDemand(db: Db, id: string, now: Date): Promise<boole
       : null;
   await systemRun(db, (tx) =>
     tx.insert(checkDemand).values({
-      checkId: check.id,
+      // No check is named and the time is the day's start, so a press is never tied to a result.
+      checkId: null,
       kind: check.result.kind,
       state: check.state,
       totalBandCents,
-      createdAt: now,
+      createdAt: startOfUtcDay(now),
     }),
   );
   return true;

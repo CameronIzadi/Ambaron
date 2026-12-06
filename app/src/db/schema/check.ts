@@ -5,7 +5,6 @@
 // None of them belongs to a customer: a visitor of /check has no account. Only owner-role code in
 // src/check/store.ts reaches them, and their rights migrations give the run role nothing.
 
-import { sql } from "drizzle-orm";
 import { bigint, index, integer, jsonb, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
 
 const ts = (name: string) => timestamp(name, { withTimezone: true });
@@ -90,8 +89,8 @@ export const checkLinesKept = pgTable(
 
 /**
  * One press of "get me other quotes" on a result (docs/check.md): the demand the button measures,
- * and nothing of the visitor. check_id is the result it was pressed on, kept only while that
- * result lives. In build step 4 the same press starts the one-off repair job.
+ * and nothing of the visitor. check_id is never written (Sol's review of step 2: it tied a press to
+ * a result), and created_at is the day's start. In build step 4 the same press starts the one-off repair job.
  */
 export const checkDemand = pgTable(
   "check_demand",

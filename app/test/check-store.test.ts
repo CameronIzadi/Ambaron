@@ -10,6 +10,7 @@ import {
   checkByShareToken,
   demandCounts,
   keptOf,
+  READ_RESERVE_MICROS,
   recordDemand,
   saveCheck,
   settleAttempt,
@@ -24,7 +25,7 @@ const SETTINGS: CheckStoreSettings = {
   CHECK_PER_ADDRESS_10MIN: 2,
   CHECK_PER_ADDRESS_DAY: 3,
   CHECK_DAILY_MAX: 5,
-  CHECK_DAILY_SPEND_MICROS: 1_000_000,
+  CHECK_DAILY_SPEND_MICROS: 10_000_000,
   CHECK_KEEP_DAYS: 30,
   CHECK_LINES_KEEP_DAYS: 365,
 };
@@ -150,7 +151,7 @@ describe("the limits", () => {
     await settleAttempt(database.db, {
       attemptId: first.attemptId,
       outcome: "failed",
-      costMicros: 1_000_000,
+      costMicros: 10_000_000,
     });
     expect(
       await beginAttempt(database.db, { addressHash: "b", now: at(MINUTE), settings: SETTINGS }),
@@ -179,6 +180,38 @@ describe("the limits", () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]?.outcome).toBe("read");
     expect(rows[0]?.costMicros).toBe(0);
+  });
+
+  it("holds a read's reserve while it is in flight, and keeps it when the cost is unknown", async () => {
+    await clear();
+    const settings = { ...SETTINGS, CHECK_DAILY_SPEND_MICROS: 2 * READ_RESERVE_MICROS };
+    const first = await beginAttempt(database.db, { addressHash: "a", now: NOW, settings });
+    const second = await beginAttempt(database.db, { addressHash: "b", now: NOW, settings });
+    if (!first.ok || !second.ok) throw new Error("expected room for two reserves");
+    // Two reads in flight hold the whole day's spend: a third waits, though nothing is settled.
+    expect(await beginAttempt(database.db, { addressHash: "c", now: NOW, settings })).toEqual({
+      ok: false,
+      reached: "everyone",
+    });
+    // A read that cost little gives back the rest; one whose cost is unknown keeps its reserve.
+    await settleAttempt(database.db, {
+      attemptId: first.attemptId,
+      outcome: "read",
+      costMicros: 1_000,
+    });
+    await settleAttempt(database.db, {
+      attemptId: second.attemptId,
+      outcome: "failed",
+      costMicros: null,
+    });
+    const rows = await database.db.select().from(checkAttempts);
+    expect(rows.map((row) => row.costMicros).sort((x, y) => x - y)).toEqual([
+      1_000,
+      READ_RESERVE_MICROS,
+    ]);
+    expect((await beginAttempt(database.db, { addressHash: "c", now: NOW, settings })).ok).toBe(
+      false,
+    );
   });
 
   it("lets only one of two requests at once take the last place", async () => {
@@ -240,6 +273,8 @@ describe("a stored check", () => {
       { section: "total", category: "total", label: "Total", amountCents: 3_349_400 },
     ]);
     expect(Object.keys(kept ?? {})).not.toContain("checkId");
+    // Kept at the day's start, never at the result's own instant.
+    expect(kept?.createdAt.toISOString()).toBe("2026-12-06T00:00:00.000Z");
   });
 
   it("is refused by the database with a whole VIN in the kept lines", async () => {
@@ -269,6 +304,11 @@ describe("the presses of get me other quotes", () => {
     expect(await recordDemand(database.db, saved.id, at(31 * DAY))).toBe(false);
     const rows = await database.db.select().from(checkDemand);
     expect(rows.map((row) => row.totalBandCents)).toEqual([3_340_000, 3_340_000]);
+    // A press names no check, and its time is only the day's start: it cannot be tied to a result.
+    expect(rows.every((row) => row.checkId === null)).toBe(true);
+    expect(rows.every((row) => row.createdAt.toISOString() === "2026-12-06T00:00:00.000Z")).toBe(
+      true,
+    );
     expect(await demandCounts(database.db)).toEqual({ car_quote: 2, repair: 0 });
   });
 });

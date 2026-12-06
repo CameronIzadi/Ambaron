@@ -7,10 +7,10 @@ import type { LinkReader } from "../src/check/intake.js";
 import { REFUSAL_WORDS } from "../src/check/pages.js";
 import { FakeDocumentReader } from "../src/check/reader-fake.js";
 import { type CheckExaminer, CheckService } from "../src/check/service.js";
-import { type CheckStoreSettings, checkById } from "../src/check/store.js";
+import { type CheckStoreSettings, checkById, READ_RESERVE_MICROS } from "../src/check/store.js";
 import type { Finding, Reading } from "../src/check/types.js";
 import { checkAttempts, checkDemand, checkLinesKept, checks } from "../src/db/schema/check.js";
-import { registerCheck } from "../src/http/check.js";
+import { CHECKS_AT_ONCE, registerCheck } from "../src/http/check.js";
 import { PRIVATE_CSP, PUBLIC_CSP } from "../src/site/policy.js";
 import { sampleQuote, sampleRepair } from "./check-sample.js";
 import { freshDatabase, type TestDatabase } from "./helpers.js";
@@ -103,7 +103,7 @@ beforeEach(async () => {
     },
     keyOf,
   );
-  linkAnswer = { ok: true, text: "Selling price $32,000.00", host: "dealer.example" };
+  linkAnswer = { ok: true, text: "Selling price $32000.00", host: "dealer.example" };
   linksRead.length = 0;
 });
 
@@ -159,7 +159,8 @@ describe("one check", () => {
     expect(await database.db.select().from(checks)).toHaveLength(0);
     const outcomes = (await attempts()).map((row) => [row.outcome, row.costMicros]).sort();
     expect(outcomes).toEqual([
-      ["failed", 0],
+      // A read whose cost the answer does not give keeps the reserve it was begun with.
+      ["failed", READ_RESERVE_MICROS],
       ["not_a_document", 400],
       ["refused", 300],
     ]);
@@ -179,9 +180,15 @@ describe("one check", () => {
   it("reads a link only once the limits allow it, and never when links are off", async () => {
     const answer = await service().check({ link: "https://dealer.example/q" }, "addr");
     expect(answer.ok).toBe(true);
+    // The page prints only the selling price: a figure it does not print is not kept.
+    if (!answer.ok) throw new Error("expected a result");
+    const stored = await checkById(database.db, answer.checkId, NOW);
+    expect(stored?.result.reading.total.state).toBe("unreadable");
+    if (stored?.result.kind !== "car_quote") throw new Error("expected a car quote");
+    expect(stored.result.reading.price[0]?.state).toBe("read");
     expect(linksRead).toEqual(["https://dealer.example/q"]);
     expect(reader.reads[0]?.input).toEqual({
-      pageText: "Selling price $32,000.00",
+      pageText: "Selling price $32000.00",
       url: "dealer.example",
     });
     linkAnswer = { ok: false, refusal: "robots_forbid" };
@@ -268,6 +275,7 @@ describe("the pages", () => {
     const card = await hono.request(`${BASE}${where}/card.png`);
     expect(card.headers.get("content-type")).toBe("image/png");
     expect(card.headers.get("cache-control")).toBe("no-store");
+    expect(card.headers.get("x-robots-tag")).toBe("noindex");
 
     const shared = await post(hono, `${where}/share`);
     expect(shared.status).toBe(303);
@@ -283,6 +291,42 @@ describe("the pages", () => {
     expect(quotes.status).toBe(200);
     expect(await quotes.text()).toContain('href="/signup"');
     expect(await database.db.select().from(checkDemand)).toHaveLength(1);
+  });
+
+  it("reads at most a few forms at once, and turns the next away before reading it", async () => {
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let asked = 0;
+    const hono = new Hono();
+    registerCheck(hono, {
+      db: database.db,
+      now: () => NOW,
+      baseUrl: BASE,
+      clientAddressHeader: undefined,
+      vault: { keyedHash: (_label: string, value: string) => `hash:${value}` },
+      check: {
+        check: async () => {
+          asked += 1;
+          await held;
+          return { ok: false, refusal: "not_read" };
+        },
+      } as unknown as CheckService,
+      wordsOf: (finding) => ({ headline: finding.code, detail: "" }),
+      keepDays: 30,
+    });
+    const busy = Array.from({ length: CHECKS_AT_ONCE }, () => post(hono, "/check"));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const turned = await post(hono, "/check");
+    expect(turned.status).toBe(429);
+    expect(await turned.text()).toContain(REFUSAL_WORDS.limit_everyone.replace(/'/g, "&#39;"));
+    expect(asked).toBe(CHECKS_AT_ONCE);
+    release();
+    await Promise.all(busy);
+    // Once they are done, the next form is read again.
+    await post(hono, "/check");
+    expect(asked).toBe(CHECKS_AT_ONCE + 1);
   });
 
   it("answers a check that is not there, or has expired, as not found", async () => {

@@ -7,6 +7,7 @@
 import type { CheckSettings } from "../config.js";
 import type { Db } from "../db/client.js";
 import { type LinkReader, type LinkRefusal, type PictureRefusal, takePictures } from "./intake.js";
+import { onlyPrintedOnPage } from "./page-evidence.js";
 import type { DocumentReader, ReaderInput } from "./reader.js";
 import {
   type AttemptOutcome,
@@ -105,7 +106,10 @@ export class CheckService {
     }
     const attemptId = begun.attemptId;
     let outcome: AttemptOutcome = "failed";
-    let cost = 0;
+    // Nothing is spent until the model is asked; from then on, a cost the answer does not give
+    // is not known, and the attempt keeps its reserve (store.ts, READ_RESERVE_MICROS).
+    let cost: number | null = 0;
+    let pageText: string | undefined;
     try {
       if (!readerInput && "link" in input && this.deps.links) {
         // A link is read only once the limits allow it, so the check is no free fetcher.
@@ -114,20 +118,25 @@ export class CheckService {
           return { ok: false, refusal: page.refusal };
         }
         readerInput = { pageText: page.text, url: page.host };
+        pageText = page.text;
       }
       if (!readerInput) {
         return { ok: false, refusal: "not_read" };
       }
+      cost = null;
       const read = await this.deps.reader.read(readerInput, { kindHint: input.kindHint });
-      cost = read.usage?.costMicros ?? 0;
+      cost = read.usage?.costMicros ?? null;
       if (!read.ok) {
         outcome = read.cause === "refused" ? "refused" : "failed";
         return { ok: false, refusal: "not_read" };
       }
       const asOf = this.now();
+      // A figure a page's own words do not print is not kept (page-evidence.ts).
+      const reading =
+        pageText === undefined ? read.reading : onlyPrintedOnPage(read.reading, pageText);
       let result: CheckResult;
-      if (read.reading.kind === "car_quote") {
-        const examined = this.deps.examine.carQuote(read.reading.reading, {
+      if (reading.kind === "car_quote") {
+        const examined = this.deps.examine.carQuote(reading.reading, {
           asOf,
           buyerZip: input.buyerZip,
         });
@@ -138,8 +147,8 @@ export class CheckService {
           findings: examined.findings,
           checkedAt: asOf.toISOString(),
         };
-      } else if (read.reading.kind === "repair") {
-        const examined = this.deps.examine.repair(read.reading.reading, { asOf });
+      } else if (reading.kind === "repair") {
+        const examined = this.deps.examine.repair(reading.reading, { asOf });
         result = {
           kind: "repair",
           documentType: examined.reading.documentType,
