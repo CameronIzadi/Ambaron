@@ -449,6 +449,8 @@ describe("what a run was for", () => {
     expect(runLabel(["create_task"])).toBe("tracking");
     expect(runLabel(["create_task", "update_card"])).toBe("tracking");
     expect(runLabel(["update_card"])).toBe("remembering");
+    expect(runLabel(["add_car", "reply_to_customer"])).toBe("cars");
+    expect(runLabel(["list_cars", "update_card"])).toBe("cars");
     expect(runLabel(["remember_observation", "reply_to_customer"])).toBe("remembering");
     expect(runLabel(["a_tool_from_next_year"])).toBe("talk only");
     // Noting a task on the way to a payment is still shopping: the first kind wins.
@@ -458,7 +460,10 @@ describe("what a run was for", () => {
 
   it("has a label for every tool a run can be offered, so a new one is not left as talk", () => {
     const names = toolsFor("customer", { payOnBehalf: true }).map((tool) => tool.name);
-    expect(names).toHaveLength(26);
+    expect(names).toHaveLength(29);
+    expect(names).toContain("add_car");
+    expect(names).toContain("remove_car");
+    expect(names).toContain("list_cars");
     expect(names).toContain("ask_dealer");
     expect(names).toContain("answer_dealer");
     expect(names).toContain("accept_quote");

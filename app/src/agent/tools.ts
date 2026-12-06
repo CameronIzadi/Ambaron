@@ -41,6 +41,8 @@ import type { RecallDesk } from "../recalls/desk.js";
 import { searchTools } from "../searches/tools.js";
 import { holdsCardNumber, safeErrorText } from "../secrets/redact.js";
 import { secretPlaceholder } from "../secrets/vault.js";
+import type { Cars } from "../vehicles/cars.js";
+import { carTools } from "../vehicles/tools.js";
 import { readArguments } from "./arguments.js";
 import type { ToolSpec } from "./model.js";
 import {
@@ -116,6 +118,11 @@ export interface ToolContext {
    * years through it. Left out, none is connected.
    */
   recalls?: RecallDesk | undefined;
+  /**
+   * The household's cars (docs/vehicles.md): the only way a tool reaches them, each call in the
+   * run's own scope. Left out, add_car, remove_car and list_cars change and show nothing.
+   */
+  cars?: Cars | undefined;
   /**
    * RECALL_LOOKUPS_AT_SAVE: the most recall lookups a save or change of a Plus buyer's search
    * makes for its first cards (docs/recalls.md). Left out, a save makes none.
@@ -208,6 +215,7 @@ export type ToolLabel =
   | "plan"
   | "estimating"
   | "tracking"
+  | "cars"
   | "remembering"
   | "talk only";
 
@@ -1130,6 +1138,8 @@ const ALL_TOOLS: ToolDef<any>[] = [
   ...dealerTools(KIT),
   // A dealer's run's own tools (docs/dealers.md, "A dealer's run").
   ...dealerRunTools(KIT),
+  // The cars a household owns (docs/vehicles.md, "The tools").
+  ...carTools(KIT),
 ];
 
 /**

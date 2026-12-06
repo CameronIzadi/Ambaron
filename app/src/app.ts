@@ -1028,6 +1028,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     payOnBehalf: config.PAY_ON_BEHALF === "stand-in",
     listings,
     recalls,
+    // The household's cars: add_car, remove_car and list_cars reach them only through this.
+    cars,
     planSettings: config,
     // A dealer's written quotes, stored with code's own check. Only record_quote reaches it, and
     // only a dealer's run is offered that, which nothing starts yet.

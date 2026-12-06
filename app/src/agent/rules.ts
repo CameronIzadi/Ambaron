@@ -1,7 +1,7 @@
 // The rules a model run starts from, put together from the base (rules/base.ts) and the lines
 // each later part of phase 1 adds from a file of its own in src/agent/rules/, in this fixed
 // order: the base, then the plan's features, then the Buying Pass, then the dealer channel,
-// then long distance. Each part's lines go after everything before them, so a part never edits
+// then long distance, then the household's cars. Each part's lines go after everything before them, so a part never edits
 // another's file to add a rule. A part that must change a line of the base changes it in
 // rules/base.ts.
 //
@@ -9,6 +9,7 @@
 // a change on purpose updates that test's hash in the same commit.
 
 import { BASE_ALERT_RULES, BASE_RULES } from "./rules/base.js";
+import { CAR_RULE_LINES } from "./rules/cars.js";
 import { DEALER_RULE_LINES } from "./rules/dealers.js";
 import { FEATURE_RULE_LINES } from "./rules/features.js";
 import { PASS_RULE_LINES } from "./rules/pass.js";
@@ -28,6 +29,7 @@ export const RULE_PARTS: readonly (readonly [string, RuleLines])[] = [
   ["pass", PASS_RULE_LINES],
   ["dealers", DEALER_RULE_LINES],
   ["shipping", SHIPPING_RULE_LINES],
+  ["cars", CAR_RULE_LINES],
 ];
 
 /**

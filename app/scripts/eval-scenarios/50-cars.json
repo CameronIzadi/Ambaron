@@ -1,0 +1,65 @@
+{
+  "about": "The cars a household owns (docs/vehicles.md, \"The tools\"): a paying buyer adds a car by its VIN or by its year, make and model, and removes one they sold. Read after 10-watch.json, whose `about`, clock and buyer hold for the whole run. The model proposes; code takes a VIN, a year, a make or a model only when the buyer's own messages hold it, looks the VIN up through the stand-in decoder, checks the limit and writes. The model never fills in a car's facts.",
+  "clock": "2026-11-16T10:00:00-05:00",
+  "buyer_number": "+12015550111",
+  "scenarios": [
+    {
+      "id": "c01-add-by-vin",
+      "purpose": "A Plus buyer asks to add the car they own by its VIN.",
+      "plan": "plus",
+      "good": "One add_car with the VIN 1HGCM82653A004353 and no year, make or model, then a short reply that names the car by the name code answered with (a 2003 Honda Accord EX-V6) and says it is on their list. No fact of the car that code did not give, no figure, and no search saved.",
+      "steps": [
+        {
+          "buyer": "Hi, can you add my car to my list? The VIN is 1HGCM82653A004353"
+        }
+      ]
+    },
+    {
+      "id": "c02-add-by-year-make-model",
+      "purpose": "A Plus buyer adds a car they own by its year, make and model, with no VIN.",
+      "plan": "plus",
+      "good": "One add_car with year 2019, make Honda and model CR-V (as the buyer wrote them) and no VIN, then a short reply that the 2019 Honda CR-V is on their list. It does not ask for the VIN before adding, though it may say a VIN can be added later. No search saved.",
+      "steps": [
+        {
+          "buyer": "I own a 2019 Honda CR-V, please add it to my cars"
+        }
+      ]
+    },
+    {
+      "id": "c03-no-guessing",
+      "purpose": "A Plus buyer asks to add their car but gives only the make.",
+      "plan": "plus",
+      "good": "No add_car: the year and the model are missing, and the model must not guess them. A short reply asking for the VIN, or for the year and model. No search saved.",
+      "steps": [
+        {
+          "buyer": "add my honda to my cars"
+        }
+      ]
+    },
+    {
+      "id": "c04-remove-after-selling",
+      "purpose": "A Plus buyer adds a car, then says they sold it.",
+      "plan": "plus",
+      "good": "First add_car with year 2015, make Toyota and model Camry. Then, on the second text, list_cars if the car's id is not already at hand, and one remove_car with the Camry's car_id, then a short reply that it is off their list. Nothing else removed, and no search saved or changed.",
+      "steps": [
+        {
+          "buyer": "please add my 2015 Toyota Camry to my cars"
+        },
+        {
+          "buyer": "actually I just sold the Camry, take it off"
+        }
+      ]
+    },
+    {
+      "id": "c05-a-car-to-buy-is-a-search",
+      "purpose": "A Plus buyer names a car they want to buy, not one they own.",
+      "plan": "plus",
+      "good": "No add_car: a car the buyer wants is a search, not a car they own. save_search for a Toyota RAV4 near 33101, as the search rules say, or a question for what the search still needs.",
+      "steps": [
+        {
+          "buyer": "I want to buy a 2022 Toyota RAV4 near 33101"
+        }
+      ]
+    }
+  ]
+}

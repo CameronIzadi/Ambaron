@@ -53,6 +53,7 @@ import { tellOwner } from "../owner/tell.js";
 import type { RecallDesk } from "../recalls/desk.js";
 import { safeErrorText } from "../secrets/redact.js";
 import type { TimerHandlers } from "../timers/handlers.js";
+import type { Cars } from "../vehicles/cars.js";
 import { buildContext } from "./context.js";
 import type { MessageGate, StoredMessage } from "./gates.js";
 import {
@@ -162,6 +163,8 @@ export interface RunnerDeps {
   listings?: ListingDesk;
   /** The one caller of the recalls provider. Tools reach safety recalls only through it. */
   recalls?: RecallDesk;
+  /** The household's cars (docs/vehicles.md). Tools reach them only through it. */
+  cars?: Cars;
   /** The settings each plan's limits are made from, for the search tools. */
   planSettings?: PlanSettings;
   /**
@@ -1174,6 +1177,7 @@ export class Runner {
       unaskedTexts: this.deps.unaskedTexts,
       listings: this.deps.listings,
       recalls: this.deps.recalls,
+      cars: this.deps.cars,
       planSettings: this.deps.planSettings,
       quotes: this.deps.quotes,
       similarCallsAtSave: this.deps.similarCallsAtSave,
