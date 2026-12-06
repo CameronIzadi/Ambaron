@@ -49,6 +49,7 @@ import {
   paymentsFrom,
   recallsFrom,
   SettingsError,
+  vinDecoderFrom,
 } from "./config.js";
 import { type Clock, systemClock } from "./core/clock.js";
 import { tellProgress } from "./core/progress.js";
@@ -111,6 +112,10 @@ import { TimerHandlers } from "./timers/handlers.js";
 import { pacingSettingsFrom } from "./timers/pacing.js";
 import { timerSettingsFrom } from "./timers/settings.js";
 import { TimerSweep } from "./timers/sweep.js";
+import { VinDesk } from "./vehicles/desk.js";
+import { FakeVinDecoder } from "./vehicles/fake.js";
+import { NhtsaVpic } from "./vehicles/nhtsa.js";
+import type { VinDecoder } from "./vehicles/types.js";
 import { createWorkflows } from "./workflows/inngest.js";
 import { type PoolStopped, WorkerPool } from "./workflows/pool.js";
 import { type EventQueue, InlineQueue } from "./workflows/queue.js";
@@ -135,6 +140,10 @@ export interface Overrides {
   recallProvider?: RecallProvider;
   /** Where the recalls desk's line about its daily cap goes. For tests. */
   recallsLog?: (line: string) => void;
+  /** The VIN decoder, in place of the one VIN_DECODER names. `fakeVins` is then undefined. */
+  vinDecoder?: VinDecoder;
+  /** Where the VIN desk's line about its daily cap goes. For tests. */
+  vinsLog?: (line: string) => void;
   clock?: Clock;
   /**
    * The time the scheduled check paces its provider requests by, in place of the real one.
@@ -328,6 +337,13 @@ export interface Ambaron {
   recalls: RecallDesk;
   /** The stand-in recalls provider, when it is the one in use. Never in production. */
   fakeRecalls: FakeRecalls | undefined;
+  /**
+   * The one caller of the VIN decoder (docs/vehicles.md). Not connected when VIN_DECODER works out
+   * as off. Handed to the household's cars, on the website and in a payer's text.
+   */
+  vins: VinDesk;
+  /** The stand-in VIN decoder, when it is the one in use. Never in production. */
+  fakeVins: FakeVinDecoder | undefined;
   /** The in-process queue, when one is in use. */
   inlineQueue: InlineQueue | undefined;
   /** The server's worker pool, when it is built with `background` and QUEUE=inline. */
@@ -615,6 +631,30 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     clock,
     dailyMax: config.RECALLS_DAILY_MAX,
     ...(overrides.recallsLog ? { log: overrides.recallsLog } : {}),
+  });
+
+  // The VIN decoder (docs/vehicles.md), in the manner of recalls: vPIC when VIN_DECODER says so,
+  // the stand-in's made-up answers outside production, and nothing in production unless vPIC is
+  // named. loadConfig refuses VIN_DECODER=stand-in in production, and this refuses it again here.
+  const vinSource = vinDecoderFrom(config);
+  if (!overrides.vinDecoder && vinSource === "stand-in" && config.AMBARON_ENV === "production") {
+    throw new SettingsError("production needs VIN_DECODER to be nhtsa or unset");
+  }
+  const fakeVins =
+    !overrides.vinDecoder && vinSource === "stand-in" ? new FakeVinDecoder() : undefined;
+  const vinDecoder: VinDecoder | undefined =
+    overrides.vinDecoder ??
+    (vinSource === "nhtsa"
+      ? new NhtsaVpic({
+          baseUrl: config.VPIC_BASE_URL,
+          ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
+        })
+      : fakeVins);
+  const vins = new VinDesk({
+    decoder: vinDecoder,
+    clock,
+    dailyMax: config.VIN_DECODES_DAILY_MAX,
+    ...(overrides.vinsLog ? { log: overrides.vinsLog } : {}),
   });
 
   const timerSettings = timerSettingsFrom(config);
@@ -1485,6 +1525,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     traceSweep,
     recalls,
     fakeRecalls,
+    vins,
+    fakeVins,
     inlineQueue,
     pool,
     fakes,

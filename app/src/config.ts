@@ -905,6 +905,30 @@ const Env = z.object({
    * the sender's standing with AWS. Past it no mail goes and the page is the same. 1 to 100,000.
    */
   BUYER_MAIL_DAILY_MAX: wholeNumber(1, 100_000, 1000),
+
+  // --- Cars by VIN: the cars a household keeps and the VIN decoder (docs/vehicles.md). ---
+  /**
+   * Where a VIN is decoded: "nhtsa", NHTSA's public vPIC API, or "stand-in" for made-up answers.
+   * Unset means the stand-in outside production and no decoding at all in production, which
+   * refuses the stand-in. With none, a car is added by its year, make and model alone.
+   */
+  VIN_DECODER: z.enum(["nhtsa", "stand-in"]).optional(),
+  /** Where vPIC is reached. A decode names a customer's car, so it must be https. */
+  VPIC_BASE_URL: z
+    .string()
+    .refine((value) => value.startsWith("https://") && URL.canParse(value))
+    .default("https://vpic.nhtsa.dot.gov/api"),
+  /**
+   * The most requests to the VIN decoder in a day (UTC), decodes and lists of makes and models
+   * together. vPIC charges nothing: the cap is there so that a fault cannot hammer a public
+   * service. Counted in memory, per process.
+   */
+  VIN_DECODES_DAILY_MAX: wholeNumber(0, 10_000, 1000),
+  /**
+   * The most cars a household on the free plan may keep. Until the plans' entitlements give each
+   * plan its own number, every customer is held to this one.
+   */
+  CARS_MAX_FREE: wholeNumber(1, 100, 5),
 });
 
 /**
@@ -958,6 +982,14 @@ export function listingsFrom(config: Config): "visor" | "stand-in" | "off" {
  */
 export function recallsFrom(config: Config): "nhtsa" | "stand-in" | "off" {
   return config.RECALLS ?? (config.AMBARON_ENV === "production" ? "off" : "stand-in");
+}
+
+/**
+ * Where a VIN is decoded, in the same way: the stand-in outside production unless set, none in
+ * production. checkVehicleSettings has refused the stand-in in production.
+ */
+export function vinDecoderFrom(config: Config): "nhtsa" | "stand-in" | "off" {
+  return config.VIN_DECODER ?? (config.AMBARON_ENV === "production" ? "off" : "stand-in");
 }
 
 /** How a buyer pays, in the same way: the stand-in outside production unless set, none in production. */
@@ -1220,7 +1252,16 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   checkLongDistanceSettings(config);
   checkOwnerSettings(config);
   checkBuyerMailSettings(config);
+  checkVehicleSettings(config);
   return config;
+}
+
+/** The checks of the household's cars' settings. Throws a SettingsError, as loadConfig does. */
+function checkVehicleSettings(config: Config): void {
+  if (config.AMBARON_ENV === "production" && config.VIN_DECODER === "stand-in") {
+    // A made-up decode has no place on a real customer's car.
+    throw new SettingsError("production needs VIN_DECODER to be nhtsa or unset");
+  }
 }
 
 /** The checks of the plan's features' settings. Throws a SettingsError, as loadConfig does. */

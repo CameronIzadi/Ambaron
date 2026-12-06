@@ -17,6 +17,7 @@ import {
   runEntryPoint,
   SETTING_NAMES,
   SettingsError,
+  vinDecoderFrom,
 } from "../src/config.js";
 import { threadAddress } from "../src/dealers/threads.js";
 import { emailFault } from "../src/dealers/types.js";
@@ -1440,6 +1441,64 @@ describe("the settings of safety recalls", () => {
     expect(loadConfig(env({ RECALLS_DAILY_MAX: "10000" })).RECALLS_DAILY_MAX).toBe(10_000);
     expect(loadConfig(env({ NHTSA_BASE_URL: "https://nhtsa.example" })).NHTSA_BASE_URL).toBe(
       "https://nhtsa.example",
+    );
+  });
+});
+
+describe("the settings of cars by VIN (docs/vehicles.md)", () => {
+  it("has the defaults the contract gives, and names each in .env.example", () => {
+    const config = loadConfig(env({}));
+    expect(config.VIN_DECODER).toBeUndefined();
+    expect(config.VPIC_BASE_URL).toBe("https://vpic.nhtsa.dot.gov/api");
+    expect(config.VIN_DECODES_DAILY_MAX).toBe(1000);
+    expect(config.CARS_MAX_FREE).toBe(5);
+    const example = readFileSync(new URL("../.env.example", import.meta.url), "utf8");
+    for (const name of ["VIN_DECODER", "VPIC_BASE_URL", "VIN_DECODES_DAILY_MAX", "CARS_MAX_FREE"]) {
+      expect(SETTING_NAMES, name).toContain(name);
+      expect(example, name).toMatch(new RegExp(`^#? ?${name}=`, "m"));
+    }
+  });
+
+  it("uses the stand-in outside production, none in production, and refuses the stand-in there", () => {
+    expect(vinDecoderFrom(loadConfig(env({})))).toBe("stand-in");
+    expect(vinDecoderFrom(loadConfig(env({ VIN_DECODER: "stand-in" })))).toBe("stand-in");
+    expect(vinDecoderFrom(loadConfig(env({ VIN_DECODER: "nhtsa" })))).toBe("nhtsa");
+    expect(vinDecoderFrom(loadConfig(env(PRODUCTION)))).toBe("off");
+    expect(vinDecoderFrom(loadConfig(env({ ...PRODUCTION, VIN_DECODER: "nhtsa" })))).toBe("nhtsa");
+    expect(() => loadConfig(env({ ...PRODUCTION, VIN_DECODER: "stand-in" }))).toThrow(
+      new SettingsError("production needs VIN_DECODER to be nhtsa or unset"),
+    );
+  });
+
+  it("refuses another provider, an address that is not https and numbers out of range, by name and never by value", () => {
+    for (const value of ["NHTSA", "off", "vpic", "", LOOKS_SECRET]) {
+      const said = whatItSays(() => loadConfig(env({ VIN_DECODER: value })));
+      expect(said, value).toContain("these settings are not valid: VIN_DECODER");
+      expect(said).not.toContain(LOOKS_SECRET);
+    }
+    for (const value of [
+      "http://vpic.nhtsa.dot.gov/api",
+      "vpic.nhtsa.dot.gov",
+      `http://${LOOKS_SECRET}`,
+    ]) {
+      const said = whatItSays(() => loadConfig(env({ VPIC_BASE_URL: value })));
+      expect(said, value).toContain("these settings are not valid: VPIC_BASE_URL");
+      expect(said).not.toContain(LOOKS_SECRET);
+    }
+    for (const value of ["-1", "10001", "1.5", "abc", LOOKS_SECRET]) {
+      const said = whatItSays(() => loadConfig(env({ VIN_DECODES_DAILY_MAX: value })));
+      expect(said, value).toContain("these settings are not valid: VIN_DECODES_DAILY_MAX");
+      expect(said).not.toContain(LOOKS_SECRET);
+    }
+    for (const value of ["0", "101", "2.5", LOOKS_SECRET]) {
+      const said = whatItSays(() => loadConfig(env({ CARS_MAX_FREE: value })));
+      expect(said, value).toContain("these settings are not valid: CARS_MAX_FREE");
+      expect(said).not.toContain(LOOKS_SECRET);
+    }
+    expect(loadConfig(env({ VIN_DECODES_DAILY_MAX: "0" })).VIN_DECODES_DAILY_MAX).toBe(0);
+    expect(loadConfig(env({ CARS_MAX_FREE: "100" })).CARS_MAX_FREE).toBe(100);
+    expect(loadConfig(env({ VPIC_BASE_URL: "https://vpic.example" })).VPIC_BASE_URL).toBe(
+      "https://vpic.example",
     );
   });
 });
