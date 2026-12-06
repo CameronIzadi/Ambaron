@@ -93,10 +93,14 @@ export class OpenAIDocumentReader implements DocumentReader {
           "content-type": "application/json",
         },
         body: JSON.stringify(this.body(input, options)),
+        // A 307 or 308 would have fetch send the whole document, and the key, again to wherever it
+        // points. A redirect fails the request instead, and the read is unknown.
+        redirect: "error",
         signal,
       });
     } catch {
-      // A transport error or a timeout. The runtime's words can repeat the key, so none are kept.
+      // A transport error, a redirect or a timeout. The runtime's words can repeat the key, so
+      // none are kept.
       return { ok: false, cause: "unknown" };
     }
     if (!response.ok) {

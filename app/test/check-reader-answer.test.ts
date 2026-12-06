@@ -3,12 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 import { costMicros, type PageImage, type ReaderOutcome } from "../src/check/reader.js";
-import {
-  printedBasisPoints,
-  printedCents,
-  printedMilli,
-  readingFromText,
-} from "../src/check/reader-answer.js";
+import { readingFromText } from "../src/check/reader-answer.js";
 import { FAKE_UNSCRIPTED, FakeDocumentReader, readerKey } from "../src/check/reader-fake.js";
 import type { CarQuoteReading, Reading } from "../src/check/types.js";
 import { carAnswer } from "./check-reader-fixtures.js";
@@ -125,31 +120,40 @@ describe("code's settling of a reading", () => {
 });
 
 describe("printed figures", () => {
-  it("are read as cents only when they are one plain amount", () => {
-    expect(printedCents("$1,299.00")).toBe(129_900);
-    expect(printedCents("1299")).toBe(129_900);
-    expect(printedCents("$.50")).toBe(50);
-    expect(printedCents("(500.00)")).toBe(-50_000);
-    expect(printedCents("-$500.00")).toBe(-50_000);
-    expect(printedCents("500.00-")).toBe(-50_000);
-    expect(printedCents("500.00 CR")).toBe(-50_000);
-    expect(printedCents("\u2212500")).toBe(-50_000);
-    expect(printedCents("$0.00")).toBe(0);
-    expect(printedCents("1,29,9.00")).toBeUndefined();
-    expect(printedCents("12.345")).toBeUndefined();
-    expect(printedCents("2 x 300")).toBeUndefined();
-    expect(printedCents("N/A")).toBeUndefined();
+  /** One field of the car fixture settled with these printed text and number. */
+  function total(printed: string, amountCents: number) {
+    const answer = carAnswer();
+    const quote = answer.carQuote as NonNullable<typeof answer.carQuote>;
+    quote.total = { ...quote.total, printed, amountCents };
+    const reading = readingFromText(JSON.stringify(answer), 2);
+    if (reading?.kind !== "car_quote") {
+      throw new Error("expected a car quote");
+    }
+    return reading.reading.total;
+  }
+
+  it("are read by normalize.ts's own parsers, so one text has one reading at both steps", () => {
+    // "N/C" with 0 cents is kept as read, as the normalizer reads it (the review's finding 17).
+    expect(total("N/C", 0)).toMatchObject({ state: "read", amountCents: 0 });
+    expect(total("(500.00)", -50_000)).toMatchObject({ state: "read", amountCents: -50_000 });
+    expect(total("500.00 CR", -50_000)).toMatchObject({ state: "read" });
+    // Text the normalizer refuses is refused here too, whatever number came with it.
+    expect(total("2 x 300", 60_000)).toMatchObject({ state: "unreadable", amountCents: null });
+    expect(total("1,29,9.00", 129_900)).toMatchObject({ state: "unreadable" });
+    expect(total("N/A", 0)).toMatchObject({ state: "unreadable" });
   });
 
-  it("are read as thousandths and basis points", () => {
-    expect(printedMilli("1.5 hrs")).toBe(1_500);
-    expect(printedMilli("45,120")).toBe(45_120_000);
-    expect(printedMilli("60 mo")).toBe(60_000);
-    expect(printedMilli("1.2345")).toBeUndefined();
-    expect(printedBasisPoints("6.875%")).toEqual([687.5]);
-    expect(printedBasisPoints("APR 6.9")).toEqual([690]);
-    expect(printedBasisPoints(".07")).toEqual([7, 700]);
-    expect(printedBasisPoints("-1%")).toEqual([]);
+  it("hold measures and rates to the same parsers", () => {
+    const answer = carAnswer();
+    const quote = answer.carQuote as NonNullable<typeof answer.carQuote>;
+    quote.finance.termMonths = { ...quote.finance.termMonths, printed: "60 mo" };
+    quote.finance.apr = { ...quote.finance.apr, printed: "APR 6.875" };
+    const reading = readingFromText(JSON.stringify(answer), 2);
+    if (reading?.kind !== "car_quote") {
+      throw new Error("expected a car quote");
+    }
+    expect(reading.reading.finance.termMonths).toMatchObject({ state: "unreadable", milli: null });
+    expect(reading.reading.finance.apr).toMatchObject({ state: "unreadable", basisPoints: null });
   });
 });
 

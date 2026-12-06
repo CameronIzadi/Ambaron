@@ -4,12 +4,14 @@
 // root, never a union (Structured Outputs guide, read 2026-12-06).
 //
 // Code, not the model, keeps a reading honest. An amount said to be read must be printed, and its
-// printed text must parse to the same cents, or it is taken as unreadable: the printed value
+// printed text must parse to the same cents by normalize.ts's own parsers, so that one text has one
+// reading at both steps ("N/C" is 0), or it is taken as unreadable: the printed value
 // beside its parsed one is Textract's and Azure's pattern, used here as a cross-check
 // (output/research/check-document-reading.md). A field that is not read holds no number. Nothing
 // is ever filled in or repaired: a disagreement only ever lowers a field to unreadable.
 
 import { z } from "zod";
+import { parseMoney, parseNumber, parseRate } from "./normalize.js";
 import {
   carQuoteReading,
   DOCUMENT_TYPES,
@@ -95,77 +97,13 @@ export function tidyAnswer(value: unknown, pagesReceived: number, key = ""): unk
   return value;
 }
 
-/**
- * The one number in a printed value, as a sign, whole part and fraction, or undefined when there
- * is not exactly one. Thousands commas must group by three. "(500.00)", "-500", "500.00-" and
- * "500.00 CR" are negative.
- */
-function printedNumber(
-  printed: string,
-): { negative: boolean; whole: string; fraction: string } | undefined {
-  const numbers = printed.match(/\d[\d,]*(?:\.\d+)?|\.\d+/g);
-  if (numbers?.length !== 1) {
-    return undefined;
-  }
-  const [token] = numbers as [string];
-  if (token.includes(",") && !/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(token)) {
-    return undefined;
-  }
-  const [whole = "", fraction = ""] = token.replaceAll(",", "").split(".");
-  const negative = /\(.*\)|-|\u2212/.test(printed) || /\bCR\b/i.test(printed);
-  return { negative, whole: whole === "" ? "0" : whole, fraction };
-}
-
-/** A printed amount in whole cents, or undefined when it is not one plain amount. */
-export function printedCents(printed: string): number | undefined {
-  const number = printedNumber(printed);
-  if (!number || number.fraction.length > 2) {
-    return undefined;
-  }
-  const cents = Number(number.whole) * 100 + Number(number.fraction.padEnd(2, "0"));
-  if (!Number.isSafeInteger(cents)) {
-    return undefined;
-  }
-  return number.negative && cents !== 0 ? -cents : cents;
-}
-
-/** A printed count or measure in thousandths, or undefined when it is not one plain number. */
-export function printedMilli(printed: string): number | undefined {
-  const number = printedNumber(printed);
-  if (!number || number.fraction.length > 3) {
-    return undefined;
-  }
-  const milli = Number(number.whole) * 1000 + Number(number.fraction.padEnd(3, "0"));
-  if (!Number.isSafeInteger(milli)) {
-    return undefined;
-  }
-  return number.negative && milli !== 0 ? -milli : milli;
-}
-
-/**
- * The basis points a printed rate can stand for: the number as a percent, and, when no percent
- * sign is printed and the number is below 1, the same number as a fraction (".07" for 7%).
- */
-export function printedBasisPoints(printed: string): number[] {
-  const number = printedNumber(printed);
-  if (!number || number.negative || number.fraction.length > 6) {
-    return [];
-  }
-  const read = Number(`${number.whole}.${number.fraction || "0"}`);
-  const candidates = [Math.round(read * 100 * 1e6) / 1e6];
-  if (!printed.includes("%") && read < 1) {
-    candidates.push(Math.round(read * 10_000 * 1e6) / 1e6);
-  }
-  return candidates;
-}
-
 function unreadable<F extends { state: string }>(field: F, cleared: Partial<F>): F {
   return { ...field, ...cleared, state: "unreadable" };
 }
 
 export function settleMoney(field: MoneyField): MoneyField {
   if (field.state === "read") {
-    const parsed = field.printed === null ? undefined : printedCents(field.printed);
+    const parsed = field.printed === null ? null : parseMoney(field.printed);
     if (field.amountCents === null || parsed !== field.amountCents) {
       return unreadable(field, { amountCents: null });
     }
@@ -178,7 +116,7 @@ export function settleMoney(field: MoneyField): MoneyField {
 
 export function settleNumber(field: NumberField): NumberField {
   if (field.state === "read") {
-    const parsed = field.printed === null ? undefined : printedMilli(field.printed);
+    const parsed = field.printed === null ? null : parseNumber(field.printed);
     if (field.milli === null || parsed !== field.milli) {
       return unreadable(field, { milli: null });
     }
@@ -192,8 +130,8 @@ export function settleNumber(field: NumberField): NumberField {
 export function settleRate(field: RateField): RateField {
   if (field.state === "read") {
     const points = field.basisPoints;
-    const candidates = field.printed === null ? [] : printedBasisPoints(field.printed);
-    if (points === null || !candidates.some((candidate) => Math.abs(candidate - points) < 1e-6)) {
+    const parsed = field.printed === null ? null : parseRate(field.printed);
+    if (points === null || parsed === null || Math.abs(parsed - points) >= 1e-6) {
       return unreadable(field, { basisPoints: null });
     }
     return field;

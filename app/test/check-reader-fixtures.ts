@@ -87,7 +87,7 @@ export function carAnswer(): ReaderAnswer {
         downPayment: money("(5,000.00)", -500_000, "Cash Down", 2),
         amountFinanced: missingMoney(),
         apr: rate("6.875%", 687.5, 2),
-        termMonths: number("60 mo", 60_000, 2),
+        termMonths: number("60", 60_000, 2),
         monthlyPayment: missingMoney(),
         financeCharge: missingMoney(),
         totalOfPayments: missingMoney(),
