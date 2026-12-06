@@ -46,6 +46,9 @@ export const CHECK_PAGE_WORDS = {
   kindCar: "A dealer's quote or buyer's order",
   kindRepair: "A repair estimate or invoice",
   kindEither: "Not sure",
+  zip: "Your ZIP code (optional)",
+  zipHint:
+    "For a car quote, it lets us work out the local sales tax where you will register the car.",
   button: "Check it",
   kept: "We don't keep your photos. We keep the document's line items, with names, phone numbers, addresses and the end of the VIN taken out, to make the checks better.",
 } as const;
@@ -139,6 +142,9 @@ export function checkFormPage(refusal?: CheckRefusal): string {
       <p class="kt-check__hint" id="check-pictures-hint">${escapeHtml(w.picturesHint)}</p>
       <label class="kt-check__label" for="check-link">${escapeHtml(w.link)}</label>
       <input class="kt-check__input" id="check-link" name="link" type="url" inputmode="url" autocomplete="off" placeholder="https://">
+      <label class="kt-check__label" for="check-zip">${escapeHtml(w.zip)}</label>
+      <input class="kt-check__input kt-check__zip" id="check-zip" name="zip" type="text" inputmode="numeric" autocomplete="postal-code" maxlength="5" aria-describedby="check-zip-hint">
+      <p class="kt-check__hint" id="check-zip-hint">${escapeHtml(w.zipHint)}</p>
       <fieldset class="kt-check__kind">
         <legend class="kt-check__label">${escapeHtml(w.kind)}</legend>
         <label><input type="radio" name="kind" value="car_quote"> ${escapeHtml(w.kindCar)}</label>

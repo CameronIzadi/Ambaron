@@ -2,6 +2,7 @@
 
 import { Hono } from "hono";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { codeExaminer, stateOf } from "../src/check/examine.js";
 import type { LinkReader } from "../src/check/intake.js";
 import { REFUSAL_WORDS } from "../src/check/pages.js";
 import { FakeDocumentReader } from "../src/check/reader-fake.js";
@@ -36,9 +37,13 @@ const FEE_FINDING: Finding = {
   words: {},
   source: { citation: "A made-up source", readOn: "2026-12-06" },
 };
+const contexts: Parameters<CheckExaminer["carQuote"]>[1][] = [];
 /** Stands in for the checks: the doc fee is always worth asking about. */
 const examine: CheckExaminer = {
-  carQuote: (reading) => ({ reading, findings: [FEE_FINDING] }),
+  carQuote: (reading, context) => {
+    contexts.push(context);
+    return { reading, findings: [FEE_FINDING] };
+  },
   repair: (reading) => ({ reading, findings: [] }),
 };
 
@@ -108,7 +113,12 @@ async function attempts() {
 
 describe("one check", () => {
   it("reads, checks, stores the result and settles the attempt with what the read cost", async () => {
-    const answer = await service().check({ pictures: [jpeg(1)], kindHint: "car_quote" }, "addr");
+    contexts.length = 0;
+    const answer = await service().check(
+      { pictures: [jpeg(1)], kindHint: "car_quote", buyerZip: "33602" },
+      "addr",
+    );
+    expect(contexts).toEqual([{ asOf: NOW, buyerZip: "33602" }]);
     expect(answer.ok).toBe(true);
     if (!answer.ok) return;
     const stored = await checkById(database.db, answer.checkId, NOW);
@@ -285,5 +295,24 @@ describe("the pages", () => {
     expect((await post(hono, "/check/r/00000000-0000-4000-8000-000000000000/share")).status).toBe(
       404,
     );
+  });
+});
+
+describe("the examiner the app hands in", () => {
+  it("cleans the reading before it is stored and checks it by the dealer's state as read", () => {
+    const { reading, findings } = codeExaminer.carQuote(sampleQuote(), { asOf: NOW });
+    expect(reading.vehicle.vin.value?.length ?? 0).toBeLessThanOrEqual(11);
+    expect(findings.length).toBeGreaterThan(0);
+    expect(
+      findings.every((finding) => finding.severity === "check" || finding.severity === "note"),
+    ).toBe(true);
+    const repaired = codeExaminer.repair(sampleRepair(), { asOf: NOW });
+    expect(repaired.reading.shop.name.value).toBe("Made Up Auto Care");
+  });
+
+  it("takes a state only as two letters read on the page", () => {
+    expect(stateOf({ state: "read", value: " fl ", page: 1 })).toBe("FL");
+    expect(stateOf({ state: "read", value: "Florida", page: 1 })).toBe("");
+    expect(stateOf({ state: "unreadable", value: null, page: 1 })).toBe("");
   });
 });

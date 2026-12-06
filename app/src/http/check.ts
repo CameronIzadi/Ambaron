@@ -31,6 +31,7 @@ import {
 import type { CheckKind } from "../check/types.js";
 import type { Db } from "../db/client.js";
 import type { Vault } from "../secrets/vault.js";
+import { readZip } from "../site/calculator.js";
 import { notFoundPage } from "../site/lost-page.js";
 import { PRIVATE_CSP, registerPagePath } from "../site/policy.js";
 import { clientAddress, unreadAddressLogger } from "./account.js";
@@ -108,10 +109,12 @@ export function registerCheck(app: Hono, deps: CheckHttpDeps): void {
     const pictures = await picturesOf(body.pictures);
     const link = typeof body.link === "string" ? body.link.trim() : "";
     const kindHint = kindOf(body.kind);
+    // A ZIP code that is not five digits is left out, not refused: it only sharpens a tax note.
+    const buyerZip = typeof body.zip === "string" ? readZip(body.zip) : undefined;
     const input: CheckInput =
       pictures.some((file) => file.byteLength > 0) || link === ""
-        ? { pictures, kindHint }
-        : { link, kindHint };
+        ? { pictures, kindHint, buyerZip }
+        : { link, kindHint, buyerZip };
     const address = clientAddress(c, deps.clientAddressHeader, unread);
     const answer = await deps.check.check(
       input,

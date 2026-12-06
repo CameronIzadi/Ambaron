@@ -24,14 +24,27 @@ import type { CarQuoteReading, CheckKind, Finding, RepairReading } from "./types
  * so the service holds no rule of its own.
  */
 export interface CheckExaminer {
-  carQuote(reading: CarQuoteReading, asOf: Date): { reading: CarQuoteReading; findings: Finding[] };
-  repair(reading: RepairReading, asOf: Date): { reading: RepairReading; findings: Finding[] };
+  carQuote(
+    reading: CarQuoteReading,
+    context: ExamineContext,
+  ): { reading: CarQuoteReading; findings: Finding[] };
+  repair(
+    reading: RepairReading,
+    context: ExamineContext,
+  ): { reading: RepairReading; findings: Finding[] };
+}
+
+/** When the rules are taken, and the buyer's ZIP code when they gave one (a car quote's tax). */
+export interface ExamineContext {
+  asOf: Date;
+  buyerZip?: string | undefined;
 }
 
 /** What was handed in: pictures of a document, or a link to a page of one. */
-export type CheckInput =
-  | { pictures: readonly Uint8Array[]; kindHint?: CheckKind }
-  | { link: string; kindHint?: CheckKind };
+export type CheckInput = ({ pictures: readonly Uint8Array[] } | { link: string }) & {
+  kindHint?: CheckKind | undefined;
+  buyerZip?: string | undefined;
+};
 
 /** Why there is no result. Each has one fixed sentence (`src/check/wording.ts`). */
 export type CheckRefusal =
@@ -114,7 +127,10 @@ export class CheckService {
       const asOf = this.now();
       let result: CheckResult;
       if (read.reading.kind === "car_quote") {
-        const examined = this.deps.examine.carQuote(read.reading.reading, asOf);
+        const examined = this.deps.examine.carQuote(read.reading.reading, {
+          asOf,
+          buyerZip: input.buyerZip,
+        });
         result = {
           kind: "car_quote",
           documentType: examined.reading.documentType,
@@ -123,7 +139,7 @@ export class CheckService {
           checkedAt: asOf.toISOString(),
         };
       } else if (read.reading.kind === "repair") {
-        const examined = this.deps.examine.repair(read.reading.reading, asOf);
+        const examined = this.deps.examine.repair(read.reading.reading, { asOf });
         result = {
           kind: "repair",
           documentType: examined.reading.documentType,
