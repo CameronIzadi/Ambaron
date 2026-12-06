@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { checkCarQuote, taxCents } from "../src/check/quote-checks.js";
 import type { CarQuoteReading, Finding, FindingCode } from "../src/check/types.js";
-import { blurred, carQuote, cents, noNumber, notOn, rate } from "./check-fixtures.js";
+import { blurred, carQuote, cents, noNumber, noRate, notOn, rate } from "./check-fixtures.js";
 
 const NOW = new Date("2026-12-06T17:00:00Z");
 const MIAMI = "33130";
@@ -14,6 +14,16 @@ const run = (reading: CarQuoteReading, dealerState = "FL", buyerZip: string | nu
   checkCarQuote(reading, { dealerState, buyerZip: buyerZip ?? undefined, asOf: NOW });
 
 const codes = (findings: readonly Finding[]) => findings.map((item) => item.code);
+
+/** The quote's finance block with nothing on the page. */
+const noFinance = (quote: CarQuoteReading): CarQuoteReading["finance"] => ({
+  ...quote.finance,
+  downPayment: notOn(),
+  amountFinanced: notOn(),
+  apr: noRate(),
+  termMonths: noNumber(),
+  monthlyPayment: notOn(),
+});
 
 const one = (findings: readonly Finding[], code: FindingCode): Finding => {
   const found = findings.filter((item) => item.code === code);
@@ -116,6 +126,41 @@ describe("arithmetic", () => {
       mostCents: 172_134,
     });
     expect(item.words).toEqual({ label: "Sales Tax" });
+  });
+
+  it("adds a rebate back to the base, since Florida taxes the price before it", () => {
+    // $20,000 less a $2,000 rebate plus 6% of $20,000: the total is $19,200 and the tax right.
+    const quote = carQuote({
+      price: [
+        { ...cents(2_000_000, "Selling Price"), category: "selling_price" },
+        { ...cents(200_000, "Factory Rebate"), category: "manufacturer_rebate" },
+      ],
+      fees: [],
+      addOns: [],
+      government: [
+        { ...cents(120_000, "Sales Tax"), category: "sales_tax", rate: rate("6%", 600) },
+      ],
+      subtotal: notOn(),
+      total: cents(1_920_000, "Total"),
+    });
+    const findings = run({ ...quote, finance: noFinance(quote) }, "GA", null);
+    expect(codes(findings)).not.toContain("tax_does_not_match_rate");
+  });
+
+  it("multiplies at a rate's full printed precision", () => {
+    expect(taxCents(8_000_000, 806.24)).toBe(644_992);
+    const quote = carQuote({
+      price: [{ ...cents(8_000_000, "Selling Price"), category: "selling_price" }],
+      fees: [],
+      addOns: [],
+      government: [
+        { ...cents(644_992, "Sales Tax"), category: "sales_tax", rate: rate("8.0624%", 806.24) },
+      ],
+      subtotal: notOn(),
+      total: cents(8_644_992, "Total"),
+    });
+    const findings = run({ ...quote, finance: noFinance(quote) }, "GA", null);
+    expect(codes(findings)).not.toContain("tax_does_not_match_rate");
   });
 });
 

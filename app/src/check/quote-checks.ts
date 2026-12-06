@@ -84,13 +84,16 @@ function sumOf(
 
 const readCount = (lines: readonly MoneyField[]) => lines.filter(isRead).length;
 
-/** A rate applied to cents, rounded to the cent half up. A rate may be a half basis point. */
+/**
+ * A rate applied to cents at its full printed precision (a printed rate has at most four places
+ * of a percent, a hundredth of a basis point), rounded to the cent half up once at the end.
+ */
 export function taxCents(baseCents: number, rateBp: number): number {
-  const twice = Math.round(rateBp * 2);
-  if (baseCents <= 0 || twice <= 0) {
+  const hundredths = Math.round(rateBp * 100);
+  if (baseCents <= 0 || hundredths <= 0) {
     return 0;
   }
-  return Math.floor((baseCents * twice + 10_000) / 20_000);
+  return Math.floor((baseCents * hundredths + 500_000) / 1_000_000);
 }
 
 /** The candidate closest to a printed figure, and whether any lies within the tolerance. */
@@ -307,7 +310,9 @@ function sumChecks(reading: CarQuoteReading, parts: Parts): Finding[] {
 /**
  * A tax line is called out only when it is more than its own printed rate of everything on the
  * page before tax could give. Below that the base is not known (an untaxed line, a rebate, the
- * trade-in), so nothing is said.
+ * trade-in), so nothing is said. A rebate or a trade-in credit can be taken off the total and
+ * still be taxed (Florida taxes the price before a manufacturer's rebate), so both are added back
+ * to the largest base, and with either unreadable nothing is said.
  */
 function taxRateChecks(reading: CarQuoteReading, parts: Parts): Finding[] {
   const taxLines = reading.government.filter(
@@ -328,7 +333,11 @@ function taxRateChecks(reading: CarQuoteReading, parts: Parts): Finding[] {
   ) {
     largest = parts.price + parts.fees + parts.addOns + (parts.government - taxes);
   }
-  if (largest === null || largest <= 0) {
+  if (largest === null || parts.rebates === null || parts.tradeCredits === null) {
+    return [];
+  }
+  largest += parts.rebates + Math.max(0, ...parts.tradeCredits);
+  if (largest <= 0) {
     return [];
   }
   const found: Finding[] = [];
