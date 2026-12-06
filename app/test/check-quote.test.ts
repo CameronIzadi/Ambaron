@@ -463,6 +463,20 @@ describe("add-ons and the price", () => {
     // MSRP and the adjustment make the $30,000 price, so the sums still agree.
     expect(codes(findings)).not.toContain("total_does_not_add_up");
   });
+
+  it("tries a market adjustment both inside and outside a selling price", () => {
+    // A $30,000 selling price and a separate $2,000 adjustment: the page's sums add it on top.
+    const quote = carQuote();
+    const price: CarQuoteReading["price"] = [
+      ...quote.price,
+      { ...cents(200_000, "Market Adj"), category: "market_adjustment" },
+    ];
+    const added = run({ ...quote, price, subtotal: cents(3_349_900), total: cents(3_573_894) });
+    expect(codes(added)).not.toContain("lines_do_not_add_up");
+    expect(codes(added)).not.toContain("total_does_not_add_up");
+    // The same page with the adjustment inside the selling price agrees as it did before.
+    expect(codes(run({ ...quote, price }))).not.toContain("total_does_not_add_up");
+  });
 });
 
 describe("order and unreadable figures", () => {

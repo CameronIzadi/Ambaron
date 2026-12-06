@@ -134,6 +134,11 @@ export function ordered(findings: readonly Finding[]): Finding[] {
 interface Parts {
   /** The car's price: the selling price, else MSRP with its adjustment and discounts. */
   price: number | null;
+  /**
+   * What the price may come to in a sum: a selling price printed beside a market adjustment
+   * line may include it or not, so both are tried.
+   */
+  prices: readonly number[];
   /** Rebates, as a positive amount; whether the price is already net of them is not known. */
   rebates: number | null;
   fees: number | null;
@@ -175,6 +180,18 @@ function priceOf(reading: CarQuoteReading): number | null {
   return cents(msrp[0] as MoneyField) + adjustment - discount;
 }
 
+function pricesOf(reading: CarQuoteReading, price: number | null): readonly number[] {
+  if (price === null) {
+    return [];
+  }
+  const read = reading.price.filter(isRead);
+  const adjustment = read
+    .filter((line) => line.category === "market_adjustment")
+    .reduce((total, line) => total + cents(line), 0);
+  const selling = read.filter((line) => line.category === "selling_price").length === 1;
+  return selling && adjustment !== 0 ? [price, price + adjustment] : [price];
+}
+
 function tradeOf(reading: CarQuoteReading): {
   credits: readonly number[] | null;
   allowance: number | null;
@@ -204,8 +221,10 @@ function partsOf(reading: CarQuoteReading): Parts {
   );
   const trade = tradeOf(reading);
   const tradeLines = [reading.tradeIn.allowance, reading.tradeIn.payoff, reading.tradeIn.net];
+  const price = priceOf(reading);
   return {
-    price: priceOf(reading),
+    price,
+    prices: pricesOf(reading, price),
     rebates: sumOf(rebateLines, absolute),
     fees: sumOf(reading.fees),
     addOns: sumOf(reading.addOns),
@@ -243,7 +262,12 @@ function sumChecks(reading: CarQuoteReading, parts: Parts): Finding[] {
   const found: Finding[] = [];
 
   if (isRead(reading.subtotal)) {
-    const groups = [price, price + fees, price + addOns, price + fees + addOns];
+    const groups = parts.prices.flatMap((each) => [
+      each,
+      each + fees,
+      each + addOns,
+      each + fees + addOns,
+    ]);
     const candidates = groups.flatMap((group) =>
       rebateWays.flatMap((rebate) => trades.map((trade) => group - rebate - trade)),
     );
@@ -261,8 +285,10 @@ function sumChecks(reading: CarQuoteReading, parts: Parts): Finding[] {
   }
 
   if (isRead(reading.total)) {
-    const before = price + fees + addOns;
-    const groups = [before + government, before];
+    const groups = parts.prices.flatMap((each) => {
+      const before = each + fees + addOns;
+      return [before + government, before];
+    });
     const candidates = groups.flatMap((group) =>
       rebateWays.flatMap((rebate) => trades.map((trade) => group - rebate - trade)),
     );
