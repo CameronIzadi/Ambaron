@@ -1,0 +1,192 @@
+/* A printed buyer's order: ruled boxes with small capital captions, numbered price lines. */
+.bo {
+  font-family: "Times New Roman", Times, serif;
+  font-size: 13px;
+  padding: 30px 34px 26px;
+  color: #101010;
+}
+.bo .top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  border-bottom: 2px solid #000;
+  padding-bottom: 8px;
+  margin-bottom: 8px;
+}
+.bo .dname {
+  font:
+    700 22px Georgia,
+    serif;
+}
+.bo .lic {
+  font-size: 10px;
+  color: #333;
+}
+.bo .doc {
+  text-align: right;
+}
+.bo .dt {
+  font:
+    700 17px Arial,
+    sans-serif;
+  letter-spacing: 1px;
+}
+.bo .doc .no {
+  color: #b00;
+  font:
+    700 15px "Courier New",
+    monospace;
+}
+.bo .row {
+  display: flex;
+}
+.bo .box {
+  border: 1px solid #000;
+  margin: -1px 0 0 -1px;
+  padding: 2px 6px 4px;
+  min-height: 38px;
+}
+.bo .cap {
+  font:
+    700 8.5px Arial,
+    sans-serif;
+  letter-spacing: 0.4px;
+  color: #222;
+}
+.bo .val {
+  font:
+    14px "Courier New",
+    monospace;
+  margin-top: 2px;
+}
+.bo .val.small {
+  font-size: 12px;
+}
+.bo .vin {
+  letter-spacing: 2px;
+}
+.bo .cb {
+  margin-right: 10px;
+}
+.bo .w100 {
+  width: 100%;
+}
+.bo .w60 {
+  width: 60%;
+}
+.bo .w50 {
+  width: 50%;
+}
+.bo .w40 {
+  width: 40%;
+}
+.bo .w30 {
+  width: 30%;
+}
+.bo .w20 {
+  width: 20%;
+}
+.bo .w18 {
+  width: 18%;
+}
+.bo .w15 {
+  width: 15%;
+}
+.bo .w12 {
+  width: 12%;
+}
+.bo .cols {
+  display: flex;
+  gap: 14px;
+  margin-top: 12px;
+}
+.bo .left {
+  width: 40%;
+}
+.bo .left .box {
+  margin: 0 0 10px;
+}
+.bo .right {
+  width: 60%;
+}
+.bo .grid {
+  width: 100%;
+  margin-top: 4px;
+}
+.bo .grid td {
+  border-bottom: 1px solid #888;
+  padding: 3px 2px;
+  font-size: 12.5px;
+}
+.bo .items {
+  width: 100%;
+  border: 1.5px solid #000;
+}
+.bo .items td {
+  border: 1px solid #000;
+  padding: 3px 6px;
+}
+.bo .items .hd td {
+  font:
+    700 9px Arial,
+    sans-serif;
+  background: #e9e9e9;
+}
+.bo .items .no {
+  width: 26px;
+  text-align: center;
+  font-size: 11px;
+  color: #333;
+}
+.bo .items .amt {
+  width: 120px;
+  text-align: right;
+  font:
+    14px "Courier New",
+    monospace;
+}
+.bo .grid .amt,
+.bo .grid .num {
+  text-align: right;
+  font:
+    13.5px "Courier New",
+    monospace;
+}
+.bo .items tr.strong td {
+  font-weight: 700;
+  background: #f4f4f4;
+}
+.bo .rate {
+  font-size: 11.5px;
+}
+.bo .notes {
+  border: 1px dashed #555;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+.bo .notes p {
+  margin: 2px 0;
+}
+.bo .fine {
+  font-size: 9.5px;
+  line-height: 1.3;
+  margin: 10px 0 0;
+  text-align: justify;
+}
+.bo .sigs {
+  display: flex;
+  gap: 24px;
+  margin-top: 22px;
+  font:
+    9px Arial,
+    sans-serif;
+}
+.bo .sigs div {
+  flex: 1;
+}
+.bo .sigs .line {
+  display: block;
+  border-bottom: 1px solid #000;
+  height: 24px;
+  margin-bottom: 2px;
+}

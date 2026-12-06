@@ -1,0 +1,145 @@
+/* An independent shop's estimate from shop-management software: panels, tagged lines, a summary. */
+.se {
+  font-family: Calibri, "Segoe UI", Arial, sans-serif;
+  font-size: 13.5px;
+  color: #222;
+  padding: 34px 40px;
+}
+.se header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  background: #2f3e46;
+  color: #fff;
+  margin: -34px -40px 16px;
+  padding: 24px 40px;
+}
+.se .dname {
+  font:
+    700 23px "Trebuchet MS",
+    Arial,
+    sans-serif;
+}
+.se .addr {
+  color: #cfd8dc;
+  font-size: 12.5px;
+}
+.se .doc {
+  text-align: right;
+}
+.se .doc .t {
+  font-size: 26px;
+  font-weight: 300;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+}
+.se .panels {
+  display: flex;
+  gap: 14px;
+}
+.se .p {
+  flex: 1;
+  background: #f4f6f7;
+  border-radius: 6px;
+  padding: 8px 14px;
+  line-height: 1.45;
+}
+.se h4 {
+  margin: 0 0 3px;
+  color: #52796f;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+}
+.se .items {
+  width: 100%;
+  margin-top: 16px;
+}
+.se .items td {
+  padding: 5px 6px;
+  border-bottom: 1px solid #e3e7e9;
+  vertical-align: top;
+}
+.se .items .th td {
+  font-size: 11px;
+  color: #52796f;
+  text-transform: uppercase;
+  border-bottom: 2px solid #52796f;
+}
+.se .items .job td {
+  background: #eef3f1;
+  font-weight: 700;
+  color: #2f3e46;
+}
+.se .tag {
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  color: #fff;
+}
+.se .tag.p {
+  background: #84a98c;
+}
+.se .tag.l {
+  background: #52796f;
+}
+.se .pn {
+  color: #888;
+  font-size: 11px;
+}
+.se .lower {
+  display: flex;
+  gap: 24px;
+  margin-top: 16px;
+}
+.se .note {
+  flex: 1;
+  font-size: 11.5px;
+  color: #444;
+  line-height: 1.4;
+}
+.se .note p {
+  margin: 0 0 8px;
+}
+.se .flstmt {
+  font-weight: 700;
+  color: #222;
+}
+.se .notes {
+  background: #fffbea;
+  border: 1px solid #efe3a8;
+  padding: 4px 10px;
+  border-radius: 4px;
+  margin-bottom: 8px;
+}
+.se .sig {
+  margin-top: 18px;
+  font-size: 11px;
+  color: #555;
+}
+.se .sig .line {
+  display: block;
+  border-bottom: 1px solid #333;
+  height: 22px;
+  width: 260px;
+}
+.se .summary {
+  width: 300px;
+}
+.se .summary .r {
+  display: flex;
+  justify-content: space-between;
+  padding: 4px 4px;
+  border-bottom: 1px solid #e3e7e9;
+}
+.se .summary .r.b {
+  font-weight: 700;
+}
+.se .summary .r.grand {
+  font-weight: 700;
+  font-size: 17px;
+  background: #2f3e46;
+  color: #fff;
+  padding: 8px 8px;
+  border-radius: 4px;
+}

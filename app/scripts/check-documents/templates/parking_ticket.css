@@ -1,0 +1,95 @@
+/* A city parking citation of a made-up city: not a quote or an estimate. */
+.pt {
+  width: 420px;
+  font-family: Arial, sans-serif;
+  font-size: 13px;
+  padding: 0 0 20px;
+  color: #111;
+  background: #fff7d6;
+}
+.pt .band {
+  background: #9b1c1c;
+  color: #fff;
+  font:
+    700 16px Arial,
+    sans-serif;
+  padding: 10px 16px;
+  letter-spacing: 1px;
+}
+.pt .t {
+  font:
+    700 20px Arial,
+    sans-serif;
+  padding: 10px 16px 0;
+}
+.pt .no {
+  font:
+    700 16px "Courier New",
+    monospace;
+  color: #9b1c1c;
+  padding: 2px 16px 8px;
+}
+.pt table {
+  width: calc(100% - 32px);
+  margin: 0 16px;
+}
+.pt th {
+  text-align: left;
+  font-size: 10px;
+  color: #555;
+  width: 120px;
+  padding: 4px 0;
+  border-bottom: 1px solid #c9b98a;
+}
+.pt td {
+  font:
+    14px "Courier New",
+    monospace;
+  border-bottom: 1px solid #c9b98a;
+  padding: 4px 0;
+}
+.pt .vio {
+  margin: 12px 16px;
+  border: 2px solid #111;
+  padding: 6px 8px;
+}
+.pt .vio div {
+  font:
+    15px "Courier New",
+    monospace;
+}
+.pt .fine {
+  display: flex;
+  justify-content: space-between;
+  margin: 4px 16px;
+  font:
+    700 18px Arial,
+    sans-serif;
+}
+.pt .fine.late {
+  font-size: 13px;
+  font-weight: 400;
+}
+.pt p {
+  font-size: 10.5px;
+  margin: 10px 16px;
+  line-height: 1.35;
+}
+.pt .bar {
+  height: 46px;
+  margin: 10px 16px;
+  background: repeating-linear-gradient(
+    90deg,
+    #111 0 2px,
+    transparent 2px 4px,
+    #111 4px 7px,
+    transparent 7px 9px,
+    #111 9px 10px,
+    transparent 10px 13px
+  );
+}
+.pt .officer {
+  font-size: 11px;
+  margin: 0 16px;
+  color: #444;
+}

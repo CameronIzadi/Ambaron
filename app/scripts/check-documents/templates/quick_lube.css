@@ -1,0 +1,69 @@
+/* A quick-lube invoice on a narrow thermal roll. */
+.ql {
+  width: 400px;
+  font-family: Consolas, "Lucida Console", monospace;
+  font-size: 13px;
+  padding: 22px 20px 30px;
+  color: #2a2a2a;
+  background: #fbfbf8;
+  line-height: 1.35;
+}
+.ql .c {
+  text-align: center;
+}
+.ql .dname {
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: 1px;
+}
+.ql .doc {
+  margin: 8px 0;
+  font-weight: 700;
+}
+.ql .kv,
+.ql .r {
+  display: flex;
+  justify-content: space-between;
+}
+.ql .r.b {
+  font-weight: 700;
+}
+.ql .r.grand {
+  font-weight: 700;
+  font-size: 16px;
+  border-top: 1px dashed #333;
+  padding-top: 3px;
+  margin-top: 3px;
+}
+.ql .hr {
+  border-top: 1px dashed #333;
+  margin: 7px 0;
+}
+.ql .it {
+  margin-bottom: 5px;
+}
+.ql .it .q {
+  padding-left: 14px;
+  display: inline-block;
+  width: 74%;
+}
+.ql .it .t {
+  display: inline-block;
+  width: 25%;
+  text-align: right;
+}
+.ql .flstmt {
+  font-size: 11px;
+  margin-top: 8px;
+}
+.ql .notes {
+  font-size: 12px;
+  margin-top: 6px;
+}
+.ql .notes p {
+  margin: 2px 0;
+}
+.ql .thanks {
+  margin-top: 12px;
+  font-weight: 700;
+}

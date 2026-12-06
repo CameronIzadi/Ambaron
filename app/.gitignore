@@ -17,3 +17,7 @@ Thumbs.db
 
 # Results of npm run eval, which go here by default
 eval-results/
+
+# The free check's test pictures, made again by scripts/check-documents/make_documents.py.
+# Their answer keys (case.json) are committed.
+eval/check/*/page-*
