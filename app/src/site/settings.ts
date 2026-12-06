@@ -24,6 +24,8 @@ export type SiteSettings = Pick<
   | "QUIET_HOURS_START"
   | "QUIET_HOURS_END"
   | "UNASKED_TEXTS_PER_DAY"
+  | "CHECK_KEEP_DAYS"
+  | "CHECK_LINES_KEEP_DAYS"
 >;
 
 /** The loader's defaults. An empty environment reads nothing from this process. */

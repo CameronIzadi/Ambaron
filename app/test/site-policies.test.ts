@@ -12,6 +12,7 @@ import { CONSENT_LINE } from "../src/account/pages.js";
 import { LINK_LIFE_MINUTES, SESSION_IDLE_MS, SESSION_LIFE_MS } from "../src/account/service.js";
 import { SIGNUP_LIFE_MS } from "../src/account/signups.js";
 import { NOTIFIED_KEEP_DAYS } from "../src/billing/pass-waitlist.js";
+import { ATTEMPTS_KEEP_MS } from "../src/check/store.js";
 import { loadConfig } from "../src/config.js";
 import type { Database } from "../src/db/client.js";
 import { signinLinks } from "../src/db/schema.js";
@@ -274,6 +275,8 @@ describe("the periods the privacy page states", () => {
       "google-cookie": GOOGLE_COOKIE_LIFE_MS,
       // How recent a sign-in "Delete my data" asks for (docs/account.md, "Delete my data").
       "delete-fresh": DELETE_FRESH_MS,
+      // How long the free check keeps a network address's hash for its limits (docs/check.md).
+      "check-attempt": ATTEMPTS_KEEP_MS,
     };
     // The one period no constant names, a sign-in link's record, is held by the next test.
     expect([...found.keys()].sort()).toEqual([...Object.keys(inCode), "link-kept"].sort());
