@@ -283,6 +283,7 @@ def build(browser, spec, out_dir: Path, seed: int):
             labels[f[0]] = f[1]
         case["cutOff"] = sorted(f"{fid} ({labels.get(fid, '')})".replace(" ()", "") for fid in gone)
     validate_case(case)
+    written = eval_format(case)
 
     d = out_dir / spec.id
     d.mkdir(parents=True, exist_ok=True)
@@ -290,8 +291,32 @@ def build(browser, spec, out_dir: Path, seed: int):
         old.unlink()
     for i, data in enumerate(jpgs, start=1):
         (d / f"page-{i}.jpg").write_bytes(data)
-    (d / "case.json").write_text(dump_json(case) + "\n", encoding="utf-8", newline="")
+    (d / "case.json").write_text(dump_json(written) + "\n", encoding="utf-8", newline="")
     return case, [len(j) for j in jpgs]
+
+
+def eval_format(case: dict) -> dict:
+    """The validated key in the eval's case format (app/eval/check/README.md, "case.json").
+
+    The eval reads id, description, input, kindHint and expected; expected wraps the reading as
+    a reader returns it. Our own keys (the state, degradations, plantedErrors, cutOff) follow;
+    the eval's schema lets them through and ignores them.
+    """
+    if case["kind"] == "none":
+        expected = {"kind": "none", **case["expected"]}
+    else:
+        expected = {"kind": case["kind"], "reading": case["expected"]}
+    out = {
+        "id": case["id"],
+        "description": case["description"],
+        "input": {"pages": [f"page-{i}.jpg" for i in range(1, case["pages"] + 1)]},
+        "kindHint": None,
+        "expected": expected,
+    }
+    for k in ("dealerState", "shopState", "degradations", "plantedErrors", "cutOff"):
+        if k in case:
+            out[k] = case[k]
+    return out
 
 
 def dump_json(value, indent: int = 0, column: int = 0) -> str:

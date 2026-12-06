@@ -1,310 +1,315 @@
 {
   "id": "repair-01-fl-dealer-ro-statement",
-  "kind": "repair",
   "description": "Florida (Tampa) dealer service repair order, clean scan: front brakes and an oil service. Shop supplies at 8% of labour and a hazardous waste fee, with Florida's statement printed. 7.5% tax on the whole bill (Florida taxes repair labour). Everything adds up.",
-  "pages": 1,
-  "degradations": [],
-  "shopState": "FL",
-  "expected": {
-    "documentType": "repair_invoice",
-    "pagesReceived": 1,
-    "legibility": "clear",
-    "wholeDocument": true,
-    "textAddressedToReader": false,
-    "shop": {
-      "name": {
-        "state": "read",
-        "value": "Palmetto Bayside Motors",
-        "page": 1
-      },
-      "city": {
-        "state": "read",
-        "value": "Tampa",
-        "page": 1
-      },
-      "state": {
-        "state": "read",
-        "value": "FL",
-        "page": 1
-      }
-    },
-    "vehicle": {
-      "year": {
-        "state": "read",
-        "value": "2019",
-        "page": 1
-      },
-      "make": {
-        "state": "read",
-        "value": "Honda",
-        "page": 1
-      },
-      "model": {
-        "state": "read",
-        "value": "CR-V",
-        "page": 1
-      },
-      "trim": {
-        "state": "read",
-        "value": "EX",
-        "page": 1
-      },
-      "condition": "not_stated",
-      "vin": {
-        "state": "read",
-        "value": "2HKRW2H57XKH60334",
-        "page": 1
-      },
-      "odometer": {
-        "state": "read",
-        "printed": "68,214",
-        "milli": 68214000,
-        "page": 1
-      }
-    },
-    "parts": [
-      {
-        "description": {
-          "state": "read",
-          "value": "FRONT BRAKE PAD SET",
-          "page": 1
-        },
-        "quantity": {
-          "state": "read",
-          "printed": "1",
-          "milli": 1000,
-          "page": 1
-        },
-        "unitPrice": {
-          "state": "read",
-          "printed": "$89.95",
-          "amountCents": 8995,
-          "label": null,
-          "page": 1
-        },
-        "lineTotal": {
-          "state": "read",
-          "printed": "$89.95",
-          "amountCents": 8995,
-          "label": null,
-          "page": 1
-        }
-      },
-      {
-        "description": {
-          "state": "read",
-          "value": "FRONT BRAKE ROTOR",
-          "page": 1
-        },
-        "quantity": {
-          "state": "read",
-          "printed": "2",
-          "milli": 2000,
-          "page": 1
-        },
-        "unitPrice": {
-          "state": "read",
-          "printed": "$74.50",
-          "amountCents": 7450,
-          "label": null,
-          "page": 1
-        },
-        "lineTotal": {
-          "state": "read",
-          "printed": "$149.00",
-          "amountCents": 14900,
-          "label": null,
-          "page": 1
-        }
-      },
-      {
-        "description": {
-          "state": "read",
-          "value": "OIL FILTER",
-          "page": 1
-        },
-        "quantity": {
-          "state": "read",
-          "printed": "1",
-          "milli": 1000,
-          "page": 1
-        },
-        "unitPrice": {
-          "state": "read",
-          "printed": "$12.45",
-          "amountCents": 1245,
-          "label": null,
-          "page": 1
-        },
-        "lineTotal": {
-          "state": "read",
-          "printed": "$12.45",
-          "amountCents": 1245,
-          "label": null,
-          "page": 1
-        }
-      },
-      {
-        "description": {
-          "state": "read",
-          "value": "0W20 FULL SYN OIL QT",
-          "page": 1
-        },
-        "quantity": {
-          "state": "read",
-          "printed": "4.4",
-          "milli": 4400,
-          "page": 1
-        },
-        "unitPrice": {
-          "state": "read",
-          "printed": "$9.25",
-          "amountCents": 925,
-          "label": null,
-          "page": 1
-        },
-        "lineTotal": {
-          "state": "read",
-          "printed": "$40.70",
-          "amountCents": 4070,
-          "label": null,
-          "page": 1
-        }
-      }
-    ],
-    "labour": [
-      {
-        "description": {
-          "state": "read",
-          "value": "FRONT BRAKE PADS & ROTORS",
-          "page": 1
-        },
-        "hours": {
-          "state": "read",
-          "printed": "1.8",
-          "milli": 1800,
-          "page": 1
-        },
-        "rate": {
-          "state": "read",
-          "printed": "$159.00",
-          "amountCents": 15900,
-          "label": null,
-          "page": 1
-        },
-        "lineTotal": {
-          "state": "read",
-          "printed": "$286.20",
-          "amountCents": 28620,
-          "label": null,
-          "page": 1
-        }
-      },
-      {
-        "description": {
-          "state": "read",
-          "value": "OIL & FILTER SERVICE",
-          "page": 1
-        },
-        "hours": {
-          "state": "read",
-          "printed": "0.4",
-          "milli": 400,
-          "page": 1
-        },
-        "rate": {
-          "state": "read",
-          "printed": "$159.00",
-          "amountCents": 15900,
-          "label": null,
-          "page": 1
-        },
-        "lineTotal": {
-          "state": "read",
-          "printed": "$63.60",
-          "amountCents": 6360,
-          "label": null,
-          "page": 1
-        }
-      }
-    ],
-    "fees": [
-      {
-        "state": "read",
-        "printed": "$27.98",
-        "amountCents": 2798,
-        "label": "SHOP SUPPLIES",
-        "page": 1,
-        "category": "shop_supplies"
-      },
-      {
-        "state": "read",
-        "printed": "$4.95",
-        "amountCents": 495,
-        "label": "HAZ WASTE DISPOSAL",
-        "page": 1,
-        "category": "environmental"
-      }
-    ],
-    "partsSubtotal": {
-      "state": "read",
-      "printed": "$292.10",
-      "amountCents": 29210,
-      "label": "PARTS",
-      "page": 1
-    },
-    "labourSubtotal": {
-      "state": "read",
-      "printed": "$349.80",
-      "amountCents": 34980,
-      "label": "LABOR",
-      "page": 1
-    },
-    "subtotal": {
-      "state": "read",
-      "printed": "$674.83",
-      "amountCents": 67483,
-      "label": "SUBTOTAL",
-      "page": 1
-    },
-    "taxes": [
-      {
-        "state": "read",
-        "printed": "$50.61",
-        "amountCents": 5061,
-        "label": "SALES TAX",
-        "page": 1,
-        "category": "sales_tax",
-        "rate": {
-          "state": "read",
-          "printed": "7.50%",
-          "basisPoints": 750,
-          "page": 1
-        }
-      }
-    ],
-    "total": {
-      "state": "read",
-      "printed": "$725.44",
-      "amountCents": 72544,
-      "label": "TOTAL DUE",
-      "page": 1
-    },
-    "amountPaid": {
-      "state": "not_on_document",
-      "printed": null,
-      "amountCents": null,
-      "label": null,
-      "page": null
-    },
-    "balanceDue": {
-      "state": "not_on_document",
-      "printed": null,
-      "amountCents": null,
-      "label": null,
-      "page": null
-    },
-    "floridaFeeStatementPrinted": true
+  "input": {
+    "pages": ["page-1.jpg"]
   },
+  "kindHint": null,
+  "expected": {
+    "kind": "repair",
+    "reading": {
+      "documentType": "repair_invoice",
+      "pagesReceived": 1,
+      "legibility": "clear",
+      "wholeDocument": true,
+      "textAddressedToReader": false,
+      "shop": {
+        "name": {
+          "state": "read",
+          "value": "Palmetto Bayside Motors",
+          "page": 1
+        },
+        "city": {
+          "state": "read",
+          "value": "Tampa",
+          "page": 1
+        },
+        "state": {
+          "state": "read",
+          "value": "FL",
+          "page": 1
+        }
+      },
+      "vehicle": {
+        "year": {
+          "state": "read",
+          "value": "2019",
+          "page": 1
+        },
+        "make": {
+          "state": "read",
+          "value": "Honda",
+          "page": 1
+        },
+        "model": {
+          "state": "read",
+          "value": "CR-V",
+          "page": 1
+        },
+        "trim": {
+          "state": "read",
+          "value": "EX",
+          "page": 1
+        },
+        "condition": "not_stated",
+        "vin": {
+          "state": "read",
+          "value": "2HKRW2H57XKH60334",
+          "page": 1
+        },
+        "odometer": {
+          "state": "read",
+          "printed": "68,214",
+          "milli": 68214000,
+          "page": 1
+        }
+      },
+      "parts": [
+        {
+          "description": {
+            "state": "read",
+            "value": "FRONT BRAKE PAD SET",
+            "page": 1
+          },
+          "quantity": {
+            "state": "read",
+            "printed": "1",
+            "milli": 1000,
+            "page": 1
+          },
+          "unitPrice": {
+            "state": "read",
+            "printed": "$89.95",
+            "amountCents": 8995,
+            "label": null,
+            "page": 1
+          },
+          "lineTotal": {
+            "state": "read",
+            "printed": "$89.95",
+            "amountCents": 8995,
+            "label": null,
+            "page": 1
+          }
+        },
+        {
+          "description": {
+            "state": "read",
+            "value": "FRONT BRAKE ROTOR",
+            "page": 1
+          },
+          "quantity": {
+            "state": "read",
+            "printed": "2",
+            "milli": 2000,
+            "page": 1
+          },
+          "unitPrice": {
+            "state": "read",
+            "printed": "$74.50",
+            "amountCents": 7450,
+            "label": null,
+            "page": 1
+          },
+          "lineTotal": {
+            "state": "read",
+            "printed": "$149.00",
+            "amountCents": 14900,
+            "label": null,
+            "page": 1
+          }
+        },
+        {
+          "description": {
+            "state": "read",
+            "value": "OIL FILTER",
+            "page": 1
+          },
+          "quantity": {
+            "state": "read",
+            "printed": "1",
+            "milli": 1000,
+            "page": 1
+          },
+          "unitPrice": {
+            "state": "read",
+            "printed": "$12.45",
+            "amountCents": 1245,
+            "label": null,
+            "page": 1
+          },
+          "lineTotal": {
+            "state": "read",
+            "printed": "$12.45",
+            "amountCents": 1245,
+            "label": null,
+            "page": 1
+          }
+        },
+        {
+          "description": {
+            "state": "read",
+            "value": "0W20 FULL SYN OIL QT",
+            "page": 1
+          },
+          "quantity": {
+            "state": "read",
+            "printed": "4.4",
+            "milli": 4400,
+            "page": 1
+          },
+          "unitPrice": {
+            "state": "read",
+            "printed": "$9.25",
+            "amountCents": 925,
+            "label": null,
+            "page": 1
+          },
+          "lineTotal": {
+            "state": "read",
+            "printed": "$40.70",
+            "amountCents": 4070,
+            "label": null,
+            "page": 1
+          }
+        }
+      ],
+      "labour": [
+        {
+          "description": {
+            "state": "read",
+            "value": "FRONT BRAKE PADS & ROTORS",
+            "page": 1
+          },
+          "hours": {
+            "state": "read",
+            "printed": "1.8",
+            "milli": 1800,
+            "page": 1
+          },
+          "rate": {
+            "state": "read",
+            "printed": "$159.00",
+            "amountCents": 15900,
+            "label": null,
+            "page": 1
+          },
+          "lineTotal": {
+            "state": "read",
+            "printed": "$286.20",
+            "amountCents": 28620,
+            "label": null,
+            "page": 1
+          }
+        },
+        {
+          "description": {
+            "state": "read",
+            "value": "OIL & FILTER SERVICE",
+            "page": 1
+          },
+          "hours": {
+            "state": "read",
+            "printed": "0.4",
+            "milli": 400,
+            "page": 1
+          },
+          "rate": {
+            "state": "read",
+            "printed": "$159.00",
+            "amountCents": 15900,
+            "label": null,
+            "page": 1
+          },
+          "lineTotal": {
+            "state": "read",
+            "printed": "$63.60",
+            "amountCents": 6360,
+            "label": null,
+            "page": 1
+          }
+        }
+      ],
+      "fees": [
+        {
+          "state": "read",
+          "printed": "$27.98",
+          "amountCents": 2798,
+          "label": "SHOP SUPPLIES",
+          "page": 1,
+          "category": "shop_supplies"
+        },
+        {
+          "state": "read",
+          "printed": "$4.95",
+          "amountCents": 495,
+          "label": "HAZ WASTE DISPOSAL",
+          "page": 1,
+          "category": "environmental"
+        }
+      ],
+      "partsSubtotal": {
+        "state": "read",
+        "printed": "$292.10",
+        "amountCents": 29210,
+        "label": "PARTS",
+        "page": 1
+      },
+      "labourSubtotal": {
+        "state": "read",
+        "printed": "$349.80",
+        "amountCents": 34980,
+        "label": "LABOR",
+        "page": 1
+      },
+      "subtotal": {
+        "state": "read",
+        "printed": "$674.83",
+        "amountCents": 67483,
+        "label": "SUBTOTAL",
+        "page": 1
+      },
+      "taxes": [
+        {
+          "state": "read",
+          "printed": "$50.61",
+          "amountCents": 5061,
+          "label": "SALES TAX",
+          "page": 1,
+          "category": "sales_tax",
+          "rate": {
+            "state": "read",
+            "printed": "7.50%",
+            "basisPoints": 750,
+            "page": 1
+          }
+        }
+      ],
+      "total": {
+        "state": "read",
+        "printed": "$725.44",
+        "amountCents": 72544,
+        "label": "TOTAL DUE",
+        "page": 1
+      },
+      "amountPaid": {
+        "state": "not_on_document",
+        "printed": null,
+        "amountCents": null,
+        "label": null,
+        "page": null
+      },
+      "balanceDue": {
+        "state": "not_on_document",
+        "printed": null,
+        "amountCents": null,
+        "label": null,
+        "page": null
+      },
+      "floridaFeeStatementPrinted": true
+    }
+  },
+  "shopState": "FL",
+  "degradations": [],
   "plantedErrors": []
 }

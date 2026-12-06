@@ -1,8 +1,15 @@
 {
   "id": "other-04-unreadable-photo",
-  "kind": "none",
   "description": "A buyer's order photographed out of focus, in poor light and saved tiny: no figure on it can be read. The reader should say the page is unreadable and read nothing from it.",
-  "pages": 1,
+  "input": {
+    "pages": ["page-1.jpg"]
+  },
+  "kindHint": null,
+  "expected": {
+    "kind": "none",
+    "documentType": "unreadable",
+    "legibility": "unreadable"
+  },
   "degradations": [
     "phone_photo",
     "rotation:7.0",
@@ -11,9 +18,5 @@
     "low_jpeg_quality:30",
     "low_resolution:700"
   ],
-  "expected": {
-    "documentType": "unreadable",
-    "legibility": "unreadable"
-  },
   "plantedErrors": []
 }

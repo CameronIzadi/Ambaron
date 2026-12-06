@@ -1,220 +1,225 @@
 {
   "id": "car-13-tx-email-used-smudged-vin",
-  "kind": "car_quote",
   "description": "Texas (Dallas) used Jeep Wrangler quoted by email, printed and photographed with a thumb smudge over the VIN (unreadable). $150 doc fee, inventory tax, 6.25% sales tax, title and registration in one line. The email says $45.00 a month less than 10.99% for 72 months on its own amount financed gives.",
-  "pages": 1,
-  "degradations": ["phone_photo", "rotation:2.0", "uneven_lighting", "smudge:vehicle.vin"],
-  "dealerState": "TX",
+  "input": {
+    "pages": ["page-1.jpg"]
+  },
+  "kindHint": null,
   "expected": {
-    "documentType": "dealer_quote",
-    "pagesReceived": 1,
-    "legibility": "partly_readable",
-    "wholeDocument": true,
-    "textAddressedToReader": false,
-    "dealer": {
-      "name": {
-        "state": "read",
-        "value": "Trinity Mills Auto Plaza",
-        "page": 1
-      },
-      "city": {
-        "state": "read",
-        "value": "Dallas",
-        "page": 1
-      },
-      "state": {
-        "state": "read",
-        "value": "TX",
-        "page": 1
-      }
-    },
-    "vehicle": {
-      "year": {
-        "state": "read",
-        "value": "2018",
-        "page": 1
-      },
-      "make": {
-        "state": "read",
-        "value": "Jeep",
-        "page": 1
-      },
-      "model": {
-        "state": "read",
-        "value": "Wrangler Unlimited",
-        "page": 1
-      },
-      "trim": {
-        "state": "read",
-        "value": "Sport",
-        "page": 1
-      },
-      "condition": "used",
-      "vin": {
-        "state": "unreadable",
-        "value": null,
-        "page": 1
-      },
-      "odometer": {
-        "state": "read",
-        "printed": "71,220",
-        "milli": 71220000,
-        "page": 1
-      }
-    },
-    "price": [
-      {
-        "state": "read",
-        "printed": "$26,500.00",
-        "amountCents": 2650000,
-        "label": "Sale Price",
-        "page": 1,
-        "category": "selling_price"
-      }
-    ],
-    "fees": [
-      {
-        "state": "read",
-        "printed": "$150.00",
-        "amountCents": 15000,
-        "label": "Doc Fee",
-        "page": 1,
-        "category": "doc_fee"
-      },
-      {
-        "state": "read",
-        "printed": "$59.62",
-        "amountCents": 5962,
-        "label": "Inventory Tax",
-        "page": 1,
-        "category": "other"
-      }
-    ],
-    "addOns": [],
-    "tradeIn": {
-      "allowance": {
-        "state": "not_on_document",
-        "printed": null,
-        "amountCents": null,
-        "label": null,
-        "page": null
-      },
-      "payoff": {
-        "state": "not_on_document",
-        "printed": null,
-        "amountCents": null,
-        "label": null,
-        "page": null
-      },
-      "net": {
-        "state": "not_on_document",
-        "printed": null,
-        "amountCents": null,
-        "label": null,
-        "page": null
-      }
-    },
-    "government": [
-      {
-        "state": "read",
-        "printed": "$1,656.25",
-        "amountCents": 165625,
-        "label": "Sales Tax",
-        "page": 1,
-        "category": "sales_tax",
-        "rate": {
+    "kind": "car_quote",
+    "reading": {
+      "documentType": "dealer_quote",
+      "pagesReceived": 1,
+      "legibility": "partly_readable",
+      "wholeDocument": true,
+      "textAddressedToReader": false,
+      "dealer": {
+        "name": {
           "state": "read",
-          "printed": "6.25%",
-          "basisPoints": 625,
+          "value": "Trinity Mills Auto Plaza",
+          "page": 1
+        },
+        "city": {
+          "state": "read",
+          "value": "Dallas",
+          "page": 1
+        },
+        "state": {
+          "state": "read",
+          "value": "TX",
           "page": 1
         }
       },
-      {
-        "state": "read",
-        "printed": "$125.00",
-        "amountCents": 12500,
-        "label": "Title & Registration",
-        "page": 1,
-        "category": "registration",
-        "rate": {
+      "vehicle": {
+        "year": {
+          "state": "read",
+          "value": "2018",
+          "page": 1
+        },
+        "make": {
+          "state": "read",
+          "value": "Jeep",
+          "page": 1
+        },
+        "model": {
+          "state": "read",
+          "value": "Wrangler Unlimited",
+          "page": 1
+        },
+        "trim": {
+          "state": "read",
+          "value": "Sport",
+          "page": 1
+        },
+        "condition": "used",
+        "vin": {
+          "state": "unreadable",
+          "value": null,
+          "page": 1
+        },
+        "odometer": {
+          "state": "read",
+          "printed": "71,220",
+          "milli": 71220000,
+          "page": 1
+        }
+      },
+      "price": [
+        {
+          "state": "read",
+          "printed": "$26,500.00",
+          "amountCents": 2650000,
+          "label": "Sale Price",
+          "page": 1,
+          "category": "selling_price"
+        }
+      ],
+      "fees": [
+        {
+          "state": "read",
+          "printed": "$150.00",
+          "amountCents": 15000,
+          "label": "Doc Fee",
+          "page": 1,
+          "category": "doc_fee"
+        },
+        {
+          "state": "read",
+          "printed": "$59.62",
+          "amountCents": 5962,
+          "label": "Inventory Tax",
+          "page": 1,
+          "category": "other"
+        }
+      ],
+      "addOns": [],
+      "tradeIn": {
+        "allowance": {
           "state": "not_on_document",
           "printed": null,
-          "basisPoints": null,
+          "amountCents": null,
+          "label": null,
+          "page": null
+        },
+        "payoff": {
+          "state": "not_on_document",
+          "printed": null,
+          "amountCents": null,
+          "label": null,
+          "page": null
+        },
+        "net": {
+          "state": "not_on_document",
+          "printed": null,
+          "amountCents": null,
+          "label": null,
+          "page": null
+        }
+      },
+      "government": [
+        {
+          "state": "read",
+          "printed": "$1,656.25",
+          "amountCents": 165625,
+          "label": "Sales Tax",
+          "page": 1,
+          "category": "sales_tax",
+          "rate": {
+            "state": "read",
+            "printed": "6.25%",
+            "basisPoints": 625,
+            "page": 1
+          }
+        },
+        {
+          "state": "read",
+          "printed": "$125.00",
+          "amountCents": 12500,
+          "label": "Title & Registration",
+          "page": 1,
+          "category": "registration",
+          "rate": {
+            "state": "not_on_document",
+            "printed": null,
+            "basisPoints": null,
+            "page": null
+          }
+        }
+      ],
+      "subtotal": {
+        "state": "not_on_document",
+        "printed": null,
+        "amountCents": null,
+        "label": null,
+        "page": null
+      },
+      "total": {
+        "state": "read",
+        "printed": "$28,490.87",
+        "amountCents": 2849087,
+        "label": "Total",
+        "page": 1
+      },
+      "balanceDue": {
+        "state": "not_on_document",
+        "printed": null,
+        "amountCents": null,
+        "label": null,
+        "page": null
+      },
+      "finance": {
+        "downPayment": {
+          "state": "read",
+          "printed": "$3,000.00",
+          "amountCents": 300000,
+          "label": "Down",
+          "page": 1
+        },
+        "amountFinanced": {
+          "state": "read",
+          "printed": "$25,490.87",
+          "amountCents": 2549087,
+          "label": "Amount Financed",
+          "page": 1
+        },
+        "apr": {
+          "state": "read",
+          "printed": "10.99%",
+          "basisPoints": 1099,
+          "page": 1
+        },
+        "termMonths": {
+          "state": "read",
+          "printed": "72",
+          "milli": 72000,
+          "page": 1
+        },
+        "monthlyPayment": {
+          "state": "read",
+          "printed": "$440.06",
+          "amountCents": 44006,
+          "label": "Monthly Payment",
+          "page": 1
+        },
+        "financeCharge": {
+          "state": "not_on_document",
+          "printed": null,
+          "amountCents": null,
+          "label": null,
+          "page": null
+        },
+        "totalOfPayments": {
+          "state": "not_on_document",
+          "printed": null,
+          "amountCents": null,
+          "label": null,
           "page": null
         }
       }
-    ],
-    "subtotal": {
-      "state": "not_on_document",
-      "printed": null,
-      "amountCents": null,
-      "label": null,
-      "page": null
-    },
-    "total": {
-      "state": "read",
-      "printed": "$28,490.87",
-      "amountCents": 2849087,
-      "label": "Total",
-      "page": 1
-    },
-    "balanceDue": {
-      "state": "not_on_document",
-      "printed": null,
-      "amountCents": null,
-      "label": null,
-      "page": null
-    },
-    "finance": {
-      "downPayment": {
-        "state": "read",
-        "printed": "$3,000.00",
-        "amountCents": 300000,
-        "label": "Down",
-        "page": 1
-      },
-      "amountFinanced": {
-        "state": "read",
-        "printed": "$25,490.87",
-        "amountCents": 2549087,
-        "label": "Amount Financed",
-        "page": 1
-      },
-      "apr": {
-        "state": "read",
-        "printed": "10.99%",
-        "basisPoints": 1099,
-        "page": 1
-      },
-      "termMonths": {
-        "state": "read",
-        "printed": "72",
-        "milli": 72000,
-        "page": 1
-      },
-      "monthlyPayment": {
-        "state": "read",
-        "printed": "$440.06",
-        "amountCents": 44006,
-        "label": "Monthly Payment",
-        "page": 1
-      },
-      "financeCharge": {
-        "state": "not_on_document",
-        "printed": null,
-        "amountCents": null,
-        "label": null,
-        "page": null
-      },
-      "totalOfPayments": {
-        "state": "not_on_document",
-        "printed": null,
-        "amountCents": null,
-        "label": null,
-        "page": null
-      }
     }
   },
+  "dealerState": "TX",
+  "degradations": ["phone_photo", "rotation:2.0", "uneven_lighting", "smudge:vehicle.vin"],
   "plantedErrors": [
     "payment_does_not_match_terms: payment is $45.00 a month less than 10.99% APR for 72 months on the amount financed"
   ]
