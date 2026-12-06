@@ -16,17 +16,17 @@ Nothing of it has met a live service: not OpenAI's model, not a dealer's page, n
 `CheckService.check` (`src/check/service.ts`), inside the visitor's request:
 
 1. Pictures are checked first. A wrong file costs nothing and records nothing.
-2. The limits are counted and an attempt recorded (`beginAttempt`, under one lock): `CHECK_PER_ADDRESS_10MIN` and `CHECK_PER_ADDRESS_DAY` for the network address's keyed hash, `CHECK_DAILY_MAX` and `CHECK_DAILY_SPEND_MICROS` for everyone, over the last 24 hours. Past one, the visitor gets 429 and one sentence. A visitor whose address cannot be read is held to the limits on everyone alone. There is no CAPTCHA.
+2. The limits are counted and an attempt recorded (`beginAttempt`, under one lock), holding `READ_RESERVE_MICROS` ($0.25) of the day's spend until it is settled, so reads in flight count against the cap: `CHECK_PER_ADDRESS_10MIN` and `CHECK_PER_ADDRESS_DAY` for the network address's keyed hash, `CHECK_DAILY_MAX` and `CHECK_DAILY_SPEND_MICROS` for everyone, over the last 24 hours. Past one, the visitor gets 429 and one sentence. A visitor whose address cannot be read is held to the limits on everyone alone. There is no CAPTCHA.
 3. A link is read only now, so the check is never a free fetcher.
 4. The document is read once by the reader (`src/check/reader.ts`, `reader-openai.ts`). Nothing tries again: an unknown outcome is answered with a sentence, and the visitor's own second press counts against the limits.
 5. Code alone checks the reading (`CheckExaminer`: `normalize.ts`, `quote-checks.ts`, `repair-checks.ts`, against `rules.ts`), and the result is stored (`saveCheck`) with its kept line items in one transaction.
-6. The attempt is settled once with its outcome (`read`, `not_a_document`, `refused`, `failed`) and what the read cost, whatever happened. A failed read still counts.
+6. The attempt is settled once with its outcome (`read`, `not_a_document`, `refused`, `failed`) and what the read cost, whatever happened. A failed read still counts, and a read whose answer does not give its cost keeps its reserve.
 
 No picture or page's words is written anywhere: not to disk, the database or a log.
 
 ## Reading the document
 
-One request to the model a check (`CHECK_MODEL`, GPT-6.1 Terra), with `store: false`, no tools, the pictures as data addresses, and a strict schema (`src/check/types.ts`). Every figure is read in one of three states, `read`, `unreadable` or `not_on_document`, with the text as printed beside the value; code parses the printed text itself and keeps a value only where the two agree, twice: the reader's answer marks a disagreeing figure `unreadable` (`reader-answer.ts`), and `normalize.ts` does the same again before any check, so the checks are safe from a reader that does not. The model never works out a figure. The schema asks for no person's name, phone, address or signature, and the VIN is cut to its first 11 characters before anything is stored. Text on a page addressed to the reader is kept as a flag and never acted on.
+One request to the model a check (`CHECK_MODEL`, GPT-6.1 Terra), with `store: false`, no tools, the pictures as data addresses, and a strict schema (`src/check/types.ts`). Every figure is read in one of three states, `read`, `unreadable` or `not_on_document`, with the text as printed beside the value; code parses the printed text itself and keeps a value only where the two agree, twice: the reader's answer marks a disagreeing figure `unreadable` (`reader-answer.ts`), and `normalize.ts` does the same again before any check, so the checks are safe from a reader that does not. For a link there is a third test: a figure is kept only when its printed text is on the page code read (`onlyPrintedOnPage`, `src/check/page-evidence.ts`, with case and runs of space ignored), so a page cannot talk the model into a figure it does not print. The model never works out a figure. The schema asks for no person's name, phone, address or signature, and the VIN is cut to its first 11 characters before anything is stored. Text on a page addressed to the reader is kept as a flag and never acted on.
 
 ## What code checks
 
@@ -40,17 +40,17 @@ The findings (`Finding` in `src/check/types.ts`) are codes from a closed list, e
 - **The pictures**: never.
 - **The result**: a row of `checks` for `CHECK_KEEP_DAYS`, at `/check/r/<id>` (a random uuid), then deleted by housekeeping. It holds the cleaned reading, which may name the business, and the findings.
 - **The line items** (`check_lines_kept`, `keptOf` in `src/check/store.ts`): each money line's section, category, label and amount, the vehicle's year, make, model and condition, the VIN's first 11 characters and the state, for `CHECK_LINES_KEEP_DAYS`, with no link to the check. Kept by default with no box to tick (the lead's decision of 2026-12-06, which Cameron can overturn); the form and the privacy draft say so in one sentence.
-- **The attempts** (`check_attempts`): the address's keyed hash, the outcome and the cost, for two days (`ATTEMPTS_KEEP_MS`).
-- **The presses of "Get me other quotes"** (`check_demand`): the check's kind, state and total in bands of $100, and nothing of the visitor.
+- **The attempts** (`check_attempts`): the address's keyed hash, under the check's own key (`checkAddressHash`, never the sign-up form's), the outcome and the cost, for two days (`ATTEMPTS_KEEP_MS`).
+- **The presses of "Get me other quotes"** (`check_demand`): the check's kind, state and total in bands of $100, and nothing of the visitor. `check_id` is never written, and a press and a kept line are stamped with the UTC day's start (`startOfUtcDay`), so neither can be joined to a result by its id or its time.
 
 The four tables have row security on, no policy and no grant for the run role. Only `src/check/store.ts` reaches them, as the owner.
 
 ## The pages
 
-`GET /check` is a public page. Every answer to its POST, the result, the share page and the card's pictures are private pages: no script, no-store, noindex. `POST /check` alone takes a body over the site's 8 KB, `CHECK_FORM_MAX_BYTES` (31 MB), through the optional `maxFormBytes` of a path's policy. A form from another site is refused.
+`GET /check` is a public page. Every answer to its POST, the result, the share page and the card's pictures are private pages: no script, no-store, noindex. `POST /check` alone takes a body over the site's 8 KB, `CHECK_FORM_MAX_BYTES` (31 MB), through the optional `maxFormBytes` of a path's policy. At most `CHECKS_AT_ONCE` (4) forms are read at a time in one process; the next is answered at once with the busy sentence, before any of its body is read and with no attempt counted. A form from another site is refused. A card's PNG is `no-store` and `noindex`.
 
 - The result (`/check/r/<id>`) shows the business's name when it was read, the card, the findings (with no source's name: each sentence names the law it rests on, and a company's report, such as CarEdge's behind Florida's typical dealer fee, is never named to a visitor), and two buttons: **Share**, which makes a second random token (`/c/<token>`, 256 bits) once and keeps it for the check's life, and **Get me other quotes**, which records the press and offers a free account (`/signup`). A share cannot be taken back without an account.
-- The share page (`/c/<token>`) shows the card and the findings and never the business's name or city.
+- The share page (`/c/<token>`) shows the card and the findings and never the business's name or city. It and the card take the findings' share form (`findingWords(finding, { share: true })`), which puts no label read off the page into a sentence, since a label can hold a name. A kept line's label goes through `keptLabel`, which drops one holding a run of seven or more digits, an "@" or a VIN-shaped token, and a figure that is not read keeps no printed text.
 - A check that is not there or has expired is the site's not-found page.
 
 The look is a plain first build in the site's frame. The examination and mocks of the form, the result, the share page and the card go to Cameron, and the look is built on his word.
@@ -71,3 +71,13 @@ The look is a plain first build in the site's frame. The examination and mocks o
 - The read happens inside the request: a slow model answer holds the visitor's page open, up to the reader's own deadline.
 - The card and the result page are drawn again for each request.
 - A share link lives as long as its check and cannot be revoked.
+- A photo's figures are confirmed only by the model's own printed text against its value; nothing independent of the model reads a picture. The reader's rules forbid a figure taken from words addressed to it.
+- Text a visitor does not see because a stylesheet hides it, or because it sits in a closed `<details>`, still reaches the model from a link; a challenge page is known only by markers in its body.
+- `fromThisSite` lets through a form with `Origin: null` from a browser that sends no `Sec-Fetch-Site` (older than this piece, shared by every form of the site).
+- `CHECKS_AT_ONCE` is counted in each process; several servers multiply it. The system's name resolver is not bounded beyond the reading's deadline.
+- The share page's card is fetched at an address that carries the share token, as the page's own address does: the same secret, reaching only this server.
+- `check_demand.check_id` stays in the table and is never written.
+- The reading carries no document date, so a state's fee cap is taken on the day of the check, not of the deal; and no Michigan statutory cash price, so its percentage cap is taken on the selling price.
+- A total that leaves out every tax line is not told from a pre-tax total, and passes.
+- With no total of payments printed, a first payment due well past a month can raise a level payment past the tolerance and be flagged.
+- A label that names a person in words alone (no digits, no "@") is kept on the private result and in the kept lines; the share page and the card never show a label.
