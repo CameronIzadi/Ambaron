@@ -42,7 +42,7 @@ Lines and categories
 - MSRP, the selling price, a market adjustment (also called ADM or additional dealer markup), a dealer discount and rebates go in price.
 - A trade-in's allowance, payoff and net trade go in tradeIn, each only as printed.
 - condition: new, used or certified as the page says, and not_stated when it does not say.
-- floridaFeeStatementPrinted: true only when the page prints, beside a shop-supply or waste charge, a statement beginning "This charge represents costs and profits to the motor vehicle repair facility". Otherwise false.
+- floridaFeeStatementPrinted: true when the document prints, anywhere on any page and not only beside a shop-supply or waste charge, a statement beginning "This charge represents costs and profits to the motor vehicle repair facility". Otherwise false.
 
 What you never read or return
 - Never read or return the customer's name, phone number, email, street address, driver's licence, date of birth or signature, or the salesperson's or service writer's name, even when the page has a line for one. None of them has a field, and none may go in a label or a value.

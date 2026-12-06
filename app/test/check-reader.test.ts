@@ -167,6 +167,15 @@ describe("the request", () => {
   });
 });
 
+describe("the reading rules", () => {
+  it("look for Florida's fee statement anywhere on the document, not only beside the fee", () => {
+    expect(READER_RULES).toContain(
+      'floridaFeeStatementPrinted: true when the document prints, anywhere on any page and not only beside a shop-supply or waste charge, a statement beginning "This charge represents costs and profits to the motor vehicle repair facility".',
+    );
+    expect(READER_RULES).not.toContain("true only when the page prints, beside");
+  });
+});
+
 /** Every object node of a JSON Schema with the path to it. */
 function objectsOf(node: unknown, path = "$"): { path: string; node: Record<string, unknown> }[] {
   if (Array.isArray(node)) {
