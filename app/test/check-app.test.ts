@@ -44,6 +44,9 @@ describe("the free check in the app", () => {
     expect(html).toContain("From Example Motors");
     // The stand-in's two add-ons are named by code's own words.
     expect(html).toContain("kt-check__finding");
+    // The Florida dealer-fee note rests on CarEdge's report, which a visitor is never told.
+    expect(html).toContain("Dealer fees");
+    expect(html).not.toMatch(/caredge/i);
     expect(await database.db.select().from(checks)).toHaveLength(1);
   });
 });

@@ -87,7 +87,6 @@ export const RESULT_WORDS = {
   checks: "To ask about",
   notes: "Notes",
   none: "Nothing to ask about in the figures we could read.",
-  source: "Source",
   shareHeading: "Share it",
   shareLine: "A share link shows the check without the business's name.",
   shareButton: "Make a share link",
@@ -159,16 +158,14 @@ export function checkFormPage(refusal?: CheckRefusal): string {
   });
 }
 
-function findingsList(findings: readonly Finding[], wordsOf: WordsOf, withSource: boolean): string {
+// No source's citation is printed: a finding's sentence names the law it rests on, and a
+// figure from a company's report (CarEdge, docs/estimate.md) is never named to a visitor.
+function findingsList(findings: readonly Finding[], wordsOf: WordsOf): string {
   return findings
     .map((finding) => {
       const words = wordsOf(finding);
       const detail = words.detail ? `<p>${escapeHtml(words.detail)}</p>` : "";
-      const source =
-        withSource && finding.source
-          ? `<p class="kt-check__source">${escapeHtml(RESULT_WORDS.source)}: ${escapeHtml(finding.source.citation)}</p>`
-          : "";
-      return `<li class="kt-check__finding kt-check__finding--${finding.severity}"><h3>${escapeHtml(words.headline)}</h3>${detail}${source}</li>`;
+      return `<li class="kt-check__finding kt-check__finding--${finding.severity}"><h3>${escapeHtml(words.headline)}</h3>${detail}</li>`;
     })
     .join("\n");
 }
@@ -180,11 +177,11 @@ function findingsSections(stored: StoredCheck, wordsOf: WordsOf): string {
   const checksBody =
     checks.length === 0
       ? `<p>${escapeHtml(r.none)}</p>`
-      : `<ul class="kt-check__findings">${findingsList(checks, wordsOf, true)}</ul>`;
+      : `<ul class="kt-check__findings">${findingsList(checks, wordsOf)}</ul>`;
   const notesBody =
     notes.length === 0
       ? ""
-      : `<h2 class="kt-check__h2">${escapeHtml(r.notes)}</h2><ul class="kt-check__findings">${findingsList(notes, wordsOf, true)}</ul>`;
+      : `<h2 class="kt-check__h2">${escapeHtml(r.notes)}</h2><ul class="kt-check__findings">${findingsList(notes, wordsOf)}</ul>`;
   return `<h2 class="kt-check__h2">${escapeHtml(r.checks)}</h2>${checksBody}${notesBody}`;
 }
 

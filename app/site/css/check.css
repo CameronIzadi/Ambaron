@@ -17,10 +17,6 @@
 }
 .kt-check__hint,
 .kt-check__kept,
-.kt-check__source {
-  color: var(--muted, #5d5a6e);
-  font-size: 15px;
-}
 .kt-check__input {
   font: inherit;
   padding: 12px 14px;
