@@ -23,6 +23,7 @@ import {
   BILLING_OFF,
   EMAIL_VERIFY_PATH,
 } from "../account/account-page.js";
+import { CARS_PATH } from "../account/cars-pages.js";
 import {
   DELETE_FRESH_MINUTES,
   DELETE_PATH,
@@ -80,6 +81,7 @@ import { signUpText } from "../account/signups.js";
 import { waitlistDocument, waitlistFullPage } from "../account/waitlist-pages.js";
 import type { PlanChangeOutcome, PlanManagement } from "../billing/plan-management.js";
 import { CARD_CSP, fromThisSite, PRIVATE_CSP, registerPagePath } from "../site/policy.js";
+import { type AccountCars, registerCars } from "./cars.js";
 import { type EmailRoutes, registerEmail } from "./email.js";
 import {
   clearGoogleCookie,
@@ -126,6 +128,11 @@ export interface AccountHttpDeps {
    * "Your data".
    */
   deletions?: AccountDeletions | undefined;
+  /**
+   * The Cars view (docs/vehicles.md, "The page"): the household's cars. The app always gives it; a
+   * test of other pages may leave it out, and then its paths are not served.
+   */
+  cars?: AccountCars | undefined;
 }
 
 /**
@@ -204,6 +211,8 @@ const PATHS: readonly (readonly [path: string, back: string])[] = [
   [GOOGLE_DISCONNECT_PATH, DETAILS_PATH],
   [DELETE_PATH, DETAILS_PATH],
   [DELETE_SIGN_IN_PATH, DETAILS_PATH],
+  [CARS_PATH, CARS_PATH],
+  [`${CARS_PATH}/*`, CARS_PATH],
   ["/account/*", PLAN_DONE],
   [SIGNOUT_PATH, DETAILS_PATH],
 ];
@@ -934,6 +943,11 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
   const deletions = deps.deletions;
   if (deletions) {
     registerDelete(app, deps, deletions, { buyerOr, cookieName, secure });
+  }
+
+  // The Cars view and its forms (src/http/cars.ts), under the same sessions.
+  if (deps.cars) {
+    registerCars(app, { account: deps.account, cars: deps.cars, buyerOr });
   }
 
   app.post(SIGNOUT_PATH, async (c) => {

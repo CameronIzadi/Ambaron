@@ -59,11 +59,23 @@ afterAll(async () => {
 const COOKIE = "__Host-ambaron_session";
 const RAV4 = { postal_code: "33101", makes: ["Toyota"], models: ["RAV4"] };
 
-/** The three views, in the list's order: where each is, its word in the list, its tab title and its heading. */
+/**
+ * The three views this file draws, in the list's order: where each is, its word in the list, its tab
+ * title and its heading. The list has a fourth, Cars, between Plan and Account (LIST), whose page has
+ * a test file of its own (test/account-cars.test.ts).
+ */
 const VIEWS = [
   { path: "/account", words: "Plan", title: "Your plan", heading: "Plan" },
   { path: "/account/details", words: "Account", title: "Your account", heading: "Account" },
   { path: "/account/privacy", words: "Privacy", title: "Privacy settings", heading: "Privacy" },
+] as const;
+
+/** The account's list, in its order. */
+const LIST = [
+  { path: "/account", words: "Plan" },
+  { path: "/account/cars", words: "Cars" },
+  { path: "/account/details", words: "Account" },
+  { path: "/account/privacy", words: "Privacy" },
 ] as const;
 
 /** The search the script's "pause the cr-v" pauses, set by the test before it says so. */
@@ -592,7 +604,7 @@ describe("the frame of the served views", () => {
         `<h1 class="kt-account__title" id="account-title">${view.heading}</h1>`,
       );
       expect(listOf(html)).toEqual(
-        VIEWS.map((one) => ({ href: one.path, current: one === view, words: one.words })),
+        LIST.map((one) => ({ href: one.path, current: one.path === view.path, words: one.words })),
       );
       // A buyer made by texting has no email on file: the frame shows the masked phone alone.
       expect(identityIn(html)).toContain(
@@ -833,11 +845,15 @@ describe("the views as functions of their view", () => {
   });
 
   describe("the frame", () => {
-    it("lists the three views in order on every view, with only the open one marked", () => {
+    it("lists the four views in order on every view, with only the open one marked", () => {
       for (const [index, page] of PAGES.entries()) {
         const html = page(view());
         expect(listOf(html)).toEqual(
-          VIEWS.map((one, at) => ({ href: one.path, current: at === index, words: one.words })),
+          LIST.map((one) => ({
+            href: one.path,
+            current: one.path === VIEWS[index]?.path,
+            words: one.words,
+          })),
         );
         expect(html.match(/aria-current="page"/g)?.length).toBeGreaterThan(0);
         // Inside the list, exactly one item is marked.

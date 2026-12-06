@@ -112,7 +112,7 @@ import { TimerHandlers } from "./timers/handlers.js";
 import { pacingSettingsFrom } from "./timers/pacing.js";
 import { timerSettingsFrom } from "./timers/settings.js";
 import { TimerSweep } from "./timers/sweep.js";
-import { Cars, type CarsMaxFor } from "./vehicles/cars.js";
+import { Cars, type CarsMaxFor, customerCars } from "./vehicles/cars.js";
 import { VinDesk } from "./vehicles/desk.js";
 import { FakeVinDecoder } from "./vehicles/fake.js";
 import { NhtsaVpic } from "./vehicles/nhtsa.js";
@@ -147,6 +147,11 @@ export interface Overrides {
   vinsLog?: (line: string) => void;
   /** How many cars a customer may keep, in place of the plan's. For tests. */
   carsMaxFor?: CarsMaxFor;
+  /**
+   * Whether a plan that holds more cars is on sale, for the Cars view's line at the limit. Off
+   * until piece A wires entitlements here.
+   */
+  ownerSales?: () => boolean;
   clock?: Clock;
   /**
    * The time the scheduled check paces its provider requests by, in place of the real one.
@@ -1455,6 +1460,11 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       google,
       // Signing in by email (docs/account.md, "Signing in by email"): off unless BUYER_MAIL is set.
       email,
+      // The Cars view (docs/vehicles.md, "The page"), each call in the session's customer's scope.
+      cars: {
+        customers: customerCars(cars, db),
+        ownerSales: overrides.ownerSales ?? (() => false),
+      },
     },
     waitlist: {
       db,

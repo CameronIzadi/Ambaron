@@ -15,10 +15,10 @@
 
 import { and, asc, count, eq } from "drizzle-orm";
 import type { Clock } from "../core/clock.js";
-import type { Tx } from "../db/client.js";
+import type { Db, Tx } from "../db/client.js";
 import { lockCustomer } from "../db/queries.js";
 import { householdCars } from "../db/schema/vehicles.js";
-import type { Scope } from "../db/scope.js";
+import { customerScope, type Scope } from "../db/scope.js";
 import { standingOf } from "../deletion/closing.js";
 import {
   cleanCarName,
@@ -319,6 +319,16 @@ export class Cars {
     return list.outcome === "listed" ? list.names : undefined;
   }
 
+  /** The latest model year a car may have: next year's. */
+  latestYear(): number {
+    return latestModelYear(this.deps.clock.now());
+  }
+
+  /** A typed make as the decoder's list spells it, or as typed when the list has no such make. */
+  async spelledMake(make: string): Promise<string> {
+    return (await this.knownMake(make)) ?? make;
+  }
+
   private async knownMake(make: string): Promise<string | undefined> {
     const makes = await this.makes();
     return makes ? inList(makes, make) : undefined;
@@ -389,4 +399,37 @@ export class Cars {
       return { added: carOf(row) };
     });
   }
+}
+
+/**
+ * The service for a website, where a session names the customer: each call opens that customer's
+ * own scope (row security) and nothing else. The page never chooses the customer.
+ */
+export interface CustomerCars {
+  list(customerId: string): Promise<Car[]>;
+  maxFor(customerId: string): Promise<number>;
+  lookUp(customerId: string, vin: unknown): Promise<LookUpOutcome>;
+  addByVin(customerId: string, vin: unknown): Promise<AddOutcome>;
+  addTyped(customerId: string, typed: TypedCar): Promise<AddOutcome>;
+  remove(customerId: string, carId: unknown): Promise<RemoveOutcome>;
+  makes(): Promise<string[] | undefined>;
+  models(make: string, year: number): Promise<string[] | undefined>;
+  spelledMake(make: string): Promise<string>;
+  latestYear(): number;
+}
+
+export function customerCars(cars: Cars, db: Db): CustomerCars {
+  const scope = (customerId: string) => customerScope(db, customerId);
+  return {
+    list: (customerId) => cars.list(scope(customerId)),
+    maxFor: (customerId) => cars.maxFor(scope(customerId)),
+    lookUp: (customerId, vin) => cars.lookUp(scope(customerId), vin),
+    addByVin: (customerId, vin) => cars.addByVin(scope(customerId), vin),
+    addTyped: (customerId, typed) => cars.addTyped(scope(customerId), typed),
+    remove: (customerId, carId) => cars.remove(scope(customerId), carId),
+    makes: () => cars.makes(),
+    models: (make, year) => cars.models(make, year),
+    spelledMake: (make) => cars.spelledMake(make),
+    latestYear: () => cars.latestYear(),
+  };
 }

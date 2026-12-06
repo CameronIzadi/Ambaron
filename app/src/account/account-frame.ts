@@ -2,7 +2,7 @@
 // left with the list of the account's views at its head and who is signed in at its foot, and the
 // open view in one column beside it. Each item of the list is a link to a page of its own, and the
 // open one is marked. The list stays where it is on every page and while the column scrolls.
-// Under 960px the panel is a slim band with who is signed in, and the list is a bar of three tabs
+// Under 960px the panel is a slim band with who is signed in, and the list is a bar of four tabs
 // that floats at the foot of the window.
 //
 // The frame is after the two-panel page of Stripe's customer portal, read from its public demo on
@@ -20,7 +20,7 @@
 import { escapeHtml } from "../site/html.js";
 
 /** The account's views, in the list's order. */
-export type AccountViewId = "plan" | "details" | "privacy";
+export type AccountViewId = "plan" | "cars" | "details" | "privacy";
 
 /** One view of the account: a page of its own under /account. */
 export interface AccountViewLink {
@@ -36,8 +36,9 @@ const MARK = (inside: string): string =>
 
 /**
  * The views. /account is the first, because texts and emails link to it and the plan's routes send
- * the buyer back to it. No view lists the buyer's searches or cars: those belong to the page where
- * the agent is used on the web.
+ * the buyer back to it. Cars lists the cars the household keeps (docs/vehicles.md). No view lists
+ * the buyer's searches or the cars shown for them: those belong to the page where the agent is used
+ * on the web.
  */
 export const ACCOUNT_VIEWS: readonly AccountViewLink[] = [
   {
@@ -46,6 +47,14 @@ export const ACCOUNT_VIEWS: readonly AccountViewLink[] = [
     words: "Plan",
     mark: MARK(
       '<rect x="2.6" y="4.4" width="14.8" height="11.2" rx="2.4"/><path d="M2.6 8.2h14.8"/>',
+    ),
+  },
+  {
+    id: "cars",
+    href: "/account/cars",
+    words: "Cars",
+    mark: MARK(
+      '<path d="M4 10.4 5.5 6.2c.3-.8 1-1.3 1.8-1.3h5.4c.8 0 1.5.5 1.8 1.3l1.5 4.2"/><rect x="2.8" y="10.2" width="14.4" height="4.6" rx="1.6"/><path d="M5.2 14.8v1.4M14.8 14.8v1.4M6 12.5h.01M14 12.5h.01"/>',
     ),
   },
   {

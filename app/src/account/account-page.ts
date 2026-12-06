@@ -1,4 +1,5 @@
-// The buyer's account, as three views, each a page of its own in the account's frame
+// The buyer's account, as three of its four views (the fourth, Cars, is src/account/cars-pages.ts),
+// each a page of its own in the account's frame
 // (src/account/account-frame.ts): Plan (the plan, the month's use of it, its card, cancel and keep,
 // a failed payment, and one line on how a search is started or changed), Account (the phone and
 // email, how the buyer signs in, signing out, and the way to Delete my data once its page is

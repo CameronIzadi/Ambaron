@@ -791,9 +791,9 @@ interface Walk {
   buyer: { phone: string; email: string };
   linkBuyer: { phone: string; email: string };
   /**
-   * The account's three views (/account, /account/details, /account/privacy) for a buyer in each
-   * state, by a short name. `press` is a renewing Plus buyer kept for pressing things on (Cancel
-   * Plus, the switch, Disconnect), so that the pictures of `plus` stay as they are.
+   * The account's four views (/account, /account/cars, /account/details, /account/privacy) for a
+   * buyer in each state, by a short name. `press` is a renewing Plus buyer kept for pressing things
+   * on (Cancel Plus, the switch, Disconnect), so that the pictures of `plus` stay as they are.
    */
   account: Record<string, AccountState>;
   /**
@@ -1026,7 +1026,7 @@ async function accountStates(first: AccountState): Promise<Walk["account"]> {
     }
   });
   for (const [name, state] of Object.entries(states)) {
-    for (const view of ["/account", "/account/details", "/account/privacy"]) {
+    for (const view of ["/account", "/account/cars", "/account/details", "/account/privacy"]) {
       const answered = await call(view, { cookie: cookieHeader(state.cookie) });
       await answered.text();
       if (answered.status !== 200) {
