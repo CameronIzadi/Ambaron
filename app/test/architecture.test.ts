@@ -142,6 +142,7 @@ describe("boundaries in the code", () => {
       "src/dealers/news.ts", // news for the buyer from a dealer's run, and housekeeping's sending of what waited: the run role may write no news
       "src/dealers/open-thread.ts", // opening a pass's thread with a dealer, which only the owner may write after its checks: the run role may not insert a thread
       "src/dealers/quote-store.ts", // storing a dealer's written quote: the run role cannot write one, because the check stored with it must be code's, never a run's
+      "src/dealers/reply-asks.ts", // an email to a dealer that waits for the buyer's YES, its ask, and the YES that approves it: the run role may write no ask and approve no such email
       "src/deletion/deletions.ts", // a buyer's deletion: it closes the door and removes the buyer's rows as the owner, and its own table has no right for the run role
       "src/events/router.ts", // matching an event to a customer
       "src/http/dev-viewer.ts", // reading conversations on the developer's machine: development only, never registered in production

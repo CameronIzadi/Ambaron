@@ -1376,10 +1376,14 @@ describe("tools offered by kind of run", () => {
         .map((tool) => tool.name)
         .sort();
     expect(names("customer")).toEqual([
+      "accept_quote",
+      "answer_dealer",
+      "ask_dealer",
       "car_details",
       "change_search",
       "compare_cars",
       "create_task",
+      "deal_fell_through",
       "end_buying_pass",
       "end_search",
       "explain_pass_refund",
@@ -1405,10 +1409,14 @@ describe("tools offered by kind of run", () => {
         .map((tool) => tool.name)
         .sort();
     expect(withPayments("customer")).toEqual([
+      "accept_quote",
+      "answer_dealer",
+      "ask_dealer",
       "car_details",
       "change_search",
       "compare_cars",
       "create_task",
+      "deal_fell_through",
       "end_buying_pass",
       "end_search",
       "explain_pass_refund",
@@ -1452,6 +1460,7 @@ describe("tools offered by kind of run", () => {
           .map((tool) => tool.name)
           .sort(),
       ).toEqual([
+        "draft_reply",
         "finish",
         "note_for_buyer",
         "record_dealer_reply",

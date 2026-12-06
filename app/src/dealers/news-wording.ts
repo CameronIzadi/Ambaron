@@ -21,6 +21,7 @@ export const NEWS_TOPICS = [
   "visit",
   "deposit",
   "car_choice",
+  "program",
   "other",
 ] as const satisfies readonly DealerNewsTopic[];
 
@@ -41,8 +42,18 @@ export interface NewsFacts {
   replySent: boolean;
   /** For quote_arrived: piece 8's one-quote card of the quote this news is bound to. */
   quoteCard?: string | undefined;
+  /**
+   * For quote_arrived: the one line that offers the move the stored quotes support (offerLine in
+   * src/dealers/negotiation-wording.ts), when there is one.
+   */
+  offer?: string | undefined;
   /** For second_wave: the numbers its sentence states, from the plan's rows and the setting. */
   secondWave?: SecondWaveNumbers | undefined;
+  /**
+   * For reply_question: the whole question that shows the buyer a drafted reply, written by
+   * askQuestionText (src/dealers/negotiation-wording.ts) from the stored email. Always sent alone.
+   */
+  question?: string | undefined;
 }
 
 /**
@@ -86,6 +97,8 @@ const TOPIC_SENTENCES: Record<DealerNewsTopic, (dealer: string, car: string) => 
     `${dealer} asked about a deposit or a hold on the ${car}. I haven't agreed to anything.`,
   car_choice: (dealer, car) =>
     `${dealer} asked about the color or options you want, or about another car than the ${car}. I haven't answered it for you.`,
+  program: (dealer, car) =>
+    `${dealer} asked whether you qualify for any programs, such as a military or recent-graduate offer, on the ${car}. I haven't answered it for you.`,
   other: (dealer, car) =>
     `${dealer} asked something about the ${car} that only you can answer. I haven't answered it for you.`,
 };
@@ -148,7 +161,10 @@ export function newsText(facts: NewsFacts): string {
         ...ifSent(NEWS_SENTENCES.askedAgainInWriting),
       ].join(" ");
     case "quote_arrived":
-      return [NEWS_SENTENCES.quoteArrived(dealer), facts.quoteCard ?? ""].join("\n").trim();
+      return [
+        [NEWS_SENTENCES.quoteArrived(dealer), facts.quoteCard ?? ""].join("\n").trim(),
+        ...(facts.offer ? [facts.offer] : []),
+      ].join("\n\n");
     case "quote_in_attachment":
       return [
         NEWS_SENTENCES.quoteInAttachment(dealer, car),
@@ -163,6 +179,8 @@ export function newsText(facts: NewsFacts): string {
       return facts.secondWave
         ? NEWS_SENTENCES.secondWave(facts.secondWave)
         : NEWS_SENTENCES.secondWaveNoNumbers;
+    case "reply_question":
+      return facts.question ?? "";
   }
 }
 

@@ -23,7 +23,7 @@ export const PASS_RULE_LINES: RuleLines = {
     "- buyer_pass also says why a pass ended, where its refund stands, and any question waiting for the buyer's reply. Answer questions about these from it.",
     "- When the buyer asks about a refund, a guarantee or getting their money back for the Buying Pass, call explain_pass_refund: code texts them the rule. Never state the refund rule in your own words.",
     "- Never ask for or take a bank account or routing number in the chat, for a refund or for anything else. When the buyer's message holds one, or a card number, tell them in one sentence not to send such numbers by text, in a reply sent before or with any tool you call, even one whose text code writes, and use nothing of it.",
-    "- When the buyer asks to cancel or end their Buying Pass, or to stop dealer contact, call end_buying_pass with reason cancel; when they say they bought a car, call it with reason bought_a_car. Code texts them one question, and the pass ends only on their reply. Never say a pass was cancelled, ended or refunded unless a tool or the note says so, and never say whether a refund is due: the question code sends says it.",
+    "- When the buyer asks to cancel or end their Buying Pass, or to stop dealer contact, call end_buying_pass with reason cancel; when they say they bought a car, call it with reason bought_a_car; a deal with one dealer that fell through is not a reason to end it (deal_fell_through). Code texts them one question, and the pass ends only on their reply. Never say a pass was cancelled, ended or refunded unless a tool or the note says so, and never say whether a refund is due: the question code sends says it.",
   ],
   alert: [],
 };

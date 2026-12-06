@@ -302,6 +302,22 @@ describe("the payloads of code's own emails to dealers", () => {
       true,
     );
     expect(DealerEmailPayload.safeParse({ ...base, planDealerId: "row-1" }).success).toBe(false);
+    // An email that waits for the buyer's YES is of one of four kinds, and of nothing else.
+    for (const askKind of ["counter", "answer", "accept", "draft"]) {
+      expect(DealerEmailPayload.safeParse({ ...base, askKind }).success, askKind).toBe(true);
+    }
+    expect(DealerEmailPayload.safeParse({ ...base, askKind: "reply" }).success).toBe(false);
+    for (const also of [
+      { codeKind: "first" },
+      { replyKind: "ask_again" },
+      { planDealerId: randomUUID() },
+      { asksFuture: true },
+    ]) {
+      expect(
+        DealerEmailPayload.safeParse({ ...base, askKind: "counter", ...also }).success,
+        JSON.stringify(also),
+      ).toBe(false);
+    }
   });
 
   it("hold a plan of first emails to its strict shape: one to fifty dealers, wave 1 or 2, nothing more", () => {
@@ -769,6 +785,7 @@ describe("the grant an email to a dealer is approved with", () => {
     released: true,
     namedByApproval: true,
     inSendHours: true,
+    notLocked: true,
   }) as Grant;
 
   it("is the one made for the email's own kind: a reply's for a reply, a first email's for a first email", async () => {

@@ -36,6 +36,7 @@ const everyTool = () => toolMarks().map((tool) => tool.name);
 const DEALER_RUN_TOOLS = [
   "record_quote",
   "reply_to_dealer",
+  "draft_reply",
   "record_dealer_reply",
   "note_for_buyer",
   "record_future_answer",
@@ -43,12 +44,13 @@ const DEALER_RUN_TOOLS = [
 ];
 
 describe("a run a dealer's email starts", () => {
-  it("is offered its own six tools alone, with or without the payment stand-in", () => {
+  it("is offered its own seven tools alone, with or without the payment stand-in", () => {
     for (const payOnBehalf of [false, true]) {
       expect(toolsFor("dealer", { payOnBehalf }).map((tool) => tool.name)).toEqual([
         "record_quote",
         "record_dealer_reply",
         "reply_to_dealer",
+        "draft_reply",
         "note_for_buyer",
         "record_future_answer",
         "finish",

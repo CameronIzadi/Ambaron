@@ -1230,11 +1230,13 @@ export async function answerEndQuestion(
 /**
  * Whether a text of ours other than the question was sent to the buyer, is being sent, or has an
  * outcome not known, between the question going out and the buyer's reply being received: then
- * the reply may answer that text, not the question. A text recorded as sent at the very instant
+ * the reply may answer that text, not the question. Every kind of text to the buyer counts: a
+ * message, a shared contact card and a sign-in link. A text recorded as sent at the very instant
  * the question was is taken as sent before it (the two are sent one after the other, and a text
  * that went out with the run before the question, such as the allowance's notice, can share its
- * instant); one still sending or unknown from that instant counts. The Google gate holds a YES
- * to its own question to the same test (src/account/google-connect.ts).
+ * instant); one still sending or unknown from that instant counts. The Google gate and the
+ * reply-ask gate hold a YES to their own questions to the same test
+ * (src/account/google-connect.ts, src/dealers/reply-asks.ts).
  */
 export async function anotherTextBetween(
   tx: Tx,
@@ -1251,7 +1253,7 @@ export async function anotherTextBetween(
     .where(
       and(
         eq(actions.customerId, customerId),
-        inArray(actions.kind, ["message.send", "contact.share"]),
+        inArray(actions.kind, ["message.send", "contact.share", "signin.link"]),
         ne(actions.id, questionId),
         sql`(
           (${actions.status} in ('sending', 'unknown') and ${actions.updatedAt} >= ${from}::timestamptz)

@@ -64,8 +64,32 @@ export const REPLY_OPT_OUT = `To stop all email from Ambaron to your dealership,
 export const REPLY_OPT_OUT_NO_LINK =
   'To stop all email from Ambaron to your dealership, reply "stop".';
 
-/** Every email of code's to a dealer: its three own kinds and the run's seven fixed replies. */
-export type DealerEmailKind = "first" | "follow_up" | "closing" | DealerReplyKind;
+/**
+ * The emails code writes for the buyer's own moves in a negotiation (docs/dealers.md,
+ * "Negotiation"), each waiting for the buyer's YES: the four asks of ask_dealer and the answer of
+ * answer_dealer (src/dealers/negotiation-wording.ts).
+ */
+export const NEGOTIATION_EMAIL_KINDS = [
+  "beat_best_quote",
+  "remove_add_ons",
+  "lower_dealer_fee",
+  "best_price",
+  "answer",
+  "accept",
+] as const;
+export type NegotiationEmailKind = (typeof NEGOTIATION_EMAIL_KINDS)[number];
+
+/**
+ * Every email of code's to a dealer: its three own kinds, the run's seven fixed replies, the
+ * buyer's moves, and a run's draft (src/dealers/draft.ts), which code wraps and the buyer approves.
+ */
+export type DealerEmailKind =
+  | "first"
+  | "follow_up"
+  | "closing"
+  | DealerReplyKind
+  | NegotiationEmailKind
+  | "draft";
 
 /**
  * Which of code's emails to a dealer carry the stop link: the one list, set to all of them (the
@@ -76,6 +100,8 @@ export const EMAILS_WITH_STOP_LINK: readonly DealerEmailKind[] = [
   "follow_up",
   "closing",
   ...DEALER_REPLY_KINDS,
+  ...NEGOTIATION_EMAIL_KINDS,
+  "draft",
 ];
 
 /** The opt-out line an email of this kind ends on: with the stop link when the list says so. */

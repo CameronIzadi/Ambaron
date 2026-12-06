@@ -21,6 +21,7 @@ import {
   integer,
   jsonb,
   pgTable,
+  smallint,
   text,
   timestamp,
   uniqueIndex,
@@ -950,6 +951,8 @@ export const dealerQuoteLines = pgTable(
  * "quote_arrived" is code's alone: it is written when a quote that passes is recorded.
  * "second_wave" is code's alone too: that the second group of dealers the buyer approved is now
  * being emailed, recorded once for a pass with its first wave-two thread and no email.
+ * "reply_question" is code's alone too: the question that shows the buyer a reply the run drafted
+ * (draft_reply), about the run's own email, sent alone and only while that draft's ask waits.
  */
 export type DealerNewsKind =
   | "asked_to_talk"
@@ -959,7 +962,8 @@ export type DealerNewsKind =
   | "quote_arrived"
   | "quote_in_attachment"
   | "needs_buyer"
-  | "second_wave";
+  | "second_wave"
+  | "reply_question";
 
 /** What a dealer asked that only the buyer can answer (needs_buyer), each in code's words. */
 export type DealerNewsTopic =
@@ -969,6 +973,7 @@ export type DealerNewsTopic =
   | "visit"
   | "deposit"
   | "car_choice"
+  | "program"
   | "other";
 
 /**
@@ -1025,6 +1030,119 @@ export const dealerNews = pgTable(
       .on(t.threadId)
       .where(sql`${t.kind} = 'second_wave'`),
     index("dealer_news_state").on(t.customerId, t.state),
+  ],
+);
+
+// Emails to a dealer that wait for the buyer's YES (docs/dealers.md, "Negotiation").
+
+/**
+ * What an email waiting for the buyer's YES is: a counter the buyer chose (ask_dealer), an answer to
+ * a dealer's question (answer_dealer), an acceptance of a quote, or a reply drafted in a model's
+ * words. The same four words as DealerEmailPayload.askKind (src/actions/payloads.ts).
+ */
+export type ReplyAskKind = "counter" | "answer" | "accept" | "draft";
+
+/**
+ * Where an ask stands: waiting for the buyer's YES or NO; yes, the email approved; no, the email
+ * withdrawn; void, withdrawn by code (replaced, or the dealer's side changed before the YES);
+ * expired, unanswered for PASS_REPLY_APPROVAL_HOURS after its question went.
+ */
+export type ReplyAskState = "waiting" | "yes" | "no" | "void" | "expired";
+
+/**
+ * One email to a dealer that waits for the buyer's whole-message YES (docs/dealers.md,
+ * "Negotiation"): the buyer's pass and thread, the email.send action that waits, its kind, the
+ * dealer's latest email in the thread when it was written, every quote it names, and the text
+ * that put the question to the buyer. Written by the owner only (src/dealers/reply-asks.ts); a
+ * run may read its own and write none. At most one waits for a buyer at a time (the partial
+ * unique index). It goes with its thread and with the buyer's customers row.
+ */
+export const dealerReplyAsks = pgTable(
+  "dealer_reply_asks",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    customerId: uuid("customer_id")
+      .notNull()
+      .references(() => customers.id, { onDelete: "cascade" }),
+    passId: uuid("pass_id")
+      .notNull()
+      .references(() => passes.id, { onDelete: "cascade" }),
+    threadId: uuid("thread_id")
+      .notNull()
+      .references(() => dealerThreads.id, { onDelete: "cascade" }),
+    /** The email.send that waits, with its askKind. */
+    actionId: uuid("action_id")
+      .notNull()
+      .references(() => actions.id),
+    kind: text("kind").$type<ReplyAskKind>().notNull(),
+    /** The latest email from the dealer in the thread when the email was written; null for none. */
+    basisEmailId: uuid("basis_email_id").references(() => dealerEmails.id, { onDelete: "cascade" }),
+    /** Every stored quote the email names: this thread's, and for a counter the other dealer's. */
+    quoteIds: uuid("quote_ids").array().notNull().default(sql`'{}'::uuid[]`),
+    /**
+     * The text that asks the buyer YES or NO, showing the email word for word: the latest one, as
+     * a question sent again replaces it. Null until one is recorded (a draft waits for news).
+     */
+    questionActionId: uuid("question_action_id").references(() => actions.id),
+    state: text("state").$type<ReplyAskState>().notNull().default("waiting"),
+    /** The buyer's event whose whole-message YES approved the email; set with "yes", and only then. */
+    yesEventId: uuid("yes_event_id"),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    /** When it left "waiting". */
+    settledAt: ts("settled_at"),
+  },
+  (t) => [
+    uniqueIndex("dealer_reply_asks_action").on(t.actionId),
+    uniqueIndex("dealer_reply_asks_one_waiting")
+      .on(t.customerId)
+      .where(sql`${t.state} = 'waiting'`),
+    index("dealer_reply_asks_thread").on(t.threadId),
+  ],
+);
+
+/**
+ * One dealer's quote the buyer accepted with their Buying Pass (docs/dealers.md, "Negotiation"):
+ * the pass and thread, the quote, the acceptance email (an email.send with askKind "accept"), its
+ * place (1, or 2 after the one reopening), when the buyer's YES approved it, and when the buyer said
+ * the deal fell through, with the text that asked them so. While a pass has an acceptance that has
+ * not fallen through, it is locked: nothing new starts with a dealer (docs/pass.md). At most two a
+ * pass, at most one not fallen through. Written by the owner only (src/dealers/reply-asks.ts); a run
+ * may read its own and write none. It goes with its pass, its thread and the buyer's customers row.
+ */
+export const passAcceptances = pgTable(
+  "pass_acceptances",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    customerId: uuid("customer_id")
+      .notNull()
+      .references(() => customers.id, { onDelete: "cascade" }),
+    passId: uuid("pass_id")
+      .notNull()
+      .references(() => passes.id, { onDelete: "cascade" }),
+    threadId: uuid("thread_id")
+      .notNull()
+      .references(() => dealerThreads.id, { onDelete: "cascade" }),
+    quoteId: uuid("quote_id")
+      .notNull()
+      .references(() => dealerQuotes.id, { onDelete: "cascade" }),
+    /** The acceptance email, approved by the buyer's YES in the same transaction. */
+    actionId: uuid("action_id")
+      .notNull()
+      .references(() => actions.id),
+    /** 1, or 2 for the acceptance after the pass was reopened once. */
+    ordinal: smallint("ordinal").notNull(),
+    acceptedAt: ts("accepted_at").notNull(),
+    /** When the buyer answered YES to "did the deal fall through?"; null while it holds. */
+    fellThroughAt: ts("fell_through_at"),
+    /** The text that asked whether the deal fell through, while it waits; null otherwise. */
+    fellQuestionActionId: uuid("fell_question_action_id").references(() => actions.id),
+    fellQuestionAt: ts("fell_question_at"),
+  },
+  (t) => [
+    uniqueIndex("pass_acceptances_pass_ordinal").on(t.passId, t.ordinal),
+    uniqueIndex("pass_acceptances_one_live").on(t.passId).where(sql`${t.fellThroughAt} is null`),
+    uniqueIndex("pass_acceptances_action").on(t.actionId),
+    index("pass_acceptances_customer").on(t.customerId),
   ],
 );
 

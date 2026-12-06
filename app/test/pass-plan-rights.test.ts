@@ -751,11 +751,14 @@ describe("a dealer who asks who Ambaron is, and the second wave's news", () => {
 });
 
 describe("the reason a plan's dealer is not asked", () => {
-  it("is a code of its own for each refusal of openDealerThread but the closed second wave", () => {
+  it("is a code of its own for each refusal of openDealerThread but the closed second wave and the lock", () => {
     const codes = Object.values(OPEN_THREAD_REFUSED).map((refusal) => planReasonOf(refusal));
+    // Neither ends a plan's row: the second wave may open later, and the lock may be lifted once
+    // (docs/pass.md, "The accepted-quote lock": the row is left planned).
     expect(planReasonOf(OPEN_THREAD_REFUSED.secondWaveClosed)).toBeUndefined();
+    expect(planReasonOf(OPEN_THREAD_REFUSED.accepted)).toBeUndefined();
     const given = codes.filter((code) => code !== undefined);
-    expect(given.length).toBe(Object.keys(OPEN_THREAD_REFUSED).length - 1);
+    expect(given.length).toBe(Object.keys(OPEN_THREAD_REFUSED).length - 2);
     expect(new Set(given).size).toBe(given.length);
     for (const code of given) {
       expect(PASS_PLAN_REASONS).toContain(code);

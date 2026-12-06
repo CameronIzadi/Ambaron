@@ -66,10 +66,14 @@ function optionalsOf(parameters: Record<string, unknown>): [string, Record<strin
 describe("how an optional argument is declared to the model", () => {
   it("requires every argument and lets an optional one be null, for every tool", () => {
     expect(ALL.map((spec) => spec.name).sort()).toEqual([
+      "accept_quote",
+      "answer_dealer",
+      "ask_dealer",
       "car_details",
       "change_search",
       "compare_cars",
       "create_task",
+      "deal_fell_through",
       "end_buying_pass",
       "end_search",
       "explain_pass_refund",
@@ -220,6 +224,24 @@ describe("how an argument the model had nothing for is read", () => {
     });
   });
 
+  it("takes the all-zeros id given for a choice of fixed values as absent, and drops it from a list of them", () => {
+    const answer = ALL.find((tool) => tool.name === "answer_dealer")?.parameters ?? {};
+    const thread = REAL;
+    expect(
+      readArguments(answer, {
+        thread,
+        payment: ZERO,
+        trade_in: ` ${ZERO} `,
+        programs: ["military", ZERO],
+      }),
+    ).toEqual({ ok: true, value: { thread, programs: ["military"] } });
+    // A real choice is kept as given.
+    expect(readArguments(answer, { thread, payment: "cash" })).toEqual({
+      ok: true,
+      value: { thread, payment: "cash" },
+    });
+  });
+
   it("leaves a required argument that is null or blank for the tool's schema to refuse", () => {
     const given = { id: null, title: "  " };
     expect(readArguments(schema, given)).toEqual({ ok: true, value: given });
@@ -304,6 +326,9 @@ describe("every tool's arguments go through that one step", () => {
     // new optional id is tried here the day it is added. The search tools' fields are each
     // optional, and each is tried.
     expect(seen.sort()).toEqual([
+      "answer_dealer.payment",
+      "answer_dealer.programs",
+      "answer_dealer.trade_in",
       "change_search.body_types",
       "change_search.clear_fields",
       "change_search.colors",
@@ -348,10 +373,11 @@ describe("every tool's arguments go through that one step", () => {
       "show_quotes.thread",
       "start_buying_pass.search",
     ]);
-    // Null for each, a blank and spaces as well for the seven that are text (out_the_door's plate
-    // among them: a list of allowed words is text to the model), and the all-zeros id for the two
-    // optional ids, start_buying_pass's search and show_quotes's thread.
-    expect(checked).toBe(seen.length + 2 * 7 + 2);
+    // Null for each, a blank and spaces as well for the nine that are text (out_the_door's plate
+    // and answer_dealer's payment and trade_in among them: a list of allowed words is text to the
+    // model), and the all-zeros id for the two optional ids, start_buying_pass's search and
+    // show_quotes's thread.
+    expect(checked).toBe(seen.length + 2 * 9 + 2);
   });
 
   it("refuses the all-zeros id for every required id of every tool, before the tool runs", async () => {
@@ -377,6 +403,9 @@ describe("every tool's arguments go through that one step", () => {
     // The search tools each take a required id. The ids of send_alert are a list,
     // checked under "ids inside a list" below.
     expect(checked.sort()).toEqual([
+      "accept_quote.thread",
+      "answer_dealer.thread",
+      "ask_dealer.thread",
       "car_details.listing_id",
       "change_search.search_id",
       "end_search.search_id",
@@ -464,6 +493,32 @@ describe("the argument objects the real model sent, each now doing what was mean
     const scope = await h.scopeFor(phone);
     const [task] = await scope.run((tx) => tx.select().from(tasks));
     expect(task).toMatchObject({ title: "Buy shampoo", dueAt: null });
+  });
+
+  it("refuses draft_reply's body when the model sends null or a blank, before the tool runs", async () => {
+    // A dealer's run's one required text: null and "" are the schema's to refuse, and the tool
+    // never runs. Spaces pass the schema and are refused by code's check of the draft as empty.
+    const ctx = {
+      trust: "dealer",
+      payOnBehalf: false,
+      toolErrors: [],
+      scope: {
+        customerId: "none",
+        run: async () => {
+          throw new Error("a tool reached the database");
+        },
+      },
+    } as unknown as ToolContext;
+    for (const body of [null, ""]) {
+      const output = await executeTool(ctx, "draft_reply", JSON.stringify({ body }));
+      expect(String(output.error), JSON.stringify(body)).toMatch(/^invalid arguments: .*at body/s);
+    }
+    const spaces = await executeTool(ctx, "draft_reply", JSON.stringify({ body: "   " }));
+    // With no dealer's run behind it, the tool's own first check answers.
+    expect(spaces).toEqual({
+      ok: false,
+      error: "this tool cannot be used in this run. Nothing was done.",
+    });
   });
 });
 
@@ -915,7 +970,13 @@ describe("ids inside a list", () => {
         (property) => property.type === "array",
       ),
     ).map((spec) => spec.name);
-    expect(names.sort()).toEqual(["change_search", "compare_cars", "save_search", "send_alert"]);
+    expect(names.sort()).toEqual([
+      "answer_dealer",
+      "change_search",
+      "compare_cars",
+      "save_search",
+      "send_alert",
+    ]);
   });
 
   it("refuses the all-zeros id among the listing ids of send_alert, before the tool runs", async () => {

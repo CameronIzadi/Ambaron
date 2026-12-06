@@ -16,6 +16,7 @@ import type { Db, Tx } from "../db/client.js";
 import { dealers, dealerThreads, type PassPlanReason, passes } from "../db/schema/pass.js";
 import { actions, customers, listings } from "../db/schema.js";
 import { systemRun } from "../db/scope.js";
+import { passLocked } from "./acceptances.js";
 import { isFloridaDealerState } from "./florida.js";
 import { lockDealerKeys } from "./locks.js";
 import { REACH_COLUMNS, type Reach, reachOfDealer, recordReach } from "./reach.js";
@@ -33,13 +34,18 @@ export const OPEN_THREAD_REFUSED = {
   dealersMax: "the Buying Pass has written to as many dealers as it may",
   waveFull: "this wave of the Buying Pass has as many dealers as it may",
   secondWaveClosed: "the second wave may not open yet",
+  accepted: "the buyer accepted a dealer's quote, so the Buying Pass contacts no new dealer",
 } as const;
 
 export type OpenThreadRefusal = (typeof OPEN_THREAD_REFUSED)[keyof typeof OPEN_THREAD_REFUSED];
 
-/** The code a plan's row keeps for each refusal (pass_plan_dealers.reason). */
+/**
+ * The code a plan's row keeps for each refusal (pass_plan_dealers.reason). The closed second wave
+ * and the accepted-quote lock have none: each leaves the row planned, the lock for after the one
+ * reopening (docs/pass.md, "The accepted-quote lock").
+ */
 const PLAN_REASON_OF: Record<
-  Exclude<keyof typeof OPEN_THREAD_REFUSED, "secondWaveClosed">,
+  Exclude<keyof typeof OPEN_THREAD_REFUSED, "secondWaveClosed" | "accepted">,
   PassPlanReason
 > = {
   noPass: "no_pass",
@@ -55,11 +61,12 @@ const PLAN_REASON_OF: Record<
 
 /**
  * The reason a plan's row is not asked for, from openDealerThread's refusal; undefined for the
- * closed second wave, which leaves the row planned to be tried again later.
+ * closed second wave and the accepted-quote lock, which leave the row planned to be tried again
+ * later.
  */
 export function planReasonOf(refusal: OpenThreadRefusal): PassPlanReason | undefined {
   for (const [key, words] of Object.entries(OPEN_THREAD_REFUSED)) {
-    if (words === refusal && key !== "secondWaveClosed") {
+    if (words === refusal && key !== "secondWaveClosed" && key !== "accepted") {
       return PLAN_REASON_OF[key as keyof typeof PLAN_REASON_OF];
     }
   }
@@ -140,7 +147,8 @@ export async function passAllowingOutreach(
  * then the dealer's and its addresses', so no suppression commits between the check and the
  * write. Refuses, in fixed reasons: no pass that allows outreach; the car not the buyer's, or its
  * dealer not in Florida; the buyer's ZIP not in Florida; the dealer not on the list; the dealer or
- * its address said no; no address to write to; PASS_DEALERS_MAX threads already opened by this
+ * its address said no; an accepted quote locking the pass (passLocked); no address to write to;
+ * PASS_DEALERS_MAX threads already opened by this
  * pass, closed ones included and counted over its whole life; the wave's PASS_WAVE_SIZE used; or,
  * for the second wave, secondWaveMayOpen says no. A thread for this pass and dealer that exists
  * already is returned, whatever the car. Records how reachOf answered for the dealer
@@ -233,6 +241,11 @@ export async function openDealerThread(
     if (existing) {
       return { status: "exists", thread: existing } as const;
     }
+    // While an accepted quote locks the pass, no new dealer is written to (docs/pass.md, "The
+    // accepted-quote lock"). The reach was recorded above, as for every refusal after it.
+    if (await passLocked(tx, input.customerId, passId)) {
+      return refused(OPEN_THREAD_REFUSED.accepted);
+    }
     if (reach.kind === "suppressed") {
       return refused(OPEN_THREAD_REFUSED.suppressed);
     }
@@ -295,7 +308,7 @@ async function threadCounts(
  * PASS_SECOND_WAVE_AFTER_BUSINESS_DAYS business days since the first email of the first wave went
  * out (sent, or with an unknown outcome, which may have gone out), and fewer than
  * PASS_SECOND_WAVE_MIN_QUOTES of the first wave's threads with a full written quote. No first
- * email out yet: no.
+ * email out yet, or an accepted quote locking the pass: no.
  */
 export async function secondWaveMayOpen(
   tx: Tx,
@@ -307,6 +320,9 @@ export async function secondWaveMayOpen(
     fullQuote?: FullQuote | undefined;
   },
 ): Promise<boolean> {
+  if (await passLocked(tx, input.customerId, input.passId)) {
+    return false;
+  }
   const first = await tx
     .select()
     .from(dealerThreads)

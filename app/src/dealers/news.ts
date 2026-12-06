@@ -17,7 +17,9 @@
 
 import { and, asc, count, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { type ActionRow, type Outbox, STALE_REASON, UNASKED_HELD } from "../actions/outbox.js";
+import { DealerEmailPayload } from "../actions/payloads.js";
 import { allowMessageToCustomer } from "../agent/policy.js";
+import { END_QUESTION_HOURS } from "../billing/pass-store.js";
 import type { Clock } from "../core/clock.js";
 import { idempotencyKey } from "../core/ids.js";
 import type { Db, Tx } from "../db/client.js";
@@ -30,6 +32,7 @@ import {
   type DealerReply,
   dealerEmails,
   dealerNews,
+  dealerReplyAsks,
   dealers,
   dealerThreads,
   passes,
@@ -41,6 +44,8 @@ import { carName } from "../listings/wording.js";
 import { DEFAULT_PACING, type PacingSettings, pacingNow, storedPacing } from "../timers/pacing.js";
 import { DEFAULT_TIMEZONE, mustWait, type TimerSettings } from "../timers/settings.js";
 import { passNewsToday } from "../timers/unasked.js";
+import { offerLineFor } from "./moves.js";
+import { askQuestionText } from "./negotiation-wording.js";
 import {
   NEWS_PER_TEXT,
   type NewsFacts,
@@ -50,6 +55,7 @@ import {
 import { currentQuote, passes as quotePasses } from "./quote-facts.js";
 import { type StoredQuote, threadQuotes } from "./quote-store.js";
 import { quoteText } from "./quote-wording.js";
+import type { ReplyAsks } from "./reply-asks.js";
 import type { DealerReplyKind } from "./reply-wording.js";
 
 /** Why news was kept to send later, in fixed words. */
@@ -58,6 +64,7 @@ export const NEWS_HELD = {
   quiet: "it is the buyer's quiet hours, or nearly",
   paced: "pacing by the texting provider's word on the buyer's chat holds it",
   cap: "the buyer has had as many texts of news as they may today",
+  question: "another question waits for the buyer's YES or NO, or this one's draft no longer does",
 } as const;
 
 /** Why a run's news was refused, in fixed words. */
@@ -72,7 +79,7 @@ export const NEWS_REFUSED = {
  * of NEVER_FOR_THE_BUYER.
  */
 const NEWS_NEEDS: Record<
-  Exclude<DealerNewsKind, "quote_arrived" | "second_wave">,
+  Exclude<DealerNewsKind, "quote_arrived" | "second_wave" | "reply_question">,
   readonly DealerEmailClass[] | "any"
 > = {
   asked_to_talk: ["asked_for_phone_or_call", "asked_to_text"],
@@ -186,6 +193,15 @@ export async function threadNames(tx: Tx, customerId: string, threadId: string) 
   };
 }
 
+/** The offer line for a quote's news, as NewsFacts carries it, or nothing. */
+async function offerOf(
+  tx: Tx,
+  input: { customerId: string; threadId: string; quoteId: string },
+): Promise<{ offer?: string }> {
+  const offer = await offerLineFor(tx, input);
+  return offer ? { offer } : {};
+}
+
 /** The quote of an email that a quote's news is about: the latest reading that passes from its words. */
 function newsQuoteOf(quotes: readonly StoredQuote[], emailId: string): StoredQuote | undefined {
   return quotes
@@ -250,6 +266,80 @@ const offerable = sql`(${dealerNews.refusedAt} is null or exists (select 1 from 
     and m.created_at > ${dealerNews.refusedAt}))`;
 
 /**
+ * Whether a waiting row is live as far as its kind goes: every kind is but a drafted reply's
+ * question, which is live only while its draft's ask waits and its question has not gone (a
+ * buyer's YES or NO before it went is the model's, and sends nothing). A question whose ask
+ * expired, was voided or was answered stays waiting, never offered, and a text recorded for it
+ * and not yet sent is cancelled with the ask (ReplyAsks.settle).
+ */
+const questionLive = sql`(${dealerNews.kind} <> 'reply_question' or exists (
+  select 1 from ${dealerReplyAsks} q left join ${actions} qa on qa.id = q.question_action_id
+  where q.customer_id = ${dealerNews.customerId} and q.basis_email_id = ${dealerNews.emailId}
+    and q.kind = 'draft' and q.state = 'waiting'
+    and (q.question_action_id is null or qa.status in ('failed', 'cancelled'))))`;
+
+/** The waiting ask of a draft whose question this row is, while the row is live (questionLive). */
+async function liveDraftAsk(tx: Tx, row: NewsRow) {
+  if (row.kind !== "reply_question" || !row.emailId) {
+    return undefined;
+  }
+  const [ask] = await tx
+    .select()
+    .from(dealerReplyAsks)
+    .leftJoin(actions, eq(actions.id, dealerReplyAsks.questionActionId))
+    .where(
+      and(
+        eq(dealerReplyAsks.customerId, row.customerId),
+        eq(dealerReplyAsks.basisEmailId, row.emailId),
+        eq(dealerReplyAsks.kind, "draft"),
+        eq(dealerReplyAsks.state, "waiting"),
+        sql`(${dealerReplyAsks.questionActionId} is null or ${actions.status} in ('failed', 'cancelled'))`,
+      ),
+    )
+    .limit(1);
+  return ask?.dealer_reply_asks;
+}
+
+/**
+ * Whether another question waits for the buyer's whole-message YES or NO, so that a drafted
+ * reply's question must wait: the pass's question whether to end it (end_buying_pass), while it can
+ * still be answered, which the gates read before a reply's. Another reply's question cannot wait
+ * beside this one's ask: one ask waits for a buyer at a time (dealer_reply_asks_one_waiting).
+ */
+async function otherQuestionOpen(tx: Tx, customerId: string, now: Date): Promise<boolean> {
+  const [asked] = await tx
+    .select({ at: passes.endAskedAt })
+    .from(passes)
+    .where(
+      and(
+        eq(passes.customerId, customerId),
+        eq(passes.status, "live"),
+        sql`${passes.endAskedReason} is not null`,
+      ),
+    )
+    .limit(1);
+  return (
+    asked !== undefined &&
+    (asked.at === null || now.getTime() - asked.at.getTime() < END_QUESTION_HOURS * 3_600_000)
+  );
+}
+
+/** The words of a drafted reply's question, written now from its stored email (askQuestionText). */
+async function draftQuestionText(
+  tx: Tx,
+  ask: typeof dealerReplyAsks.$inferSelect,
+): Promise<string> {
+  const [email] = await tx
+    .select({ payload: actions.payload })
+    .from(actions)
+    .where(and(eq(actions.id, ask.actionId), eq(actions.customerId, ask.customerId)))
+    .limit(1);
+  const text = DealerEmailPayload.safeParse(email?.payload).data?.text ?? "";
+  const names = await threadNames(tx, ask.customerId, ask.threadId);
+  return askQuestionText({ dealer: names.dealer, car: names.car, emailText: text });
+}
+
+/**
  * Whether pacing (docs/alerts.md, rule 13) holds a text of news from a dealer's run now, from the
  * buyer's stored rows, read under their lock.
  *
@@ -293,6 +383,11 @@ export class DealerNewsDesk {
       secondWaveMinQuotes: number;
       /** PACING_FIRST_DAYS and the rest, for newsWaitsOnPacing. Left out, their defaults. */
       pacing?: PacingSettings | undefined;
+      /**
+       * The drafted replies' asks, which a reply_question's text is bound to as it is recorded.
+       * Left out (the dealer channel off, so no draft is stored), no such question is sent.
+       */
+      asks?: Pick<ReplyAsks, "bindQuestion"> | undefined;
     },
   ) {}
 
@@ -325,6 +420,22 @@ export class DealerNewsDesk {
     return undefined;
   }
 
+  /**
+   * The ask a drafted reply's question row is for, when the question may go now besides
+   * mayTextNow: its ask still waits with no question gone another way, no other question waits for
+   * the buyer (otherQuestionOpen), and asks are wired here. Under the buyer's lock.
+   */
+  private async questionMayGo(tx: Tx, row: NewsRow, now: Date) {
+    if (!this.deps.asks || row.kind !== "reply_question") {
+      return undefined;
+    }
+    const ask = await liveDraftAsk(tx, row);
+    if (!ask || (await otherQuestionOpen(tx, row.customerId, now))) {
+      return undefined;
+    }
+    return ask;
+  }
+
   /** The words of these rows of news, oldest first, each named from stored rows. */
   private async textOf(
     tx: Tx,
@@ -351,7 +462,11 @@ export class DealerNewsDesk {
         row.kind === "quote_arrived" && row.quoteId
           ? (await threadQuotes(tx, row.threadId)).find((one) => one.id === row.quoteId)
           : undefined;
+      // A drafted reply's question: the whole question, from its ask's stored email.
+      const ask = await liveDraftAsk(tx, row);
+      const question = ask ? await draftQuestionText(tx, ask) : undefined;
       facts.push({
+        ...(question !== undefined ? { question } : {}),
         kind: row.kind,
         topic: row.topic,
         dealer: names.dealer,
@@ -361,6 +476,10 @@ export class DealerNewsDesk {
         replySent: await replySent(tx, email?.eventId ?? null, MATCHING_REPLY[row.kind]),
         ...(quote
           ? { quoteCard: quoteText({ dealer: names.dealer, car: names.car, quote }, now) }
+          : {}),
+        // "Ambaron offers, buyer says go": the one move the stored quotes support, if any.
+        ...(quote && row.kind === "quote_arrived"
+          ? await offerOf(tx, { customerId, threadId: row.threadId, quoteId: quote.id })
           : {}),
         ...(secondWave ? { secondWave } : {}),
       });
@@ -384,6 +503,15 @@ export class DealerNewsDesk {
     },
   ): Promise<ActionRow> {
     const body = await this.textOf(tx, input.customerId, input.rows, input.now);
+    // A drafted reply's question is sent alone, and only once its ask is read live (questionMayGo).
+    const asks = input.rows.flatMap((row) => (row.kind === "reply_question" ? [row] : []));
+    if (asks.length > 0 && input.rows.length !== 1) {
+      throw new Error("a drafted reply's question is sent alone");
+    }
+    const ask = asks[0] ? await liveDraftAsk(tx, asks[0]) : undefined;
+    if (asks[0] && (!ask || !this.deps.asks)) {
+      throw new Error("a drafted reply's question is sent only while its ask waits");
+    }
     const { action } = await this.deps.outbox.record(tx, {
       customerId: input.customerId,
       runId: input.runId,
@@ -416,6 +544,14 @@ export class DealerNewsDesk {
           ),
         ),
       );
+    if (ask && this.deps.asks) {
+      // The text that carries the question is the one the buyer's YES or NO must follow.
+      await this.deps.asks.bindQuestion(tx, {
+        customerId: input.customerId,
+        askId: ask.id,
+        questionActionId: action.id,
+      });
+    }
     return action;
   }
 
@@ -468,6 +604,9 @@ export class DealerNewsDesk {
     if (held) {
       return { status: "held", reason: held };
     }
+    if (row.kind === "reply_question" && !(await this.questionMayGo(tx, row, now))) {
+      return { status: "held", reason: NEWS_HELD.question };
+    }
     const action = await this.queue(tx, {
       customerId: input.customerId,
       conversationId: input.conversationId,
@@ -489,7 +628,7 @@ export class DealerNewsDesk {
     claim: Claim;
     runId?: string | undefined;
     conversationId: string;
-    kind: Exclude<DealerNewsKind, "quote_arrived" | "second_wave">;
+    kind: Exclude<DealerNewsKind, "quote_arrived" | "second_wave" | "reply_question">;
     topic?: DealerNewsTopic | undefined;
   }): Promise<NewsAnswer> {
     return systemRun(this.deps.db, async (tx): Promise<NewsAnswer> => {
@@ -554,13 +693,37 @@ export class DealerNewsDesk {
           texts.push(told.action);
         }
       }
-      if (email.replyClass === "needs_free_text") {
+      // A reply the run drafted (draft_reply) answers the email: its question is the buyer's news,
+      // sent alone, and no question with topic "other" is added for it.
+      const [draft] = await tx
+        .select({ state: dealerReplyAsks.state })
+        .from(dealerReplyAsks)
+        .where(
+          and(
+            eq(dealerReplyAsks.customerId, input.customerId),
+            eq(dealerReplyAsks.basisEmailId, email.id),
+            eq(dealerReplyAsks.kind, "draft"),
+          ),
+        )
+        .limit(1);
+      if (email.replyClass === "needs_free_text" && !draft) {
         const told = await this.store(tx, {
           ...input,
           threadId: email.threadId,
           emailId: email.id,
           kind: "needs_buyer",
           topic: "other",
+        });
+        if (told.status === "texted") {
+          texts.push(told.action);
+        }
+      }
+      if (draft?.state === "waiting") {
+        const told = await this.store(tx, {
+          ...input,
+          threadId: email.threadId,
+          emailId: email.id,
+          kind: "reply_question",
         });
         if (told.status === "texted") {
           texts.push(told.action);
@@ -652,7 +815,14 @@ export class DealerNewsDesk {
         })
         .from(dealerNews)
         .innerJoin(customers, eq(customers.id, dealerNews.customerId))
-        .where(and(eq(dealerNews.state, "waiting"), isNull(customers.unaskedOffAt), offerable))
+        .where(
+          and(
+            eq(dealerNews.state, "waiting"),
+            isNull(customers.unaskedOffAt),
+            offerable,
+            questionLive,
+          ),
+        )
         .groupBy(dealerNews.customerId, customers.timezone)
         .orderBy(asc(sql`min(${dealerNews.createdAt})`))
         .limit(limit * 4);
@@ -676,14 +846,29 @@ export class DealerNewsDesk {
           .select()
           .from(dealerNews)
           .where(
-            and(eq(dealerNews.customerId, customerId), eq(dealerNews.state, "waiting"), offerable),
+            and(
+              eq(dealerNews.customerId, customerId),
+              eq(dealerNews.state, "waiting"),
+              offerable,
+              questionLive,
+            ),
           )
           .orderBy(asc(dealerNews.createdAt), asc(dealerNews.id))
           .limit(NEWS_PER_TEXT);
-        if (rows.length === 0) {
+        const [first] = rows;
+        if (!first) {
           return undefined;
         }
-        return this.queue(tx, { customerId, conversationId, rows, now: at });
+        // A drafted reply's question goes alone, when it is the oldest and may go now; while
+        // another question waits, the other news behind it goes without it.
+        if (first.kind === "reply_question" && (await this.questionMayGo(tx, first, at))) {
+          return this.queue(tx, { customerId, conversationId, rows: [first], now: at });
+        }
+        const plain = rows.filter((row) => row.kind !== "reply_question");
+        if (plain.length === 0) {
+          return undefined;
+        }
+        return this.queue(tx, { customerId, conversationId, rows: plain, now: at });
       });
       if (action) {
         texted += 1;

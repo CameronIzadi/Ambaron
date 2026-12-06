@@ -80,7 +80,7 @@ describe("the tables a buyer's deletion covers", () => {
       { table: "pass_asks", action: "c" },
     ]);
     expect(listed.has("pass_asks")).toBe(false);
-    // Seven tables cascade from customers and no other: any other cascade would delete rows the
+    // Eight tables cascade from customers and no other: any other cascade would delete rows the
     // list does not name. pass_asks goes by its cascade. passes cascades and is refused at the door
     // all the same (REFUSED_NOT_DELETED above). dealer_news (the Buying Pass's news of a dealer's
     // run), pass_notices (the pass's notices kept for the catch-up), and pass_plans and
@@ -89,9 +89,15 @@ describe("the tables a buyer's deletion covers", () => {
     // who has one has a row in dealer_threads or passes and is refused at the door before anything
     // changes. pass_waitlist (the Buying Pass's waitlist from the website, docs/pass-waitlist.md) goes by its
     // cascade too: a buyer's row there names nothing but the buyer and a state, so nothing of it
-    // decides a deletion, and the row goes with the buyer's customers row.
+    // decides a deletion, and the row goes with the buyer's customers row. dealer_reply_asks (an
+    // email to a dealer waiting for the buyer's YES, docs/dealers.md, "Negotiation") never decides
+    // one either: each row names a dealer thread and a pass, neither null, and cascades from both.
+    // pass_acceptances (a quote the buyer accepted, docs/dealers.md, "Negotiation") is the same: each
+    // row names a pass, a dealer thread and a quote, none null, and cascades from each.
     expect([...cascading].sort()).toEqual([
       "dealer_news",
+      "dealer_reply_asks",
+      "pass_acceptances",
       "pass_asks",
       "pass_notices",
       "pass_plan_dealers",
@@ -104,7 +110,7 @@ describe("the tables a buyer's deletion covers", () => {
       select is_nullable as nullable from information_schema.columns
        where table_schema = 'public' and table_name = 'dealer_news' and column_name = 'thread_id'`);
     expect(newsThread).toEqual([{ nullable: "NO" }]);
-    for (const table of ["pass_notices", "pass_plans", "pass_plan_dealers"]) {
+    for (const table of ["pass_notices", "pass_plans", "pass_plan_dealers", "pass_acceptances"]) {
       const pass = await ask<{ nullable: string }>(sql`
         select is_nullable as nullable from information_schema.columns
          where table_schema = 'public' and table_name = ${table} and column_name = 'pass_id'`);

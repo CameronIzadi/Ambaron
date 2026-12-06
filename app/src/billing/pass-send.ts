@@ -26,12 +26,14 @@ import {
   dealers,
   dealerThreads,
   type PassPlanReason,
+  passAcceptances,
   passes,
   passPlanDealers,
   passPlans,
 } from "../db/schema/pass.js";
 import { actions, listings, searches } from "../db/schema.js";
 import { customerScope, systemRun } from "../db/scope.js";
+import { passLocked } from "../dealers/acceptances.js";
 import type { DealerNewsDesk } from "../dealers/news.js";
 import {
   businessDaysBetween,
@@ -181,6 +183,10 @@ export class PassSending {
             eq(passes.status, "live"),
             sql`exists (select 1 from ${passPlanDealers} r where r.plan_id = ${passPlans.id}
               and r.customer_id = ${passPlans.customerId} and r.state = 'planned')`,
+            // A pass an accepted quote locks writes to no new dealer (docs/pass.md): its planned
+            // rows wait, for the one reopening.
+            sql`not exists (select 1 from ${passAcceptances} a where a.pass_id = ${passes.id}
+              and a.customer_id = ${passes.customerId} and a.fell_through_at is null)`,
           ),
         )
         .orderBy(
@@ -429,6 +435,7 @@ export class PassSending {
         released,
         namedByApproval,
         inSendHours: inDealerSendHours(now, this.deps.settings),
+        notLocked: !(await passLocked(tx, customerId, plan.passId)),
       },
     });
     if (recorded.status !== "recorded") {
@@ -561,6 +568,7 @@ export class PassSending {
           businessDaysBetween(history.lastOut, now, FLORIDA_TIMEZONE) >=
             this.deps.settings.DEALER_FOLLOW_UP_AFTER_BUSINESS_DAYS,
         inSendHours: inDealerSendHours(now, this.deps.settings),
+        notLocked: !thread.passId || !(await passLocked(tx, customerId, thread.passId)),
       },
     });
     return recorded.status === "recorded" && recorded.created ? recorded.action.id : undefined;

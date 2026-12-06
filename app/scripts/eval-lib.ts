@@ -28,6 +28,7 @@ import type { Clock } from "../src/core/clock.js";
 import {
   dealerEmails,
   dealerNews,
+  dealerReplyAsks,
   dealers,
   dealerThreads,
   passes,
@@ -1441,12 +1442,30 @@ async function runDealerEmail(
   const out = (ambaron.fakeDealerEmail?.sent ?? []).slice(sentBefore);
   const [stored] = await systemRun(ambaron.db, (tx) =>
     tx
-      .select({ replyClass: dealerEmails.replyClass, noRunReason: dealerEmails.noRunReason })
+      .select({
+        id: dealerEmails.id,
+        replyClass: dealerEmails.replyClass,
+        noRunReason: dealerEmails.noRunReason,
+      })
       .from(dealerEmails)
       .where(and(eq(dealerEmails.threadId, thread.threadId), eq(dealerEmails.direction, "in")))
       .orderBy(desc(dealerEmails.seq))
       .limit(1),
   );
+  // A reply the run drafted (draft_reply): stored to wait for the buyer's YES, never sent here.
+  const [draft] = stored
+    ? await systemRun(ambaron.db, (tx) =>
+        tx
+          .select({ payload: actions.payload })
+          .from(dealerReplyAsks)
+          .innerJoin(actions, eq(actions.id, dealerReplyAsks.actionId))
+          .where(
+            and(eq(dealerReplyAsks.basisEmailId, stored.id), eq(dealerReplyAsks.kind, "draft")),
+          )
+          .limit(1),
+      )
+    : [];
+  const drafted = (draft?.payload as { text?: unknown } | undefined)?.text;
   return [
     `a dealer's email came in (${result.status})`,
     stored?.noRunReason
@@ -1455,6 +1474,9 @@ async function runDealerEmail(
     out.length === 0
       ? "nothing went to the dealer"
       : `to the dealer went: ${out.map((sent) => JSON.stringify(sent.email.text)).join(" and ")}`,
+    ...(typeof drafted === "string"
+      ? [`a draft waits for the buyer's YES: ${JSON.stringify(drafted)}`]
+      : []),
   ].join("; ");
 }
 
@@ -2095,9 +2117,16 @@ export async function runScenario(input: {
       const began = performance.now();
 
       if ("buyer" in step) {
+        const sentBefore = ambaron.fakeDealerEmail?.sent.length ?? 0;
         const status = await text(step.buyer, `${scenario.id}-${index}`);
         if (status !== "accepted") {
           turn.skipped = `the buyer's text was not taken in (${status})`;
+        }
+        // A YES to the question that showed an email to a dealer sends it now.
+        await queue.drain();
+        const out = (ambaron.fakeDealerEmail?.sent ?? []).slice(sentBefore);
+        if (out.length > 0) {
+          turn.note = `to the dealer went: ${out.map((sent) => JSON.stringify(sent.email.text)).join(" and ")}`;
         }
       } else if ("rapid" in step) {
         const gap = step.gap_seconds ?? 3;

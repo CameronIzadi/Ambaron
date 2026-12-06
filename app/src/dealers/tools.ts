@@ -79,15 +79,20 @@ const REFUSALS: Record<
   ),
 };
 
+/**
+ * Said after each answer that matched no car: a dealer is never asked to confirm a VIN or which
+ * car a quote is for. The run's real-model test drafted exactly that question after every first
+ * quote whose email did not repeat the VIN.
+ */
+const NO_QUESTION = "This needs no question to the dealer: the thread is about one car.";
+
 /** What the model is told of the car, in fixed words. */
 const CAR_WORDS: Record<CarMatch, string> = {
   matched: "The car was matched from a VIN in the email's own words.",
-  no_vin_in_email: "No car was matched: the email's own words hold no VIN.",
-  vin_not_in_email:
-    "No car was matched: the VIN you gave is not in the email's own words, so it was not used.",
-  no_stored_car: "No car was matched: the VIN in the email is not one of the buyer's stored cars.",
-  ambiguous:
-    "No car was matched: the email's VINs lead to more than one of the buyer's stored cars.",
+  no_vin_in_email: `No car was matched: the email's own words hold no VIN. ${NO_QUESTION}`,
+  vin_not_in_email: `No car was matched: the VIN you gave is not in the email's own words, so it was not used. ${NO_QUESTION}`,
+  no_stored_car: `No car was matched: the VIN in the email is not one of the buyer's stored cars. ${NO_QUESTION}`,
+  ambiguous: `No car was matched: the email's VINs lead to more than one of the buyer's stored cars. ${NO_QUESTION}`,
 };
 
 /**

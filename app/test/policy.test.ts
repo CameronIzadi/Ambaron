@@ -130,7 +130,13 @@ describe("the grants for code's own emails to dealers", () => {
   }
 
   it("grants a first email only when the tap released it, it is the email shown, in dealers' hours, on an open thread", () => {
-    const all = { ...OPEN, released: true, namedByApproval: true, inSendHours: true };
+    const all = {
+      ...OPEN,
+      released: true,
+      namedByApproval: true,
+      inSendHours: true,
+      notLocked: true,
+    };
     eachFactNeeded(all, allowFirstDealerEmail);
     const made = allowFirstDealerEmail(all);
     expect(made && dealerEmailGrantKind(made)).toBe("first");
@@ -147,6 +153,7 @@ describe("the grants for code's own emails to dealers", () => {
       followUpsLeft: true,
       gapPassed: true,
       inSendHours: true,
+      notLocked: true,
     };
     eachFactNeeded(all, allowDealerFollowUp);
     const made = allowDealerFollowUp(all);

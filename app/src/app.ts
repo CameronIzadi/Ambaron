@@ -73,6 +73,8 @@ import { closingNoteRecorder } from "./dealers/outgoing.js";
 import type { DealerOutreach } from "./dealers/outreach.js";
 import { OwnSiteReader } from "./dealers/own-site.js";
 import { QuoteStore } from "./dealers/quote-store.js";
+import { replyAskGate } from "./dealers/reply-ask-gate.js";
+import { ReplyAsks } from "./dealers/reply-asks.js";
 import { S3MailStore, SesDealerEmail } from "./dealers/ses.js";
 import type { SesInboundOptions } from "./dealers/ses-inbound.js";
 import { agentNameFault, type DealerSiteReader } from "./dealers/site.js";
@@ -828,6 +830,20 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
           pacing: pacingSettings,
           onProgress: beat,
         });
+  // The emails to a dealer that wait for the buyer's YES (docs/dealers.md, "Negotiation"): only
+  // while the dealer channel is on, since none can be sent while it is off.
+  const replyAsks =
+    config.DEALER_EMAIL === "off"
+      ? undefined
+      : new ReplyAsks({
+          db,
+          outbox,
+          clock,
+          channelOn: true,
+          outreach: dealerOutreach,
+          emailsPerDay: config.DEALER_EMAILS_PER_THREAD_PER_DAY,
+          approvalHours: config.PASS_REPLY_APPROVAL_HOURS,
+        });
   const passes = new Passes({
     onProgress: beat,
     db,
@@ -842,6 +858,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     pacing: pacingSettings,
     reach: passReach,
     plans: passPlans,
+    replyAsks,
   });
   const commands = new WholeMessageCommands();
   registerPlanCommands(commands, { outbox, plans, config });
@@ -877,6 +894,10 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       settings: config,
       afterEnd: (customerId) => passes.workOwed(customerId),
     }),
+    // The buyer's YES or NO to the question that showed them an email to a dealer word for word:
+    // after the pass's end gate, so its question is answered first when it is the text before, and
+    // before the allowance, so a buyer past their month's messages can still answer.
+    ...(replyAsks ? [replyAskGate({ ...gateDeps, asks: replyAsks })] : []),
     allowanceGate({ ...gateDeps, plans, commands }),
   ];
   // A dealer's run (docs/dealers.md, "A dealer's run"): the owner's gate and class desk, and the
@@ -894,6 +915,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     newsPerDay: config.PASS_NEWS_PER_DAY,
     secondWaveMinQuotes: config.PASS_SECOND_WAVE_MIN_QUOTES,
     pacing: pacingSettings,
+    // A drafted reply's question is news, bound to its ask as it is recorded.
+    asks: replyAsks,
   });
   // Every end of a pass records the dealers' closing notes in its own transaction (docs/dealers.md,
   // "The closing note"). Handed to the pass's store here, since it records through the outbox.
@@ -942,6 +965,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       outreach: dealerOutreach,
       emailsPerDay: config.DEALER_EMAILS_PER_THREAD_PER_DAY,
       modelCalls: config.DEALER_MODEL_CALLS,
+      asks: replyAsks,
+      draftMaxChars: config.DEALER_DRAFT_MAX_CHARS,
     },
     approvals,
     // turn_off_texts's one way to the owner's write of the opt-out: it can only turn unasked

@@ -106,8 +106,22 @@ export class EvalStandIn implements ModelClient {
       };
     }
 
-    // A dealer's run: record the email as "other" and finish, writing to nobody.
+    // A dealer's run: record the email as "other" and finish, writing to nobody; or, for an email
+    // that asks a question, class it needs_free_text and draft one fixed body with the car's slot,
+    // which code stores for the buyer's YES and never sends from the run.
     if (offered.has("record_dealer_reply")) {
+      const email = [...request.messages].reverse().find((message) => message.role === "user");
+      const asks = email?.role === "user" && email.content.includes("?");
+      if (asks && offered.has("draft_reply")) {
+        return {
+          toolCalls: [
+            toolCall("record_dealer_reply", { kind: "needs_free_text" }),
+            toolCall("draft_reply", {
+              body: "Thank you for your note about the {{car}}. Could you send the itemized out-the-door price in writing?",
+            }),
+          ],
+        };
+      }
       return {
         toolCalls: [
           toolCall("record_dealer_reply", { kind: "other" }),

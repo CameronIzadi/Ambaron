@@ -120,13 +120,15 @@ export type ReadArguments = { ok: true; value: unknown } | { ok: false; error: s
 /**
  * The one step every tool call's arguments go through before the tool's own schema checks
  * them. For an optional argument, each way a model says "nothing" becomes absent: null, an
- * empty or blank text, and the all-zeros id. A required id that is all zeros is refused in
- * fixed words. An argument left out is never replaced by a guess, and no other value is
- * read as a placeholder: free text has no reserved word for "none".
+ * empty or blank text, and the all-zeros id given for an id or for a choice of fixed values (a
+ * model writes it for a choice it has no answer for, too, and it is never one of the choices).
+ * A required id that is all zeros is refused in fixed words. An argument left out is never
+ * replaced by a guess, and no other value is read as a placeholder: free text has no reserved
+ * word for "none".
  *
  * An id in a list is always a required one: a list has no place for "none", so the
- * all-zeros id among a list's ids is refused, and is never looked up. An object in a list
- * is read by these same rules.
+ * all-zeros id among a list's ids is refused, and is never looked up. In a list of fixed choices
+ * it is left out of the list. An object in a list is read by these same rules.
  */
 export function readArguments(parameters: Schema, value: unknown): ReadArguments {
   if (!isRecord(value)) {
@@ -156,6 +158,7 @@ export function readArguments(parameters: Schema, value: unknown): ReadArguments
     } else if (
       given === null ||
       placeholderId ||
+      zerosForChoice(property, given) ||
       (typeof given === "string" && given.trim() === "")
     ) {
       delete read[key];
@@ -170,6 +173,8 @@ export function readArguments(parameters: Schema, value: unknown): ReadArguments
       if (given.some((entry) => isPlaceholderId(entries.plain, entry))) {
         return refused;
       }
+      // In a list of values that are not ids, the all-zeros id is a model's "none": left out.
+      read[key] = given.filter((entry) => !zerosForChoice(entries.plain, entry));
       continue;
     }
     const inside: unknown[] = [];
@@ -183,6 +188,19 @@ export function readArguments(parameters: Schema, value: unknown): ReadArguments
     read[key] = inside;
   }
   return { ok: true, value: read };
+}
+
+/**
+ * Whether a value given for a choice of fixed values (an enum) is the all-zeros id, which is
+ * never one of them: a model's "none" for a choice it had no answer for.
+ */
+function zerosForChoice(property: Schema, given: unknown): boolean {
+  return (
+    Array.isArray(property.enum) &&
+    !property.enum.includes(PLACEHOLDER_ID) &&
+    typeof given === "string" &&
+    given.trim() === PLACEHOLDER_ID
+  );
 }
 
 /** Whether a value given for a property that is an id is the all-zeros id. */

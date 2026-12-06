@@ -719,6 +719,8 @@ describe("the dealers' threads in buyer_pass", () => {
           "the dealer asked something only the buyer can answer, about how the buyer plans to pay",
           "the dealer asked to talk or to text (a text about this may not have arrived)",
         ],
+        // The requests the stored quote supports (docs/dealers.md, "Negotiation"): no figure.
+        can_ask: ["remove_add_ons", "lower_dealer_fee", "best_price"],
       },
     ]);
     // Last of the note, as before, and the dealers last of buyer_pass.
