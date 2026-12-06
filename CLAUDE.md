@@ -256,6 +256,34 @@ Settled with Cameron before the parallel build started. His words are quoted whe
   - **Not yet run:** nothing of it has met Linq, Amazon SES or a real dealer. **Wording:** the new sentences are in `output/wording/pass-wording-list.md`, "Negotiation"; he had not read them at the merge, and approved them on 6 December ("Yes, as written"). For counsel, added to the list: the acceptance email's words, and a counter that states another dealer's price.
   - **Learned:** a brief for a design stop says that what his rules or the research already settle is reported, not asked (the session returned seven choices as his; one was). The real-model run of a piece that changes the model's rules is made before the merge is asked for, since it found a fault no test held. A worker that built a fix is resumed with `SendMessage` for the next one. Left on GitHub: the superseded branch `piece/pass-negotiation-c`.
 
+## Decisions of 2026-12-06: the restructure
+
+- **Ambaron is restructured into the owner's side for every car a household or small business owns:** buying it, repairs, recalls, loans, insurance, selling it. The reason is that a buyer comes back only every several years. The plan he shared is `output/strategy/restructure-plan-2026-12-06.md`. The lead's assessment and the build steps are beside it in `restructure-assessment-2026-12-06.md`. Neither file is committed. It replaces these earlier decisions:
+  - Plus at $20 a month is removed.
+  - The pass at $199 becomes $99, with 90 days of Garage after a purchase.
+  - Free users no longer text: free is web and email, and texting is for payers.
+  - "There is no calling" is replaced: an AI voice engine calls dealers and shops.
+  - Dealer email only is replaced: dealers are also reached by a Desk link where they type a structured quote, their own web forms, texts and voice.
+  - The free check is not limited to Florida's tables.
+- **The products:**
+  - a free check at `/check`: no sign-up, a photo or link of a dealer quote or a repair estimate in, a marked-up card out;
+  - a free Garage: cars, with recall, renewal and value alerts by email;
+  - a free watch: one saved search, with alerts by email (his choice: "keep it by email", at about $2 to $4 a year for each free user with a search running);
+  - the Buying Pass at $99;
+  - the Garage, Individual at $29 for 90 days or $89 a year, Family at $49 or $149;
+  - a one-off repair job at $12 to $15, with a savings guarantee;
+  - small fleets of 5 to 40 light-duty vehicles, at about $299 a month for 15.
+- **Build first, prove after.** Cameron: "Real world proof we leave off until everything is built since it will be easier to test and less costly for me." The build is seven steps in two lanes, about 105 to 127 hours (the table is in the assessment file). Steps 1 (plans, accounts and the Garage base) and 2 (the free check) were started on 6 December as nested sessions.
+- **No Fable for steps 1 and 2.** Cameron: "For steps 1 and 2 no fable usage only opus. Opus high." The sessions' leads and workers run Opus 5.5 at high effort. That week's Fable allowance was at 97%.
+- **A competitor is positioning, not a reason to hold** (his correction that day). CarAdvise and Jerry are compared by what Ambaron does that they do not, and by who pays them. Their prices are the line a pitch has to beat.
+- **How the voice engine calls.**
+  - The customer approves each call with a button: his idea.
+  - The call names Ambaron at its start.
+  - A do-not-call list holds across all customers.
+  - Mobile numbers are checked first, and a shop on a mobile is reached by text or email instead. FCC 24-17 says an AI-voice call to a cell number needs the called party's prior express consent.
+  - Retell needs its written approval before any outbound call, so the application goes in now.
+  - Texts to dealers need a second texting provider and a carrier registration (A2P 10DLC).
+
 ## Long distance: in phase 1 since 2026-11-28
 
 - **Decided the same evening it was recorded as an idea.** Cameron, 2026-11-28, on being shown what was left of phase 1: "Add to the phase 1 the pdf we have in the folder of LongDistance savings plan too for implementation". So long-distance sourcing and independent shipping are part of phase 1, to be built, and no longer an idea for later. Answered on 2026-11-29: dealers inside Florida only in phase 1, where the two documents describe a nationwide search ("search nationwide inventory"). What follows is the record from when it was an idea, and still holds as background.
