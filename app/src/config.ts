@@ -905,6 +905,32 @@ const Env = z.object({
    * the sender's standing with AWS. Past it no mail goes and the page is the same. 1 to 100,000.
    */
   BUYER_MAIL_DAILY_MAX: wholeNumber(1, 100_000, 1000),
+
+  // --- The free check: a quote or a repair estimate read and checked (docs/check.md). ---
+  /**
+   * Who reads a document at /check: "off", no check page at all; "openai", the model named by
+   * CHECK_MODEL through the Responses API, which needs OPENAI_API_KEY; or "stand-in", a scripted
+   * reader that reads nothing and returns made-up figures, for tests and the demo. Off unless
+   * set. Production refuses the stand-in.
+   */
+  CHECK: z.enum(["off", "stand-in", "openai"]).default("off"),
+  /** The model that reads a document. Code alone checks what it read (rule 22). */
+  CHECK_MODEL: z.string().min(1).default("gpt-6.1-terra"),
+  /** Reads one network address may ask for in ten minutes. 1 to 1,000. */
+  CHECK_PER_ADDRESS_10MIN: wholeNumber(1, 1000, 5),
+  /** Reads one network address may ask for in 24 hours. 1 to 10,000. */
+  CHECK_PER_ADDRESS_DAY: wholeNumber(1, 10_000, 20),
+  /** Reads asked for in 24 hours by everyone together. 1 to 1,000,000. */
+  CHECK_DAILY_MAX: wholeNumber(1, 1_000_000, 2000),
+  /**
+   * What the reads of the last 24 hours may cost together, in millionths of a dollar, before no
+   * more are asked for. 1 to 1,000,000,000 ($1,000). The default is $20.
+   */
+  CHECK_DAILY_SPEND_MICROS: wholeNumber(1, 1_000_000_000, 20_000_000),
+  /** Days a result and its share page are kept. 1 to 365. */
+  CHECK_KEEP_DAYS: wholeNumber(1, 365, 30),
+  /** Days the kept line items are kept. 1 to 3,650. */
+  CHECK_LINES_KEEP_DAYS: wholeNumber(1, 3650, 365),
 });
 
 /**
@@ -1220,6 +1246,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   checkLongDistanceSettings(config);
   checkOwnerSettings(config);
   checkBuyerMailSettings(config);
+  checkCheckSettings(config);
   return config;
 }
 
@@ -1553,5 +1580,33 @@ function checkBuyerMailSettings(config: Config): void {
   } else if (config.BUYER_MAIL === "off" && from !== undefined) {
     // An address with nothing to send from it would be ignored in silence.
     throw new SettingsError("BUYER_MAIL_FROM is given, but BUYER_MAIL is off");
+  }
+}
+
+/** The free check's settings, as its routes and store are handed them (docs/check.md). */
+export type CheckSettings = Pick<
+  Config,
+  | "CHECK"
+  | "CHECK_MODEL"
+  | "CHECK_PER_ADDRESS_10MIN"
+  | "CHECK_PER_ADDRESS_DAY"
+  | "CHECK_DAILY_MAX"
+  | "CHECK_DAILY_SPEND_MICROS"
+  | "CHECK_KEEP_DAYS"
+  | "CHECK_LINES_KEEP_DAYS"
+>;
+
+/** The checks of the free check's settings (docs/check.md). */
+function checkCheckSettings(config: Config): void {
+  if (config.AMBARON_ENV === "production" && config.CHECK === "stand-in") {
+    // The stand-in reads nothing: a visitor would be shown made-up figures as their document's.
+    throw new SettingsError("production needs CHECK to be off or openai");
+  }
+  if (config.CHECK === "openai" && !config.OPENAI_API_KEY) {
+    throw new SettingsError("CHECK=openai needs OPENAI_API_KEY");
+  }
+  if (config.CHECK_PER_ADDRESS_10MIN > config.CHECK_PER_ADDRESS_DAY) {
+    // A ten-minute limit above the day's would never be the one that holds.
+    throw new SettingsError("CHECK_PER_ADDRESS_10MIN must not be above CHECK_PER_ADDRESS_DAY");
   }
 }
