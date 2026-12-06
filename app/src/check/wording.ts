@@ -297,7 +297,7 @@ function sentenceOf(finding: Finding): string {
         case "rate_understates":
           return `${state ?? "This state"} adds an excise to its sales tax on a car, ${end}`;
         default:
-          return `The state of the ZIP code given is not known, ${end}`;
+          return `The state whose tax applies is not known, ${end}`;
       }
     }
     case "shop_fees_share": {

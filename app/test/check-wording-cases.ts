@@ -373,7 +373,7 @@ export const WORDING_CASES: readonly (readonly [Finding, string, string])[] = [
   [
     f("no_state_tax_finding", "note", {}, { reason: "state_not_known" }),
     "Tax not checked",
-    "The state of the ZIP code given is not known, so the tax on this quote is not checked here.",
+    "The state whose tax applies is not known, so the tax on this quote is not checked here.",
   ],
   [
     f("shop_fees_share", "note", {
