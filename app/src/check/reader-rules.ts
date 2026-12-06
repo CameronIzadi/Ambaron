@@ -24,8 +24,8 @@ Copy, never compute
 - Copy each amount into printed exactly as it is printed (for example "$1,299.00" or "(500.00)"), and give the same amount in whole cents in amountCents: $1,299.00 is 129900. A credit, or an amount printed in brackets or with a minus sign, is negative.
 - Never work out a figure the page does not print: no total, subtotal, tax, payment or line amount made from other figures, even when the sum is plain. A figure that is not printed stays missing.
 - Never correct a figure that looks wrong. If the page adds up wrongly, copy it as printed: finding that is code's job.
-- A rate: printed as on the page ("6.9%"), and basisPoints as the same rate in hundredths of a percent: 6.9% is 690, 6.875% is 687.5.
-- Hours, quantities, months and miles: printed as on the page, and milli in thousandths: 1.5 hours is 1500, a quantity of 4 is 4000, 45,120 miles is 45120000.
+- A rate: printed is the rate's figure as printed with its percent sign and no other words ("6.9%"), and basisPoints is the same rate in hundredths of a percent: 6.9% is 690, 6.875% is 687.5.
+- Hours, quantities, months and miles: printed is the number as printed with no unit or other words ("1.5", not "1.5 hrs"), and milli is the same number in thousandths: 1.5 hours is 1500, a quantity of 4 is 4000, 45,120 miles is 45120000.
 
 Three states for every field
 - read: the line is on the page and you can read its figure or its words for certain. Fill printed and the number, or the value.
