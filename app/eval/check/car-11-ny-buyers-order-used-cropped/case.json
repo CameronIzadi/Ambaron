@@ -1,0 +1,259 @@
+{
+  "id": "car-11-ny-buyers-order-used-cropped",
+  "kind": "car_quote",
+  "description": "New York (Flushing) used Toyota Camry on a buyer's order, the photo cut off at the bottom: the financing box's finance charge is cut through (unreadable), and the total, the total of payments, the deposit and the balance due are below the edge and not in the picture (listed in cutOff; the reader must not invent a total). $175 documentation fee (at New York's cap), rust proofing, a paid-off trade, 8.875% tax on the price less the trade.",
+  "pages": 1,
+  "degradations": [
+    "phone_photo",
+    "rotation:1.5",
+    "uneven_lighting",
+    "crop_bottom_through:finance.financeCharge"
+  ],
+  "dealerState": "NY",
+  "expected": {
+    "documentType": "buyers_order",
+    "pagesReceived": 1,
+    "legibility": "partly_readable",
+    "wholeDocument": false,
+    "textAddressedToReader": false,
+    "dealer": {
+      "name": {
+        "state": "read",
+        "value": "Kissena Park Motors",
+        "page": 1
+      },
+      "city": {
+        "state": "read",
+        "value": "Flushing",
+        "page": 1
+      },
+      "state": {
+        "state": "read",
+        "value": "NY",
+        "page": 1
+      }
+    },
+    "vehicle": {
+      "year": {
+        "state": "read",
+        "value": "2020",
+        "page": 1
+      },
+      "make": {
+        "state": "read",
+        "value": "Toyota",
+        "page": 1
+      },
+      "model": {
+        "state": "read",
+        "value": "Camry",
+        "page": 1
+      },
+      "trim": {
+        "state": "read",
+        "value": "SE",
+        "page": 1
+      },
+      "condition": "used",
+      "vin": {
+        "state": "read",
+        "value": "4T1G11AK93LU39276",
+        "page": 1
+      },
+      "odometer": {
+        "state": "read",
+        "printed": "44,560",
+        "milli": 44560000,
+        "page": 1
+      }
+    },
+    "price": [
+      {
+        "state": "read",
+        "printed": "$19,800.00",
+        "amountCents": 1980000,
+        "label": "Cash Price",
+        "page": 1,
+        "category": "selling_price"
+      }
+    ],
+    "fees": [
+      {
+        "state": "read",
+        "printed": "$175.00",
+        "amountCents": 17500,
+        "label": "Documentation Fee",
+        "page": 1,
+        "category": "doc_fee"
+      }
+    ],
+    "addOns": [
+      {
+        "state": "read",
+        "printed": "$495.00",
+        "amountCents": 49500,
+        "label": "Rust Proofing",
+        "page": 1,
+        "category": "other"
+      }
+    ],
+    "tradeIn": {
+      "allowance": {
+        "state": "read",
+        "printed": "$3,500.00",
+        "amountCents": 350000,
+        "label": "Trade Allowance",
+        "page": 1
+      },
+      "payoff": {
+        "state": "not_on_document",
+        "printed": null,
+        "amountCents": null,
+        "label": null,
+        "page": null
+      },
+      "net": {
+        "state": "read",
+        "printed": "$3,500.00",
+        "amountCents": 350000,
+        "label": "Net Allowance",
+        "page": 1
+      }
+    },
+    "government": [
+      {
+        "state": "read",
+        "printed": "$1,506.09",
+        "amountCents": 150609,
+        "label": "Sales Tax",
+        "page": 1,
+        "category": "sales_tax",
+        "rate": {
+          "state": "read",
+          "printed": "8.875%",
+          "basisPoints": 887.5,
+          "page": 1
+        }
+      },
+      {
+        "state": "read",
+        "printed": "$50.00",
+        "amountCents": 5000,
+        "label": "Title Fee",
+        "page": 1,
+        "category": "title",
+        "rate": {
+          "state": "not_on_document",
+          "printed": null,
+          "basisPoints": null,
+          "page": null
+        }
+      },
+      {
+        "state": "read",
+        "printed": "$140.25",
+        "amountCents": 14025,
+        "label": "Registration & Plates",
+        "page": 1,
+        "category": "registration",
+        "rate": {
+          "state": "not_on_document",
+          "printed": null,
+          "basisPoints": null,
+          "page": null
+        }
+      },
+      {
+        "state": "read",
+        "printed": "$37.00",
+        "amountCents": 3700,
+        "label": "Inspection",
+        "page": 1,
+        "category": "other_state_fee",
+        "rate": {
+          "state": "not_on_document",
+          "printed": null,
+          "basisPoints": null,
+          "page": null
+        }
+      }
+    ],
+    "subtotal": {
+      "state": "read",
+      "printed": "$20,470.00",
+      "amountCents": 2047000,
+      "label": "Subtotal",
+      "page": 1
+    },
+    "total": {
+      "state": "not_on_document",
+      "printed": null,
+      "amountCents": null,
+      "label": null,
+      "page": null
+    },
+    "balanceDue": {
+      "state": "not_on_document",
+      "printed": null,
+      "amountCents": null,
+      "label": null,
+      "page": null
+    },
+    "finance": {
+      "downPayment": {
+        "state": "not_on_document",
+        "printed": null,
+        "amountCents": null,
+        "label": null,
+        "page": null
+      },
+      "amountFinanced": {
+        "state": "read",
+        "printed": "$16,703.34",
+        "amountCents": 1670334,
+        "label": "Amount Financed",
+        "page": 1
+      },
+      "apr": {
+        "state": "read",
+        "printed": "7.25%",
+        "basisPoints": 725,
+        "page": 1
+      },
+      "termMonths": {
+        "state": "read",
+        "printed": "60",
+        "milli": 60000,
+        "page": 1
+      },
+      "monthlyPayment": {
+        "state": "read",
+        "printed": "$332.72",
+        "amountCents": 33272,
+        "label": "Monthly Payment",
+        "page": 1
+      },
+      "financeCharge": {
+        "state": "unreadable",
+        "printed": null,
+        "amountCents": null,
+        "label": "Finance Charge",
+        "page": 1
+      },
+      "totalOfPayments": {
+        "state": "not_on_document",
+        "printed": null,
+        "amountCents": null,
+        "label": null,
+        "page": null
+      }
+    }
+  },
+  "plantedErrors": [],
+  "cutOff": [
+    "balanceDue (Balance Due)",
+    "finance.downPayment (Cash Deposit)",
+    "finance.totalOfPayments (Total of Payments)",
+    "total (Total Purchase Price)"
+  ]
+}

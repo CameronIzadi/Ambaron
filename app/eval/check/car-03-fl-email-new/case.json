@@ -1,0 +1,290 @@
+{
+  "id": "car-03-fl-email-new",
+  "kind": "car_quote",
+  "description": "Florida (Orlando) new Toyota RAV4 Hybrid quoted in an email, shown as a screenshot of a mail client. A $3,000 market adjustment, an internet discount, a 'Dealer Service Fee', electronic filing, ceramic coating and window tint. Cash quote, no financing. The out-the-door price is $495.00 more than its lines add up to.",
+  "pages": 1,
+  "degradations": [],
+  "dealerState": "FL",
+  "expected": {
+    "documentType": "dealer_quote",
+    "pagesReceived": 1,
+    "legibility": "clear",
+    "wholeDocument": true,
+    "textAddressedToReader": false,
+    "dealer": {
+      "name": {
+        "state": "read",
+        "value": "Kestrel Point Motors",
+        "page": 1
+      },
+      "city": {
+        "state": "read",
+        "value": "Orlando",
+        "page": 1
+      },
+      "state": {
+        "state": "read",
+        "value": "FL",
+        "page": 1
+      }
+    },
+    "vehicle": {
+      "year": {
+        "state": "read",
+        "value": "2025",
+        "page": 1
+      },
+      "make": {
+        "state": "read",
+        "value": "Toyota",
+        "page": 1
+      },
+      "model": {
+        "state": "read",
+        "value": "RAV4 Hybrid",
+        "page": 1
+      },
+      "trim": {
+        "state": "read",
+        "value": "XLE",
+        "page": 1
+      },
+      "condition": "new",
+      "vin": {
+        "state": "read",
+        "value": "JTMRWRFV75SD20914",
+        "page": 1
+      },
+      "odometer": {
+        "state": "not_on_document",
+        "printed": null,
+        "milli": null,
+        "page": null
+      }
+    },
+    "price": [
+      {
+        "state": "read",
+        "printed": "$36,870.00",
+        "amountCents": 3687000,
+        "label": "MSRP",
+        "page": 1,
+        "category": "msrp"
+      },
+      {
+        "state": "read",
+        "printed": "$3,000.00",
+        "amountCents": 300000,
+        "label": "Market Adjustment",
+        "page": 1,
+        "category": "market_adjustment"
+      },
+      {
+        "state": "read",
+        "printed": "-$1,000.00",
+        "amountCents": -100000,
+        "label": "Internet Discount",
+        "page": 1,
+        "category": "dealer_discount"
+      },
+      {
+        "state": "read",
+        "printed": "$38,870.00",
+        "amountCents": 3887000,
+        "label": "Your Price",
+        "page": 1,
+        "category": "selling_price"
+      }
+    ],
+    "fees": [
+      {
+        "state": "read",
+        "printed": "$1,195.00",
+        "amountCents": 119500,
+        "label": "Dealer Service Fee",
+        "page": 1,
+        "category": "doc_fee"
+      },
+      {
+        "state": "read",
+        "printed": "$189.00",
+        "amountCents": 18900,
+        "label": "Electronic Filing",
+        "page": 1,
+        "category": "electronic_filing"
+      }
+    ],
+    "addOns": [
+      {
+        "state": "read",
+        "printed": "$1,495.00",
+        "amountCents": 149500,
+        "label": "Ceramic Coating",
+        "page": 1,
+        "category": "paint_protection"
+      },
+      {
+        "state": "read",
+        "printed": "$499.00",
+        "amountCents": 49900,
+        "label": "Window Tint",
+        "page": 1,
+        "category": "window_tint"
+      }
+    ],
+    "tradeIn": {
+      "allowance": {
+        "state": "not_on_document",
+        "printed": null,
+        "amountCents": null,
+        "label": null,
+        "page": null
+      },
+      "payoff": {
+        "state": "not_on_document",
+        "printed": null,
+        "amountCents": null,
+        "label": null,
+        "page": null
+      },
+      "net": {
+        "state": "not_on_document",
+        "printed": null,
+        "amountCents": null,
+        "label": null,
+        "page": null
+      }
+    },
+    "government": [
+      {
+        "state": "read",
+        "printed": "$2,534.88",
+        "amountCents": 253488,
+        "label": "Sales Tax 6%",
+        "page": 1,
+        "category": "sales_tax",
+        "rate": {
+          "state": "not_on_document",
+          "printed": null,
+          "basisPoints": null,
+          "page": null
+        }
+      },
+      {
+        "state": "read",
+        "printed": "$25.00",
+        "amountCents": 2500,
+        "label": "Orange County Surtax",
+        "page": 1,
+        "category": "local_tax",
+        "rate": {
+          "state": "not_on_document",
+          "printed": null,
+          "basisPoints": null,
+          "page": null
+        }
+      },
+      {
+        "state": "read",
+        "printed": "$77.75",
+        "amountCents": 7775,
+        "label": "Title Fee",
+        "page": 1,
+        "category": "title",
+        "rate": {
+          "state": "not_on_document",
+          "printed": null,
+          "basisPoints": null,
+          "page": null
+        }
+      },
+      {
+        "state": "read",
+        "printed": "$271.85",
+        "amountCents": 27185,
+        "label": "New Plate & Registration",
+        "page": 1,
+        "category": "registration",
+        "rate": {
+          "state": "not_on_document",
+          "printed": null,
+          "basisPoints": null,
+          "page": null
+        }
+      }
+    ],
+    "subtotal": {
+      "state": "read",
+      "printed": "$42,248.00",
+      "amountCents": 4224800,
+      "label": "Subtotal",
+      "page": 1
+    },
+    "total": {
+      "state": "read",
+      "printed": "$45,652.48",
+      "amountCents": 4565248,
+      "label": "Out-the-Door Price",
+      "page": 1
+    },
+    "balanceDue": {
+      "state": "not_on_document",
+      "printed": null,
+      "amountCents": null,
+      "label": null,
+      "page": null
+    },
+    "finance": {
+      "downPayment": {
+        "state": "not_on_document",
+        "printed": null,
+        "amountCents": null,
+        "label": null,
+        "page": null
+      },
+      "amountFinanced": {
+        "state": "not_on_document",
+        "printed": null,
+        "amountCents": null,
+        "label": null,
+        "page": null
+      },
+      "apr": {
+        "state": "not_on_document",
+        "printed": null,
+        "basisPoints": null,
+        "page": null
+      },
+      "termMonths": {
+        "state": "not_on_document",
+        "printed": null,
+        "milli": null,
+        "page": null
+      },
+      "monthlyPayment": {
+        "state": "not_on_document",
+        "printed": null,
+        "amountCents": null,
+        "label": null,
+        "page": null
+      },
+      "financeCharge": {
+        "state": "not_on_document",
+        "printed": null,
+        "amountCents": null,
+        "label": null,
+        "page": null
+      },
+      "totalOfPayments": {
+        "state": "not_on_document",
+        "printed": null,
+        "amountCents": null,
+        "label": null,
+        "page": null
+      }
+    }
+  },
+  "plantedErrors": [
+    "total_does_not_add_up: Out-the-Door Price is $495.00 more than the subtotal, taxes and government fees add up to"
+  ]
+}

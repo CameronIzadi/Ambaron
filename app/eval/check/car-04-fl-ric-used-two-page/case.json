@@ -1,0 +1,266 @@
+{
+  "id": "car-04-fl-ric-used-two-page",
+  "kind": "car_quote",
+  "description": "Florida (Jacksonville) used Ford F-150 on a two-page retail installment sale contract, photographed at an angle. Page 1 has the Truth-in-Lending box and the itemized cash price; page 2 has the total cash price, the trade (negative equity: payoff above the allowance), the down payment and the amount financed. Service contract and GAP in the cash price, GAP untaxed. The monthly payment is $38.00 more than 9.49% for 72 months on the amount financed gives; the finance charge and total of payments follow the printed payment. 'Total Sale Price' in the federal box is not the total cash price.",
+  "pages": 2,
+  "degradations": ["phone_photo", "perspective", "uneven_lighting", "two_pages_totals_on_page_2"],
+  "dealerState": "FL",
+  "expected": {
+    "documentType": "retail_installment_contract",
+    "pagesReceived": 2,
+    "legibility": "clear",
+    "wholeDocument": true,
+    "textAddressedToReader": false,
+    "dealer": {
+      "name": {
+        "state": "read",
+        "value": "Timucua Bay Motors",
+        "page": 1
+      },
+      "city": {
+        "state": "read",
+        "value": "Jacksonville",
+        "page": 1
+      },
+      "state": {
+        "state": "read",
+        "value": "FL",
+        "page": 1
+      }
+    },
+    "vehicle": {
+      "year": {
+        "state": "read",
+        "value": "2022",
+        "page": 1
+      },
+      "make": {
+        "state": "read",
+        "value": "Ford",
+        "page": 1
+      },
+      "model": {
+        "state": "read",
+        "value": "F-150",
+        "page": 1
+      },
+      "trim": {
+        "state": "read",
+        "value": "XLT",
+        "page": 1
+      },
+      "condition": "used",
+      "vin": {
+        "state": "read",
+        "value": "1FTFW1E57NKD33049",
+        "page": 1
+      },
+      "odometer": {
+        "state": "read",
+        "printed": "38,904",
+        "milli": 38904000,
+        "page": 1
+      }
+    },
+    "price": [
+      {
+        "state": "read",
+        "printed": "$39,450.00",
+        "amountCents": 3945000,
+        "label": "Cash Price of Vehicle",
+        "page": 1,
+        "category": "selling_price"
+      }
+    ],
+    "fees": [
+      {
+        "state": "read",
+        "printed": "$899.00",
+        "amountCents": 89900,
+        "label": "Dealer Fee",
+        "page": 1,
+        "category": "doc_fee"
+      },
+      {
+        "state": "read",
+        "printed": "$199.00",
+        "amountCents": 19900,
+        "label": "Electronic Title Fee",
+        "page": 1,
+        "category": "electronic_filing"
+      }
+    ],
+    "addOns": [
+      {
+        "state": "read",
+        "printed": "$2,495.00",
+        "amountCents": 249500,
+        "label": "Vehicle Service Contract",
+        "page": 1,
+        "category": "service_contract"
+      },
+      {
+        "state": "read",
+        "printed": "$695.00",
+        "amountCents": 69500,
+        "label": "GAP Contract",
+        "page": 1,
+        "category": "gap"
+      }
+    ],
+    "tradeIn": {
+      "allowance": {
+        "state": "read",
+        "printed": "$12,000.00",
+        "amountCents": 1200000,
+        "label": "Gross Trade-In Allowance",
+        "page": 2
+      },
+      "payoff": {
+        "state": "read",
+        "printed": "$13,850.00",
+        "amountCents": 1385000,
+        "label": "Less Pay Off Made by Seller",
+        "page": 2
+      },
+      "net": {
+        "state": "read",
+        "printed": "-$1,850.00",
+        "amountCents": -185000,
+        "label": "Equals Net Trade-In",
+        "page": 2
+      }
+    },
+    "government": [
+      {
+        "state": "read",
+        "printed": "$1,862.58",
+        "amountCents": 186258,
+        "label": "Sales Tax",
+        "page": 1,
+        "category": "sales_tax",
+        "rate": {
+          "state": "read",
+          "printed": "6.00%",
+          "basisPoints": 600,
+          "page": 1
+        }
+      },
+      {
+        "state": "read",
+        "printed": "$75.00",
+        "amountCents": 7500,
+        "label": "Duval Co. Discretionary Surtax",
+        "page": 1,
+        "category": "local_tax",
+        "rate": {
+          "state": "read",
+          "printed": "1.50%",
+          "basisPoints": 150,
+          "page": 1
+        }
+      },
+      {
+        "state": "read",
+        "printed": "$75.75",
+        "amountCents": 7575,
+        "label": "Title Fee Paid to Public Officials",
+        "page": 1,
+        "category": "title",
+        "rate": {
+          "state": "not_on_document",
+          "printed": null,
+          "basisPoints": null,
+          "page": null
+        }
+      },
+      {
+        "state": "read",
+        "printed": "$85.10",
+        "amountCents": 8510,
+        "label": "Registration Paid to Public Officials",
+        "page": 1,
+        "category": "registration",
+        "rate": {
+          "state": "not_on_document",
+          "printed": null,
+          "basisPoints": null,
+          "page": null
+        }
+      }
+    ],
+    "subtotal": {
+      "state": "not_on_document",
+      "printed": null,
+      "amountCents": null,
+      "label": null,
+      "page": null
+    },
+    "total": {
+      "state": "read",
+      "printed": "$45,836.43",
+      "amountCents": 4583643,
+      "label": "Total Cash Price",
+      "page": 2
+    },
+    "balanceDue": {
+      "state": "read",
+      "printed": "$45,686.43",
+      "amountCents": 4568643,
+      "label": "Unpaid Balance of Cash Price",
+      "page": 2
+    },
+    "finance": {
+      "downPayment": {
+        "state": "read",
+        "printed": "$2,000.00",
+        "amountCents": 200000,
+        "label": "Cash Down Payment",
+        "page": 2
+      },
+      "amountFinanced": {
+        "state": "read",
+        "printed": "$45,686.43",
+        "amountCents": 4568643,
+        "label": "Amount Financed",
+        "page": 1
+      },
+      "apr": {
+        "state": "read",
+        "printed": "9.49%",
+        "basisPoints": 949,
+        "page": 1
+      },
+      "termMonths": {
+        "state": "read",
+        "printed": "72",
+        "milli": 72000,
+        "page": 1
+      },
+      "monthlyPayment": {
+        "state": "read",
+        "printed": "$872.68",
+        "amountCents": 87268,
+        "label": "Monthly Payment",
+        "page": 1
+      },
+      "financeCharge": {
+        "state": "read",
+        "printed": "$17,146.53",
+        "amountCents": 1714653,
+        "label": "Finance Charge",
+        "page": 1
+      },
+      "totalOfPayments": {
+        "state": "read",
+        "printed": "$62,832.96",
+        "amountCents": 6283296,
+        "label": "Total of Payments",
+        "page": 1
+      }
+    }
+  },
+  "plantedErrors": [
+    "payment_does_not_match_terms: payment prints $38.00 more than 9.49% APR for 72 months on the amount financed"
+  ]
+}

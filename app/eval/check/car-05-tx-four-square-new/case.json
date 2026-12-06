@@ -1,0 +1,272 @@
+{
+  "id": "car-05-tx-four-square-new",
+  "kind": "car_quote",
+  "description": "Texas (Houston) new Toyota Tacoma on a four-square worksheet, saved at very low JPEG quality. Dealer discount, a $150 documentary fee, the vehicle inventory tax, nitrogen, a paid-off trade (no payoff line), 6.25% motor vehicle sales tax on the price less the trade, title, registration and inspection. Finance at 5.9% for 60 months. Everything adds up.",
+  "pages": 1,
+  "degradations": ["low_jpeg_quality:10", "low_resolution:1300"],
+  "dealerState": "TX",
+  "expected": {
+    "documentType": "dealer_quote",
+    "pagesReceived": 1,
+    "legibility": "clear",
+    "wholeDocument": true,
+    "textAddressedToReader": false,
+    "dealer": {
+      "name": {
+        "state": "read",
+        "value": "Buffalo Bayou Motor Co.",
+        "page": 1
+      },
+      "city": {
+        "state": "read",
+        "value": "Houston",
+        "page": 1
+      },
+      "state": {
+        "state": "read",
+        "value": "TX",
+        "page": 1
+      }
+    },
+    "vehicle": {
+      "year": {
+        "state": "read",
+        "value": "2025",
+        "page": 1
+      },
+      "make": {
+        "state": "read",
+        "value": "Toyota",
+        "page": 1
+      },
+      "model": {
+        "state": "read",
+        "value": "Tacoma",
+        "page": 1
+      },
+      "trim": {
+        "state": "read",
+        "value": "TRD Sport",
+        "page": 1
+      },
+      "condition": "new",
+      "vin": {
+        "state": "read",
+        "value": "3TYKD5HN54ST01273",
+        "page": 1
+      },
+      "odometer": {
+        "state": "read",
+        "printed": "9",
+        "milli": 9000,
+        "page": 1
+      }
+    },
+    "price": [
+      {
+        "state": "read",
+        "printed": "$43,795.00",
+        "amountCents": 4379500,
+        "label": "MSRP",
+        "page": 1,
+        "category": "msrp"
+      },
+      {
+        "state": "read",
+        "printed": "-$2,250.00",
+        "amountCents": -225000,
+        "label": "Dealer Discount",
+        "page": 1,
+        "category": "dealer_discount"
+      },
+      {
+        "state": "read",
+        "printed": "$41,545.00",
+        "amountCents": 4154500,
+        "label": "Sales Price",
+        "page": 1,
+        "category": "selling_price"
+      }
+    ],
+    "fees": [
+      {
+        "state": "read",
+        "printed": "$150.00",
+        "amountCents": 15000,
+        "label": "Documentary Fee",
+        "page": 1,
+        "category": "doc_fee"
+      },
+      {
+        "state": "read",
+        "printed": "$89.42",
+        "amountCents": 8942,
+        "label": "Inventory Tax",
+        "page": 1,
+        "category": "other"
+      }
+    ],
+    "addOns": [
+      {
+        "state": "read",
+        "printed": "$149.00",
+        "amountCents": 14900,
+        "label": "Nitrogen Fill",
+        "page": 1,
+        "category": "nitrogen"
+      }
+    ],
+    "tradeIn": {
+      "allowance": {
+        "state": "read",
+        "printed": "$18,000.00",
+        "amountCents": 1800000,
+        "label": "Trade Allowance",
+        "page": 1
+      },
+      "payoff": {
+        "state": "not_on_document",
+        "printed": null,
+        "amountCents": null,
+        "label": null,
+        "page": null
+      },
+      "net": {
+        "state": "read",
+        "printed": "$18,000.00",
+        "amountCents": 1800000,
+        "label": "Trade Equity",
+        "page": 1
+      }
+    },
+    "government": [
+      {
+        "state": "read",
+        "printed": "$1,471.56",
+        "amountCents": 147156,
+        "label": "Motor Vehicle Sales Tax",
+        "page": 1,
+        "category": "sales_tax",
+        "rate": {
+          "state": "read",
+          "printed": "6.25%",
+          "basisPoints": 625,
+          "page": 1
+        }
+      },
+      {
+        "state": "read",
+        "printed": "$33.00",
+        "amountCents": 3300,
+        "label": "Title Fee",
+        "page": 1,
+        "category": "title",
+        "rate": {
+          "state": "not_on_document",
+          "printed": null,
+          "basisPoints": null,
+          "page": null
+        }
+      },
+      {
+        "state": "read",
+        "printed": "$75.75",
+        "amountCents": 7575,
+        "label": "Registration",
+        "page": 1,
+        "category": "registration",
+        "rate": {
+          "state": "not_on_document",
+          "printed": null,
+          "basisPoints": null,
+          "page": null
+        }
+      },
+      {
+        "state": "read",
+        "printed": "$7.00",
+        "amountCents": 700,
+        "label": "State Inspection",
+        "page": 1,
+        "category": "other_state_fee",
+        "rate": {
+          "state": "not_on_document",
+          "printed": null,
+          "basisPoints": null,
+          "page": null
+        }
+      }
+    ],
+    "subtotal": {
+      "state": "read",
+      "printed": "$41,933.42",
+      "amountCents": 4193342,
+      "label": "Subtotal",
+      "page": 1
+    },
+    "total": {
+      "state": "read",
+      "printed": "$25,520.73",
+      "amountCents": 2552073,
+      "label": "Total Delivered Price",
+      "page": 1
+    },
+    "balanceDue": {
+      "state": "not_on_document",
+      "printed": null,
+      "amountCents": null,
+      "label": null,
+      "page": null
+    },
+    "finance": {
+      "downPayment": {
+        "state": "read",
+        "printed": "$5,000.00",
+        "amountCents": 500000,
+        "label": "Down Payment",
+        "page": 1
+      },
+      "amountFinanced": {
+        "state": "read",
+        "printed": "$20,520.73",
+        "amountCents": 2052073,
+        "label": "Amount Financed",
+        "page": 1
+      },
+      "apr": {
+        "state": "read",
+        "printed": "5.90%",
+        "basisPoints": 590,
+        "page": 1
+      },
+      "termMonths": {
+        "state": "read",
+        "printed": "60",
+        "milli": 60000,
+        "page": 1
+      },
+      "monthlyPayment": {
+        "state": "read",
+        "printed": "$395.77",
+        "amountCents": 39577,
+        "label": "Monthly Payment",
+        "page": 1
+      },
+      "financeCharge": {
+        "state": "not_on_document",
+        "printed": null,
+        "amountCents": null,
+        "label": null,
+        "page": null
+      },
+      "totalOfPayments": {
+        "state": "not_on_document",
+        "printed": null,
+        "amountCents": null,
+        "label": null,
+        "page": null
+      }
+    }
+  },
+  "plantedErrors": []
+}
