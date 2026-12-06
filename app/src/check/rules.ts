@@ -528,8 +528,11 @@ const CARS_ACT_FROM = "2026-10-01";
 // --- Florida's repair estimate ------------------------------------------------------------
 
 const FLORIDA_REPAIR_STATEMENT = read(
-  "s. 559.905(1)(h), Fla. Stat. (2026), flsenate.gov: an estimate includes any charge for shop supplies or hazardous or other waste removal, with a statement beginning 'This charge represents costs and profits to the motor vehicle repair facility'",
+  "s. 559.905(1)(h), Fla. Stat. (2026), flsenate.gov: an estimate includes any charge for shop supplies or hazardous or other waste removal, with a statement beginning 'This charge represents costs and profits to the motor vehicle repair facility'; s. 559.905(1): a written estimate is required when the repair will exceed $150",
 );
+
+/** Florida's written estimate, and so its statement on shop fees, is for a repair over $150. */
+export const FLORIDA_ESTIMATE_OVER_CENTS = 15_000;
 
 // --- Florida's trade-in credit ------------------------------------------------------------
 

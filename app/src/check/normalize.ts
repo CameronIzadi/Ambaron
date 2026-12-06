@@ -65,6 +65,35 @@ export function cleanText(text: string | null | undefined, max: number = LABEL_M
   return points.length > max ? points.slice(0, max).join("").trimEnd() : cleaned;
 }
 
+// What can be a person's details inside a label: a phone or account number (seven digits or
+// more, once spaces, dashes, dots, slashes and brackets between them are taken out), an email
+// address, or a whole VIN (17 letters and digits, with no I, O or Q, and at least one digit).
+const LONG_NUMBER = /\d{7,}/;
+const VIN_SHAPE = /^[A-HJ-NPR-Z0-9]{17}$/;
+
+const holdsVin = (text: string): boolean =>
+  text
+    .toUpperCase()
+    .split(/[^A-Z0-9]+/)
+    .some((token) => VIN_SHAPE.test(token) && /\d/.test(token));
+
+/**
+ * A label or short text that may be kept: cleanText's, or null when it holds what can be a
+ * person's details (LONG_NUMBER, an "@", or a token of VIN_SHAPE). A label is kept only to name a line;
+ * one that might carry a phone, an email or a car's whole VIN is not worth that risk.
+ */
+export function keptLabel(text: string | null | undefined, max: number = LABEL_MAX): string | null {
+  const cleaned = cleanText(text, max);
+  if (cleaned === null) {
+    return null;
+  }
+  const digitsJoined = cleaned.replace(/(?<=\d)[\s().\-/]+(?=\d)/g, "");
+  if (LONG_NUMBER.test(digitsJoined) || cleaned.includes("@")) {
+    return null;
+  }
+  return holdsVin(cleaned) ? null : cleaned;
+}
+
 // Digits with commas only in whole groups of three ("1,299" or "1299", never "12,99"), then an
 // optional fraction of exactly two digits. One decimal digit, three, or a comma as the decimal
 // mark ("1.299,00") is refused: each has a second reading.
@@ -183,10 +212,10 @@ const unreadable = <F extends { state: string }>(field: F, keep: Partial<F>): F 
 /**
  * An amount made consistent. Read only when the printed text parses, by parseMoney, to exactly
  * the model's amount; any other read field becomes unreadable with no amount. A field that is not
- * read never carries an amount, and one not on the document carries no printed text either.
+ * read carries neither an amount nor its printed text, so text that was refused is never kept.
  */
 export function normalizeMoney(field: MoneyField): MoneyField {
-  const label = cleanText(field.label);
+  const label = keptLabel(field.label);
   const printed = cleanText(field.printed, PRINTED_MAX);
   if (field.state === "not_on_document") {
     return { ...field, label, printed: null, amountCents: null };
@@ -202,7 +231,7 @@ export function normalizeMoney(field: MoneyField): MoneyField {
       return { ...field, label, printed, amountCents: parsed };
     }
   }
-  return unreadable(field, { label, printed, amountCents: null });
+  return unreadable(field, { label, printed: null, amountCents: null });
 }
 
 /** A number made consistent, by the same rule as normalizeMoney, with parseNumber. */
@@ -217,7 +246,7 @@ export function normalizeNumber(field: NumberField): NumberField {
       return { ...field, printed, milli: parsed };
     }
   }
-  return unreadable(field, { printed, milli: null });
+  return unreadable(field, { printed: null, milli: null });
 }
 
 /** A rate made consistent, by the same rule, with parseRate. */
@@ -237,12 +266,12 @@ export function normalizeRate(field: RateField): RateField {
       return { ...field, printed, basisPoints: parsed };
     }
   }
-  return unreadable(field, { printed, basisPoints: null });
+  return unreadable(field, { printed: null, basisPoints: null });
 }
 
 /** A short text made safe. A read field with nothing left after cleaning is unreadable. */
 export function normalizeText(field: TextField): TextField {
-  const value = cleanText(field.value);
+  const value = keptLabel(field.value);
   if (field.state === "not_on_document") {
     return { ...field, value: null };
   }
@@ -257,10 +286,12 @@ export function normalizeText(field: TextField): TextField {
  * serial, are never kept), upper-cased, with anything but letters and digits taken out.
  */
 export function normalizeVin(field: TextField): TextField {
-  const text = normalizeText(field);
-  if (text.state !== "read" || text.value === null) {
-    return text;
+  // Not normalizeText: keptLabel refuses a whole VIN, and here it is cut instead.
+  const value = cleanText(field.value);
+  if (field.state !== "read" || value === null) {
+    return { ...field, state: field.state === "read" ? "unreadable" : field.state, value: null };
   }
+  const text = { ...field, value };
   const kept = text.value
     .toUpperCase()
     .replace(/[^A-Z0-9]/g, "")

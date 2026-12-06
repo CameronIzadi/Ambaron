@@ -127,6 +127,16 @@ export const WORDING_CASES: readonly (readonly [Finding, string, string])[] = [
   ],
   [
     f(
+      "payment_not_checkable",
+      "note",
+      { paymentCents: 25_000, termMonths: 60, totalOfPaymentsCents: 3_000_000 },
+      { reason: "schedule" },
+    ),
+    "Payment not checked",
+    "This page's total of payments, $30,000, is not 60 payments of $250, so the payments are not all the same (a larger last payment, for one) and the payment is not checked against its rate and term. Ask for the payment schedule in writing to check it.",
+  ],
+  [
+    f(
       "line_does_not_multiply",
       "check",
       { quantityMilli: 2_000, unitCents: 4_500, productCents: 9_000, lineCents: 9_500 },
@@ -410,31 +420,31 @@ export const WORDING_CASES: readonly (readonly [Finding, string, string])[] = [
     f(
       "labour_taxed_where_exempt",
       "check",
-      { taxCents: 2_813 },
+      { taxCents: 2_813, rateBp: 625, baseCents: 45_000 },
       { state: "Texas", why: "separately_stated" },
     ),
     "Labour taxed",
-    "The tax on this bill, $28.13, matches its rate on parts and labour together, and Texas does not tax repair labour shown on a line of its own. Ask how the tax was worked out.",
+    "A tax line on this bill, $28.13, comes to its printed rate of 6.25% on parts and labour together, $450, which suggests labour was taxed, and Texas does not tax repair labour shown on a line of its own. Ask how the tax was worked out.",
   ],
   [
     f(
       "labour_taxed_where_exempt",
       "check",
-      { taxCents: 2_813 },
+      { taxCents: 2_813, rateBp: 625, baseCents: 45_000 },
       { state: "Illinois", why: "service_not_taxed" },
     ),
     "Labour taxed",
-    "The tax on this bill, $28.13, matches its rate on parts and labour together, and Illinois does not tax repair labour. Ask how the tax was worked out.",
+    "A tax line on this bill, $28.13, comes to its printed rate of 6.25% on parts and labour together, $450, which suggests labour was taxed, and Illinois does not tax repair labour. Ask how the tax was worked out.",
   ],
   [
     f(
       "labour_taxed_where_exempt",
       "check",
-      { taxCents: 2_813 },
+      { taxCents: 2_813, rateBp: 625, baseCents: 45_000 },
       { state: "California", why: "used_vehicle" },
     ),
     "Labour taxed",
-    "The tax on this bill, $28.13, matches its rate on parts and labour together, and California does not tax repair labour on a used car. Ask how the tax was worked out.",
+    "A tax line on this bill, $28.13, comes to its printed rate of 6.25% on parts and labour together, $450, which suggests labour was taxed, and California does not tax repair labour on a used car. Ask how the tax was worked out.",
   ],
   [
     f("whole_bill_taxed_as_expected", "note", {}, { state: "Florida", when: "parts_supplied" }),

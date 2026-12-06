@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { checkCarQuote, taxCents } from "../src/check/quote-checks.js";
 import type { CarQuoteReading, Finding, FindingCode } from "../src/check/types.js";
-import { blurred, carQuote, cents, noNumber, notOn, rate } from "./check-fixtures.js";
+import { blurred, carQuote, cents, noNumber, noRate, notOn, rate } from "./check-fixtures.js";
 
 const NOW = new Date("2026-12-06T17:00:00Z");
 const MIAMI = "33130";
@@ -14,6 +14,16 @@ const run = (reading: CarQuoteReading, dealerState = "FL", buyerZip: string | nu
   checkCarQuote(reading, { dealerState, buyerZip: buyerZip ?? undefined, asOf: NOW });
 
 const codes = (findings: readonly Finding[]) => findings.map((item) => item.code);
+
+/** The quote's finance block with nothing on the page. */
+const noFinance = (quote: CarQuoteReading): CarQuoteReading["finance"] => ({
+  ...quote.finance,
+  downPayment: notOn(),
+  amountFinanced: notOn(),
+  apr: noRate(),
+  termMonths: noNumber(),
+  monthlyPayment: notOn(),
+});
 
 const one = (findings: readonly Finding[], code: FindingCode): Finding => {
   const found = findings.filter((item) => item.code === code);
@@ -117,6 +127,41 @@ describe("arithmetic", () => {
     });
     expect(item.words).toEqual({ label: "Sales Tax" });
   });
+
+  it("adds a rebate back to the base, since Florida taxes the price before it", () => {
+    // $20,000 less a $2,000 rebate plus 6% of $20,000: the total is $19,200 and the tax right.
+    const quote = carQuote({
+      price: [
+        { ...cents(2_000_000, "Selling Price"), category: "selling_price" },
+        { ...cents(200_000, "Factory Rebate"), category: "manufacturer_rebate" },
+      ],
+      fees: [],
+      addOns: [],
+      government: [
+        { ...cents(120_000, "Sales Tax"), category: "sales_tax", rate: rate("6%", 600) },
+      ],
+      subtotal: notOn(),
+      total: cents(1_920_000, "Total"),
+    });
+    const findings = run({ ...quote, finance: noFinance(quote) }, "GA", null);
+    expect(codes(findings)).not.toContain("tax_does_not_match_rate");
+  });
+
+  it("multiplies at a rate's full printed precision", () => {
+    expect(taxCents(8_000_000, 806.24)).toBe(644_992);
+    const quote = carQuote({
+      price: [{ ...cents(8_000_000, "Selling Price"), category: "selling_price" }],
+      fees: [],
+      addOns: [],
+      government: [
+        { ...cents(644_992, "Sales Tax"), category: "sales_tax", rate: rate("8.0624%", 806.24) },
+      ],
+      subtotal: notOn(),
+      total: cents(8_644_992, "Total"),
+    });
+    const findings = run({ ...quote, finance: noFinance(quote) }, "GA", null);
+    expect(codes(findings)).not.toContain("tax_does_not_match_rate");
+  });
 });
 
 describe("the payment", () => {
@@ -135,6 +180,38 @@ describe("the payment", () => {
       amountFinancedCents: 2_873_894,
     });
     expect(item.figures.impliedAprBp).toBeGreaterThan(890);
+  });
+
+  it("does not check a balloon loan's payment against level payments", () => {
+    // $30,000 at 0%: 59 payments of $250 and a last one of $15,250 come to $30,000 exactly.
+    const quote = carQuote();
+    const findings = run({
+      ...quote,
+      finance: {
+        ...quote.finance,
+        amountFinanced: cents(3_000_000),
+        apr: rate("0%", 0),
+        monthlyPayment: cents(25_000),
+        financeCharge: cents(0),
+        totalOfPayments: cents(3_000_000),
+      },
+    });
+    expect(codes(findings)).not.toContain("payment_does_not_match_terms");
+    const item = one(findings, "payment_not_checkable");
+    expect(item.figures).toEqual({
+      paymentCents: 25_000,
+      termMonths: 60,
+      totalOfPaymentsCents: 3_000_000,
+    });
+    expect(item.words).toEqual({ reason: "schedule" });
+  });
+
+  it("calls out a low payment only when the total of payments shows them level", () => {
+    const quote = carQuote();
+    const low = { ...quote.finance, monthlyPayment: cents(53_000) };
+    expect(codes(run({ ...quote, finance: low }))).not.toContain("payment_does_not_match_terms");
+    const level = { ...low, totalOfPayments: cents(53_000 * 60) };
+    expect(codes(run({ ...quote, finance: level }))).toContain("payment_does_not_match_terms");
   });
 
   it("says a payment cannot be checked when its terms are not on the page", () => {
@@ -385,6 +462,20 @@ describe("add-ons and the price", () => {
     expect(one(findings, "market_adjustment").figures).toEqual({ amountCents: 300_000 });
     // MSRP and the adjustment make the $30,000 price, so the sums still agree.
     expect(codes(findings)).not.toContain("total_does_not_add_up");
+  });
+
+  it("tries a market adjustment both inside and outside a selling price", () => {
+    // A $30,000 selling price and a separate $2,000 adjustment: the page's sums add it on top.
+    const quote = carQuote();
+    const price: CarQuoteReading["price"] = [
+      ...quote.price,
+      { ...cents(200_000, "Market Adj"), category: "market_adjustment" },
+    ];
+    const added = run({ ...quote, price, subtotal: cents(3_349_900), total: cents(3_573_894) });
+    expect(codes(added)).not.toContain("lines_do_not_add_up");
+    expect(codes(added)).not.toContain("total_does_not_add_up");
+    // The same page with the adjustment inside the selling price agrees as it did before.
+    expect(codes(run({ ...quote, price }))).not.toContain("total_does_not_add_up");
   });
 });
 

@@ -138,7 +138,7 @@ export const FLORIDA_STATEMENT_SENTENCE =
 /** A fault in the checks, not in the visitor's page: a figure or word a sentence needs is missing. */
 export class WordingFault extends Error {}
 
-function reader(finding: Finding) {
+function reader(finding: Finding, share: boolean) {
   const figure = (name: string): number => {
     const value = finding.figures[name];
     if (value === undefined || !Number.isFinite(value)) {
@@ -155,6 +155,10 @@ function reader(finding: Finding) {
     return value;
   };
   const maybe = (name: string): string | undefined => {
+    // A share drops every label read off the page: the sentence takes its label-free form.
+    if (share && name === "label") {
+      return undefined;
+    }
     const value = finding.words[name];
     return value === undefined || value === "" ? undefined : value;
   };
@@ -163,8 +167,8 @@ function reader(finding: Finding) {
   return { figure, has, word, maybe, money, apart };
 }
 
-function sentenceOf(finding: Finding): string {
-  const { figure, has, word, maybe, money, apart } = reader(finding);
+function sentenceOf(finding: Finding, share: boolean): string {
+  const { figure, has, word, maybe, money, apart } = reader(finding, share);
   switch (finding.code) {
     case "lines_do_not_add_up": {
       const lead = {
@@ -198,6 +202,9 @@ function sentenceOf(finding: Finding): string {
     case "finance_charge_does_not_match":
       return `The total of payments less the amount financed is ${money("expectedCents")}, and the finance charge printed is ${money("financeChargeCents")}, ${apart("differenceCents")} apart. ${ASK_WHICH}`;
     case "payment_not_checkable":
+      if (maybe("reason") === "schedule") {
+        return `This page's total of payments, ${money("totalOfPaymentsCents")}, is not ${figure("termMonths")} payments of ${money("paymentCents")}, so the payments are not all the same (a larger last payment, for one) and the payment is not checked against its rate and term. Ask for the payment schedule in writing to check it.`;
+      }
       return `This page shows a monthly payment of ${money("paymentCents")} without all of its rate, term and amount financed, so the payment is not checked against them. Ask for all three in writing to check it.`;
     case "line_does_not_multiply": {
       const label = maybe("label");
@@ -325,7 +332,7 @@ function sentenceOf(finding: Finding): string {
       if (rule === undefined) {
         throw new WordingFault("labour_taxed_where_exempt has a reason with no words");
       }
-      return `The tax on this bill, ${money("taxCents")}, matches its rate on parts and labour together, and ${rule}. Ask how the tax was worked out.`;
+      return `A tax line on this bill, ${money("taxCents")}, comes to its printed rate of ${percent(figure("rateBp"))} on parts and labour together, ${money("baseCents")}, which suggests labour was taxed, and ${rule}. Ask how the tax was worked out.`;
     }
     case "whole_bill_taxed_as_expected":
       return word("when") === "parts_supplied"
@@ -351,11 +358,13 @@ function sentenceOf(finding: Finding): string {
 /**
  * A finding's words: its severity's word, its title and its one sentence. Throws WordingFault
  * when the finding lacks a figure or word its sentence needs, which is a fault in the checks.
+ * With `share`, for the share page and the card, no label read off the page reaches a sentence:
+ * "The tax line", "A parts line" and "The {amount} for {kind}" stand in for it.
  */
-export function findingWords(finding: Finding): FindingWords {
+export function findingWords(finding: Finding, options: { share?: boolean } = {}): FindingWords {
   return {
     severity: finding.severity === "check" ? CHECK : NOTE,
     title: TITLES[finding.code],
-    sentence: sentenceOf(finding),
+    sentence: sentenceOf(finding, options.share === true),
   };
 }

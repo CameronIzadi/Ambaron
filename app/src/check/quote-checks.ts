@@ -84,13 +84,16 @@ function sumOf(
 
 const readCount = (lines: readonly MoneyField[]) => lines.filter(isRead).length;
 
-/** A rate applied to cents, rounded to the cent half up. A rate may be a half basis point. */
+/**
+ * A rate applied to cents at its full printed precision (a printed rate has at most four places
+ * of a percent, a hundredth of a basis point), rounded to the cent half up once at the end.
+ */
 export function taxCents(baseCents: number, rateBp: number): number {
-  const twice = Math.round(rateBp * 2);
-  if (baseCents <= 0 || twice <= 0) {
+  const hundredths = Math.round(rateBp * 100);
+  if (baseCents <= 0 || hundredths <= 0) {
     return 0;
   }
-  return Math.floor((baseCents * twice + 10_000) / 20_000);
+  return Math.floor((baseCents * hundredths + 500_000) / 1_000_000);
 }
 
 /** The candidate closest to a printed figure, and whether any lies within the tolerance. */
@@ -131,6 +134,11 @@ export function ordered(findings: readonly Finding[]): Finding[] {
 interface Parts {
   /** The car's price: the selling price, else MSRP with its adjustment and discounts. */
   price: number | null;
+  /**
+   * What the price may come to in a sum: a selling price printed beside a market adjustment
+   * line may include it or not, so both are tried.
+   */
+  prices: readonly number[];
   /** Rebates, as a positive amount; whether the price is already net of them is not known. */
   rebates: number | null;
   fees: number | null;
@@ -172,6 +180,18 @@ function priceOf(reading: CarQuoteReading): number | null {
   return cents(msrp[0] as MoneyField) + adjustment - discount;
 }
 
+function pricesOf(reading: CarQuoteReading, price: number | null): readonly number[] {
+  if (price === null) {
+    return [];
+  }
+  const read = reading.price.filter(isRead);
+  const adjustment = read
+    .filter((line) => line.category === "market_adjustment")
+    .reduce((total, line) => total + cents(line), 0);
+  const selling = read.filter((line) => line.category === "selling_price").length === 1;
+  return selling && adjustment !== 0 ? [price, price + adjustment] : [price];
+}
+
 function tradeOf(reading: CarQuoteReading): {
   credits: readonly number[] | null;
   allowance: number | null;
@@ -201,8 +221,10 @@ function partsOf(reading: CarQuoteReading): Parts {
   );
   const trade = tradeOf(reading);
   const tradeLines = [reading.tradeIn.allowance, reading.tradeIn.payoff, reading.tradeIn.net];
+  const price = priceOf(reading);
   return {
-    price: priceOf(reading),
+    price,
+    prices: pricesOf(reading, price),
     rebates: sumOf(rebateLines, absolute),
     fees: sumOf(reading.fees),
     addOns: sumOf(reading.addOns),
@@ -240,7 +262,12 @@ function sumChecks(reading: CarQuoteReading, parts: Parts): Finding[] {
   const found: Finding[] = [];
 
   if (isRead(reading.subtotal)) {
-    const groups = [price, price + fees, price + addOns, price + fees + addOns];
+    const groups = parts.prices.flatMap((each) => [
+      each,
+      each + fees,
+      each + addOns,
+      each + fees + addOns,
+    ]);
     const candidates = groups.flatMap((group) =>
       rebateWays.flatMap((rebate) => trades.map((trade) => group - rebate - trade)),
     );
@@ -258,8 +285,10 @@ function sumChecks(reading: CarQuoteReading, parts: Parts): Finding[] {
   }
 
   if (isRead(reading.total)) {
-    const before = price + fees + addOns;
-    const groups = [before + government, before];
+    const groups = parts.prices.flatMap((each) => {
+      const before = each + fees + addOns;
+      return [before + government, before];
+    });
     const candidates = groups.flatMap((group) =>
       rebateWays.flatMap((rebate) => trades.map((trade) => group - rebate - trade)),
     );
@@ -307,7 +336,9 @@ function sumChecks(reading: CarQuoteReading, parts: Parts): Finding[] {
 /**
  * A tax line is called out only when it is more than its own printed rate of everything on the
  * page before tax could give. Below that the base is not known (an untaxed line, a rebate, the
- * trade-in), so nothing is said.
+ * trade-in), so nothing is said. A rebate or a trade-in credit can be taken off the total and
+ * still be taxed (Florida taxes the price before a manufacturer's rebate), so both are added back
+ * to the largest base, and with either unreadable nothing is said.
  */
 function taxRateChecks(reading: CarQuoteReading, parts: Parts): Finding[] {
   const taxLines = reading.government.filter(
@@ -328,7 +359,11 @@ function taxRateChecks(reading: CarQuoteReading, parts: Parts): Finding[] {
   ) {
     largest = parts.price + parts.fees + parts.addOns + (parts.government - taxes);
   }
-  if (largest === null || largest <= 0) {
+  if (largest === null || parts.rebates === null || parts.tradeCredits === null) {
+    return [];
+  }
+  largest += parts.rebates + Math.max(0, ...parts.tradeCredits);
+  if (largest <= 0) {
     return [];
   }
   const found: Finding[] = [];
@@ -350,6 +385,26 @@ function taxRateChecks(reading: CarQuoteReading, parts: Parts): Finding[] {
     }
   }
   return found;
+}
+
+/**
+ * Whether the page shows equal payments. A total of payments that is the term's payments, within
+ * Regulation Z's finance-charge tolerance, shows a level schedule; one that is not shows a balloon
+ * or another uneven schedule, which a level-payment sum cannot check. With no total of payments
+ * the schedule is not known: a balloon only lowers the regular payment, so then only a payment
+ * above what the terms give is called out.
+ */
+function scheduleOf(
+  totalOfPayments: MoneyField,
+  payment: number,
+  term: number,
+  amount: number,
+): "level" | "uneven" | "unknown" {
+  if (!isRead(totalOfPayments)) {
+    return "unknown";
+  }
+  const gap = Math.abs(payment * term - cents(totalOfPayments));
+  return gap <= financeChargeToleranceCents(amount) ? "level" : "uneven";
 }
 
 function paymentChecks(reading: CarQuoteReading): Finding[] {
@@ -375,8 +430,22 @@ function paymentChecks(reading: CarQuoteReading): Finding[] {
       amount > 0 &&
       payment > 0
     ) {
+      const schedule = scheduleOf(totalOfPayments, payment, term, amount);
       const result = comparePayment(amount, apr.basisPoints, term, payment);
-      if (result.disagrees) {
+      if (schedule === "uneven") {
+        found.push(
+          finding(
+            "payment_not_checkable",
+            "note",
+            {
+              paymentCents: payment,
+              termMonths: term,
+              totalOfPaymentsCents: cents(totalOfPayments),
+            },
+            { reason: "schedule" },
+          ),
+        );
+      } else if (result.disagrees && (schedule === "level" || result.computedCents < payment)) {
         const figures: Record<string, number> = {
           paymentCents: payment,
           computedCents: result.computedCents,

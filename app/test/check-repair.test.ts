@@ -130,6 +130,37 @@ describe("Florida's statement on shop fees", () => {
     );
     expect(codes(run(repair(missing), "GA"))).not.toContain("florida_fee_statement_missing");
   });
+
+  it("is nothing on an invoice, or on a bill of $150 or less, where no estimate is required", () => {
+    const missing = { floridaFeeStatementPrinted: false };
+    expect(codes(run(repair({ ...missing, documentType: "repair_invoice" })))).not.toContain(
+      "florida_fee_statement_missing",
+    );
+    // $85 of parts and $5 of supplies: a $90 job.
+    const small = repair({
+      ...missing,
+      parts: [
+        {
+          description: text("Wiper blades"),
+          quantity: number("1", 1_000),
+          unitPrice: cents(8_500),
+          lineTotal: cents(8_500),
+        },
+      ],
+      labour: [],
+      fees: [{ ...cents(500, "Shop Supplies"), category: "shop_supplies" }],
+      partsSubtotal: notOn(),
+      labourSubtotal: notOn(),
+      subtotal: cents(9_000),
+      taxes: [],
+      total: cents(9_000),
+    });
+    expect(codes(run(small))).not.toContain("florida_fee_statement_missing");
+    // A bill of $150.01 is over the line.
+    expect(codes(run(repair({ ...missing, total: cents(15_001), subtotal: notOn() })))).toContain(
+      "florida_fee_statement_missing",
+    );
+  });
 });
 
 describe("tax on labour", () => {
@@ -138,10 +169,32 @@ describe("tax on labour", () => {
     const item = one(findings, "labour_taxed_where_exempt");
     expect(item).toMatchObject({
       severity: "check",
-      figures: { taxCents: 2_813 },
+      figures: { taxCents: 2_813, rateBp: 625, baseCents: 45_000 },
       words: { state: "Texas", why: "separately_stated" },
     });
     expect(item.source?.citation).toContain("94-113");
+  });
+
+  it("carries the matched line alone, and says nothing when another tax line is unreadable", () => {
+    // A $28.13 line that matches parts and labour, and a $2 line beside it: the finding is the
+    // $28.13 line, not the $30.13 of both.
+    const matched: RepairReading["taxes"][number] = {
+      ...cents(2_813, "Tax"),
+      category: "sales_tax",
+      rate: rate("6.25%", 625),
+    };
+    const second = { ...cents(200, "Fee Tax"), category: "local_tax" as const, rate: noRate() };
+    const two: RepairReading = { ...texas(45_000), taxes: [matched, second] };
+    expect(one(run(two, "TX"), "labour_taxed_where_exempt").figures).toEqual({
+      taxCents: 2_813,
+      rateBp: 625,
+      baseCents: 45_000,
+    });
+    const unread: RepairReading = {
+      ...two,
+      taxes: [matched, { ...second, ...blurred("Fee Tax") }],
+    };
+    expect(codes(run(unread, "TX"))).not.toContain("labour_taxed_where_exempt");
   });
 
   it("finds nothing when Texas's tax is on the parts and fees alone", () => {
