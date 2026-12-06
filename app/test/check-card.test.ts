@@ -74,6 +74,11 @@ describe("the card's words", () => {
     expect(card.lines).toEqual([{ severity: "note", text: CARD_WORDS.allClear }]);
   });
 
+  it("gives no all-clear when the only finding is that figures could not be read", () => {
+    const card = cardDataOf(result(null, [finding("fields_unreadable", "note")]), headline);
+    expect(card.lines).toEqual([{ severity: "note", text: CARD_WORDS.partlyRead }]);
+  });
+
   it("cuts a long headline at a word", () => {
     const card = cardDataOf(result(1, [finding("add_ons_found", "note")]), () =>
       "word ".repeat(40),

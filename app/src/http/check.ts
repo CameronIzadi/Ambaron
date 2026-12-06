@@ -6,7 +6,6 @@
 
 import type { Context, Hono } from "hono";
 import { refusedPage } from "../account/pages.js";
-import { signUpAddressHash } from "../account/service.js";
 import { cardDataOf } from "../check/card.js";
 import { renderCard } from "../check/card-render.js";
 import { PICTURES_MAX, PICTURES_TOTAL_MAX_BYTES } from "../check/intake.js";
@@ -74,10 +73,28 @@ function kindOf(value: unknown): CheckKind | undefined {
   return value === "car_quote" || value === "repair" ? value : undefined;
 }
 
-const PNG_HEADERS = { "Content-Type": "image/png" };
+// A card is a private page's picture: never kept by a cache, never indexed.
+const PNG_HEADERS = {
+  "Content-Type": "image/png",
+  "Cache-Control": "no-store",
+  "X-Robots-Tag": "noindex",
+};
+
+/**
+ * How many posted forms are read at once, in this process. A form can carry 31 MB of pictures,
+ * and each is held in memory while it is read and sent; past this, the visitor is asked to try
+ * again before anything of the body is read, and no attempt is counted.
+ */
+export const CHECKS_AT_ONCE = 4;
+
+/** The keyed hash a network address is counted under: the check's own, never another feature's. */
+export function checkAddressHash(vault: Pick<Vault, "keyedHash">, address: string): string {
+  return vault.keyedHash("ambaron check address", address);
+}
 
 export function registerCheck(app: Hono, deps: CheckHttpDeps): void {
   const unread = unreadAddressLogger();
+  let reading = 0;
   const policy = { baseUrl: deps.baseUrl };
   // The form's answer holds what was sent: it leaves with the private class's headers, as the
   // calculator's does (src/http/site.ts).
@@ -105,6 +122,18 @@ export function registerCheck(app: Hono, deps: CheckHttpDeps): void {
   app.get(CHECK_PATH, (c) => c.html(checkFormPage()));
 
   app.post(CHECK_PATH, async (c) => {
+    if (reading >= CHECKS_AT_ONCE) {
+      return c.html(checkFormPage("limit_everyone"), statusOf("limit_everyone"));
+    }
+    reading += 1;
+    try {
+      return await answerForm(c);
+    } finally {
+      reading -= 1;
+    }
+  });
+
+  const answerForm = async (c: Context) => {
     const body = await c.req.parseBody({ all: true }).catch(() => ({}) as Record<string, unknown>);
     const pictures = await picturesOf(body.pictures);
     const link = typeof body.link === "string" ? body.link.trim() : "";
@@ -118,13 +147,13 @@ export function registerCheck(app: Hono, deps: CheckHttpDeps): void {
     const address = clientAddress(c, deps.clientAddressHeader, unread);
     const answer = await deps.check.check(
       input,
-      address === undefined ? undefined : signUpAddressHash(deps.vault, address),
+      address === undefined ? undefined : checkAddressHash(deps.vault, address),
     );
     if (!answer.ok) {
       return c.html(checkFormPage(answer.refusal), statusOf(answer.refusal));
     }
     return c.redirect(`${RESULT_PATH}/${answer.checkId}`, 303);
-  });
+  };
 
   const stored = async (c: Context): Promise<StoredCheck | undefined> =>
     checkById(deps.db, c.req.param("id") ?? "", deps.now());

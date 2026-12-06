@@ -265,8 +265,9 @@ export class LinkReader {
         if (bodyShowsChallenge(text)) {
           return "refused";
         }
+        // Only a plain-text answer is a robots file; a page, JSON or anything else is no answer.
         const type = mediaType(answer.contentType);
-        if (answer.status !== 200 || type === "text/html" || type === "application/xhtml+xml") {
+        if (answer.status !== 200 || (type !== "text/plain" && type !== "")) {
           return "unreadable";
         }
         const read = robotsRules(text, robotsUrl.href);
@@ -298,8 +299,9 @@ export class LinkReader {
     if (!checked) {
       return { kind: "stop", refusal: "not_a_link" };
     }
-    const found = await this.lookup(checked.hostname);
-    if (signal.aborted) {
+    // The name's lookup is held to the reading's one deadline too: a slow resolver is let go.
+    const found = await untilAborted(this.lookup(checked.hostname), signal);
+    if (found === undefined || signal.aborted) {
       return { kind: "stop", refusal: "unreadable" };
     }
     const pinned = found[0];
@@ -340,6 +342,31 @@ export class LinkReader {
       }
     }
   }
+}
+
+// A run of spaces and no-break spaces, written by code point: source files stay plain ASCII.
+const SPACES = new RegExp(`[ ${String.fromCodePoint(0xa0)}]+`, "g");
+
+/** What a promise gives, or undefined once the signal aborts first. */
+function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T | undefined> {
+  if (signal.aborted) {
+    work.catch(() => {});
+    return Promise.resolve(undefined);
+  }
+  return new Promise<T | undefined>((resolve, reject) => {
+    const stop = () => resolve(undefined);
+    signal.addEventListener("abort", stop, { once: true });
+    work.then(
+      (value) => {
+        signal.removeEventListener("abort", stop);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener("abort", stop);
+        reject(error);
+      },
+    );
+  });
 }
 
 /** A redirect's target, checked in full before anything is asked for on its behalf. */
@@ -424,7 +451,7 @@ export function visibleText(html: string): string {
   let line = "";
   let length = 0;
   const flush = () => {
-    const clean = line.replace(/[  ]+/g, " ").trim();
+    const clean = line.replace(SPACES, " ").trim();
     if (clean !== "") {
       lines.push(clean);
       length += clean.length + 1;

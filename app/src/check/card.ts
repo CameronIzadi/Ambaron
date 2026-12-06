@@ -7,6 +7,8 @@
 import type { CheckResult } from "./store.js";
 import type { Finding } from "./types.js";
 
+// One character, made from its code point: source files stay plain ASCII.
+const ELLIPSIS = String.fromCodePoint(0x2026);
 export const CARD_LINES_MAX = 3;
 /** The longest headline the card draws; a longer one is cut at a word with an ellipsis. */
 export const CARD_LINE_MAX_CHARS = 90;
@@ -25,6 +27,7 @@ export const CARD_WORDS = {
         : `${count} things to check`,
   notes: (count: number) => (count === 1 ? "1 note" : `${count} notes`),
   allClear: "The figures we could read agree with each other and the rules we hold them to.",
+  partlyRead: "Some figures could not be read, so not everything was checked.",
   footer: "Checked by Ambaron",
 } as const;
 
@@ -56,7 +59,7 @@ function cut(text: string): string {
   }
   const head = flat.slice(0, CARD_LINE_MAX_CHARS - 1);
   const atWord = head.lastIndexOf(" ");
-  return `${(atWord > 40 ? head.slice(0, atWord) : head).trimEnd()}…`;
+  return `${(atWord > 40 ? head.slice(0, atWord) : head).trimEnd()}${ELLIPSIS}`;
 }
 
 /**
@@ -78,10 +81,14 @@ export function cardDataOf(result: CheckResult, headline: (finding: Finding) => 
     total: total.state === "read" && total.amountCents !== null ? dollars(total.amountCents) : null,
     checks: CARD_WORDS.checks(checks.length),
     notes: notes.length === 0 ? null : CARD_WORDS.notes(notes.length),
+    // The all-clear only when nothing at all was found: a page whose figures were partly unread
+    // says so instead.
     lines:
-      lines.length === 0 && checks.length === 0
-        ? [{ severity: "note", text: CARD_WORDS.allClear }]
-        : lines,
+      lines.length > 0
+        ? lines
+        : notes.some((finding) => finding.code === "fields_unreadable")
+          ? [{ severity: "note", text: CARD_WORDS.partlyRead }]
+          : [{ severity: "note", text: CARD_WORDS.allClear }],
     footer: CARD_WORDS.footer,
   };
 }

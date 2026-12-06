@@ -260,4 +260,37 @@ describe("a link", () => {
       refusal: "no_words",
     });
   });
+
+  it("takes a robots file only as plain text", async () => {
+    const json = site({
+      "https://dealer.example/robots.txt": {
+        status: 200,
+        type: "application/json",
+        body: '{"error":"not found"}',
+      },
+      "https://dealer.example/quote/9": { status: 200, type: "text/html", body: page },
+    });
+    expect(await json.reader.read("https://dealer.example/quote/9")).toEqual({
+      ok: false,
+      refusal: "unreadable",
+    });
+    expect(json.asked).toHaveLength(1);
+  });
+
+  it("lets go of a name whose lookup outlasts the reading's deadline", async () => {
+    const reader = new LinkReader({
+      userAgent: "AmbaronBot/1.0 (+https://ambaron.ai/bot)",
+      timeoutMs: 50,
+      fetch: async () => {
+        throw new Error("nothing is asked of a name that was never found");
+      },
+      lookup: () => new Promise(() => {}),
+    });
+    const started = Date.now();
+    expect(await reader.read("https://dealer.example/quote/9")).toEqual({
+      ok: false,
+      refusal: "unreadable",
+    });
+    expect(Date.now() - started).toBeLessThan(2_000);
+  });
 });
