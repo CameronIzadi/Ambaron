@@ -2,7 +2,7 @@
 
 An always-on agent that a car buyer texts. The buyer says what car they want. Ambaron saves it as a search, reads it back, texts the best matches as photo cards, checks the listings once or twice a day, and texts the buyer when a new car, a price drop or a car that is gone is worth a look. The free plan has one check a day and 30 texts a month; Plus is $20 a month through Stripe Checkout, with two checks a day and about 150 texts. The code began as a fork of an earlier always-on texting agent, with its booking features taken out.
 
-This is the first build: it runs on one machine, with a stand-in for every provider. With no settings at all nothing here can text, charge or look up anyone. What has met a live service, and what has not, is under "What is not built or not yet run". The $199 Buying Pass, which the buyer pays once when they ask Ambaron to contact dealers, can be bought through a Stripe checkout behind `PASS_SALES`, off unless set, and has met no live service; its end, its refunds, dealer quotes and negotiation are the next build.
+This is the first build: it runs on one machine, with a stand-in for every provider. With no settings at all nothing here can text, charge or look up anyone. What has met a live service, and what has not, is under "What is not built or not yet run". The $199 Buying Pass, which the buyer pays once when they ask Ambaron to contact dealers, can be bought through a Stripe checkout behind `PASS_SALES`, off unless set, and has met no live service; its end, its refunds, the email to dealers, their written quotes and negotiation are built behind it (`docs/pass.md`, `docs/dealers.md`) and have met no live service either.
 
 ## Try it
 
