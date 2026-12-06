@@ -127,6 +127,16 @@ export const WORDING_CASES: readonly (readonly [Finding, string, string])[] = [
   ],
   [
     f(
+      "payment_not_checkable",
+      "note",
+      { paymentCents: 25_000, termMonths: 60, totalOfPaymentsCents: 3_000_000 },
+      { reason: "schedule" },
+    ),
+    "Payment not checked",
+    "This page's total of payments, $30,000, is not 60 payments of $250, so the payments are not all the same (a larger last payment, for one) and the payment is not checked against its rate and term. Ask for the payment schedule in writing to check it.",
+  ],
+  [
+    f(
       "line_does_not_multiply",
       "check",
       { quantityMilli: 2_000, unitCents: 4_500, productCents: 9_000, lineCents: 9_500 },

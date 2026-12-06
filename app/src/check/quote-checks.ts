@@ -361,6 +361,26 @@ function taxRateChecks(reading: CarQuoteReading, parts: Parts): Finding[] {
   return found;
 }
 
+/**
+ * Whether the page shows equal payments. A total of payments that is the term's payments, within
+ * Regulation Z's finance-charge tolerance, shows a level schedule; one that is not shows a balloon
+ * or another uneven schedule, which a level-payment sum cannot check. With no total of payments
+ * the schedule is not known: a balloon only lowers the regular payment, so then only a payment
+ * above what the terms give is called out.
+ */
+function scheduleOf(
+  totalOfPayments: MoneyField,
+  payment: number,
+  term: number,
+  amount: number,
+): "level" | "uneven" | "unknown" {
+  if (!isRead(totalOfPayments)) {
+    return "unknown";
+  }
+  const gap = Math.abs(payment * term - cents(totalOfPayments));
+  return gap <= financeChargeToleranceCents(amount) ? "level" : "uneven";
+}
+
 function paymentChecks(reading: CarQuoteReading): Finding[] {
   const { amountFinanced, apr, termMonths, monthlyPayment, financeCharge, totalOfPayments } =
     reading.finance;
@@ -384,8 +404,22 @@ function paymentChecks(reading: CarQuoteReading): Finding[] {
       amount > 0 &&
       payment > 0
     ) {
+      const schedule = scheduleOf(totalOfPayments, payment, term, amount);
       const result = comparePayment(amount, apr.basisPoints, term, payment);
-      if (result.disagrees) {
+      if (schedule === "uneven") {
+        found.push(
+          finding(
+            "payment_not_checkable",
+            "note",
+            {
+              paymentCents: payment,
+              termMonths: term,
+              totalOfPaymentsCents: cents(totalOfPayments),
+            },
+            { reason: "schedule" },
+          ),
+        );
+      } else if (result.disagrees && (schedule === "level" || result.computedCents < payment)) {
         const figures: Record<string, number> = {
           paymentCents: payment,
           computedCents: result.computedCents,

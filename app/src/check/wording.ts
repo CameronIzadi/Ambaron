@@ -202,6 +202,9 @@ function sentenceOf(finding: Finding, share: boolean): string {
     case "finance_charge_does_not_match":
       return `The total of payments less the amount financed is ${money("expectedCents")}, and the finance charge printed is ${money("financeChargeCents")}, ${apart("differenceCents")} apart. ${ASK_WHICH}`;
     case "payment_not_checkable":
+      if (maybe("reason") === "schedule") {
+        return `This page's total of payments, ${money("totalOfPaymentsCents")}, is not ${figure("termMonths")} payments of ${money("paymentCents")}, so the payments are not all the same (a larger last payment, for one) and the payment is not checked against its rate and term. Ask for the payment schedule in writing to check it.`;
+      }
       return `This page shows a monthly payment of ${money("paymentCents")} without all of its rate, term and amount financed, so the payment is not checked against them. Ask for all three in writing to check it.`;
     case "line_does_not_multiply": {
       const label = maybe("label");

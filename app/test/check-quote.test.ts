@@ -182,6 +182,38 @@ describe("the payment", () => {
     expect(item.figures.impliedAprBp).toBeGreaterThan(890);
   });
 
+  it("does not check a balloon loan's payment against level payments", () => {
+    // $30,000 at 0%: 59 payments of $250 and a last one of $15,250 come to $30,000 exactly.
+    const quote = carQuote();
+    const findings = run({
+      ...quote,
+      finance: {
+        ...quote.finance,
+        amountFinanced: cents(3_000_000),
+        apr: rate("0%", 0),
+        monthlyPayment: cents(25_000),
+        financeCharge: cents(0),
+        totalOfPayments: cents(3_000_000),
+      },
+    });
+    expect(codes(findings)).not.toContain("payment_does_not_match_terms");
+    const item = one(findings, "payment_not_checkable");
+    expect(item.figures).toEqual({
+      paymentCents: 25_000,
+      termMonths: 60,
+      totalOfPaymentsCents: 3_000_000,
+    });
+    expect(item.words).toEqual({ reason: "schedule" });
+  });
+
+  it("calls out a low payment only when the total of payments shows them level", () => {
+    const quote = carQuote();
+    const low = { ...quote.finance, monthlyPayment: cents(53_000) };
+    expect(codes(run({ ...quote, finance: low }))).not.toContain("payment_does_not_match_terms");
+    const level = { ...low, totalOfPayments: cents(53_000 * 60) };
+    expect(codes(run({ ...quote, finance: level }))).toContain("payment_does_not_match_terms");
+  });
+
   it("says a payment cannot be checked when its terms are not on the page", () => {
     const quote = carQuote();
     const findings = run({
