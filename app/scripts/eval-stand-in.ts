@@ -157,7 +157,10 @@ export class EvalStandIn implements ModelClient {
     ) {
       return { toolCalls: [toolCall("turn_off_texts", {})] };
     }
-    if (/\bfree quarter\b/i.test(text) && offered.has("redeem_free_quarter")) {
+    if (
+      /\b(free quarter|months of plus|90 days of plus)\b/i.test(text) &&
+      offered.has("redeem_free_quarter")
+    ) {
       return { toolCalls: [toolCall("redeem_free_quarter", {})] };
     }
     if (
