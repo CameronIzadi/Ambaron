@@ -327,7 +327,9 @@ The fixed words, besides the design's labels:
 
 > One saved search, checked once a day
 
-> $20 a month. Up to five saved searches, checked twice a day
+> For one or two cars. $30 every 3 months.
+
+> {plan} covers {n} cars
 
 > Alerts are not counted, and reaching the limit does not stop them.
 
