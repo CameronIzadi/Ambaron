@@ -34,6 +34,16 @@
 // press is a new attempt under a new key. Until then the credit is "being checked", and
 // housekeeping reads for it (`settlePassCredits`). Nothing here tries a number of times.
 //
+// A buyer on Free may instead take the credit as its value off the first bill of a plan checkout
+// (output/research/credit-toward-family.md): the checkout carries a one-time coupon made for this
+// credit alone (`ensureCreditCoupon`), and the credit is set aside for it (`checkout_session_id`)
+// when the checkout is stored. It is used only when a read of that checkout shows it complete
+// with the coupon; a read that shows it expired clears it, and the credit is open again while it
+// is still usable. That read is made where the checkout is read anyway (a press for a checkout),
+// at the checkout's return, after the provider's delivery, by housekeeping once the checkout has
+// run out (`settleCheckoutCredits`), and first by a redeem, which expires an open one before it
+// grants anything. Nothing here sends a request again to learn what happened.
+//
 // A pass refunded in full, or disputed (before or after it ended), makes its credit unusable while it is unredeemed. That is
 // read from the pass each time (`unusable`), never written, so every path that refunds a pass,
 // today's and later ones, voids the credit without a line of its own. A quarter already granted,
@@ -45,7 +55,12 @@ import { lockCustomer } from "../db/queries.js";
 import { passCredits, passes, planGrants } from "../db/schema/pass.js";
 import { billingAccounts, customers } from "../db/schema.js";
 import { systemRun } from "../db/scope.js";
-import { type PaymentsAdapter, PaymentsRefused } from "./payments.js";
+import {
+  type CheckoutPresent,
+  creditCouponId,
+  type PaymentsAdapter,
+  PaymentsRefused,
+} from "./payments.js";
 
 /** The settings of the free quarter (PASS_CREDIT_DAYS, PASS_CREDIT_MONTHS, PASS_CREDIT_REMINDER_DAYS). */
 export interface PassCreditSettings {
@@ -291,6 +306,8 @@ const BALANCE_STATES: ReadonlySet<string> = new Set(["active", "trialing"]);
 /** What the first step decided, under the buyer's lock. */
 type Step =
   | { kind: "done"; result: CreditRedeemed }
+  /** The credit is set aside for a plan checkout: that checkout is settled first, by reading it. */
+  | { kind: "checkout"; creditId: string; sessionId: string; providerCustomerId: string }
   | { kind: "ask"; creditId: string; providerCustomerId: string; attempt: number }
   | {
       kind: "settle";
@@ -320,14 +337,25 @@ export async function redeemPassCredit(
   customerId: string,
   eventId?: string,
 ): Promise<CreditRedeemed> {
-  const step = await systemRun(deps.db, (tx) => firstStep(tx, deps, customerId, "redeem", eventId));
+  let step = await systemRun(deps.db, (tx) => firstStep(tx, deps, customerId, "redeem", eventId));
+  const payments = deps.payments;
+  if (step.kind === "checkout" && payments) {
+    // The credit is set aside for a plan checkout: that checkout is settled first, and the redeem
+    // goes on only once it is known to be over without the credit. Then the step is decided
+    // afresh; a credit is set aside for one checkout at a time, so the second step holds none.
+    const freed = await freeFromCheckout(deps, payments, customerId, step);
+    if (freed !== "freed") {
+      return freed;
+    }
+    step = await systemRun(deps.db, (tx) => firstStep(tx, deps, customerId, "redeem", eventId));
+  }
   if (step.kind === "done") {
     return step.result;
   }
-  const payments = deps.payments;
-  if (!payments) {
-    // firstStep never asks or settles without payments; this only satisfies the types.
-    return { kind: "not_reached" };
+  if (!payments || step.kind === "checkout") {
+    // firstStep never asks or settles without payments, and a second checkout step is a checkout
+    // set aside meanwhile by another press: nothing is done, and the next press settles it.
+    return { kind: payments ? "not_confirmed" : "not_reached" };
   }
   if (step.kind === "settle") {
     return settle(deps, payments, customerId, step);
@@ -480,6 +508,20 @@ async function firstStep(
       return taken;
     }
   }
+  if (mode === "redeem") {
+    // A credit set aside for a plan checkout is settled from that checkout before anything else.
+    const held = await heldCredit(tx, customerId);
+    if (held) {
+      return binding?.providerCustomerId
+        ? {
+            kind: "checkout",
+            creditId: held.id,
+            sessionId: held.sessionId,
+            providerCustomerId: binding.providerCustomerId,
+          }
+        : { kind: "done", result: { kind: "not_confirmed" } };
+    }
+  }
   const credit = await readBuyerCredit(tx, customerId);
   if (credit.kind === "none" || (mode === "settle" && credit.kind !== "pending")) {
     return { kind: "done", result: { kind: "none" } };
@@ -603,6 +645,10 @@ async function takenByEvent(
   if (taken.redeemedAs === "balance") {
     return { kind: "done", result: { kind: "credited", cents: deps.cents } };
   }
+  if (taken.redeemedAs === "checkout") {
+    // Used since at a plan's checkout, after this event's attempt closed: nothing left to redeem.
+    return { kind: "done", result: { kind: "none" } };
+  }
   if (taken.startedAt) {
     return settleStep(tx, taken.id, providerCustomerId);
   }
@@ -681,6 +727,299 @@ async function finish(
       .where(and(eq(passCredits.id, creditId), isNull(passCredits.redeemedAt)));
   });
   return { kind: "credited", cents: deps.cents };
+}
+
+// The credit taken at a plan's checkout (the module's header; docs/billing.md, "The free quarter
+// with a Buying Pass").
+
+/**
+ * How far off a credit's lapse must be for it to be put on a checkout: Stripe's least end for a
+ * checkout is 30 minutes after it is made ("Create a Checkout Session", `expires_at`), and a
+ * checkout carrying the credit ends at the lapse when that is within the day. The extra minute is
+ * ours, from no source.
+ */
+export const CHECKOUT_CREDIT_MIN_MINUTES = 31;
+
+/**
+ * The credit set aside for a plan checkout, whatever its lapse, so that it is always settled; or
+ * undefined. Read as the owner: the run role cannot read `checkout_session_id`.
+ */
+export async function heldCredit(
+  tx: Tx,
+  customerId: string,
+): Promise<{ id: string; sessionId: string } | undefined> {
+  const [row] = await tx
+    .select({ id: passCredits.id, sessionId: passCredits.checkoutSessionId })
+    .from(passCredits)
+    .where(
+      and(
+        eq(passCredits.customerId, customerId),
+        isNull(passCredits.redeemedAt),
+        isNotNull(passCredits.checkoutSessionId),
+      ),
+    )
+    .orderBy(asc(passCredits.lapsesAt))
+    .limit(1);
+  return row?.sessionId ? { id: row.id, sessionId: row.sessionId } : undefined;
+}
+
+/**
+ * The credit a plan checkout made now would carry, read as the owner: unredeemed, with no balance
+ * attempt open, its pass neither refunded nor disputed, and lapsing at least
+ * CHECKOUT_CREDIT_MIN_MINUTES from now by the database's clock. The one a checkout already holds
+ * comes first, then the one that lapses first. `endsWithin` is its lapse when that is within
+ * Stripe's longest life of a checkout, a day, so the checkout ends with it.
+ */
+export async function creditForCheckout(
+  tx: Tx,
+  customerId: string,
+): Promise<
+  { id: string; lapsesAt: Date; heldBy: string | null; endsWithin: Date | undefined } | undefined
+> {
+  const [row] = await tx
+    .select({
+      id: passCredits.id,
+      lapsesAt: passCredits.lapsesAt,
+      heldBy: passCredits.checkoutSessionId,
+      withinDay: sql<boolean>`${passCredits.lapsesAt} <= clock_timestamp() + interval '24 hours'`,
+    })
+    .from(passCredits)
+    .where(
+      and(
+        eq(passCredits.customerId, customerId),
+        isNull(passCredits.redeemedAt),
+        isNull(passCredits.redeemStartedAt),
+        gt(
+          passCredits.lapsesAt,
+          sql`clock_timestamp() + make_interval(mins => ${CHECKOUT_CREDIT_MIN_MINUTES}::int)`,
+        ),
+        sql`not ${unusable}`,
+      ),
+    )
+    .orderBy(sql`${passCredits.checkoutSessionId} is null`, asc(passCredits.lapsesAt))
+    .limit(1);
+  if (!row) {
+    return undefined;
+  }
+  return {
+    id: row.id,
+    lapsesAt: row.lapsesAt,
+    heldBy: row.heldBy,
+    endsWithin: row.withinDay === true ? row.lapsesAt : undefined,
+  };
+}
+
+/** What one read of a plan checkout did to the credit set aside for it. */
+export type CheckoutSettled = "used" | "cleared" | "open" | "none";
+
+/**
+ * Applies one read of a plan checkout to the credit set aside for it, under the buyer's lock, as
+ * the owner. Complete, with the credit's coupon among its discounts: the credit is used, redeemed
+ * as "checkout" with the checkout as its provider's id. Complete without it (only when the coupon
+ * could no longer be applied), or expired: the credit is no longer set aside, and is open again
+ * while it is still usable. Open: nothing changes. "none" when no credit is set aside for it.
+ *
+ * The design read on 2026-12-07 asks also that the discount equal the coupon's amount. A coupon
+ * named on a completed checkout has been applied, and Stripe counts it redeemed, so the credit is
+ * used whatever the figure says, and a figure that differs is logged in fixed words: clearing it
+ * would let the same credit be taken twice.
+ */
+export async function settleCheckoutRead(
+  db: Db,
+  input: { customerId: string; sessionId: string; state: CheckoutPresent; cents: number },
+): Promise<CheckoutSettled> {
+  return systemRun(db, async (tx) => {
+    await lockCustomer(tx, input.customerId);
+    const [held] = await tx
+      .select({ id: passCredits.id })
+      .from(passCredits)
+      .where(
+        and(
+          eq(passCredits.customerId, input.customerId),
+          eq(passCredits.checkoutSessionId, input.sessionId),
+          isNull(passCredits.redeemedAt),
+        ),
+      )
+      .limit(1);
+    if (!held) {
+      return "none";
+    }
+    const byId = and(eq(passCredits.id, held.id), isNull(passCredits.redeemedAt));
+    const { state } = input;
+    if (state.status === "open") {
+      await tx.update(passCredits).set({ balanceCheckedAt: sql`now()` }).where(byId);
+      return "open";
+    }
+    if (state.status === "complete" && state.coupons.includes(creditCouponId(held.id))) {
+      if (state.discountCents !== input.cents) {
+        console.warn(
+          `billing: a checkout used a Buying Pass credit's coupon and its discount is not the credit's amount (customer ${input.customerId})`,
+        );
+      }
+      await tx
+        .update(passCredits)
+        .set({ redeemedAt: sql`now()`, redeemedAs: "checkout", providerRef: input.sessionId })
+        .where(byId);
+      return "used";
+    }
+    await tx
+      .update(passCredits)
+      .set({ checkoutSessionId: null, balanceCheckedAt: sql`now()` })
+      .where(byId);
+    return "cleared";
+  });
+}
+
+/**
+ * For a redeem: settles the checkout a credit is set aside for, by reading it. Complete with the
+ * coupon, the credit was used there and the redeem answers "none". Expired, or complete without
+ * it, the credit is freed and the redeem goes on. Open, it is expired at the provider first, and
+ * only the provider's answer that it is expired frees the credit: a refused or failed expiry, or a
+ * read that fails, answers "not_confirmed" and changes nothing, since the buyer may be paying.
+ */
+async function freeFromCheckout(
+  deps: CreditDeps,
+  payments: PaymentsAdapter,
+  customerId: string,
+  step: Extract<Step, { kind: "checkout" }>,
+): Promise<CreditRedeemed | "freed"> {
+  const ids = { providerCustomerId: step.providerCustomerId, sessionId: step.sessionId };
+  let state: CheckoutPresent;
+  try {
+    state = await payments.readCheckout(ids);
+    if (state.status === "open") {
+      await payments.expirePlanCheckout(ids);
+      state = { status: "expired", creditId: state.creditId };
+    }
+  } catch {
+    console.warn(
+      `billing: a Buying Pass credit set aside for a checkout could not be freed, so nothing was redeemed (customer ${customerId})`,
+    );
+    return { kind: "not_confirmed" };
+  }
+  const settled = await settleCheckoutRead(deps.db, {
+    customerId,
+    sessionId: step.sessionId,
+    state,
+    cents: deps.cents,
+  });
+  return settled === "used" ? { kind: "none" } : "freed";
+}
+
+/**
+ * Settles the credit a buyer has set aside for a plan checkout, if any, by one read of that
+ * checkout: at the checkout's return and after the provider's delivery about the buyer. Answers
+ * what the read did, or undefined when there was nothing to read or it could not be read (the
+ * next prompt, or housekeeping, reads it again).
+ */
+export async function settleHeldCredit(
+  deps: CreditDeps,
+  customerId: string,
+): Promise<CheckoutSettled | undefined> {
+  const payments = deps.payments;
+  if (!payments) {
+    return undefined;
+  }
+  const found = await systemRun(deps.db, async (tx) => {
+    const held = await heldCredit(tx, customerId);
+    if (!held) {
+      return undefined;
+    }
+    const [binding] = await tx
+      .select({ providerCustomerId: billingAccounts.providerCustomerId })
+      .from(billingAccounts)
+      .where(
+        and(
+          eq(billingAccounts.customerId, customerId),
+          eq(billingAccounts.provider, payments.name),
+        ),
+      )
+      .limit(1);
+    return binding?.providerCustomerId ? { ...held, cus: binding.providerCustomerId } : undefined;
+  });
+  if (!found) {
+    return undefined;
+  }
+  let state: CheckoutPresent;
+  try {
+    state = await payments.readCheckout({
+      providerCustomerId: found.cus,
+      sessionId: found.sessionId,
+    });
+  } catch {
+    await noteChecked(deps.db, found.id);
+    return undefined;
+  }
+  return settleCheckoutRead(deps.db, {
+    customerId,
+    sessionId: found.sessionId,
+    state,
+    cents: deps.cents,
+  });
+}
+
+/**
+ * Housekeeping's part for credits set aside for a checkout: those whose checkout is no longer the
+ * buyer's stored one, or whose stored end has passed by more than `graceMinutes`
+ * (CHECKOUT_CLOCK_GRACE_MINUTES in src/billing/service.ts), the least recently read first, each
+ * settled by one read. Returns how many were read.
+ */
+export async function settleCheckoutCredits(
+  deps: CreditDeps,
+  input: { limit: number; graceMinutes: number },
+): Promise<number> {
+  const payments = deps.payments;
+  if (!payments) {
+    return 0;
+  }
+  const due = await systemRun(deps.db, (tx) =>
+    tx
+      .select({ customerId: passCredits.customerId })
+      .from(passCredits)
+      .innerJoin(
+        billingAccounts,
+        and(
+          eq(billingAccounts.customerId, passCredits.customerId),
+          eq(billingAccounts.provider, payments.name),
+        ),
+      )
+      .where(
+        and(
+          isNotNull(passCredits.checkoutSessionId),
+          isNull(passCredits.redeemedAt),
+          or(
+            sql`${billingAccounts.planCheckoutId} is distinct from ${passCredits.checkoutSessionId}`,
+            sql`${billingAccounts.planCheckoutExpiresAt} + make_interval(mins => ${input.graceMinutes}::int) < now()`,
+          ),
+        ),
+      )
+      .orderBy(sql`coalesce(${passCredits.balanceCheckedAt}, ${passCredits.grantedAt})`)
+      .limit(input.limit),
+  );
+  let read = 0;
+  for (const row of due) {
+    if ((await settleHeldCredit(deps, row.customerId)) !== undefined) {
+      read += 1;
+    }
+  }
+  return read;
+}
+
+/**
+ * When a credit of the buyer's last came off the first bill of a plan checkout, for the Plan
+ * view's line; undefined when none did. Read from the columns the run role may read.
+ */
+export async function lastCheckoutCredit(
+  tx: Tx,
+  customerId: string,
+): Promise<{ redeemedAt: Date } | undefined> {
+  const [row] = await tx
+    .select({ redeemedAt: passCredits.redeemedAt })
+    .from(passCredits)
+    .where(and(eq(passCredits.customerId, customerId), eq(passCredits.redeemedAs, "checkout")))
+    .orderBy(desc(passCredits.redeemedAt))
+    .limit(1);
+  return row?.redeemedAt ? { redeemedAt: row.redeemedAt } : undefined;
 }
 
 /** The latest balance credit redeemed, for the account page's line. */

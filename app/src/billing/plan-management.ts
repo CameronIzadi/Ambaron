@@ -45,6 +45,12 @@ export interface PlanBilling {
    * or a request's outcome is not known), so what is stored may be behind. The page says so.
    */
   checking: boolean;
+  /**
+   * A Buying Pass credit is set aside for a plan checkout the buyer opened and has not finished
+   * (docs/billing.md, "The free quarter with a Buying Pass"). Read as the owner, since the run role
+   * cannot read which checkout holds a credit. Left out, none is.
+   */
+  creditHeld?: boolean;
 }
 
 /**
@@ -76,9 +82,10 @@ export type PlanChangeOutcome =
 export type PlanCheckout =
   /**
    * The provider's own checkout page, and when its first charge is taken when that is not at once,
-   * as the provider holds it for this very checkout (never worked out from the buyer's grant).
+   * as the provider holds it for this very checkout (never worked out from the buyer's grant), and
+   * the Buying Pass credit's amount in cents when its one-time coupon comes off the first bill.
    */
-  | { kind: "page"; url: string; firstPaymentAt?: Date }
+  | { kind: "page"; url: string; firstPaymentAt?: Date; creditCents?: number }
   /**
    * The provider says this buyer already has a subscription for a plan: one that gives it (a paid
    * one, or one whose payment Stripe is retrying), or one Stripe stopped retrying that may still
