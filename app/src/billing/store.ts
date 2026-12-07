@@ -9,6 +9,7 @@ import { allowMessageToCustomer } from "../agent/policy.js";
 import { idempotencyKey } from "../core/ids.js";
 import type { Db, Tx } from "../db/client.js";
 import { lockCustomer, lockKey } from "../db/queries.js";
+import { passCredits } from "../db/schema/pass.js";
 import { billingAccounts, customers, type Plan, searches } from "../db/schema.js";
 import { systemRun } from "../db/scope.js";
 import { isClosing, notClosing } from "../deletion/closing.js";
@@ -664,10 +665,22 @@ export async function storedPlanCheckout(
  * that read an older state never overwrites a newer checkout. True when this checkout is the one
  * stored afterwards: stored here, or stored already by a press that asked the provider with the
  * same key and was given the same checkout.
+ *
+ * With `creditId`, the checkout carries that Buying Pass credit's coupon, and the credit is set
+ * aside for it in the same transaction, only while it is unredeemed, has no balance attempt open
+ * and is set aside for no other checkout (the trigger of drizzle/0075_pass_credit_checkout.sql
+ * also holds it unlapsed and its pass usable). When it cannot be, nothing is stored: a checkout
+ * whose coupon could be used beside a credit redeemed some other way is never handed out.
  */
 export async function storePlanCheckout(
   db: Db,
-  input: LookupTarget & { replaced: string | null; id: string; expiresAt: Date; priceId: string },
+  input: LookupTarget & {
+    replaced: string | null;
+    id: string;
+    expiresAt: Date;
+    priceId: string;
+    creditId?: string | undefined;
+  },
 ): Promise<boolean> {
   return systemRun(db, async (tx) => {
     await lockCustomer(tx, input.customerId);
@@ -688,6 +701,25 @@ export async function storePlanCheckout(
       )
       .returning({ id: billingAccounts.planCheckoutId });
     if (row) {
+      if (input.creditId !== undefined) {
+        const [held] = await tx
+          .update(passCredits)
+          .set({ checkoutSessionId: input.id })
+          .where(
+            and(
+              eq(passCredits.id, input.creditId),
+              eq(passCredits.customerId, input.customerId),
+              isNull(passCredits.redeemedAt),
+              isNull(passCredits.redeemStartedAt),
+              isNull(passCredits.checkoutSessionId),
+            ),
+          )
+          .returning({ id: passCredits.id });
+        if (!held) {
+          // Rolls the stored checkout back with it.
+          throw new Error("the Buying Pass credit could not be set aside for the checkout");
+        }
+      }
       return true;
     }
     const [stored] = await tx
@@ -695,7 +727,19 @@ export async function storePlanCheckout(
       .from(billingAccounts)
       .where(boundRow(input))
       .limit(1);
-    return stored?.id === input.id;
+    if (stored?.id !== input.id) {
+      return false;
+    }
+    if (input.creditId === undefined) {
+      return true;
+    }
+    // Stored already by a press given the same checkout: its credit was set aside with it.
+    const [held] = await tx
+      .select({ id: passCredits.id })
+      .from(passCredits)
+      .where(and(eq(passCredits.id, input.creditId), eq(passCredits.checkoutSessionId, input.id)))
+      .limit(1);
+    return held !== undefined;
   });
 }
 

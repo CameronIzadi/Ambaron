@@ -13,7 +13,7 @@
 import { count, eq, inArray } from "drizzle-orm";
 import { entitlementsFor, type PlanSettings } from "../billing/entitlements.js";
 import { monthStartOnClock, textsRunSince } from "../billing/meter.js";
-import { type BuyerCredit, readBuyerCredit } from "../billing/pass-credit.js";
+import { type BuyerCredit, lastCheckoutCredit, readBuyerCredit } from "../billing/pass-credit.js";
 import {
   OWNER_PLANS,
   type OwnerPlan,
@@ -40,6 +40,11 @@ export interface PlanFacts {
   grantEndsAt: Date | undefined;
   /** The Buying Pass's free quarter, when there is one to start or one being applied. */
   credit: BuyerCredit;
+  /**
+   * When a Buying Pass credit of the buyer's last came off the first bill of a plan's checkout, for
+   * the line under the plan. Left out when none did.
+   */
+  creditUsedAt?: Date | undefined;
   /** The dollars of each owner plan and term, from the settings kept the same as the provider's prices. */
   prices: Readonly<Record<OwnerPlan, Readonly<Record<PlanTerm, number>>>>;
   /** The cars in the buyer's garage, and the most every plan keeps there (CARS_MAX_FREE, or more). */
@@ -159,6 +164,7 @@ export async function readAccountView(
       stored: standing?.stored ?? "free",
       grantEndsAt,
       credit: await readBuyerCredit(tx, input.customerId),
+      creditUsedAt: (await lastCheckoutCredit(tx, input.customerId))?.redeemedAt,
       prices,
       carsUsed: Number(garage?.total ?? 0),
       carsMax: allowed.carsMax,

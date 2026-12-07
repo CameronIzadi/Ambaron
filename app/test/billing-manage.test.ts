@@ -212,6 +212,7 @@ describe("cancelling a plan at the period's end, and keeping it", () => {
       term: "quarter",
       cardForm: false,
       checking: false,
+      creditHeld: false,
     });
 
     expect(await h.ambaron.billing.cancelAtPeriodEnd(customerId)).toBe("done");
@@ -689,7 +690,8 @@ describe("one checkout for a plan, from the account page", () => {
     day: string,
     price = SMALL_QUARTER_PRICE,
     trial = "no-trial",
-  ) => idempotencyKey("plan-checkout", customerId, cus, price, trial, replaced, day);
+    credit = "no-credit",
+  ) => idempotencyKey("plan-checkout", customerId, cus, price, trial, credit, replaced, day);
 
   it("makes a checkout for a bound Free buyer for the plan and term asked, with the account's own paths, and answers a second press with the same one", async () => {
     const h = harness(database, { script: replyOnce("hi") });
@@ -919,11 +921,13 @@ describe("one checkout for a plan, from the account page", () => {
     const who = await bought(h);
     const cus = FakePayments.customerIdFor(who.customerId);
     fake(h).present.set(cus, { plan: "free", providerSubscriptionId: null, status: "none" });
-    // Opened before the quarter is redeemed: charged at once, and no day is given.
+    // Opened before the quarter is redeemed: charged at once, no day is given, and the pass's
+    // credit comes off its first bill.
     const before = await checkoutFor(h, who.customerId);
-    expect(before).toEqual({ kind: "page", url: fake(h).checkouts[0]?.url });
+    expect(before).toEqual({ kind: "page", url: fake(h).checkouts[0]?.url, creditCents: 3000 });
     const first = fake(h).checkouts[0]?.sessionId ?? "";
-    // The quarter is redeemed, and the same plan and term are asked for again.
+    // The quarter is redeemed (which expires that checkout, to free the credit it held), and the
+    // same plan and term are asked for again.
     const redeemed = await h.ambaron.billing.redeemCredit(who.customerId);
     if (redeemed.kind !== "granted") {
       throw new Error("no quarter was granted");

@@ -361,19 +361,25 @@ describe("the Stripe adapter", () => {
       !url.endsWith("/v1/checkout/sessions") ||
       init?.method !== "POST" ||
       typeof body !== "object" ||
-      body === null ||
-      "metadata" in body
+      body === null
     ) {
       return body;
     }
+    const form = new URLSearchParams(String(init.body));
+    // And with the coupon it was made with, unless the test's answer says what its discounts are.
+    const coupon = form.get("discounts[0][coupon]");
+    const discounts = "discounts" in body ? {} : { discounts: coupon === null ? [] : [{ coupon }] };
+    if ("metadata" in body) {
+      return { ...body, ...discounts };
+    }
     const metadata: Record<string, string> = {};
-    for (const [key, value] of new URLSearchParams(String(init.body))) {
+    for (const [key, value] of form) {
       const named = /^metadata\[(.+)\]$/.exec(key);
       if (named?.[1]) {
         metadata[named[1]] = value;
       }
     }
-    return { ...body, metadata };
+    return { ...body, metadata, ...discounts };
   };
   const adapter = (send: typeof globalThis.fetch) =>
     new StripePayments({
@@ -448,6 +454,12 @@ describe("the Stripe adapter", () => {
         }),
       findBalanceCredit: () =>
         stripe.findBalanceCredit({ providerCustomerId: "cus_1", creditId: CUSTOMER }),
+      ensureCreditCoupon: () =>
+        stripe.ensureCreditCoupon({
+          creditId: CUSTOMER,
+          amountCents: 3_000,
+          redeemBy: new Date(Date.now() + 86_400_000),
+        }),
       setEndAtPeriodEnd: () => stripe.setEndAtPeriodEnd({ ...ids, end: true }),
       cancelNow: () => stripe.cancelNow(ids),
       readSubscription: () => stripe.readSubscription(ids),
@@ -526,6 +538,7 @@ describe("the Stripe adapter", () => {
       expiresAt: new Date(EXPIRES * 1000),
       priceId: "price_SmallQ",
       trialEnd: null,
+      creditId: null,
     });
     expect(sent).toHaveLength(1);
     expect(sent[0]?.url).toBe("https://api.stripe.com/v1/checkout/sessions");
@@ -900,6 +913,291 @@ describe("the Stripe adapter", () => {
     });
   });
 
+  // The Buying Pass's 90 days of Plus taken as $30 off a plan checkout's first bill
+  // (docs/billing.md, "The free quarter with a Buying Pass").
+  describe("a Buying Pass credit's coupon", () => {
+    const CREDIT = "0b1c2d3e-4f50-4617-8899-aabbccddeeff";
+    const COUPON = `ambaron-pass-credit-${CREDIT}`;
+    const LAPSE = new Date("2027-05-27T12:00:00.000Z");
+    const asked = { creditId: CREDIT, amountCents: 3_000, redeemBy: LAPSE };
+    const coupon = (fields: Record<string, unknown> = {}) => ({
+      id: COUPON,
+      object: "coupon",
+      amount_off: 3_000,
+      currency: "usd",
+      duration: "once",
+      max_redemptions: 1,
+      redeem_by: LAPSE.getTime() / 1000,
+      valid: true,
+      times_redeemed: 0,
+      metadata: { ambaron_pass_credit: CREDIT },
+      ...fields,
+    });
+    /** A fetch that answers each request in turn with the next of `answers`. */
+    const inTurn = (answers: [number, unknown][], sent: Sent[]) =>
+      (async (url: unknown, init?: RequestInit) => {
+        sent.push({ url: String(url), init: init ?? {} });
+        const next = answers.shift();
+        if (!next) {
+          throw new Error("no answer left");
+        }
+        if (next[0] === 0) {
+          throw new TypeError("fetch failed");
+        }
+        return new Response(JSON.stringify(next[1]), { status: next[0] });
+      }) as typeof fetch;
+
+    it("makes it once for the credit, with its fixed id, amount, last day, name, metadata and key", async () => {
+      const sent: Sent[] = [];
+      expect(await adapter(inTurn([[200, coupon()]], sent)).ensureCreditCoupon(asked)).toEqual({
+        couponId: COUPON,
+        valid: true,
+      });
+      expect(sent).toHaveLength(1);
+      expect(sent[0]?.url).toBe("https://api.stripe.com/v1/coupons");
+      expect(sent[0]?.init.method).toBe("POST");
+      const headers = sent[0]?.init.headers as Record<string, string>;
+      expect(headers["Idempotency-Key"]).toBe(`pass-credit-coupon-${CREDIT}`);
+      expect(Object.fromEntries(new URLSearchParams(String(sent[0]?.init.body)))).toEqual({
+        id: COUPON,
+        amount_off: "3000",
+        currency: "usd",
+        duration: "once",
+        max_redemptions: "1",
+        redeem_by: String(LAPSE.getTime() / 1000),
+        name: "Buying Pass credit",
+        "metadata[ambaron_pass_credit]": CREDIT,
+      });
+    });
+
+    it("refuses an answer that is not the coupon asked for, and answers one that can no longer be used as not valid", async () => {
+      for (const fields of [
+        { id: "ambaron-pass-credit-other" },
+        { amount_off: 2_000 },
+        { currency: "eur" },
+        { duration: "forever" },
+        { max_redemptions: 2 },
+        { redeem_by: LAPSE.getTime() / 1000 + 60 },
+        { metadata: {} },
+        { object: "promotion_code" },
+      ]) {
+        await expect(
+          adapter(inTurn([[200, coupon(fields)]], [])).ensureCreditCoupon(asked),
+          JSON.stringify(fields),
+        ).rejects.toThrow("Stripe's coupon answer is not the one asked for");
+      }
+      expect(
+        await adapter(
+          inTurn([[200, coupon({ valid: false, times_redeemed: 1 })]], []),
+        ).ensureCreditCoupon(asked),
+      ).toEqual({ couponId: COUPON, valid: false });
+    });
+
+    it("settles a coupon that already exists, a timeout, a 409 and a 5xx by one read of its id, and never sends the create twice", async () => {
+      const exists = {
+        error: { type: "invalid_request_error", code: "resource_already_exists" },
+      };
+      for (const first of [
+        [400, exists],
+        [0, null],
+        [409, { error: { type: "idempotency_error" } }],
+        [500, { error: { type: "api_error" } }],
+        [429, { error: { type: "invalid_request_error", code: "rate_limit" } }],
+      ] as [number, unknown][]) {
+        const sent: Sent[] = [];
+        expect(
+          await adapter(inTurn([first, [200, coupon()]], sent)).ensureCreditCoupon(asked),
+          String(first[0]),
+        ).toEqual({ couponId: COUPON, valid: true });
+        expect(sent.map((one) => [one.init.method, one.url])).toEqual([
+          ["POST", "https://api.stripe.com/v1/coupons"],
+          ["GET", `https://api.stripe.com/v1/coupons/${COUPON}`],
+        ]);
+      }
+      // Not found at the read: it throws, and nothing is sent again.
+      const sent: Sent[] = [];
+      await expect(
+        adapter(
+          inTurn(
+            [
+              [0, null],
+              [404, { error: { type: "invalid_request_error", code: "resource_missing" } }],
+            ],
+            sent,
+          ),
+        ).ensureCreditCoupon(asked),
+      ).rejects.toThrow("Stripe refused the request");
+      expect(sent).toHaveLength(2);
+      // A refusal with another reason made nothing, and nothing is read.
+      const refused: Sent[] = [];
+      await expect(
+        adapter(
+          inTurn(
+            [[400, { error: { type: "invalid_request_error", code: "parameter_invalid" } }]],
+            refused,
+          ),
+        ).ensureCreditCoupon(asked),
+      ).rejects.toThrow("Stripe refused the request");
+      expect(refused).toHaveLength(1);
+    });
+
+    it("puts the coupon and the credit on a checkout only when asked, never with a trial, and ends it at a lapse within the day", async () => {
+      const made = {
+        id: "cs_test_abc",
+        expires_at: EXPIRES,
+        url: "https://checkout.stripe.com/c/pay/cs_test_abc",
+      };
+      const base = {
+        ...SMALL_QUARTER,
+        customerRef: CUSTOMER,
+        idempotencyKey: "k",
+        providerCustomerId: "cus_Bound1",
+      };
+      const credit = { couponId: COUPON, creditId: CREDIT };
+      const sent: Sent[] = [];
+      const answer = await adapter(answering(200, made, sent)).createCheckout({ ...base, credit });
+      expect(answer.creditId).toBe(CREDIT);
+      const form = new URLSearchParams(String(sent[0]?.init.body));
+      expect(form.get("discounts[0][coupon]")).toBe(COUPON);
+      expect(form.get("metadata[ambaron_pass_credit]")).toBe(CREDIT);
+      expect(form.has("allow_promotion_codes")).toBe(false);
+      expect(form.has("expires_at")).toBe(false);
+      expect(form.has("subscription_data[trial_end]")).toBe(false);
+      // None asked: no coupon, and the metadata says none.
+      const plain: Sent[] = [];
+      expect((await adapter(answering(200, made, plain)).createCheckout(base)).creditId).toBeNull();
+      const plainForm = new URLSearchParams(String(plain[0]?.init.body));
+      expect(plainForm.has("discounts[0][coupon]")).toBe(false);
+      expect(plainForm.get("metadata[ambaron_pass_credit]")).toBe("none");
+      // A lapse within the day ends the checkout with it, in whole seconds; one outside Stripe's
+      // range of 30 minutes to 24 hours is refused before anything is sent.
+      const soon = new Date(Date.now() + 3 * 3_600_000 + 500);
+      const ending: Sent[] = [];
+      await adapter(answering(200, made, ending)).createCheckout({
+        ...base,
+        credit,
+        expiresAt: soon,
+      });
+      expect(new URLSearchParams(String(ending[0]?.init.body)).get("expires_at")).toBe(
+        String(Math.floor(soon.getTime() / 1000)),
+      );
+      const none: Sent[] = [];
+      for (const expiresAt of [
+        new Date(Date.now() + 29 * 60_000),
+        new Date(Date.now() + 25 * 3_600_000),
+      ]) {
+        await expect(
+          adapter(answering(200, made, none)).createCheckout({ ...base, credit, expiresAt }),
+        ).rejects.toThrow("a checkout's end is not inside Stripe's range");
+      }
+      // Never beside a trial, and never another credit's coupon.
+      await expect(
+        adapter(answering(200, made, none)).createCheckout({
+          ...base,
+          credit,
+          trialEnd: new Date(Date.now() + 30 * 86_400_000),
+        }),
+      ).rejects.toThrow("a checkout with a trial carries no Buying Pass credit");
+      await expect(
+        adapter(answering(200, made, none)).createCheckout({
+          ...base,
+          credit: { couponId: "ambaron-pass-credit-other", creditId: CREDIT },
+        }),
+      ).rejects.toThrow("a checkout's coupon is not its Buying Pass credit's");
+      expect(none).toHaveLength(0);
+    });
+
+    it("refuses a made checkout whose answer names another coupon or credit, or none", async () => {
+      const base = {
+        ...SMALL_QUARTER,
+        customerRef: CUSTOMER,
+        idempotencyKey: "k",
+        providerCustomerId: "cus_Bound1",
+        credit: { couponId: COUPON, creditId: CREDIT },
+      };
+      const made = (fields: Record<string, unknown>) => ({
+        id: "cs_test_abc",
+        expires_at: EXPIRES,
+        url: "https://checkout.stripe.com/c/pay/cs_test_abc",
+        metadata: { [TRIAL_METADATA_KEY]: "none", ambaron_pass_credit: CREDIT },
+        ...fields,
+      });
+      for (const fields of [
+        { discounts: [] },
+        { discounts: [{ coupon: "ambaron-pass-credit-other" }] },
+        { discounts: [{ coupon: COUPON }, { coupon: COUPON }] },
+        { metadata: { [TRIAL_METADATA_KEY]: "none", ambaron_pass_credit: "none" } },
+        { metadata: { [TRIAL_METADATA_KEY]: "none" } },
+      ]) {
+        await expect(
+          adapter(answering(200, made(fields), [])).createCheckout(base),
+          JSON.stringify(fields),
+        ).rejects.toThrow("Stripe's checkout answer could not be read");
+      }
+      // A coupon given as an object with its id is read as that id.
+      const object = await adapter(
+        answering(200, made({ discounts: [{ coupon: { id: COUPON, object: "coupon" } }] }), []),
+      ).createCheckout(base);
+      expect(object.creditId).toBe(CREDIT);
+    });
+
+    it("reads a checkout's credit, and when complete the coupons it carried and what they took off", async () => {
+      const session = (fields: Record<string, unknown> = {}) => ({
+        id: "cs_test_abc",
+        object: "checkout.session",
+        mode: "subscription",
+        status: "complete",
+        customer: "cus_Bound1",
+        url: null,
+        metadata: { ambaron_pass_credit: CREDIT },
+        discounts: [{ coupon: COUPON, promotion_code: null }],
+        amount_subtotal: 5_000,
+        amount_total: 2_000,
+        total_details: { amount_discount: 3_000, amount_shipping: 0, amount_tax: 0 },
+        ...fields,
+      });
+      const ids = { providerCustomerId: "cus_Bound1", sessionId: "cs_test_abc" };
+      expect(await adapter(answering(200, session(), [])).readCheckout(ids)).toEqual({
+        status: "complete",
+        creditId: CREDIT,
+        coupons: [COUPON],
+        discountCents: 3_000,
+      });
+      expect(
+        await adapter(
+          answering(200, session({ discounts: null, total_details: null }), []),
+        ).readCheckout(ids),
+      ).toEqual({ status: "complete", creditId: CREDIT, coupons: [], discountCents: null });
+      expect(
+        await adapter(
+          answering(
+            200,
+            session({ status: "expired", metadata: { ambaron_pass_credit: "none" } }),
+            [],
+          ),
+        ).readCheckout(ids),
+      ).toEqual({ status: "expired", creditId: null });
+      const open = await adapter(
+        answering(
+          200,
+          session({ status: "open", url: "https://checkout.stripe.com/c/pay/cs_test_abc" }),
+          [],
+        ),
+      ).readCheckout(ids);
+      expect(open).toMatchObject({ status: "open", creditId: CREDIT });
+      // A credit in any other shape is never taken as one.
+      expect(
+        await adapter(
+          answering(
+            200,
+            session({ status: "expired", metadata: { ambaron_pass_credit: "x" } }),
+            [],
+          ),
+        ).readCheckout(ids),
+      ).toEqual({ status: "expired", creditId: undefined });
+    });
+  });
+
   it("reads one checkout for a plan: open with its page, complete or expired, and only the bound customer's subscription checkout", async () => {
     const session = (fields: Record<string, unknown> = {}) => ({
       id: "cs_test_abc",
@@ -917,6 +1215,7 @@ describe("the Stripe adapter", () => {
       status: "open",
       url: "https://checkout.stripe.com/c/pay/cs_test_abc",
       trialEnd: undefined,
+      creditId: undefined,
     });
     // The first charge's time is read from the session's own metadata: a time, at once, or not
     // known when it names neither.
@@ -939,11 +1238,16 @@ describe("the Stripe adapter", () => {
     expect(sent[0]?.url).toBe("https://api.stripe.com/v1/checkout/sessions/cs_test_abc");
     expect(sent[0]?.init.method).toBe("GET");
     expect(sent[0]?.init.body).toBeUndefined();
-    for (const status of ["complete", "expired"] as const) {
-      expect(
-        await adapter(answering(200, session({ status, url: null }), [])).readCheckout(asked),
-      ).toEqual({ status });
-    }
+    expect(
+      await adapter(answering(200, session({ status: "expired", url: null }), [])).readCheckout(
+        asked,
+      ),
+    ).toEqual({ status: "expired", creditId: undefined });
+    expect(
+      await adapter(answering(200, session({ status: "complete", url: null }), [])).readCheckout(
+        asked,
+      ),
+    ).toEqual({ status: "complete", creditId: undefined, coupons: [], discountCents: null });
     const refusedWith = (fields: Record<string, unknown>) =>
       adapter(answering(200, session(fields), [])).readCheckout(asked);
     await expect(refusedWith({ customer: "cus_Other1" })).rejects.toThrow(

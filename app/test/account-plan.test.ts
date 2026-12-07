@@ -580,6 +580,38 @@ describe("a plan's checkout", () => {
     );
   });
 
+  it("says on the checkout's panel what the Buying Pass credit the session carries takes off the first bill", async () => {
+    const plans = new FakePlans();
+    const app = site(plans);
+    const { cookie, token } = await buyer(app);
+    plans.checkout = {
+      kind: "page",
+      url: "https://checkout.stripe.com/c/pay/cs_test_2",
+      creditCents: 3_000,
+    };
+    const family = await app.request(
+      "/account/plan/checkout",
+      form({ form: token, plan: "owner_household", term: "quarter" }, { cookie }),
+    );
+    expect(family.status).toBe(200);
+    expect(lead(await family.text())).toBe(
+      "$30 from your Buying Pass comes off your first bill. You&#39;ll pay $20 today, then $50 every 3 months. You can cancel anytime on your account page.",
+    );
+    // This site's Plus is $31 every 3 months, and so is the credit, as both are the one setting.
+    plans.checkout = {
+      kind: "page",
+      url: "https://checkout.stripe.com/c/pay/cs_test_3",
+      creditCents: 3_100,
+    };
+    const plus = await app.request(
+      "/account/plan/checkout",
+      form({ form: token, plan: "owner_small", term: "quarter" }, { cookie }),
+    );
+    expect(lead(await plus.text())).toBe(
+      "$31 from your Buying Pass covers your first 3 months. Stripe asks for your card now. You&#39;ll pay $31 every 3 months after that. You can cancel anytime on your account page.",
+    );
+  });
+
   it("says on the checkout's panel for the household plan during a grant that the grant does not cover it and it is charged at once", async () => {
     const plans = new FakePlans();
     const app = site(plans);
