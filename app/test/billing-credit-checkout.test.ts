@@ -296,6 +296,31 @@ describe("redeeming a credit set aside for a checkout", () => {
     });
   });
 
+  it("never uses one credit twice: once the 90 days start, the expired checkout frees nothing and a new checkout carries no coupon", async () => {
+    const h = harness(database, { script: replyOnce("hi") });
+    const who = await passBuyer(h);
+    await h.ambaron.billing.planCheckout(who.customerId, "owner_household", "quarter");
+    const session = fake(h).checkouts[0]?.sessionId ?? "";
+    // The account page's "Start 90 days of Plus" while the checkout holds the credit.
+    expect((await h.ambaron.billing.redeemCredit(who.customerId)).kind).toBe("granted");
+    expect(fake(h).checkoutStates.get(session)).toBe("expired");
+    // The old checkout can no longer be paid (an expired session cannot be completed, at Stripe or
+    // in the stand-in), and a read of it frees or uses nothing: the credit stays used once, as the
+    // 90 days.
+    expect(() => fake(h).completeCheckout(session)).toThrow();
+    await h.ambaron.billing.refresh(who.customerId);
+    expect(await onlyCredit(h, who.customerId)).toMatchObject({
+      checkoutSessionId: null,
+      redeemedAs: "grant",
+    });
+    // Nothing is left to redeem, and a new checkout carries no coupon.
+    expect(await h.ambaron.billing.redeemCredit(who.customerId)).toEqual({ kind: "none" });
+    const made = await h.ambaron.billing.planCheckout(who.customerId, "owner_household", "year");
+    expect(made).toMatchObject({ kind: "page" });
+    expect(made).not.toHaveProperty("creditCents");
+    expect(fake(h).checkouts.at(-1)?.credit).toBeUndefined();
+  });
+
   it("answers none when the checkout was paid with it, and grants nothing", async () => {
     const h = harness(database, { script: replyOnce("hi") });
     const who = await passBuyer(h);
