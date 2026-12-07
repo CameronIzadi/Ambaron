@@ -60,12 +60,7 @@ export const FORM_TOO_LARGE = "That form is too large.";
  * to dealers is behind such a link (docs/pass.md), as well as the stand-in payment tool's.
  */
 function keepsItsOwnHeaders(path: string): boolean {
-  return (
-    path === "/health" ||
-    path.startsWith("/webhooks/") ||
-    path === "/api/inngest" ||
-    path.startsWith("/a/")
-  );
+  return path === "/health" || path.startsWith("/webhooks/") || path.startsWith("/a/");
 }
 
 /**

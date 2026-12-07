@@ -79,7 +79,7 @@ These are settings, checked in code when a timer is planned or raised and again 
 
 ## The queue
 
-The in-process queue and Inngest are served by the same code. Housekeeping is one function in both (`housekeeping` in `src/app.ts`, the Inngest cron). The timer pass is part of it, and a raised timer reaches the queue through the router like any event.
+Housekeeping is one function (`housekeeping` in `src/app.ts`), run by the server's own schedule (`src/workflows/ticker.ts`). The timer pass is part of it, and a raised timer reaches the queue through the router like any event.
 
 ## When the server was not running
 

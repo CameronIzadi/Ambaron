@@ -11,7 +11,7 @@ export interface Job {
 
 /**
  * Tells whatever runs events that a customer has one waiting: the worker pool in the server
- * (src/workflows/pool.ts), Inngest when QUEUE=inngest, and the inline queue below elsewhere.
+ * (src/workflows/pool.ts), and the inline queue below in tests, the demo and the eval.
  */
 export interface EventQueue {
   enqueue(job: Job): Promise<void>;

@@ -330,12 +330,12 @@ const Env = z.object({
    * day, midnight to midnight on their own clock. See docs/timers.md.
    */
   UNASKED_TEXTS_PER_DAY: z.coerce.number().int().min(1).max(20).default(3),
-  /** Set to "inngest" to hand events to Inngest. Otherwise they run in this process. */
-  QUEUE: z.enum(["inline", "inngest"]).default("inline"),
-  /** Lets this process send events to Inngest's cloud. Needed in production with QUEUE=inngest. */
-  INNGEST_EVENT_KEY: headerSafeKey().optional(),
-  /** Proves a request to /api/inngest came from Inngest. Needed in production with QUEUE=inngest. */
-  INNGEST_SIGNING_KEY: headerSafeKey().optional(),
+  /**
+   * Events run in this process, the only queue there is. The Inngest adapter that "inngest" once
+   * chose was taken out on 2026-12-07 (docs/deploy.md, "The packages' security advisories"); a host still set to
+   * "inngest" is refused here rather than started on a queue that is not there.
+   */
+  QUEUE: z.enum(["inline"]).default("inline"),
   /** Linq's API token. Texting goes through Linq only when all three LINQ_ settings below are set. */
   LINQ_API_KEY: headerSafeKey().optional(),
   /** The signing_secret Linq returned when the webhook subscription was created. */
@@ -496,8 +496,7 @@ const Env = z.object({
 
   // --- Going live: the hosted database, the queue, the server's stop handling, hosting. ---
   /**
-   * How many buyers' events this process runs side by side when the queue is in the process
-   * (QUEUE=inline). One buyer's events are never run side by side, whatever this says: the
+   * How many buyers' events this process runs side by side. One buyer's events are never run side by side, whatever this says: the
    * database's claim on an event sees to that. Each run holds a database connection only while
    * it reads or writes, so this is a limit on model calls in flight more than on connections.
    */
@@ -544,8 +543,7 @@ const Env = z.object({
    * (Ticker.beat), so a long pass that keeps moving is never taken for a stopped one. A new
    * server has this long after its start, so a server whose scheduled work hangs at every start
    * is restarted about once in this many minutes plus one, never faster. Keep it well above the
-   * longest honest gap between two such signs, a few minutes. A whole number, 5 to 1440. Only
-   * with QUEUE=inline: with Inngest the server runs no schedule of its own.
+   * longest honest gap between two such signs, a few minutes. A whole number, 5 to 1440.
    */
   HOUSEKEEPING_SILENT_MINUTES: wholeNumber(5, 1440, 15),
   /**
@@ -1356,19 +1354,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     if (!/^https:\/\//i.test(config.OPENAI_BASE_URL)) {
       // The key and every buyer's conversation travel to this address.
       throw new SettingsError("production needs OPENAI_BASE_URL to be an https address");
-    }
-    if (config.QUEUE === "inngest") {
-      // Without the event key no event can be sent, and without the signing key the SDK
-      // answers every request from Inngest with an error. Either way the server would
-      // start, store the buyer's texts and never run them, and housekeeping would never run.
-      const missingKeys = (["INNGEST_EVENT_KEY", "INNGEST_SIGNING_KEY"] as const).filter(
-        (name) => !config[name],
-      );
-      if (missingKeys.length > 0) {
-        throw new SettingsError(
-          `production with QUEUE=inngest needs these settings: ${missingKeys.join(", ")}`,
-        );
-      }
     }
   }
   // Last, so that every check above has passed first. Each section's own, in the order the

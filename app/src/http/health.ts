@@ -63,7 +63,7 @@ export interface HealthOptions {
   /**
    * The scheduled work of this process. When any of it has not moved on within its limit the
    * check answers unhealthy, asking the database nothing, so that the host restarts the server
-   * and tells the owner. Left out, as in tests, the demo, the eval and with Inngest, nothing is
+   * and tells the owner. Left out, as in tests, the demo and the eval, nothing is
    * held to a limit.
    */
   scheduledWork?: readonly ScheduledWork[] | undefined;
