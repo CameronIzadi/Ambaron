@@ -74,7 +74,7 @@ const CHECK_INK = "#9a3412";
  * Each kind's ground: a deep base and soft fields of colour with no edge, as Hugging Face's model
  * cards are (a dark field along the top, a lit middle, a warm field at the lower left, near black
  * at the lower right). A dealer quote stands in a sunrise; a repair estimate in the blue hour
- * before it. `check-share.css` draws the same fields.
+ * before it, as saturated as the sunrise. `check-share.css` draws the same fields.
  */
 export const CARD_GROUNDS: Record<CheckKind, { base: string; fields: string[] }> = {
   car_quote: {
@@ -87,12 +87,12 @@ export const CARD_GROUNDS: Record<CheckKind, { base: string; fields: string[] }>
     ],
   },
   repair: {
-    base: "linear-gradient(160deg, #13315f 0%, #2a4f8f 46%, #16203f 100%)",
+    base: "linear-gradient(160deg, #102a80 0%, #1f56d8 46%, #0e1f5e 100%)",
     fields: [
-      "radial-gradient(80% 100% at 4% 106%, #7fb2ec 0%, rgba(127, 178, 236, 0.7) 40%, rgba(127, 178, 236, 0) 76%)",
-      "radial-gradient(55% 70% at 46% 72%, rgba(168, 132, 220, 0.8) 0%, rgba(168, 132, 220, 0) 70%)",
-      "radial-gradient(60% 80% at 104% 108%, #070b18 0%, rgba(7, 11, 24, 0) 70%)",
-      "radial-gradient(70% 60% at 30% -10%, rgba(10, 28, 60, 0.9) 0%, rgba(10, 28, 60, 0) 70%)",
+      "radial-gradient(80% 100% at 4% 106%, #34c4ff 0%, rgba(52, 196, 255, 0.7) 40%, rgba(52, 196, 255, 0) 76%)",
+      "radial-gradient(55% 70% at 46% 72%, rgba(132, 108, 255, 0.85) 0%, rgba(132, 108, 255, 0) 70%)",
+      "radial-gradient(60% 80% at 104% 108%, #060a26 0%, rgba(6, 10, 38, 0) 70%)",
+      "radial-gradient(70% 60% at 30% -10%, rgba(9, 24, 84, 0.9) 0%, rgba(9, 24, 84, 0) 70%)",
     ],
   },
 };

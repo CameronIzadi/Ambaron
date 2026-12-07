@@ -180,9 +180,11 @@
   transition: transform 0.3s var(--ease);
 }
 @media (max-width: 519px) {
+  /* On a phone the canvas is plain white: its ruled lines read as faint stripes at this size */
   .kt-drop {
     --tall: 80%;
     aspect-ratio: 5 / 4;
+    background: #ffffff;
   }
   .kt-drop__pages {
     display: none;
