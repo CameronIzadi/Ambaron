@@ -794,11 +794,72 @@ a.kt-card__fig:hover .kt-card__flabel {
   box-shadow:
     0 0 0 1px var(--line-2),
     0 12px 48px rgba(20, 20, 18, 0.09);
-  overflow: hidden;
+  /* clip, not hidden: hidden would make the frame a scroller and the document could not stick */
+  overflow: clip;
 }
 @media (min-width: 960px) {
   .kt-res__tool {
     grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+  }
+  /* Side by side, the document stays in view while a long list of findings scrolls past it, where
+     the site's jumps stop (base.css). It sticks only in a window tall enough for all of it: the
+     page gives it the class of a height it is sure to fit (src/check/view.ts, DOC_FITS), and each
+     height below sticks from that height and the stop up. A longer document scrolls with the page,
+     and the cap is only a backstop, so no line is ever out of reach. */
+  .kt-res__doc {
+    position: var(--stick, static);
+    top: calc(112px + env(safe-area-inset-top, 0px));
+    align-self: start;
+    max-height: var(--stick-max, none);
+    overflow-y: auto;
+  }
+}
+@media (min-width: 960px) and (min-height: 636px) {
+  .kt-res__doc--fits-500 {
+    --stick: sticky;
+    --stick-max: calc(100dvh - 136px);
+  }
+}
+@media (min-width: 960px) and (min-height: 736px) {
+  .kt-res__doc--fits-600 {
+    --stick: sticky;
+    --stick-max: calc(100dvh - 136px);
+  }
+}
+@media (min-width: 960px) and (min-height: 836px) {
+  .kt-res__doc--fits-700 {
+    --stick: sticky;
+    --stick-max: calc(100dvh - 136px);
+  }
+}
+@media (min-width: 960px) and (min-height: 936px) {
+  .kt-res__doc--fits-800 {
+    --stick: sticky;
+    --stick-max: calc(100dvh - 136px);
+  }
+}
+@media (min-width: 960px) and (min-height: 1036px) {
+  .kt-res__doc--fits-900 {
+    --stick: sticky;
+    --stick-max: calc(100dvh - 136px);
+  }
+}
+@media (min-width: 960px) and (min-height: 1136px) {
+  .kt-res__doc--fits-1000 {
+    --stick: sticky;
+    --stick-max: calc(100dvh - 136px);
+  }
+}
+@media (min-width: 960px) and (min-height: 1236px) {
+  .kt-res__doc--fits-1100 {
+    --stick: sticky;
+    --stick-max: calc(100dvh - 136px);
+  }
+}
+@media (min-width: 960px) and (min-height: 1336px) {
+  .kt-res__doc--fits-1200 {
+    --stick: sticky;
+    --stick-max: calc(100dvh - 136px);
   }
 }
 .kt-res__doc {

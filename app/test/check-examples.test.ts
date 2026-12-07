@@ -4,7 +4,9 @@
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { EXAMPLE_REPAIR, exampleRepairResult, exampleResult } from "../src/check/example.js";
+import { markedResult } from "../src/check/marks.js";
 import { checkFormPage, EXAMPLE_PATHS, EXAMPLE_WORDS, RESULT_WORDS } from "../src/check/pages.js";
+import { documentFitClass } from "../src/check/view.js";
 import { findingWords } from "../src/check/wording.js";
 import type { Database } from "../src/db/client.js";
 import { checkAttempts, checkDemand, checkLinesKept, checks } from "../src/db/schema/check.js";
@@ -118,6 +120,8 @@ describe("the examples' pages in the app", () => {
     expect(html).toContain("kt-doc__mark kt-doc__mark--check");
     expect(html).toContain("$253.75");
     expect(html).toContain("$670.25");
+    // The document carries the height class its stickiness is decided by.
+    expect(html).toContain('class="kt-doc kt-res__doc kt-res__doc--fits-1000"');
   });
 
   it("refuse a form from another site, as every page path does", async () => {
@@ -132,5 +136,22 @@ describe("the examples' pages in the app", () => {
     });
     expect(response.status).toBe(403);
     expect(await rowCounts()).toEqual([0, 0, 0, 0]);
+  });
+});
+
+describe("the document's height class", () => {
+  it("gives a short document a small height, and a long one none, so it is never stuck", () => {
+    expect(documentFitClass(markedResult(exampleResult(asOf)).document)).toBe(
+      "kt-res__doc--fits-500",
+    );
+    expect(documentFitClass(markedResult(exampleRepairResult(asOf)).document)).toBe(
+      "kt-res__doc--fits-1000",
+    );
+    const long = markedResult(exampleRepairResult(asOf)).document;
+    const many = {
+      ...long,
+      sections: [...long.sections, ...long.sections, ...long.sections],
+    };
+    expect(documentFitClass(many)).toBe(null);
   });
 });

@@ -18,7 +18,13 @@
 
 import { escapeHtml } from "../site/html.js";
 import { CARD_WORDS } from "./card.js";
-import { type CardFigure, cardFigures, DOCUMENT_WORDS, type MarkedResult } from "./marks.js";
+import {
+  type CardFigure,
+  cardFigures,
+  DOCUMENT_WORDS,
+  type MarkedDocument,
+  type MarkedResult,
+} from "./marks.js";
 import type { Finding, Severity } from "./types.js";
 import { CHECK, NOTE } from "./wording.js";
 
@@ -134,6 +140,29 @@ export function cardMarkup(
   const why = words.detail ? `<p class="kt-card__why">${escapeHtml(words.detail)}</p>` : "";
   const id = options.id ? ` id="${cardId(index)}"` : "";
   return `<li class="kt-check__finding kt-check__finding--${finding.severity} kt-card ${tie(index)}"${id}><p class="kt-card__kind"><span class="kt-card__dot" aria-hidden="true"></span>${finding.severity === "check" ? CHECK : NOTE}</p><h3 class="kt-card__title">${escapeHtml(words.headline)}</h3>${figures}${why}</li>`;
+}
+
+/**
+ * The heights, in CSS pixels, a document may be given a class for. The result's styles keep a
+ * document in view beside a long list of findings (`position: sticky`) only in a window tall
+ * enough to show all of its class's height below the site's scroll stop, so a stuck document never
+ * hides a line; a longer document is never stuck (site/css/check.css).
+ */
+export const DOC_FITS = [500, 600, 700, 800, 900, 1000, 1100, 1200] as const;
+
+/**
+ * The class for the smallest height in DOC_FITS the document is sure to fit, or null for a longer
+ * one. Measured at 960 to 1440 wide (2026-12-06): a line is 47 px, a section's heading and gap
+ * about 45, the frame's padding 84 to 90; the guess takes a little more for each. A document whose
+ * labels wrap more than that allows is still never hidden: the styles cap a stuck one at the
+ * window and let it scroll inside itself.
+ */
+export function documentFitClass(document: MarkedDocument): string | null {
+  const lines = document.sections.reduce((count, section) => count + section.lines.length, 0);
+  const guess =
+    92 + 50 * lines + 48 * document.sections.length + (document.title === null ? 0 : 56);
+  const fits = DOC_FITS.find((height) => guess <= height);
+  return fits === undefined ? null : `kt-res__doc--fits-${fits}`;
 }
 
 /** The counts at the top of the result: calm when there is nothing to check. */

@@ -12,7 +12,7 @@ import { markedResult } from "./marks.js";
 import type { CheckRefusal } from "./service.js";
 import type { CheckResult, StoredCheck } from "./store.js";
 import type { CheckKind, Finding } from "./types.js";
-import { cardMarkup, DROP_WORDS, documentMarkup, summaryMarkup } from "./view.js";
+import { cardMarkup, DROP_WORDS, documentFitClass, documentMarkup, summaryMarkup } from "./view.js";
 import { findingWords } from "./wording.js";
 
 export const CHECK_PATH = "/check";
@@ -315,6 +315,7 @@ function resultSection(result: CheckResult, wordsOf: WordsOf, head: string, afte
   const r = RESULT_WORDS;
   const findings = result.findings;
   const marked = markedResult(result);
+  const fit = documentFitClass(marked.document);
   const cards = (severity: Finding["severity"]) =>
     findings
       .map((finding, index) =>
@@ -334,7 +335,7 @@ function resultSection(result: CheckResult, wordsOf: WordsOf, head: string, afte
       ${summaryMarkup(findings)}
     </header>
     <div class="kt-res__tool">
-      <div class="kt-doc kt-res__doc">${documentMarkup(marked, findings)}</div>
+      <div class="kt-doc kt-res__doc${fit ? ` ${fit}` : ""}">${documentMarkup(marked, findings)}</div>
       <div class="kt-res__panel">
         <h2 class="kt-res__h2">${escapeHtml(r.checks)}</h2>
         ${checks}
