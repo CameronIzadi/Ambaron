@@ -1,11 +1,12 @@
 // What the free check's card says (docs/check.md, "The card"). The card is drawn on the server
-// (card-render.ts) for the result page, the share page and a text. It is the same card on all
-// three, so it carries nothing of anyone: no business name, city, VIN, person or link, only the
-// kind of document, its total as printed, how many findings of each severity, and up to
-// CARD_LINES_MAX of the findings' own headlines, which wording.ts writes from code's findings.
+// (card-render.ts) for the result page, the share page's link preview and a text. It is the same
+// card on all three, so it carries nothing of anyone: no business name, city, VIN, person or
+// link, only the kind of document, its total as printed, how many findings of each severity, and
+// up to CARD_LINES_MAX of the findings' own headlines, which wording.ts writes from code's
+// findings. The picture draws the first headline only when it is a check (the biggest finding).
 
 import type { CheckResult } from "./store.js";
-import type { Finding } from "./types.js";
+import type { CheckKind, Finding } from "./types.js";
 
 // One character, made from its code point: source files stay plain ASCII.
 const ELLIPSIS = String.fromCodePoint(0x2026);
@@ -28,19 +29,24 @@ export const CARD_WORDS = {
   notes: (count: number) => (count === 1 ? "1 note" : `${count} notes`),
   allClear: "The figures we could read agree with each other and the rules we hold them to.",
   partlyRead: "Some figures could not be read, so not everything was checked.",
-  footer: "Checked by Ambaron",
+  /** The wordmark at the card's foot, in the place Hugging Face's cards keep their mark. */
+  mark: "Ambaron",
 } as const;
 
 export interface CardData {
+  /** Which ground the card stands on: the kinds differ by colour and keep one grid. */
+  kind: CheckKind;
   title: string;
   totalLabel: string;
   /** The total as a dollar amount, or null when it was not read. */
   total: string | null;
   checks: string;
+  /** How many checks: the card colours its count as a problem only when it is not zero. */
+  checkCount: number;
   notes: string | null;
   /** The headlines, checks first, at most CARD_LINES_MAX. */
   lines: { severity: Finding["severity"]; text: string }[];
-  footer: string;
+  mark: string;
 }
 
 /** Whole dollars when the cents are zero, else two places. */
@@ -76,10 +82,12 @@ export function cardDataOf(result: CheckResult, headline: (finding: Finding) => 
     .slice(0, CARD_LINES_MAX)
     .map((finding) => ({ severity: finding.severity, text: cut(headline(finding)) }));
   return {
+    kind: result.kind,
     title: result.kind === "car_quote" ? CARD_WORDS.carQuote : CARD_WORDS.repair,
     totalLabel: total.state === "read" ? CARD_WORDS.total : CARD_WORDS.noTotal,
     total: total.state === "read" && total.amountCents !== null ? dollars(total.amountCents) : null,
     checks: CARD_WORDS.checks(checks.length),
+    checkCount: checks.length,
     notes: notes.length === 0 ? null : CARD_WORDS.notes(notes.length),
     // The all-clear only when nothing at all was found: a page whose figures were partly unread
     // says so instead.
@@ -89,6 +97,6 @@ export function cardDataOf(result: CheckResult, headline: (finding: Finding) => 
         : notes.some((finding) => finding.code === "fields_unreadable")
           ? [{ severity: "note", text: CARD_WORDS.partlyRead }]
           : [{ severity: "note", text: CARD_WORDS.allClear }],
-    footer: CARD_WORDS.footer,
+    mark: CARD_WORDS.mark,
   };
 }

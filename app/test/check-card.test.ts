@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { CARD_LINE_MAX_CHARS, CARD_WORDS, cardDataOf, dollars } from "../src/check/card.js";
-import { CARD_HEIGHT, CARD_WIDTH, renderCard } from "../src/check/card-render.js";
+import { CARD_GROUNDS, CARD_HEIGHT, CARD_WIDTH, renderCard } from "../src/check/card-render.js";
 import type { CheckResult } from "../src/check/store.js";
 import type { Finding } from "../src/check/types.js";
 
@@ -56,8 +56,11 @@ describe("the card's words", () => {
     );
     expect(card.title).toBe(CARD_WORDS.carQuote);
     expect(card.total).toBe("$31,200");
+    expect(card.kind).toBe("car_quote");
     expect(card.checks).toBe("2 things to check");
+    expect(card.checkCount).toBe(2);
     expect(card.notes).toBe("3 notes");
+    expect(card.mark).toBe(CARD_WORDS.mark);
     expect(card.lines.map((line) => line.text)).toEqual([
       "Headline of doc_fee_above_cap",
       "Headline of total_does_not_add_up",
@@ -70,6 +73,7 @@ describe("the card's words", () => {
     expect(card.total).toBeNull();
     expect(card.totalLabel).toBe(CARD_WORDS.noTotal);
     expect(card.checks).toBe("Nothing to check");
+    expect(card.checkCount).toBe(0);
     expect(card.notes).toBeNull();
     expect(card.lines).toEqual([{ severity: "note", text: CARD_WORDS.allClear }]);
   });
@@ -100,5 +104,17 @@ describe("the card's picture", () => {
     const view = new DataView(png.buffer, png.byteOffset);
     expect(view.getUint32(16)).toBe(CARD_WIDTH);
     expect(view.getUint32(20)).toBe(CARD_HEIGHT);
+  }, 30_000);
+
+  it("draws each kind on its own ground, and a card with no total and no finding", async () => {
+    expect(Object.keys(CARD_GROUNDS).sort()).toEqual(["car_quote", "repair"]);
+    const repair = { ...result(128_450, []), kind: "repair" as const } as unknown as CheckResult;
+    const drawn = [
+      await renderCard(cardDataOf(repair, headline)),
+      await renderCard(cardDataOf(result(null, []), headline)),
+    ];
+    for (const png of drawn) {
+      expect(png.byteLength).toBeGreaterThan(10_000);
+    }
   }, 30_000);
 });
