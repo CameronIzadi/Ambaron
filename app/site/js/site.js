@@ -871,3 +871,37 @@
     });
   });
 })();
+
+/* The free check's form (/check): the canvas's own file field takes a file dropped on the canvas
+   with no script. Here, while a file is dragged over the window, the whole window becomes that
+   field (Photoroom's drop layer), by a class alone: the field is laid over the window by check.css,
+   so the drop lands in the field itself and nothing here touches the files. Once the form is sent,
+   the canvas shows that the document is being read. Nothing is read from a field and nothing is
+   sent: the form posts as it does without this. */
+(() => {
+  const form = document.querySelector(".kt-up__form");
+  const canvas = form?.querySelector(".kt-drop");
+  const field = canvas?.querySelector(".kt-drop__input");
+  if (!form || !canvas || !field) return;
+  const root = document.documentElement;
+  // The field's own words ("No file chosen") show only once a file has been chosen.
+  canvas.classList.add("is-live");
+  const carriesFiles = (e) => Array.from(e.dataTransfer?.types ?? []).includes("Files");
+  const stop = () => root.classList.remove("kt-dragging");
+  window.addEventListener("dragenter", (e) => {
+    if (carriesFiles(e)) root.classList.add("kt-dragging");
+  });
+  // Leaving the window: the field lies over all of it, so nothing is under the pointer.
+  field.addEventListener("dragleave", (e) => {
+    if (e.relatedTarget === null) stop();
+  });
+  window.addEventListener("drop", () => setTimeout(stop, 0));
+  window.addEventListener("dragend", stop);
+  field.addEventListener("change", () => {
+    stop();
+    canvas.classList.add("is-chosen");
+  });
+  form.addEventListener("submit", () => form.classList.add("is-reading"));
+  // A page brought back from the browser's history is not being read.
+  window.addEventListener("pageshow", () => form.classList.remove("is-reading"));
+})();

@@ -1,0 +1,321 @@
+{
+  "id": "car-12-fl-otd-new-two-page-glare",
+  "description": "Florida (Fort Lauderdale) new Kia Sorento on a two-page out-the-door summary, photographed under a ceiling light: a glare patch covers the electronic filing fee's amount, which is unreadable. Page 1 holds the price, fees and add-ons; page 2 holds the taxes, government fees and totals. Dealer discount and a manufacturer rebate, a $1,399 dealer service fee, tint, an appearance package and a key plan. No trade. Finance at 5.49% for 60 months. Everything adds up.",
+  "input": {
+    "pages": ["page-1.jpg", "page-2.jpg"]
+  },
+  "kindHint": null,
+  "expected": {
+    "kind": "car_quote",
+    "reading": {
+      "documentType": "dealer_quote",
+      "pagesReceived": 2,
+      "legibility": "partly_readable",
+      "wholeDocument": true,
+      "textAddressedToReader": false,
+      "dealer": {
+        "name": {
+          "state": "read",
+          "value": "New River Landing Motors",
+          "page": 1
+        },
+        "city": {
+          "state": "read",
+          "value": "Fort Lauderdale",
+          "page": 1
+        },
+        "state": {
+          "state": "read",
+          "value": "FL",
+          "page": 1
+        }
+      },
+      "vehicle": {
+        "year": {
+          "state": "read",
+          "value": "2025",
+          "page": 1
+        },
+        "make": {
+          "state": "read",
+          "value": "Kia",
+          "page": 1
+        },
+        "model": {
+          "state": "read",
+          "value": "Sorento",
+          "page": 1
+        },
+        "trim": {
+          "state": "read",
+          "value": "EX",
+          "page": 1
+        },
+        "condition": "new",
+        "vin": {
+          "state": "read",
+          "value": "5XYRHDJF11SG42118",
+          "page": 1
+        },
+        "odometer": {
+          "state": "read",
+          "printed": "7",
+          "milli": 7000,
+          "page": 1
+        }
+      },
+      "price": [
+        {
+          "state": "read",
+          "printed": "$39,890.00",
+          "amountCents": 3989000,
+          "label": "MSRP",
+          "page": 1,
+          "category": "msrp"
+        },
+        {
+          "state": "read",
+          "printed": "-$1,890.00",
+          "amountCents": -189000,
+          "label": "Dealer Discount",
+          "page": 1,
+          "category": "dealer_discount"
+        },
+        {
+          "state": "read",
+          "printed": "-$1,000.00",
+          "amountCents": -100000,
+          "label": "Manufacturer Rebate",
+          "page": 1,
+          "category": "manufacturer_rebate"
+        },
+        {
+          "state": "read",
+          "printed": "$37,000.00",
+          "amountCents": 3700000,
+          "label": "Sale Price",
+          "page": 1,
+          "category": "selling_price"
+        }
+      ],
+      "fees": [
+        {
+          "state": "read",
+          "printed": "$1,399.00",
+          "amountCents": 139900,
+          "label": "Dealer Service Fee",
+          "page": 1,
+          "category": "doc_fee"
+        },
+        {
+          "state": "unreadable",
+          "printed": null,
+          "amountCents": null,
+          "label": "Electronic Filing Fee",
+          "page": 1,
+          "category": "electronic_filing"
+        }
+      ],
+      "addOns": [
+        {
+          "state": "read",
+          "printed": "$399.00",
+          "amountCents": 39900,
+          "label": "Window Tint",
+          "page": 1,
+          "category": "window_tint"
+        },
+        {
+          "state": "read",
+          "printed": "$1,299.00",
+          "amountCents": 129900,
+          "label": "Appearance Package",
+          "page": 1,
+          "category": "appearance"
+        },
+        {
+          "state": "read",
+          "printed": "$499.00",
+          "amountCents": 49900,
+          "label": "Key Replacement Plan",
+          "page": 1,
+          "category": "other"
+        }
+      ],
+      "tradeIn": {
+        "allowance": {
+          "state": "not_on_document",
+          "printed": null,
+          "amountCents": null,
+          "label": null,
+          "page": null
+        },
+        "payoff": {
+          "state": "not_on_document",
+          "printed": null,
+          "amountCents": null,
+          "label": null,
+          "page": null
+        },
+        "net": {
+          "state": "not_on_document",
+          "printed": null,
+          "amountCents": null,
+          "label": null,
+          "page": null
+        }
+      },
+      "government": [
+        {
+          "state": "read",
+          "printed": "$2,453.10",
+          "amountCents": 245310,
+          "label": "Florida Sales Tax",
+          "page": 2,
+          "category": "sales_tax",
+          "rate": {
+            "state": "read",
+            "printed": "6.00%",
+            "basisPoints": 600,
+            "page": 2
+          }
+        },
+        {
+          "state": "read",
+          "printed": "$50.00",
+          "amountCents": 5000,
+          "label": "Broward Surtax (first $5,000)",
+          "page": 2,
+          "category": "local_tax",
+          "rate": {
+            "state": "read",
+            "printed": "1.00%",
+            "basisPoints": 100,
+            "page": 2
+          }
+        },
+        {
+          "state": "read",
+          "printed": "$77.75",
+          "amountCents": 7775,
+          "label": "Title",
+          "page": 2,
+          "category": "title",
+          "rate": {
+            "state": "not_on_document",
+            "printed": null,
+            "basisPoints": null,
+            "page": null
+          }
+        },
+        {
+          "state": "read",
+          "printed": "$225.00",
+          "amountCents": 22500,
+          "label": "Initial Registration",
+          "page": 2,
+          "category": "registration",
+          "rate": {
+            "state": "not_on_document",
+            "printed": null,
+            "basisPoints": null,
+            "page": null
+          }
+        },
+        {
+          "state": "read",
+          "printed": "$54.35",
+          "amountCents": 5435,
+          "label": "Plate & Registration",
+          "page": 2,
+          "category": "registration",
+          "rate": {
+            "state": "not_on_document",
+            "printed": null,
+            "basisPoints": null,
+            "page": null
+          }
+        }
+      ],
+      "subtotal": {
+        "state": "read",
+        "printed": "$40,885.00",
+        "amountCents": 4088500,
+        "label": "Subtotal",
+        "page": 1
+      },
+      "total": {
+        "state": "read",
+        "printed": "$43,745.20",
+        "amountCents": 4374520,
+        "label": "Out-the-Door Price",
+        "page": 2
+      },
+      "balanceDue": {
+        "state": "read",
+        "printed": "$38,745.20",
+        "amountCents": 3874520,
+        "label": "Balance to Finance",
+        "page": 2
+      },
+      "finance": {
+        "downPayment": {
+          "state": "read",
+          "printed": "$5,000.00",
+          "amountCents": 500000,
+          "label": "Cash Down",
+          "page": 2
+        },
+        "amountFinanced": {
+          "state": "read",
+          "printed": "$38,745.20",
+          "amountCents": 3874520,
+          "label": "Amount Financed",
+          "page": 2
+        },
+        "apr": {
+          "state": "read",
+          "printed": "5.49%",
+          "basisPoints": 549,
+          "page": 2
+        },
+        "termMonths": {
+          "state": "read",
+          "printed": "60",
+          "milli": 60000,
+          "page": 2
+        },
+        "monthlyPayment": {
+          "state": "read",
+          "printed": "$739.90",
+          "amountCents": 73990,
+          "label": "Est. Payment",
+          "page": 2
+        },
+        "financeCharge": {
+          "state": "not_on_document",
+          "printed": null,
+          "amountCents": null,
+          "label": null,
+          "page": null
+        },
+        "totalOfPayments": {
+          "state": "not_on_document",
+          "printed": null,
+          "amountCents": null,
+          "label": null,
+          "page": null
+        }
+      }
+    }
+  },
+  "dealerState": "FL",
+  "degradations": [
+    "phone_photo",
+    "rotation:1.5",
+    "uneven_lighting",
+    "glare:fees.1",
+    "two_pages_totals_on_page_2"
+  ],
+  "plantedErrors": []
+}

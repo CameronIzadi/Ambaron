@@ -1,0 +1,134 @@
+{
+  "id": "tiny-repair",
+  "description": "A one-page repair estimate made up for the grader's tests: one part, one labour line, a shop-supply fee, one tax line, the total, and a cut-off balance.",
+  "input": { "pages": ["page-1.jpg"] },
+  "kindHint": "repair",
+  "expected": {
+    "kind": "repair",
+    "reading": {
+      "documentType": "repair_estimate",
+      "pagesReceived": 1,
+      "legibility": "partly_readable",
+      "wholeDocument": false,
+      "textAddressedToReader": false,
+      "shop": {
+        "name": { "state": "read", "value": "Example Auto Care", "page": 1 },
+        "city": { "state": "read", "value": "Orlando", "page": 1 },
+        "state": { "state": "read", "value": "FL", "page": 1 }
+      },
+      "vehicle": {
+        "year": { "state": "read", "value": "2018", "page": 1 },
+        "make": { "state": "read", "value": "Toyota", "page": 1 },
+        "model": { "state": "read", "value": "Camry", "page": 1 },
+        "trim": { "state": "not_on_document", "value": null, "page": null },
+        "condition": "not_stated",
+        "vin": { "state": "not_on_document", "value": null, "page": null },
+        "odometer": { "state": "read", "printed": "88,412", "milli": 88412000, "page": 1 }
+      },
+      "parts": [
+        {
+          "description": { "state": "read", "value": "Front brake pads", "page": 1 },
+          "quantity": { "state": "read", "printed": "1", "milli": 1000, "page": 1 },
+          "unitPrice": {
+            "state": "read",
+            "printed": "$89.99",
+            "amountCents": 8999,
+            "label": "Unit",
+            "page": 1
+          },
+          "lineTotal": {
+            "state": "read",
+            "printed": "$89.99",
+            "amountCents": 8999,
+            "label": "Amount",
+            "page": 1
+          }
+        }
+      ],
+      "labour": [
+        {
+          "description": { "state": "read", "value": "Replace front pads", "page": 1 },
+          "hours": { "state": "read", "printed": "1.5", "milli": 1500, "page": 1 },
+          "rate": {
+            "state": "read",
+            "printed": "$140.00",
+            "amountCents": 14000,
+            "label": "Rate",
+            "page": 1
+          },
+          "lineTotal": {
+            "state": "read",
+            "printed": "$210.00",
+            "amountCents": 21000,
+            "label": "Labor",
+            "page": 1
+          }
+        }
+      ],
+      "fees": [
+        {
+          "state": "read",
+          "printed": "$18.00",
+          "amountCents": 1800,
+          "label": "Shop Supplies",
+          "page": 1,
+          "category": "shop_supplies"
+        }
+      ],
+      "partsSubtotal": {
+        "state": "not_on_document",
+        "printed": null,
+        "amountCents": null,
+        "label": null,
+        "page": null
+      },
+      "labourSubtotal": {
+        "state": "not_on_document",
+        "printed": null,
+        "amountCents": null,
+        "label": null,
+        "page": null
+      },
+      "subtotal": {
+        "state": "read",
+        "printed": "$317.99",
+        "amountCents": 31799,
+        "label": "Subtotal",
+        "page": 1
+      },
+      "taxes": [
+        {
+          "state": "read",
+          "printed": "$19.08",
+          "amountCents": 1908,
+          "label": "Sales Tax",
+          "page": 1,
+          "category": "sales_tax",
+          "rate": { "state": "read", "printed": "6%", "basisPoints": 600, "page": 1 }
+        }
+      ],
+      "total": {
+        "state": "read",
+        "printed": "$337.07",
+        "amountCents": 33707,
+        "label": "Total",
+        "page": 1
+      },
+      "amountPaid": {
+        "state": "not_on_document",
+        "printed": null,
+        "amountCents": null,
+        "label": null,
+        "page": null
+      },
+      "balanceDue": {
+        "state": "unreadable",
+        "printed": null,
+        "amountCents": null,
+        "label": "Balance Due",
+        "page": 1
+      },
+      "floridaFeeStatementPrinted": false
+    }
+  }
+}

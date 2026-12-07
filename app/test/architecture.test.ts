@@ -136,6 +136,7 @@ describe("boundaries in the code", () => {
       "src/billing/pass-store.ts", // writing a Buying Pass and reading the provider's ids for it: the run role cannot write the pass, nor read its provider ids
       "src/billing/pass-waitlist.ts", // the Buying Pass's waitlist from the website: a visitor's row is nobody's, and the run role has no right on the table
       "src/billing/store.ts", // changing a buyer's plan and reading their provider ids: the run role can write neither the plan nor billing_accounts
+      "src/check/store.ts", // the free check's tables: a visitor of /check has no account, and the run role has no right on any of them
       "src/db/scope.ts", // where it is defined
       "src/dealers/dealer-runs.ts", // whether a dealer's email starts a run, and an email's and a thread's class: the run role may change no email and no thread
       "src/dealers/directory.ts", // Ambaron's own list of dealers and their no: shared tables the run role may only read, and the invites and opt-ins it has no right on (docs/dealers.md, "The dealer list")
@@ -330,6 +331,12 @@ describe("boundaries in the code", () => {
       "dealer_invites",
       "dealer_pending_reports",
       "owner_faults",
+      // The free check's tables (docs/check.md): a visitor of /check has no account, so they name
+      // no customer, and only owner-role code in src/check/store.ts reaches them.
+      "checks",
+      "check_attempts",
+      "check_lines_kept",
+      "check_demand",
     ];
     // deletions (a buyer's deletion, docs/deletion.md) is closed the same way, and is the one
     // closed table that names a customer: its customer_id is a plain uuid with no foreign key,
