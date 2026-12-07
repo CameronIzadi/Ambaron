@@ -22,6 +22,7 @@ import type { Database } from "../src/db/client.js";
 import { listings } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
 import { Vault } from "../src/secrets/vault.js";
+import { escapeHtml } from "../src/site/html.js";
 import { PRIVATE_CSP } from "../src/site/policy.js";
 import { freshDatabase, type Harness, harness } from "./helpers.js";
 import {
@@ -182,7 +183,7 @@ describe("a car's link", () => {
       const { status, html, response } = await ask(link, { headers: { "user-agent": BROWSER } });
       expect(status).toBe(200);
       expect(response.headers.get("location")).toBeNull();
-      expect(html).toContain(MAIL_PAGE_WORDS.goneHeading);
+      expect(html).toContain(escapeHtml(MAIL_PAGE_WORDS.goneHeading));
     }
   });
 
@@ -196,7 +197,7 @@ describe("a car's link", () => {
     for (const link of [notThisEmail, badMac, noEmail, "/go/", "/go/x", "/go/a/b"]) {
       const { status, html } = await ask(link, { headers: { "user-agent": BROWSER } });
       expect(status, link).toBe(404);
-      expect(html).toContain(MAIL_PAGE_WORDS.deadHeading);
+      expect(html).toContain(escapeHtml(MAIL_PAGE_WORDS.deadHeading));
     }
     expect((await customerRow(h.ambaron.db, customerId))?.mailActiveAt).toBeNull();
   });
@@ -208,14 +209,14 @@ describe("the stop link", () => {
     const link = path(stopLink(BASE, h.ambaron.vault, customerId, searchId));
     const { status, html } = await ask(link);
     expect(status).toBe(200);
-    expect(html).toContain(MAIL_PAGE_WORDS.stopSearchButton);
-    expect(html).toContain(MAIL_PAGE_WORDS.stopAllButton);
+    expect(html).toContain(escapeHtml(MAIL_PAGE_WORDS.stopSearchButton));
+    expect(html).toContain(escapeHtml(MAIL_PAGE_WORDS.stopAllButton));
     expect((await searchRow(h.ambaron.db, searchId))?.mailOffAt).toBeNull();
     expect((await customerRow(h.ambaron.db, customerId))?.mailOffAt).toBeNull();
     const all = path(stopLink(BASE, h.ambaron.vault, customerId, null));
     const onlyAll = await ask(all);
-    expect(onlyAll.html).toContain(MAIL_PAGE_WORDS.stopAllButton);
-    expect(onlyAll.html).not.toContain(MAIL_PAGE_WORDS.stopSearchButton);
+    expect(onlyAll.html).toContain(escapeHtml(MAIL_PAGE_WORDS.stopAllButton));
+    expect(onlyAll.html).not.toContain(escapeHtml(MAIL_PAGE_WORDS.stopSearchButton));
   });
 
   it("stops that search's alert email on a mail program's one-click POST, with a 200 page", async () => {
@@ -224,7 +225,7 @@ describe("the stop link", () => {
     const { status, html, response } = await ask(link, ONE_CLICK);
     expect(status).toBe(200);
     expect(response.headers.get("location")).toBeNull();
-    expect(html).toContain(MAIL_PAGE_WORDS.searchStoppedHeading);
+    expect(html).toContain(escapeHtml(MAIL_PAGE_WORDS.searchStoppedHeading));
     const stopped = (await searchRow(h.ambaron.db, searchId))?.mailOffAt;
     expect(stopped).toEqual(h.clock.now());
     expect((await customerRow(h.ambaron.db, customerId))?.mailOffAt).toBeNull();
@@ -238,12 +239,14 @@ describe("the stop link", () => {
     const first = await emailedCustomer();
     const link = path(stopLink(BASE, h.ambaron.vault, first.customerId, first.searchId));
     const { html } = await ask(link, form({ "sec-fetch-site": "same-origin" }, "what=all"));
-    expect(html).toContain(MAIL_PAGE_WORDS.allStoppedHeading);
+    expect(html).toContain(escapeHtml(MAIL_PAGE_WORDS.allStoppedHeading));
     expect((await customerRow(h.ambaron.db, first.customerId))?.mailOffAt).toEqual(h.clock.now());
     expect((await searchRow(h.ambaron.db, first.searchId))?.mailOffAt).toBeNull();
     const second = await emailedCustomer();
     const all = path(stopLink(BASE, h.ambaron.vault, second.customerId, null));
-    expect((await ask(all, ONE_CLICK)).html).toContain(MAIL_PAGE_WORDS.allStoppedHeading);
+    expect((await ask(all, ONE_CLICK)).html).toContain(
+      escapeHtml(MAIL_PAGE_WORDS.allStoppedHeading),
+    );
     expect((await customerRow(h.ambaron.db, second.customerId))?.mailOffAt).toEqual(h.clock.now());
   });
 
