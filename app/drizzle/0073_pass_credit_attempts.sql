@@ -29,7 +29,8 @@ BEGIN
     IF NEW.lapses_at <= now() OR EXISTS (
       SELECT 1 FROM passes p
       WHERE p.id = NEW.pass_id AND p.customer_id = NEW.customer_id
-        AND (p.refund_case IS NOT NULL OR p.end_reason IN ('refunded', 'disputed'))
+        AND (p.refund_case IS NOT NULL OR p.end_reason IN ('refunded', 'disputed')
+          OR p.disputed_at IS NOT NULL)
     ) THEN
       RAISE EXCEPTION 'a credit that has lapsed or whose pass was refunded or disputed is not asked for';
     END IF;
@@ -39,3 +40,7 @@ BEGIN
   RETURN NEW;
 END
 $$;
+--> statement-breakpoint
+-- A dispute opened after a pass ended keeps the pass's end reason and sets only disputed_at, so the
+-- credit's one check of eligibility reads it, in a run's scope too (src/billing/pass-credit.ts).
+GRANT SELECT (disputed_at) ON passes TO ambaron_app;

@@ -1598,6 +1598,8 @@ describe("the run role's rights on what listings, searches and plans need", () =
     ).toEqual(
       [
         "customer_id",
+        // For the free quarter's one check of eligibility (src/billing/pass-credit.ts).
+        "disputed_at",
         "end_asked_at",
         "end_asked_reason",
         "end_reason",
@@ -1644,6 +1646,8 @@ describe("the run role's rights on what listings, searches and plans need", () =
           startsAt: passes.startsAt,
           endsAt: passes.endsAt,
           endedAt: passes.endedAt,
+          // Since migration 0073, for the free quarter's one check of eligibility.
+          disputedAt: passes.disputedAt,
         })
         .from(passes),
     );
@@ -1660,7 +1664,6 @@ describe("the run role's rights on what listings, searches and plans need", () =
       () => scope.run((tx) => tx.select({ cents: passes.refundedCents }).from(passes)),
       () => scope.run((tx) => tx.select({ cents: passes.refundAmountCents }).from(passes)),
       () => scope.run((tx) => tx.select({ id: passes.providerRefundId }).from(passes)),
-      () => scope.run((tx) => tx.select({ disputed: passes.disputedAt }).from(passes)),
       () => scope.run((tx) => tx.update(passes).set({ endAskedReason: null, endAskedAt: null })),
       () => scope.run((tx) => tx.insert(passes).values(passFor(scope.customerId))),
       () => scope.run((tx) => tx.update(passes).set({ status: "ended" })),

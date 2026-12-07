@@ -30,7 +30,7 @@
 // press is a new attempt under a new key. Until then the credit is "being checked", and
 // housekeeping reads for it (`settlePassCredits`). Nothing here tries a number of times.
 //
-// A pass refunded in full, or disputed, makes its credit unusable while it is unredeemed. That is
+// A pass refunded in full, or disputed (before or after it ended), makes its credit unusable while it is unredeemed. That is
 // read from the pass each time (`unusable`), never written, so every path that refunds a pass,
 // today's and later ones, voids the credit without a line of its own. A quarter already granted,
 // or a balance credit already made, stays.
@@ -98,12 +98,16 @@ export async function recordPassCredit(
 
 /**
  * True for a credit whose pass was refunded in full (a refund's case is recorded only for a
- * refund in full: docs/pass.md, rule 12) or ended refunded or disputed. Read from columns the run
- * role may read, so it holds in a run's scope as well as for the owner.
+ * refund in full: docs/pass.md, rule 12), ended refunded or disputed, or was disputed at any time:
+ * a dispute opened after a pass ended keeps the pass's end reason and only sets `disputed_at`
+ * (src/billing/pass-store.ts). The one check of eligibility, for a redeem, the end texts' offer and
+ * the reminders. Read from columns the run role may read (`disputed_at` since migration 0073), so it
+ * holds in a run's scope as well as for the owner.
  */
 const unusable = sql`exists (select 1 from ${passes} where ${passes.id} = ${passCredits.passId}
   and ${passes.customerId} = ${passCredits.customerId}
-  and (${passes.refundCase} is not null or ${passes.endReason} in ('refunded', 'disputed')))`;
+  and (${passes.refundCase} is not null or ${passes.endReason} in ('refunded', 'disputed')
+    or ${passes.disputedAt} is not null))`;
 
 /**
  * The buyer's credit as the account page and the tool see it:

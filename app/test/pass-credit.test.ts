@@ -304,6 +304,39 @@ describe("the credit a pass carries", () => {
     expect(await redeem(h, who)).toEqual({ kind: "none" });
     expect(await creditsDueReminder(h.ambaron.db, { limit: 10 })).toEqual([]);
   });
+
+  it("is void once a dispute is opened after its pass ended, though the pass keeps its end reason", async () => {
+    const h = harness(database, { script });
+    const who = await floridaBuyer(h);
+    const passId = await endedPass(h, who.customerId);
+    const creditId = await creditWith(h, {
+      customerId: who.customerId,
+      passId,
+      granted: "-170 days",
+      lapses: "10 days",
+    });
+    // Open before the dispute: offered, reminded of, readable in the buyer's own scope.
+    expect((await creditsDueReminder(h.ambaron.db, { limit: 10 })).map((due) => due.id)).toEqual([
+      creditId,
+    ]);
+    expect((await who.scope.run((tx) => readBuyerCredit(tx, who.customerId))).kind).toBe("open");
+    // The dispute, as the provider's delivery records it on an ended pass.
+    await systemRun(h.ambaron.db, (tx) =>
+      tx.update(passes).set({ disputedAt: sql`now()` }).where(eq(passes.id, passId)),
+    );
+    expect((await passRow(h, passId)).endReason).toBe("purchased");
+    expect(await who.scope.run((tx) => readBuyerCredit(tx, who.customerId))).toEqual({
+      kind: "none",
+    });
+    expect(
+      await systemRun(h.ambaron.db, (tx) =>
+        openCreditOf(tx, { customerId: who.customerId, passId }),
+      ),
+    ).toBeUndefined();
+    expect(await creditsDueReminder(h.ambaron.db, { limit: 10 })).toEqual([]);
+    expect(await redeem(h, who)).toEqual({ kind: "none" });
+    expect(await grantsOf(h, who.customerId)).toEqual([]);
+  });
 });
 
 describe("redeeming on a free account", () => {
