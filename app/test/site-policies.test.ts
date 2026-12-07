@@ -12,6 +12,7 @@ import { CONSENT_LINE } from "../src/account/pages.js";
 import { LINK_LIFE_MINUTES, SESSION_IDLE_MS, SESSION_LIFE_MS } from "../src/account/service.js";
 import { SIGNUP_LIFE_MS } from "../src/account/signups.js";
 import { NOTIFIED_KEEP_DAYS } from "../src/billing/pass-waitlist.js";
+import { planName } from "../src/billing/plan-names.js";
 import { loadConfig } from "../src/config.js";
 import type { Database } from "../src/db/client.js";
 import { signinLinks } from "../src/db/schema.js";
@@ -29,6 +30,7 @@ import {
   policyWords,
 } from "../src/site/policies.js";
 import { PUBLIC_CSP } from "../src/site/policy.js";
+import { counted } from "../src/site/settings.js";
 import { freshDatabase, type Harness, harness, replyOnce } from "./helpers.js";
 
 let database: Database;
@@ -171,9 +173,13 @@ describe("the two policy pages", () => {
 
 describe("what the pages may not say", () => {
   const defaults = loadConfig({});
-  const prices = [defaults.PLUS_PRICE_DOLLARS, defaults.PASS_PRICE_DOLLARS].map(
-    (amount) => `$${amount.toLocaleString("en-US")}`,
-  );
+  const prices = [
+    defaults.OWNER_SMALL_QUARTER_DOLLARS,
+    defaults.OWNER_SMALL_YEAR_DOLLARS,
+    defaults.OWNER_HOUSEHOLD_QUARTER_DOLLARS,
+    defaults.OWNER_HOUSEHOLD_YEAR_DOLLARS,
+    defaults.PASS_PRICE_DOLLARS,
+  ].map((amount) => `$${amount.toLocaleString("en-US")}`);
 
   it("holds no email address, no address on the web, and never ambaron.com", async () => {
     for (const path of PATHS) {
@@ -195,7 +201,7 @@ describe("what the pages may not say", () => {
       );
     }
     const terms = words(await page("/terms"));
-    expect(terms).toContain("The Buying Pass is one payment of $199");
+    expect(terms).toContain(`The Buying Pass is one payment of $${defaults.PASS_PRICE_DOLLARS}`);
     expect(terms).toContain("The Buying Pass is for buyers whose ZIP code is in Florida.");
   });
 
@@ -230,11 +236,24 @@ describe("what the pages may not say", () => {
       }
     }
     const terms = await page("/terms");
-    expect(terms).toContain(`<strong>Plus, ${prices[0]} a month:</strong>`);
-    expect(terms).toContain(`<strong>The Buying Pass, ${prices[1]} once:</strong>`);
+    expect(terms).toContain(
+      `<strong>${planName("owner_small")}, ${prices[0]} every 3 months or ${prices[1]} a year:</strong>`,
+    );
+    expect(terms).toContain(
+      `<strong>${planName("owner_household")}, ${prices[2]} every 3 months or ${prices[3]} a year:</strong>`,
+    );
+    expect(terms).toContain(`<strong>The Buying Pass, ${prices[4]} once:</strong>`);
     expect(terms).toContain(`It lasts ${defaults.PASS_DAYS} days, or until you buy a car.`);
-    expect(terms).toContain(`answers to about ${defaults.TEXTS_PER_MONTH_FREE} of your texts`);
-    expect(terms).toContain(`answers to about ${defaults.TEXTS_PER_MONTH_PLUS} of your texts`);
+    expect(terms).toContain(`answers to about ${defaults.TEXTS_PER_MONTH_PAID} of your texts`);
+    // Free does not text: no count of its texts is stated.
+    expect(words(terms)).not.toMatch(/Free:[^.]*texts a month/);
+    // The pass's free quarter, from its settings.
+    expect(words(terms)).toContain(
+      `Every Buying Pass includes a free quarter of ${planName("owner_small")}, ${counted(defaults.PASS_CREDIT_DAYS, "day", "days")}, whether or not you buy a car.`,
+    );
+    expect(words(terms)).toContain(
+      `any time within ${counted(defaults.PASS_CREDIT_MONTHS, "month", "months")} of buying the pass`,
+    );
   });
 });
 

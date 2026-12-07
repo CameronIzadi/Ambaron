@@ -8,6 +8,7 @@
 import { viewPath } from "../account/account-frame.js";
 import { IMPROVE_SENTENCE } from "../account/account-page.js";
 import { NOTIFIED_KEEP_DAYS } from "../billing/pass-waitlist.js";
+import { PLAN_NAMES } from "../billing/plan-names.js";
 import { FULL_NOT_A_QUOTE, TAX_ONLY_NOT_A_QUOTE } from "../estimate/wording.js";
 import { SiteFileError } from "./assets.js";
 import { escapeHtml } from "./html.js";
@@ -58,15 +59,23 @@ export function policyWords(settings: SiteSettings): Readonly<Record<string, str
     "switch-page": viewPath("privacy"),
     "full-not-a-quote": FULL_NOT_A_QUOTE,
     "tax-only-not-a-quote": TAX_ONLY_NOT_A_QUOTE,
-    "plus-price": dollars(settings.PLUS_PRICE_DOLLARS),
+    "owner-name": PLAN_NAMES.owner,
+    "small-name": PLAN_NAMES.plans.owner_small,
+    "household-name": PLAN_NAMES.plans.owner_household,
+    "small-quarter": dollars(settings.OWNER_SMALL_QUARTER_DOLLARS),
+    "small-year": dollars(settings.OWNER_SMALL_YEAR_DOLLARS),
+    "household-quarter": dollars(settings.OWNER_HOUSEHOLD_QUARTER_DOLLARS),
+    "household-year": dollars(settings.OWNER_HOUSEHOLD_YEAR_DOLLARS),
     "pass-price": dollars(settings.PASS_PRICE_DOLLARS),
     "pass-days": counted(settings.PASS_DAYS, "day", "days"),
+    "credit-days": counted(settings.PASS_CREDIT_DAYS, "day", "days"),
+    "credit-months": counted(settings.PASS_CREDIT_MONTHS, "month", "months"),
+    "credit-size": PLAN_NAMES.plans.owner_small,
     "free-searches": counted(settings.SEARCHES_MAX_FREE, "saved search", "saved searches"),
-    "plus-searches": counted(settings.SEARCHES_MAX_PLUS, "saved search", "saved searches"),
+    "paid-searches": counted(settings.SEARCHES_MAX_PAID, "saved search", "saved searches"),
     "free-checks": `${counted(settings.CHECK_TIMES_FREE.length, "check", "checks")} a day`,
-    "plus-checks": `${counted(settings.CHECK_TIMES_PLUS.length, "check", "checks")} a day`,
-    "free-texts": aboutTexts(settings.TEXTS_PER_MONTH_FREE),
-    "plus-texts": aboutTexts(settings.TEXTS_PER_MONTH_PLUS),
+    "paid-checks": `${counted(settings.CHECK_TIMES_PAID.length, "check", "checks")} a day`,
+    "paid-texts": aboutTexts(settings.TEXTS_PER_MONTH_PAID),
     "quiet-start": hourText(settings.QUIET_HOURS_START),
     "quiet-end": hourText(settings.QUIET_HOURS_END),
     unasked: inWords(settings.UNASKED_TEXTS_PER_DAY),
