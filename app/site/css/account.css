@@ -876,6 +876,24 @@ html {
   }
 }
 
+/* ---------- the search page (src/account/search-pages.ts) ----------
+   Built of the Cars view's parts. Ours, from no reference: a search's buttons side by side under
+   its lines, and the form's pairs of fields at equal widths from 640px. */
+.kt-account__searchacts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.kt-account__way > .kt-account__searchacts {
+  grid-column: 1 / -1;
+}
+@media (min-width: 640px) {
+  .kt-account__pair--even {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+
 /* ---------- from 640px: the tiles side by side, the rows in columns ---------- */
 @media (min-width: 640px) {
   .kt-account__tiles {

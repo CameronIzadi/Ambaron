@@ -71,6 +71,7 @@ import {
   refusedChangePage,
 } from "../account/plan-pages.js";
 import { signUpQrContent } from "../account/qr.js";
+import { SEARCH_PATH } from "../account/search-pages.js";
 import {
   type Account,
   SESSION_LIFE_MS,
@@ -96,6 +97,7 @@ import {
   isPrefetch,
   registerGoogle,
 } from "./google.js";
+import { type AccountSearches, registerSearches } from "./searches.js";
 
 export interface AccountHttpDeps {
   account: Account;
@@ -148,6 +150,18 @@ export interface AccountHttpDeps {
    * is offered "One step left" (PHONE_STEP_PATH). src/app.ts hands it; left out, nobody is offered it.
    */
   mayTextFor?: ((customerId: string) => Promise<boolean>) | undefined;
+  /**
+   * The search page (docs/searches.md, "The search on the website"): the customer's searches, kept
+   * from their own form. The app always gives it; a test of other pages may leave it out, and then
+   * its paths are not served.
+   */
+  searches?: AccountSearches | undefined;
+  /**
+   * Told of every signed-in request under the account, as a sign that the customer reads what
+   * Ambaron sends (docs/alerts.md, "Alerts by email": an email customer's search is paused after
+   * MAIL_IDLE_PAUSE_DAYS with none). A failure to record it never stops the page.
+   */
+  visited?: ((customerId: string) => Promise<void>) | undefined;
 }
 
 /**
@@ -233,6 +247,8 @@ const PATHS: readonly (readonly [path: string, back: string])[] = [
   [DELETE_SIGN_IN_PATH, DETAILS_PATH],
   [CARS_PATH, CARS_PATH],
   [`${CARS_PATH}/*`, CARS_PATH],
+  [SEARCH_PATH, SEARCH_PATH],
+  [`${SEARCH_PATH}/*`, SEARCH_PATH],
   ["/account/*", PLAN_DONE],
   [SIGNOUT_PATH, DETAILS_PATH],
 ];
@@ -489,6 +505,11 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
   /** The buyer's session for a route under /account, or a redirect to sign in. */
   const buyerOr = async (c: Context): Promise<Session | Response> => {
     const session = await sessionOf(c);
+    if (session && deps.visited) {
+      await deps.visited(session.customerId).catch((error: unknown) => {
+        console.error(planRouteFailedLine("visited", error));
+      });
+    }
     return session ?? c.redirect("/signin", 303);
   };
 
@@ -1027,6 +1048,11 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
   // The Cars view and its forms (src/http/cars.ts), under the same sessions.
   if (deps.cars) {
     registerCars(app, { account: deps.account, cars: deps.cars, buyerOr });
+  }
+
+  // The search page and its forms (src/http/searches.ts), under the same sessions.
+  if (deps.searches) {
+    registerSearches(app, { account: deps.account, searches: deps.searches, buyerOr });
   }
 
   app.post(SIGNOUT_PATH, async (c) => {

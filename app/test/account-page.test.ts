@@ -16,8 +16,10 @@ import {
   BILLING_OFF,
   barStep,
   CHANGE_SEARCH_LINE,
+  CHANGE_SEARCH_WEB_LINE,
   CHECKING_LINE,
   NO_SEARCHES_LINE,
+  NO_SEARCHES_WEB_LINE,
   PAST_DUE_LINE,
   planDate,
   planHeading,
@@ -236,7 +238,7 @@ describe("the Plan view of a buyer on Free", () => {
     expect(html).toContain(
       '<p class="kt-account__tlabel">Listing checks</p>\n<p class="kt-account__fig kt-account__fig--plain"><b>Once a day</b></p>',
     );
-    expect(underLines(html)).toEqual([CHANGE_SEARCH_LINE]);
+    expect(underLines(html)).toEqual([CHANGE_SEARCH_WEB_LINE]);
     expect(html).not.toContain("<img");
     // No form on the view: the switch is on Privacy, and signing out on Account.
     expect(html.match(/<form /g)).toBeNull();
@@ -337,9 +339,9 @@ describe("the line under the plan card", () => {
     const h = buyerHarness();
     const { phone } = await greeted(h);
     const html = await accountHtml(h, await signIn(h, phone));
-    expect(underLines(html)).toEqual([NO_SEARCHES_LINE]);
+    expect(underLines(html)).toEqual([NO_SEARCHES_WEB_LINE]);
     expect(html).toContain(
-      '<p class="kt-account__under">No searches yet: text Ambaron the car you want, your budget and your ZIP code.</p>',
+      '<p class="kt-account__under">No searches yet: tell Ambaron the car you want.</p>',
     );
     expect(html).toContain(figureRow("Running searches", 0, 1));
   });
@@ -349,9 +351,9 @@ describe("the line under the plan card", () => {
     const { phone } = await greeted(h);
     await says(h, phone, "find me a cr-v");
     const html = await accountHtml(h, await signIn(h, phone));
-    expect(underLines(html)).toEqual([CHANGE_SEARCH_LINE]);
+    expect(underLines(html)).toEqual([CHANGE_SEARCH_WEB_LINE]);
     expect(html).toContain(
-      '<p class="kt-account__under">To change or stop a search, text Ambaron.</p>',
+      '<p class="kt-account__under">To change, pause or stop a search, open your searches.</p>',
     );
   });
 
@@ -364,7 +366,7 @@ describe("the line under the plan card", () => {
     await says(h, phone, "pause the cr-v");
     expect((await searchesOf(h, scope)).map((row) => row.status)).toEqual(["paused"]);
     const html = await accountHtml(h, await signIn(h, phone));
-    expect(underLines(html)).toEqual([CHANGE_SEARCH_LINE]);
+    expect(underLines(html)).toEqual([CHANGE_SEARCH_WEB_LINE]);
     expect(html).toContain(figureRow("Running searches", 0, 1));
   });
 
@@ -384,11 +386,11 @@ describe("the line under the plan card", () => {
     // the search tools count places, and the buyer had not yet been told of it.
     expect(during).toBeDefined();
     expect(during).toContain(figureRow("Running searches", 1, 1));
-    expect(underLines(String(during))).toEqual([CHANGE_SEARCH_LINE]);
+    expect(underLines(String(during))).toEqual([CHANGE_SEARCH_WEB_LINE]);
     const [search] = await searchesOf(h, scope);
     expect(search?.status).toBe("active");
     const after = await accountHtml(h, cookie);
-    expect(underLines(after)).toEqual([CHANGE_SEARCH_LINE]);
+    expect(underLines(after)).toEqual([CHANGE_SEARCH_WEB_LINE]);
     expect(after).toContain(figureRow("Running searches", 1, 1));
   });
 
@@ -928,14 +930,14 @@ describe("the views as functions of their view", () => {
   });
 
   it("chooses the line under the plan card by the count of searches kept, on the Plan view alone", () => {
-    expect(underLines(accountPage(view({ searchesKept: 0 })))).toEqual([NO_SEARCHES_LINE]);
-    expect(underLines(accountPage(view({ searchesKept: 3 })))).toEqual([CHANGE_SEARCH_LINE]);
+    expect(underLines(accountPage(view({ searchesKept: 0 })))).toEqual([NO_SEARCHES_WEB_LINE]);
+    expect(underLines(accountPage(view({ searchesKept: 3 })))).toEqual([CHANGE_SEARCH_WEB_LINE]);
     // The count is the line's only input: what is running does not choose it.
     expect(
       underLines(
         accountPage(view({ searchesKept: 0, plan: { ...view().plan, searchesRunning: 1 } })),
       ),
-    ).toEqual([NO_SEARCHES_LINE]);
+    ).toEqual([NO_SEARCHES_WEB_LINE]);
     for (const searchesKept of [0, 3]) {
       for (const page of [accountDetailsPage, accountPrivacyPage]) {
         expect(underLines(page(view({ searchesKept })))).toEqual([]);

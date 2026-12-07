@@ -20,7 +20,8 @@ import { OpenAIModel } from "./agent/models/openai.js";
 import { RETRY_COOLDOWN_SECONDS, RETRY_TOO_SOON, Runner } from "./agent/runner.js";
 import { TraceSweep } from "./agent/trace-sweep.js";
 import { type ChannelOf, channelDecider } from "./alerts/channel.js";
-import { readCarToken, readStopToken } from "./alerts/mail-links.js";
+import { readCarToken, readResumeToken, readStopToken } from "./alerts/mail-links.js";
+import { MAIL_PAGE_WORDS } from "./alerts/mail-pages.js";
 import { carTarget, markMailActive, stopAllMail, stopSearchMail } from "./alerts/mail-store.js";
 import { optOutGate } from "./alerts/opt-out.js";
 import { Alerts } from "./alerts/runner.js";
@@ -115,6 +116,7 @@ import { NhtsaRecalls } from "./recalls/nhtsa.js";
 import type { RecallProvider } from "./recalls/types.js";
 import { type CheckPass, type PaceClock, RequestPace, SearchCheck } from "./searches/check.js";
 import { registerSearchCommands } from "./searches/commands.js";
+import { WebSearches } from "./searches/web.js";
 import { Vault } from "./secrets/vault.js";
 import { strictTransportHeader } from "./site/policy.js";
 import { TimerHandlers } from "./timers/handlers.js";
@@ -1467,6 +1469,15 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
 
   // The links in an email to a customer (docs/alerts.md, "Alerts by email"). The token's mac is
   // each link's authority; the customer is the one it names.
+  // The website's own searches (docs/searches.md, "The search on the website"), written by the owner.
+  const webSearches = new WebSearches({
+    db,
+    clock,
+    listings,
+    outbox,
+    planSettings: config,
+    mailOn: buyerMail !== undefined,
+  });
   const mailPages: NonNullable<Parameters<typeof createHttpApp>[0]["mailPages"]> = {
     followCar: async (token, press) => {
       const named = readCarToken(vault, token);
@@ -1496,6 +1507,28 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
         await stopAllMail(db, named.customerId, now);
       }
       return "stopped";
+    },
+    // The idle pause's Resume (docs/alerts.md, "Alerts by email"): the button resumes the search
+    // the link names, as the search page's Resume does, and only for the customer it names.
+    resume: {
+      read: (token) => readResumeToken(vault, token) !== undefined,
+      press: async (token) => {
+        const named = readResumeToken(vault, token);
+        if (!named) {
+          return undefined;
+        }
+        const outcome = await webSearches.resume(named.customerId, named.searchId);
+        switch (outcome) {
+          case "done":
+            return { status: "resumed" };
+          case "at_limit":
+            return { status: "refused", reason: MAIL_PAGE_WORDS.notResumedLimit };
+          case "not_found":
+            return { status: "refused", reason: MAIL_PAGE_WORDS.notResumedEnded };
+          case "closing":
+            return undefined;
+        }
+      },
     },
   };
 
@@ -1569,6 +1602,10 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       },
       // "One step left" is offered only to a buyer who may text (docs/account.md, "Who may text").
       mayTextFor,
+      // The search page (docs/searches.md, "The search on the website"), written by the owner.
+      searches: webSearches,
+      // A signed-in visit is a sign the customer reads what Ambaron sends (docs/alerts.md).
+      visited: (customerId) => markMailActive(db, customerId, clock.now()),
     },
     waitlist: {
       db,

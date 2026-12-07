@@ -147,6 +147,13 @@ export const CHECKING_LINE =
 export const NO_SEARCHES_LINE =
   "No searches yet: text Ambaron the car you want, your budget and your ZIP code.";
 export const CHANGE_SEARCH_LINE = "To change or stop a search, text Ambaron.";
+/**
+ * The same two lines for a buyer Ambaron does not text, whose searches are kept on the search page
+ * (docs/searches.md, "The search on the website"), and the link to that page every buyer is given.
+ */
+export const NO_SEARCHES_WEB_LINE = "No searches yet: tell Ambaron the car you want.";
+export const CHANGE_SEARCH_WEB_LINE = "To change, pause or stop a search, open your searches.";
+export const SEARCHES_LINK = "Your searches";
 
 /** The plan's dates and the controls' sentences, each with its date or in its words without one. */
 export function renewsLine(date: string): string {
@@ -581,7 +588,16 @@ ${texts}<div class="kt-account__tile">
 </div>
 ${plan.texting ? '<p class="kt-account__note">Alerts are not counted, and reaching the limit does not stop them.</p>\n' : ""}${controls.below}${creditBlock(view, token)}
 </div>
-<p class="kt-account__under">${view.searchesKept === 0 ? NO_SEARCHES_LINE : CHANGE_SEARCH_LINE}</p>`;
+<p class="kt-account__under">${
+    plan.texting
+      ? view.searchesKept === 0
+        ? NO_SEARCHES_LINE
+        : CHANGE_SEARCH_LINE
+      : view.searchesKept === 0
+        ? NO_SEARCHES_WEB_LINE
+        : CHANGE_SEARCH_WEB_LINE
+  }</p>
+<p class="kt-account__under"><a class="kt-link" href="/account/search">${SEARCHES_LINK}</a></p>`;
 }
 
 /**

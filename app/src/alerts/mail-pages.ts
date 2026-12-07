@@ -32,6 +32,10 @@ export const MAIL_PAGE_WORDS = {
   resumedHeading: "Search resumed",
   resumed: "Ambaron is checking this search again. New matches come by email.",
   notResumedHeading: "This search was not resumed",
+  notResumedLimit:
+    "Your plan keeps no more searches running. Stop one on your account page, then resume this one.",
+  notResumedEnded:
+    "This search has ended, so it cannot be resumed. Start a new one on your account page.",
   deadHeading: "This link does not work",
   dead: "Open the link from your email again, or sign in to see your search.",
   refusedHeading: "Nothing was changed",
