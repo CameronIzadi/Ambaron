@@ -206,7 +206,7 @@ export function creditCheckoutLine(cents: number): string {
 
 /** Over the redeem button while the credit is set aside for a checkout the buyer opened. */
 export function creditHeldLine(cents: number): string {
-  return `Your ${dollars(cents)} from the Buying Pass is set aside for the checkout you opened. If you don't finish it, you can use it here again.`;
+  return `Your ${dollars(cents)} from the Buying Pass is set aside for the checkout you opened. If you start your 90 days of ${planName("owner_small")} here instead, that checkout is canceled.`;
 }
 
 /** Under the plan once the credit came off its first bill, through that first billing period. */
@@ -386,7 +386,7 @@ function getPlanForms(view: AccountView, token: string): string {
 <input type="hidden" name="form" value="${token}">
 <input type="hidden" name="plan" value="${owner}">
 <input type="hidden" name="term" value="${term}">
-<button class="btn btn--sm" type="submit">${escapeHtml(`Get ${PLAN_NAMES.plans[owner]}, $${plan.prices[owner][term].toLocaleString("en-US")} ${termWords(term)}`)}</button>
+<button class="${owner === "owner_small" && term === "quarter" && !startOffered(view) ? "btn btn--sm" : "btn btn--line btn--sm"}" type="submit">${escapeHtml(`Get ${PLAN_NAMES.plans[owner]}, $${plan.prices[owner][term].toLocaleString("en-US")} ${termWords(term)}`)}</button>
 </form>`,
     );
     return `<div class="kt-account__acts kt-account__acts--plan">
@@ -421,6 +421,24 @@ function attachableCreditCents(view: AccountView): number | undefined {
  * session's form token. A buyer who pays and whose plan is set to end is told the quarter waits,
  * with no button; one being put on the next payment is told so. Nothing when there is none.
  */
+/**
+ * Whether the Plan view offers "Start 90 days of Plus": an open credit, no failed payment, and not
+ * a paid plan set to end (creditBlock's own tests). When it is offered it is the view's one solid
+ * button, and every "Get" button is outline.
+ */
+function startOffered(view: AccountView): boolean {
+  if (view.plan.credit.kind !== "open") {
+    return false;
+  }
+  if (
+    view.billing.connected &&
+    (view.billing.status === "past_due" || view.billing.status === "unpaid")
+  ) {
+    return false;
+  }
+  return !(view.plan.stored !== "free" && view.billing.endsAtPeriodEnd);
+}
+
 function creditBlock(view: AccountView, token: string): string {
   const credit = view.plan.credit;
   if (credit.kind === "none") {
@@ -451,7 +469,8 @@ function creditBlock(view: AccountView, token: string): string {
 </div>`;
   }
   // Set aside for a checkout the buyer opened: said so, and the button still starts the 90 days,
-  // expiring that checkout first (src/billing/pass-credit.ts).
+  // expiring that checkout first, so one credit is never used twice (src/billing/pass-credit.ts;
+  // test/billing-credit-checkout.test.ts).
   const line = view.billing.creditHeld
     ? creditHeldLine(view.plan.prices.owner_small.quarter * 100)
     : creditLine({

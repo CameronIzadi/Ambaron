@@ -279,16 +279,22 @@ describe("the Plan view of a buyer on Free", () => {
     const html = await accountHtml(h, await signIn(h, phone));
     const forms = [
       ...html.matchAll(
-        /<form class="kt-account__actform" method="post" action="\/account\/plan\/checkout">\n<input type="hidden" name="form" value="[0-9a-f]{64}">\n<input type="hidden" name="plan" value="([a-z_]+)">\n<input type="hidden" name="term" value="([a-z]+)">\n<button class="btn btn--sm" type="submit">([^<]*)<\/button>\n<\/form>/g,
+        /<form class="kt-account__actform" method="post" action="\/account\/plan\/checkout">\n<input type="hidden" name="form" value="[0-9a-f]{64}">\n<input type="hidden" name="plan" value="([a-z_]+)">\n<input type="hidden" name="term" value="([a-z]+)">\n<button class="(btn(?: btn--line)? btn--sm)" type="submit">([^<]*)<\/button>\n<\/form>/g,
       ),
-    ].map((m) => [m[1], m[2], m[3]]);
+    ].map((m) => [m[1], m[2], m[4], m[3]]);
     const small = PLAN_NAMES.plans.owner_small;
     const household = PLAN_NAMES.plans.owner_household;
+    // One button is solid, Plus every 3 months, as on the pricing page; the others are outlined.
     expect(forms).toEqual([
-      ["owner_small", "quarter", `Get ${small}, $30 every 3 months`],
-      ["owner_small", "year", `Get ${small}, $90 a year`],
-      ["owner_household", "quarter", `Get ${household}, $50 every 3 months`],
-      ["owner_household", "year", `Get ${household}, $150 a year`],
+      ["owner_small", "quarter", `Get ${small}, $30 every 3 months`, "btn btn--sm"],
+      ["owner_small", "year", `Get ${small}, $90 a year`, "btn btn--line btn--sm"],
+      [
+        "owner_household",
+        "quarter",
+        `Get ${household}, $50 every 3 months`,
+        "btn btn--line btn--sm",
+      ],
+      ["owner_household", "year", `Get ${household}, $150 a year`, "btn btn--line btn--sm"],
     ]);
     // No sentence of a first payment's day: no plan came with a Buying Pass.
     expect(html).not.toContain("your first payment is on");

@@ -1171,7 +1171,7 @@ describe("the account page with the plan's stored billing", () => {
     // form with the session's token.
     const gets = [
       ...free.matchAll(
-        /<form class="kt-account__actform" method="post" action="\/account\/plan\/checkout">\n<input type="hidden" name="form" value="([0-9a-f]{64})">\n<input type="hidden" name="plan" value="([a-z_]+)">\n<input type="hidden" name="term" value="([a-z]+)">\n<button class="btn btn--sm" type="submit">([^<]*)<\/button>/g,
+        /<form class="kt-account__actform" method="post" action="\/account\/plan\/checkout">\n<input type="hidden" name="form" value="([0-9a-f]{64})">\n<input type="hidden" name="plan" value="([a-z_]+)">\n<input type="hidden" name="term" value="([a-z]+)">\n<button class="btn(?: btn--line)? btn--sm" type="submit">([^<]*)<\/button>/g,
       ),
     ].map((m) => [m[1], m[2], m[3], m[4]]);
     const small = PLAN_NAMES.plans.owner_small;

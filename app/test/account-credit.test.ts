@@ -112,6 +112,13 @@ const START_FORM = `<form class="kt-account__actform" method="post" action="/acc
 <button class="btn btn--sm" type="submit">Start 90 days of ${planName("owner_small")}</button>
 </form>`;
 
+/** The words of every solid button in the Plan view's card. */
+function solidButtons(html: string): string[] {
+  return [...html.matchAll(/<button class="btn btn--sm" type="submit">([^<]*)<\/button>/g)].map(
+    (m) => m[1] ?? "",
+  );
+}
+
 /** The block's one sentence, unescaped back to the words. */
 function blockLine(html: string, words: string): boolean {
   return html.includes(
@@ -141,7 +148,7 @@ describe("the free quarter's sentences", () => {
       `Or choose a plan and $30 from your Buying Pass comes off your first bill. That uses your 90 days of ${planName("owner_small")}.`,
     );
     expect(creditHeldLine(3_000)).toBe(
-      "Your $30 from the Buying Pass is set aside for the checkout you opened. If you don't finish it, you can use it here again.",
+      `Your $30 from the Buying Pass is set aside for the checkout you opened. If you start your 90 days of ${planName("owner_small")} here instead, that checkout is canceled.`,
     );
     expect(creditUsedLine(3_000)).toBe("$30 from your Buying Pass came off your first bill.");
   });
@@ -273,6 +280,12 @@ describe("the free quarter on the Plan view", () => {
       html.indexOf('action="/account/plan/checkout"'),
     ];
     expect(order).toEqual([...order].sort((a, b) => a - b));
+    // One button is solid, the one that starts the 90 days; every Get button is outlined.
+    expect(solidButtons(html)).toEqual([`Start 90 days of ${planName("owner_small")}`]);
+    expect(html.match(/<button class="btn btn--line btn--sm" type="submit">Get /g)).toHaveLength(4);
+    // Without the credit the solid one is Plus every 3 months.
+    const plain = accountPage(view({ plan: FREE, billing: free(), ownerSales: true }));
+    expect(solidButtons(plain)).toEqual([`Get ${planName("owner_small")}, $29 every 3 months`]);
     // Not without the plans on sale, nor beside a credit that lapses within the half hour.
     expect(accountPage(view({ plan: { ...FREE, credit: OPEN }, billing: free() }))).not.toContain(
       "Or choose a plan",
