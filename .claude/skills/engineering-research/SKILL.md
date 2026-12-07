@@ -151,6 +151,13 @@ The research is exhaustive for each decision. A small piece has few decisions, s
 
 The research comes before the design is fixed. If a piece was built first, the research is done before it merges, and whatever it finds is fixed in the same piece.
 
+## In a cloud session
+
+A session on Claude Code's cloud has only what is committed, so `output/research/` is not there to check or to write to. Whatever earlier research the work rests on comes pasted into its brief.
+
+- **Write the file anyway,** in the same shape, into the pull request's description, or into `CLOUD-REPORT.md` at the top of the branch when no pull request can be opened. The lead moves it into `output/research/`.
+- **The web needs the environment's Full network.** If a search or a page read is refused, say so in the report and decide nothing on memory instead. A decision left without its research is listed as open, not made.
+
 ## Out of scope
 
 - **How the website looks.** That has its own method in `output/briefs/website-lessons.md`: the same part studied on several well-designed companies' sites, read from their code. This skill covers the engineering beneath the pages.
