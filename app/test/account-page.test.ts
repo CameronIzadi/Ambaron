@@ -35,6 +35,7 @@ import { monthStartOnClock, textsRunSince } from "../src/billing/meter.js";
 import type { PlanBilling } from "../src/billing/plan-management.js";
 import { PLAN_NAMES, planName } from "../src/billing/plan-names.js";
 import type { Database } from "../src/db/client.js";
+import { householdCars } from "../src/db/schema/vehicles.js";
 import { customers, listings, type Plan, type SearchStatus, searches } from "../src/db/schema.js";
 import { type Scope, systemRun } from "../src/db/scope.js";
 import { placesTaken } from "../src/searches/store.js";
@@ -233,8 +234,21 @@ describe("the Plan view of a buyer on Free", () => {
     // Free does not text: no tile counts texts, and no note says alerts are not counted.
     expect(html).not.toContain("Texts this month");
     expect(html).not.toContain("Alerts are not counted");
-    expect(html).toContain(figureRow("Cars", 0, 5));
+    expect(html).toContain(figureRow("Cars in your garage", 0, 5));
     expect(html).toContain(figureRow("Running searches", 1, 1));
+    // The garage's count is the buyer's own cars, read in their scope.
+    await scope.run((tx) =>
+      tx.insert(householdCars).values({
+        customerId: scope.customerId,
+        modelYear: 2019,
+        make: "Honda",
+        model: "Civic",
+        entered: "typed",
+      }),
+    );
+    expect(await accountHtml(h, await signIn(h, phone))).toContain(
+      figureRow("Cars in your garage", 1, 5),
+    );
     expect(html).toContain(
       '<p class="kt-account__tlabel">Listing checks</p>\n<p class="kt-account__fig kt-account__fig--plain"><b>Once a day</b></p>',
     );
@@ -288,11 +302,10 @@ describe("the Plan view of a buyer who pays", () => {
 
     const html = await accountHtml(h, await signIn(h, phone));
     expect(html).toContain(`<h2 class="kt-account__planname">${planName("owner_small")}</h2>`);
-    // No customer of the payment provider on record, so no term: the limits alone, and nothing to
-    // press.
-    expect(html).toContain(
-      '<p class="kt-account__plansub">Up to five saved searches, checked twice a day</p>',
-    );
+    // No customer of the payment provider on record, so no term: what the plan is for, alone,
+    // and nothing to press. The garage's count, and what the plan covers of it.
+    expect(html).toContain('<p class="kt-account__plansub">For one or two cars.</p>');
+    expect(html).toContain('<p class="kt-account__tnote">Plus covers 2 cars</p>');
     expect(html).not.toMatch(/<form |manage plan|Cancel plan|Keep plan|Change card|Renews on/);
     // Four texts were answered by a model. A paused search takes no place under the limit.
     expect(await textsThisMonth(h, scope)).toBe(4);
@@ -301,7 +314,7 @@ describe("the Plan view of a buyer who pays", () => {
     expect(await scope.run((tx) => placesTaken(tx))).toBe(1);
     expect(html).toContain(figureRow("Running searches", 1, 5));
     // The most cars kept: the free plan's number, or the plan's own when that is higher.
-    expect(html).toContain(figureRow("Cars", 0, 5));
+    expect(html).toContain(figureRow("Cars in your garage", 0, 5));
     expect(html).toContain(
       '<p class="kt-account__fig kt-account__fig--plain"><b>Twice a day</b></p>',
     );
@@ -320,7 +333,7 @@ describe("the Plan view of a buyer who pays", () => {
     const first = await accountHtml(h, await signIn(h, phone));
     expect(first).toContain(`<h2 class="kt-account__planname">${planName("owner_household")}</h2>`);
     expect(first).toContain(figureRow("Texts this month", 3, 150));
-    expect(first).toContain(figureRow("Cars", 0, 5));
+    expect(first).toContain(figureRow("Cars in your garage", 0, 5));
 
     // The clock passes midnight on the first, where the buyer is: a new month starts at none.
     // 2026-12-01 05:00 UTC is midnight in Miami.
@@ -814,6 +827,8 @@ describe("the views as functions of their view", () => {
     prices: PRICES,
     carsUsed: 0,
     carsMax: 5,
+    carsCovered: 0,
+    carsFrom: 1,
     texting: false,
     searchesMax: 1,
     searchesRunning: 1,
@@ -849,7 +864,7 @@ describe("the views as functions of their view", () => {
     );
     // The cars' tile is drawn the same way.
     expect(accountPage(view({ plan: { ...FREE, carsUsed: 1, carsMax: 5 } }))).toContain(
-      '<div class="kt-account__bar" role="img" aria-label="1 of 5 cars kept"><span class="kt-account__w20"></span></div>',
+      '<div class="kt-account__bar" role="img" aria-label="1 of 5 cars in your garage"><span class="kt-account__w20"></span></div>',
     );
   });
 
@@ -870,7 +885,7 @@ describe("the views as functions of their view", () => {
     // The cars' tile is first, whatever the plan.
     for (const html of [free, texting]) {
       expect(html).toMatch(
-        /<div class="kt-account__tiles( kt-account__tiles--four)?">\n<div class="kt-account__tile">\n<p class="kt-account__tlabel">Cars<\/p>/,
+        /<div class="kt-account__tiles( kt-account__tiles--four)?">\n<div class="kt-account__tile">\n<p class="kt-account__tlabel">Cars in your garage<\/p>/,
       );
     }
   });
@@ -881,6 +896,7 @@ describe("the views as functions of their view", () => {
       plan: "owner_small",
       stored: "owner_small",
       prices: { ...PRICES, owner_small: { quarter: 31, year: 95 } },
+      carsCovered: 2,
       texting: true,
       searchesMax: 3,
       searchesRunning: 0,
@@ -897,25 +913,23 @@ describe("the views as functions of their view", () => {
     });
     const quarter = accountPage(view({ plan: paid, billing: billing("quarter") }));
     expect(quarter).toContain(
-      '<p class="kt-account__plansub">$31 every 3 months. Up to three saved searches, checked 3 times a day</p>',
+      '<p class="kt-account__plansub">For one or two cars. $31 every 3 months.</p>',
     );
     expect(quarter).toContain(
       '<p class="kt-account__fig kt-account__fig--plain"><b>3 times a day</b></p>',
     );
     expect(accountPage(view({ plan: paid, billing: billing("year") }))).toContain(
-      '<p class="kt-account__plansub">$95 a year. Up to three saved searches, checked 3 times a day</p>',
+      '<p class="kt-account__plansub">For one or two cars. $95 a year.</p>',
     );
-    // No term known: the limits alone.
+    // No term known: what the plan is for, alone.
     expect(accountPage(view({ plan: paid, billing: billing(null) }))).toContain(
-      '<p class="kt-account__plansub">Up to three saved searches, checked 3 times a day</p>',
+      '<p class="kt-account__plansub">For one or two cars.</p>',
     );
-    // A plan the Buying Pass's free quarter gave is not paid for: the limits alone, whatever term
-    // is stored.
+    // A plan the Buying Pass's free quarter gave is not paid for: what it is for, alone, whatever
+    // term is stored.
     expect(
       accountPage(view({ plan: { ...paid, stored: "free" }, billing: billing("quarter") })),
-    ).toContain(
-      '<p class="kt-account__plansub">Up to three saved searches, checked 3 times a day</p>',
-    );
+    ).toContain('<p class="kt-account__plansub">For one or two cars.</p>');
     // Free's line is the limits alone.
     expect(accountPage(view())).toContain(
       '<p class="kt-account__plansub">One saved search, checked once a day</p>',
@@ -1069,6 +1083,7 @@ describe("the views as functions of their view", () => {
       ...FREE,
       plan: "owner_small",
       stored: "owner_small",
+      carsCovered: 2,
       texting: true,
       searchesMax: 5,
       searchesRunning: 1,
@@ -1181,7 +1196,7 @@ ${changeCard}${changeCard === "" ? "" : "\n"}<details class="kt-account__cancel"
       const html = accountPage(view({ plan: PAID, billing: paying() }));
       const plan = planOf(html);
       expect(plan).toContain(
-        '<p class="kt-account__plansub">$29 every 3 months. Up to five saved searches, checked twice a day</p>\n<p class="kt-account__planline">Renews on December 28.</p>',
+        '<p class="kt-account__plansub">For one or two cars. $29 every 3 months.</p>\n<p class="kt-account__planline">Renews on December 28.</p>',
       );
       expect(plan).toContain(
         cancelRow(
@@ -1282,7 +1297,7 @@ ${changeCard}${changeCard === "" ? "" : "\n"}<details class="kt-account__cancel"
         `<div class="kt-account__card kt-account__plan" id="plan">\n${failedBand(RETRYING_LINE_WITH_CARD, true)}<div class="kt-account__planhead">`,
       );
       expect(block).toContain(
-        '<p class="kt-account__plansub">$29 every 3 months. Up to five saved searches, checked twice a day</p>\n</div>',
+        '<p class="kt-account__plansub">For one or two cars. $29 every 3 months.</p>\n</div>',
       );
       expect(block).toContain(CANCEL_AT_ONCE);
       expect(block).not.toMatch(

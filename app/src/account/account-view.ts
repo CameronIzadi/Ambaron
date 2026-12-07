@@ -24,6 +24,7 @@ import {
 import { readStanding } from "../billing/standing.js";
 import type { Tx } from "../db/client.js";
 import { customerPhone } from "../db/queries.js";
+import { householdCars } from "../db/schema/vehicles.js";
 import { customerCards, customers, type Plan, searches as searchesTable } from "../db/schema.js";
 import { placesTaken } from "../searches/store.js";
 import { DEFAULT_TIMEZONE } from "../timers/settings.js";
@@ -41,9 +42,17 @@ export interface PlanFacts {
   credit: BuyerCredit;
   /** The dollars of each owner plan and term, from the settings kept the same as the provider's prices. */
   prices: Readonly<Record<OwnerPlan, Readonly<Record<PlanTerm, number>>>>;
-  /** The buyer's cars and the most the plan keeps: the household's cars. */
+  /** The cars in the buyer's garage, and the most every plan keeps there (CARS_MAX_FREE, or more). */
   carsUsed: number;
   carsMax: number;
+  /**
+   * The cars the plan covers, which each car feature limits itself to when it is built (shop
+   * calls, recall booking, loan and insurance checks): none on Free. Which of a larger garage's
+   * cars count is decided with the first such feature (docs/vehicles.md).
+   */
+  carsCovered: number;
+  /** The fewest cars the plan is for: 1 for the plan for fewer cars, one more than it for the other. */
+  carsFrom: number;
   /** Whether the buyer may text Ambaron (a paid plan, a grant or a live Buying Pass). */
   texting: boolean;
   /** How many searches the plan lets run at once. */
@@ -138,6 +147,9 @@ export async function readAccountView(
     .from(searchesTable)
     .where(inArray(searchesTable.status, ["pending", "active", "paused"]));
 
+  // The garage's cars, counted in the buyer's own scope: row security holds it to their rows.
+  const [garage] = await tx.select({ total: count() }).from(householdCars);
+
   return {
     maskedPhone: phone === undefined ? undefined : maskPhone(phone),
     email: typeof email === "string" && email ? email : undefined,
@@ -148,9 +160,10 @@ export async function readAccountView(
       grantEndsAt,
       credit: await readBuyerCredit(tx, input.customerId),
       prices,
-      // No table of the buyer's cars exists yet: the household's cars come with the next piece.
-      carsUsed: 0,
+      carsUsed: Number(garage?.total ?? 0),
       carsMax: allowed.carsMax,
+      carsCovered: allowed.carsCovered,
+      carsFrom: plan === "owner_household" ? input.plans.CARS_MAX_OWNER_SMALL + 1 : 1,
       texting: allowed.texting,
       searchesMax: allowed.searchesMax,
       searchesRunning: await placesTaken(tx),

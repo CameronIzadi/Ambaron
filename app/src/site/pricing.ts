@@ -68,6 +68,11 @@ export function carsRange(from: number, to: number): string {
   return `${inWords(from)} ${to === from + 1 ? "or" : "to"} ${inWords(to)} cars`;
 }
 
+/** A table cell's most: "Up to 5". */
+function upTo(count: number): string {
+  return `Up to ${count.toLocaleString("en-US")}`;
+}
+
 /** A number of days as the page says it: "90 days". */
 function daysWords(days: number): string {
   return `${days.toLocaleString("en-US")} ${days === 1 ? "day" : "days"}`;
@@ -143,7 +148,13 @@ export function pricingWords(settings: SiteSettings): Readonly<Record<string, st
     ),
     "small-cars-cell": settings.CARS_MAX_OWNER_SMALL.toLocaleString("en-US"),
     "household-cars-cell": settings.CARS_MAX_OWNER_HOUSEHOLD.toLocaleString("en-US"),
-    "free-cars-cell": `Up to ${settings.CARS_MAX_FREE.toLocaleString("en-US")}`,
+    // The garage is every plan's (CARS_MAX_FREE, or the plan's own covered count when that is higher,
+    // as entitlementsFor keeps it); the covered count is the paid plan's car work (docs/vehicles.md).
+    "free-garage-cell": upTo(settings.CARS_MAX_FREE),
+    "small-garage-cell": upTo(Math.max(settings.CARS_MAX_FREE, settings.CARS_MAX_OWNER_SMALL)),
+    "household-garage-cell": upTo(
+      Math.max(settings.CARS_MAX_FREE, settings.CARS_MAX_OWNER_HOUSEHOLD),
+    ),
     "pass-price": dollars(settings.PASS_PRICE_DOLLARS),
     "pass-days": daysWords(settings.PASS_DAYS),
     "credit-days": daysWords(settings.PASS_CREDIT_DAYS),

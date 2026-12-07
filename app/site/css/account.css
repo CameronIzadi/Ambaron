@@ -298,6 +298,13 @@ html {
   letter-spacing: -0.018em;
   line-height: 30px;
 }
+/* What a paid plan covers of the garage, under its count: "Plus covers 2 cars". */
+.kt-account__tnote {
+  margin-top: 2px;
+  font-size: 15px;
+  line-height: 1.35;
+  color: var(--ink-3);
+}
 /* The bar: 6px, and what is used slides in from the left over 0.4 s, once, as Dub's does. One
    colour whether or not it is full, as Dub's is. */
 .kt-account__bar {

@@ -29,6 +29,7 @@ import { storedStatusMeaning } from "../billing/status.js";
 import type { Plan } from "../db/schema.js";
 import { escapeHtml } from "../site/html.js";
 import { sitePage } from "../site/layout.js";
+import { carsRange } from "../site/pricing.js";
 import { DEFAULT_TIMEZONE } from "../timers/settings.js";
 import { type AccountViewId, accountFrame, identityOf } from "./account-frame.js";
 import type { AccountFacts, PlanFacts } from "./account-view.js";
@@ -268,20 +269,33 @@ function checksADay(count: number): string {
 }
 
 /**
- * The plan's one line, from its own limits and its price: "$30 every 3 months. Up to five saved
- * searches, checked twice a day" for a plan paid for, the limits alone otherwise.
+ * The plan's one line. A plan that covers cars says what it is for and, when it is paid for, its
+ * price: "For one or two cars. $30 every 3 months." Free keeps its limits: "One saved search,
+ * checked once a day", the searches being what Free's card sets apart.
  */
 function planLine(plan: PlanFacts, term: PlanBilling["term"]): string {
-  const searches =
-    plan.searchesMax === 1
-      ? "One saved search"
-      : `Up to ${inWords(plan.searchesMax)} saved searches`;
-  const line = `${searches}, checked ${checksADay(plan.checksPerDay).toLowerCase()}`;
+  if (plan.carsCovered === 0) {
+    const searches =
+      plan.searchesMax === 1
+        ? "One saved search"
+        : `Up to ${inWords(plan.searchesMax)} saved searches`;
+    return `${searches}, checked ${checksADay(plan.checksPerDay).toLowerCase()}`;
+  }
+  const forCars = `For ${carsRange(plan.carsFrom, plan.carsCovered)}.`;
   const paidFor = plan.stored === plan.plan && plan.plan !== "free" && plan.plan !== "fleet";
   if (!paidFor || term === null || plan.plan === "free" || plan.plan === "fleet") {
-    return line;
+    return forCars;
   }
-  return `$${plan.prices[plan.plan][term].toLocaleString("en-US")} ${termWords(term)}. ${line}`;
+  return `${forCars} $${plan.prices[plan.plan][term].toLocaleString("en-US")} ${termWords(term)}.`;
+}
+
+/** Under the garage's count on a plan that covers cars: "Plus covers 2 cars". None on Free. */
+function coveredNote(plan: PlanFacts): string {
+  if (plan.carsCovered === 0) {
+    return "";
+  }
+  const cars = `${plan.carsCovered.toLocaleString("en-US")} ${plan.carsCovered === 1 ? "car" : "cars"}`;
+  return `<p class="kt-account__tnote">${escapeHtml(`${planName(plan.plan)} covers ${cars}`)}</p>\n`;
 }
 
 /** The plan's name as the card's heading: "Ambaron Free", or a paid plan's own name ("Plus"). */
@@ -591,10 +605,10 @@ ${controls.pill}
 </div>
 <div class="kt-account__tiles${texts === "" ? "" : " kt-account__tiles--four"}">
 <div class="kt-account__tile">
-<p class="kt-account__tlabel">Cars</p>
+<p class="kt-account__tlabel">Cars in your garage</p>
 <p class="kt-account__fig">${figure(plan.carsUsed, plan.carsMax)}</p>
-<div class="kt-account__bar" role="img" aria-label="${plan.carsUsed.toLocaleString("en-US")} of ${plan.carsMax.toLocaleString("en-US")} cars kept"><span class="kt-account__w${barStep(plan.carsUsed, plan.carsMax)}"></span></div>
-</div>
+<div class="kt-account__bar" role="img" aria-label="${plan.carsUsed.toLocaleString("en-US")} of ${plan.carsMax.toLocaleString("en-US")} cars in your garage"><span class="kt-account__w${barStep(plan.carsUsed, plan.carsMax)}"></span></div>
+${coveredNote(plan)}</div>
 ${texts}<div class="kt-account__tile">
 <p class="kt-account__tlabel">Running searches</p>
 <p class="kt-account__fig">${figure(plan.searchesRunning, plan.searchesMax)}</p>

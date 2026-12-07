@@ -98,7 +98,9 @@ describe("the figures a setting decides", () => {
       "A basic garage for up to four cars",
       `Everything in ${planName("owner_small")}, for four to seven cars`,
       "Blue-bubble texting with Ambaron, with about 90 of your texts answered a month",
-      "Cars covered Up to 4 3 7",
+      // The garage is every plan's, the free number or the plan's own when higher; the covered count is the paid plans'.
+      "Cars in your garage Up to 4 Up to 4 Up to 7",
+      "Cars your plan covers None 3 7",
       "Saved searches Up to 2 Up to 4 Up to 4",
       "Listing checks Twice a day 3 times a day 3 times a day",
       "Your texts answered a month Not included About 90 About 90",

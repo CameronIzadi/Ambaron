@@ -395,6 +395,8 @@ describe("the pages' headers (rules 11 and 12)", () => {
         },
         carsUsed: 0,
         carsMax: 5,
+        carsCovered: 0,
+        carsFrom: 1,
         texting: true,
         searchesMax: 1,
         searchesRunning: 1,
