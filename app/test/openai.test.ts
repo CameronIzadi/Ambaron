@@ -360,6 +360,8 @@ function appOn(fetchFn: typeof fetch, settings: Record<string, string> = {}): Am
     clock: new ManualClock(),
     vault: Vault.ephemeral(),
     fetch: fetchFn,
+    // Every buyer here may text Ambaron (src/account/members-gate.ts).
+    mayTextFor: async () => true,
   });
 }
 
@@ -685,7 +687,13 @@ describe("errors from the transport and the parser", () => {
     // Set past loadConfig, which may refuse such a key at start. The client must hold alone.
     const ambaron = createAmbaron(
       { ...config, OPENAI_API_KEY: KEY_WITH_BREAK },
-      { database, clock: new ManualClock(), vault: Vault.ephemeral(), fetch: fn },
+      {
+        database,
+        clock: new ManualClock(),
+        vault: Vault.ephemeral(),
+        fetch: fn,
+        mayTextFor: async () => true,
+      },
     );
     const after = await afterText(ambaron);
     expect(tried()).toBe(1);
@@ -959,6 +967,7 @@ describe("the token counts of a completed response", () => {
       clock: new ManualClock(),
       vault: Vault.ephemeral(),
       fetch: fn,
+      mayTextFor: async () => true,
     });
     const after = await afterText(ambaron);
     expect(after.status).toBe("failed");

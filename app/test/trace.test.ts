@@ -526,6 +526,7 @@ describe("the development pages for reading conversations", () => {
   function devApp(script: ConstructorParameters<typeof ScriptedModel>[0], env = devEnv) {
     const clock = new ManualClock();
     const ambaron = createAmbaron(loadConfig(env as NodeJS.ProcessEnv), {
+      mayTextFor: async () => true,
       database,
       model: new ScriptedModel(script),
       clock,
@@ -663,6 +664,11 @@ describe("the development pages for reading conversations", () => {
     const production = createAmbaron(
       loadConfig({
         AMBARON_ENV: "production",
+        BUYER_MAIL: "ses",
+        SES_REGION: "us-east-1",
+        SES_ACCESS_KEY_ID: "AKIAUNUSEDUNUSED0000",
+        SES_SECRET_ACCESS_KEY: "unused-secret",
+        BUYER_MAIL_FROM: "signin@example.org",
         DATABASE_URL: "postgres://unused",
         AMBARON_VAULT_KEY: Buffer.alloc(32, 7).toString("base64"),
         OPENAI_API_KEY: "unused",
@@ -670,6 +676,7 @@ describe("the development pages for reading conversations", () => {
         PUBLIC_BASE_URL: "https://ambaron.test",
       } as NodeJS.ProcessEnv),
       {
+        mayTextFor: async () => true,
         database,
         model: new ScriptedModel([]),
         adapters: harness(database).ambaron.fakes as never,
@@ -800,6 +807,7 @@ describe("an answer that was set aside", () => {
         PAY_ON_BEHALF: "stand-in",
       } as NodeJS.ProcessEnv),
       {
+        mayTextFor: async () => true,
         database,
         model: new ScriptedModel(script),
         clock: new ManualClock(),

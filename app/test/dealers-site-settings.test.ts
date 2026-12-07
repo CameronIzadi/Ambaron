@@ -12,6 +12,11 @@ const env = (values: Record<string, string>) => values as NodeJS.ProcessEnv;
 const AGENT = "AmbaronBot/1.0 (+https://example.org/bot)";
 const production = {
   AMBARON_ENV: "production",
+  BUYER_MAIL: "ses",
+  SES_REGION: "us-east-1",
+  SES_ACCESS_KEY_ID: "AKIAUNUSEDUNUSED0000",
+  SES_SECRET_ACCESS_KEY: "unused-secret",
+  BUYER_MAIL_FROM: "signin@example.org",
   CLIENT_ADDRESS_HEADER: "true-client-ip",
   DATABASE_URL: "postgres://unused",
   AMBARON_VAULT_KEY: Buffer.alloc(32, 7).toString("base64"),
@@ -163,6 +168,11 @@ describe("the app's wiring of the reader", () => {
     const forced: Config = {
       ...loadConfig(env(linq)),
       AMBARON_ENV: "production",
+      BUYER_MAIL: "ses",
+      SES_REGION: "us-east-1",
+      SES_ACCESS_KEY_ID: "AKIAUNUSEDUNUSED0000",
+      SES_SECRET_ACCESS_KEY: "unused-secret",
+      BUYER_MAIL_FROM: "signin@example.org",
       DEALER_SITE_READER: "stand-in",
     };
     expect(() => createAmbaron(forced, { database })).toThrow(

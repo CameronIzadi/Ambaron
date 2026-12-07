@@ -189,6 +189,11 @@ describe("keys", () => {
 describe("paying on the buyer's behalf", () => {
   const production = {
     AMBARON_ENV: "production",
+    BUYER_MAIL: "ses",
+    SES_REGION: "us-east-1",
+    SES_ACCESS_KEY_ID: "AKIAUNUSEDUNUSED0000",
+    SES_SECRET_ACCESS_KEY: "unused-secret",
+    BUYER_MAIL_FROM: "signin@example.org",
     DATABASE_URL: "postgres://unused",
     AMBARON_VAULT_KEY: Buffer.alloc(32, 7).toString("base64"),
     OPENAI_API_KEY: "unused",
@@ -859,6 +864,11 @@ describe("model effort and output cap", () => {
 
 const PRODUCTION = {
   AMBARON_ENV: "production",
+  BUYER_MAIL: "ses",
+  SES_REGION: "us-east-1",
+  SES_ACCESS_KEY_ID: "AKIAUNUSEDUNUSED0000",
+  SES_SECRET_ACCESS_KEY: "unused-secret",
+  BUYER_MAIL_FROM: "signin@example.org",
   DATABASE_URL: "postgres://unused",
   AMBARON_VAULT_KEY: Buffer.alloc(32, 7).toString("base64"),
   OPENAI_API_KEY: "unused",
@@ -1960,6 +1970,11 @@ describe("the .env file", () => {
 describe("the public address and the website's settings", () => {
   const production = {
     AMBARON_ENV: "production",
+    BUYER_MAIL: "ses",
+    SES_REGION: "us-east-1",
+    SES_ACCESS_KEY_ID: "AKIAUNUSEDUNUSED0000",
+    SES_SECRET_ACCESS_KEY: "unused-secret",
+    BUYER_MAIL_FROM: "signin@example.org",
     DATABASE_URL: "postgres://unused",
     AMBARON_VAULT_KEY: Buffer.alloc(32, 7).toString("base64"),
     OPENAI_API_KEY: "unused",
@@ -2105,6 +2120,11 @@ describe("the public address and the website's settings", () => {
 describe("production is said, never assumed", () => {
   const production = {
     AMBARON_ENV: "production",
+    BUYER_MAIL: "ses",
+    SES_REGION: "us-east-1",
+    SES_ACCESS_KEY_ID: "AKIAUNUSEDUNUSED0000",
+    SES_SECRET_ACCESS_KEY: "unused-secret",
+    BUYER_MAIL_FROM: "signin@example.org",
     DATABASE_URL: "postgres://unused",
     AMBARON_VAULT_KEY: Buffer.alloc(32, 7).toString("base64"),
     OPENAI_API_KEY: "unused",
@@ -2162,6 +2182,11 @@ describe("the dealer channel's settings for Amazon SES", () => {
   const withSes = { DEALER_EMAIL: "ses", DEALER_EMAIL_DOMAIN: "deals.example.org", ...SES };
   const production = {
     AMBARON_ENV: "production",
+    BUYER_MAIL: "ses",
+    SES_REGION: "us-east-1",
+    SES_ACCESS_KEY_ID: "AKIAUNUSEDUNUSED0000",
+    SES_SECRET_ACCESS_KEY: "unused-secret",
+    BUYER_MAIL_FROM: "signin@example.org",
     CLIENT_ADDRESS_HEADER: "true-client-ip",
     DATABASE_URL: "postgres://unused",
     AMBARON_VAULT_KEY: Buffer.alloc(32, 7).toString("base64"),
@@ -2324,6 +2349,11 @@ describe("the settings of the owner's alerts (docs/owner.md)", () => {
   const dealer = { DEALER_EMAIL: "ses", DEALER_EMAIL_DOMAIN: "deals.example.org" };
   const production = {
     AMBARON_ENV: "production",
+    BUYER_MAIL: "ses",
+    SES_REGION: "us-east-1",
+    SES_ACCESS_KEY_ID: "AKIAUNUSEDUNUSED0000",
+    SES_SECRET_ACCESS_KEY: "unused-secret",
+    BUYER_MAIL_FROM: "signin@example.org",
     CLIENT_ADDRESS_HEADER: "true-client-ip",
     DATABASE_URL: "postgres://unused",
     AMBARON_VAULT_KEY: Buffer.alloc(32, 7).toString("base64"),
@@ -2469,6 +2499,11 @@ describe("the settings of signing in by email (docs/account.md)", () => {
   const dealer = { DEALER_EMAIL: "ses", DEALER_EMAIL_DOMAIN: "deals.example.org" };
   const production = {
     AMBARON_ENV: "production",
+    BUYER_MAIL: "ses",
+    SES_REGION: "us-east-1",
+    SES_ACCESS_KEY_ID: "AKIAUNUSEDUNUSED0000",
+    SES_SECRET_ACCESS_KEY: "unused-secret",
+    BUYER_MAIL_FROM: "signin@example.org",
     CLIENT_ADDRESS_HEADER: "true-client-ip",
     DATABASE_URL: "postgres://unused",
     AMBARON_VAULT_KEY: Buffer.alloc(32, 7).toString("base64"),
@@ -2559,14 +2594,25 @@ describe("the settings of signing in by email (docs/account.md)", () => {
     }
   });
 
-  it("refuses a from address with mail off, and the stand-in in production", () => {
+  it("refuses a from address with mail off, and production without ses", () => {
     expect(() => loadConfig(env({ BUYER_MAIL_FROM: "signin@example.org" }))).toThrow(
       new SettingsError("BUYER_MAIL_FROM is given, but BUYER_MAIL is off"),
     );
     expect(loadConfig(env({ BUYER_MAIL: "stand-in" })).BUYER_MAIL).toBe("stand-in");
-    expect(() => loadConfig(env({ ...production, BUYER_MAIL: "stand-in" }))).toThrow(
-      new SettingsError("production needs BUYER_MAIL to be off or ses"),
-    );
+    // Free accounts are made on the website by the emailed code (docs/account.md, "Signing up").
+    const {
+      BUYER_MAIL_FROM: _from,
+      SES_REGION: _region,
+      SES_ACCESS_KEY_ID: _key,
+      SES_SECRET_ACCESS_KEY: _secret,
+      ...noMail
+    } = production;
+    for (const mode of ["stand-in", "off"]) {
+      expect(() => loadConfig(env({ ...noMail, BUYER_MAIL: mode })), mode).toThrow(
+        new SettingsError("production needs BUYER_MAIL to be ses"),
+      );
+    }
+    expect(loadConfig(env(production)).BUYER_MAIL).toBe("ses");
     expect(whatItSays(() => loadConfig(env({ BUYER_MAIL: "smtp" })))).toContain(
       "these settings are not valid: BUYER_MAIL",
     );

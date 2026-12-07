@@ -73,6 +73,29 @@ export interface AccountView extends AccountFacts {
    * the deletion serves no such page, and a page must not link to an address nothing answers.
    */
   deleteOffered?: boolean | undefined;
+  /**
+   * True when the buyer may text Ambaron and has no phone yet (src/http/account.ts asks mayTextFor):
+   * the Plan view then opens with one row that links to "One step left" (PHONE_STEP_LINK).
+   */
+  phoneStep?: true | undefined;
+}
+
+/** Where the Plan view's phone row links: "One step left" (src/http/account.ts, PHONE_STEP_PATH). */
+export const PHONE_STEP_LINK = "/account/phone";
+
+/** The phone row's words, on the Plan view of a buyer who may text and has no phone yet. */
+export const PHONE_STEP_NAME = "Connect your phone";
+export const PHONE_STEP_LINE =
+  "Text Ambaron from your phone and reply YES to connect your number to this account.";
+
+/** The Plan view's phone row: a mark, its name and line, and the link to "One step left". */
+function phoneStepRow(): string {
+  return `<div class="kt-account__card">
+<div class="kt-account__way">
+${wayRow(PHONE_MARK, PHONE_STEP_NAME, PHONE_STEP_LINE, `<a class="btn btn--sm" href="${PHONE_STEP_LINK}">Connect</a>`)}
+</div>
+</div>
+`;
 }
 
 /** The answer of planBilling when payments are off: the page offers nothing that needs them. */
@@ -659,7 +682,10 @@ ${wayRow(
   GOOGLE_MARK,
   "Google",
   `<span class="kt-account__email">${escapeHtml(google.email)}</span>`,
-  `<form class="kt-account__actform" method="post" action="/account/google/disconnect">
+  // No Disconnect when Google is the only way into the account: no phone, no proved address.
+  google.onlyWayIn === true
+    ? ""
+    : `<form class="kt-account__actform" method="post" action="/account/google/disconnect">
 <input type="hidden" name="form" value="${token}">
 <input type="hidden" name="account" value="${escapeHtml(google.id)}">
 <button class="btn btn--line btn--sm" type="submit">Disconnect</button>
@@ -726,6 +752,14 @@ function accountGroup(view: AccountView, token: string): string {
 ${wayRow(MAIL_MARK, "Emailed code", `A code sent to <span class="kt-account__email">${escapeHtml(mail.provedEmail)}</span>`, "")}
 </div>
 `;
+  // The texted link is a way in only for a buyer with a phone.
+  const texted =
+    view.maskedPhone === undefined
+      ? ""
+      : `<div class="kt-account__way">
+${wayRow(PHONE_MARK, "Texted link", SIGNIN_BY_LINK, "")}
+</div>
+`;
   return `<div class="kt-account__card">
 <div class="kt-account__row">
 <p class="kt-account__name">Phone</p>
@@ -739,10 +773,7 @@ ${email}
 <section class="kt-account__sec" aria-labelledby="account-signin">
 <h2 class="kt-account__h" id="account-signin">Sign-in</h2>
 <div class="kt-account__card" id="signin">
-${byMail}<div class="kt-account__way">
-${wayRow(PHONE_MARK, "Texted link", SIGNIN_BY_LINK, "")}
-</div>
-${googleRow(view.google, token)}
+${byMail}${texted}${googleRow(view.google, token)}
 <form class="kt-account__way" method="post" action="/signout">
 <input type="hidden" name="form" value="${token}">
 ${wayRow(BROWSER_MARK, "This browser", signedInLine(view), '<button type="submit" class="btn btn--line btn--sm">Sign out</button>')}
@@ -783,7 +814,8 @@ ${main}
  */
 export function accountPage(view: AccountView): string {
   const token = escapeHtml(view.formToken);
-  return viewPage(view, "plan", "Your plan", "Plan", planGroup(view, token));
+  const phone = view.phoneStep === true ? phoneStepRow() : "";
+  return viewPage(view, "plan", "Your plan", "Plan", `${phone}${planGroup(view, token)}`);
 }
 
 /**

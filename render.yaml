@@ -64,6 +64,10 @@ services:
       # added on the Environment page only on the day the texting provider's plan forces a limit.
       - key: SIGNUP_REQUIRED
         value: "on"
+      # Free accounts are made on the website by a code mailed to the address
+      # (app/docs/account.md, "Signing up"), so production refuses to start without it.
+      - key: BUYER_MAIL
+        value: ses
       # Asked for once, when the Blueprint is first created, and never stored in this file.
       # app/docs/deploy.md says where each comes from. A setting added later (listings,
       # payments, the dealer channel) is added by hand on the service's Environment page.
@@ -80,4 +84,12 @@ services:
       - key: LINQ_WEBHOOK_SECRET
         sync: false
       - key: LINQ_FROM_NUMBER
+        sync: false
+      - key: BUYER_MAIL_FROM
+        sync: false
+      - key: SES_REGION
+        sync: false
+      - key: SES_ACCESS_KEY_ID
+        sync: false
+      - key: SES_SECRET_ACCESS_KEY
         sync: false

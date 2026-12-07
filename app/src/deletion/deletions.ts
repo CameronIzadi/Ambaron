@@ -21,6 +21,7 @@ import {
   actions,
   billingAccounts,
   conversations,
+  customerIdentities,
   customers,
   events,
   messages,
@@ -392,7 +393,19 @@ export class Deletions {
       if (!buyer || buyer.unaskedOffAt !== null || (await stopEndedAtDoor(tx, row.customerId))) {
         return { kind: "none" as const };
       }
-      const conversationId = await latestConversation(tx, row.customerId);
+      // A buyer with no phone (an account opened on the website alone) is never texted, the last
+      // text included (docs/account.md, "Every account has a customer").
+      const [phone] = await tx
+        .select({ id: customerIdentities.id })
+        .from(customerIdentities)
+        .where(
+          and(
+            eq(customerIdentities.customerId, row.customerId),
+            eq(customerIdentities.kind, "phone"),
+          ),
+        )
+        .limit(1);
+      const conversationId = phone ? await latestConversation(tx, row.customerId) : undefined;
       if (!conversationId) {
         return { kind: "none" as const };
       }

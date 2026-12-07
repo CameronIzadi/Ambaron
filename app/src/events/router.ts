@@ -303,9 +303,24 @@ export class Router {
       // ingest holds the cap's lock and a claimed code's row; the others (the question on the
       // phone, a sign-in, the deletion's last step) wait on no code's row an ingest holds, nor on a
       // phone: or arrival: key.
-      const arrivalOf = texter ?? claimedCustomer(event);
+      let arrivalOf = texter ?? claimedCustomer(event);
       if (arrivalOf !== undefined) {
         await lockArrival(tx, arrivalOf);
+        if (
+          input.type === "message.received" &&
+          texter !== undefined &&
+          (await standingOf(tx, texter, { keyShare: true })) === "gone"
+        ) {
+          // The phone's YES may have just folded the number's provisional customer into a website
+          // account's own (src/account/phone-fold.ts, which holds this arrival lock while it does):
+          // the number is that customer's now, and the text is theirs. Looked up once.
+          const current = await this.customerOf(tx, input.from);
+          if (current !== undefined && current !== texter) {
+            texter = current;
+            arrivalOf = current;
+            await lockArrival(tx, arrivalOf);
+          }
+        }
         // A buyer whose deletion has closed the door, or whose rows are gone, has nothing stored
         // here (docs/deletion.md, rule 4): their text is turned away as a number's that has not
         // signed up, and any other event leaves no row at all. Such a text claimed no typed

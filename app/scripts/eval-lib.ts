@@ -1902,6 +1902,8 @@ export async function runScenario(input: {
   const ambaron = createAmbaron(config, {
     clock,
     inlineQueueMode: "manual",
+    // The scenarios' buyers text as members: who may text is the app's gate, not the eval's.
+    mayTextFor: async () => true,
     ...(input.standIn ? { model: input.standIn } : {}),
     ...(meter ? { fetch: meter.fetch } : {}),
   });

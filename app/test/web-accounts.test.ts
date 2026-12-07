@@ -141,7 +141,7 @@ async function googleAccountFor(h: Harness, proof: GoogleProof): Promise<string>
     throw new Error("expected a session");
   }
   const visitor = await h.ambaron.account.visitor(answer.secret);
-  if (visitor?.kind !== "account") {
+  if (!visitor?.accountId) {
     throw new Error("expected an account with no phone yet");
   }
   return visitor.accountId;
@@ -320,10 +320,9 @@ describe("an account's address and a session's way in", () => {
       });
     });
     expect(await h.ambaron.account.visitor(secret)).toMatchObject({
-      kind: "account",
+      kind: "buyer",
       accountId,
-      email,
-      via: "google",
+      session: { via: "google" },
     });
   });
 });
@@ -336,8 +335,10 @@ describe("signing in by an address a mailed code proved", () => {
     expect(first.kind).toBe("session");
     const visitor =
       first.kind === "session" ? await h.ambaron.account.visitor(first.secret) : undefined;
-    expect(visitor).toMatchObject({ kind: "account", email, via: "email" });
-    const accountId = visitor?.kind === "account" ? visitor.accountId : "";
+    expect(visitor).toMatchObject({ kind: "buyer", session: { via: "email" } });
+    const accountId = visitor?.accountId ?? "";
+    // The account has its own customer from the moment it is made, with no phone.
+    const customerId = visitor?.session.customerId ?? "";
     expect(await accountById(h, accountId)).toMatchObject({
       provedEmail: email,
       provedEmailKey: email.toLowerCase(),
@@ -345,13 +346,14 @@ describe("signing in by an address a mailed code proved", () => {
       googleSub: null,
       googleEmail: null,
       googleAuthoritative: null,
-      customerId: null,
+      customerId,
+      connectedAt: null,
     });
     // The local part is kept as typed, and the key finds the account whatever its case.
     const again = await systemRun(h.ambaron.db, (tx) =>
       accountForProvedAddress(tx, { email: email.toLowerCase(), now: h.clock.now() }),
     );
-    expect(again).toEqual({ kind: "account", accountId, customerId: null, how: "proved" });
+    expect(again).toEqual({ kind: "account", accountId, customerId, how: "proved" });
     const sessions = await sessionsOf(h, accountId);
     expect(sessions.map((row) => row.via)).toEqual(["email"]);
   });
@@ -377,7 +379,8 @@ describe("signing in by an address a mailed code proved", () => {
     const found = await systemRun(h.ambaron.db, (tx) =>
       accountForProvedAddress(tx, { email, now: h.clock.now() }),
     );
-    expect(found).toEqual({ kind: "account", accountId, customerId: null, how: "joined" });
+    const customerId = (await accountById(h, accountId))?.customerId;
+    expect(found).toEqual({ kind: "account", accountId, customerId, how: "joined" });
     expect(await accountById(h, accountId)).toMatchObject({
       googleSub: sub,
       provedEmail: email,
@@ -439,7 +442,8 @@ describe("signing in by an address a mailed code proved", () => {
     const found = await systemRun(h.ambaron.db, (tx) =>
       accountForProvedAddress(tx, { email, now: h.clock.now() }),
     );
-    expect(found).toMatchObject({ kind: "account", customerId: null, how: "made" });
+    expect(found).toMatchObject({ kind: "account", how: "made" });
+    expect(found.kind === "account" && found.customerId).not.toBe(buyer);
     expect(await accountOfBuyer(h, buyer)).toBeUndefined();
   });
 
@@ -479,15 +483,18 @@ describe("signing in by an address a mailed code proved", () => {
     const answer = await h.ambaron.account.emailSignIn(email);
     const visitor =
       answer.kind === "session" ? await h.ambaron.account.visitor(answer.secret) : undefined;
-    if (visitor?.kind !== "account") {
+    if (!visitor?.accountId) {
       throw new Error("expected an account with no phone yet");
     }
-    const step = await h.ambaron.account.phoneStep(visitor.accountId, visitor.sessionId);
+    const step = await h.ambaron.account.phoneStep(visitor.session.customerId, visitor.session.id);
     expect(step).toMatchObject({ email, code: expect.any(String) });
     const codes = await systemRun(h.ambaron.db, (tx) =>
-      tx.select().from(signups).where(eq(signups.accountId, visitor.accountId)),
+      tx
+        .select()
+        .from(signups)
+        .where(eq(signups.accountId, visitor.accountId ?? "")),
     );
-    expect(codes).toMatchObject([{ email, webSessionId: visitor.sessionId }]);
+    expect(codes).toMatchObject([{ email, webSessionId: visitor.session.id }]);
   });
 });
 
@@ -586,7 +593,9 @@ describe("Google beside a proved address", () => {
       proofOf(both.sub, both.email, true),
     );
     expect(answer).toBe("taken");
-    expect(await accountById(h, proved)).toMatchObject({ customerId: null, googleSub: both.sub });
+    const kept = await accountById(h, proved);
+    expect(kept).toMatchObject({ googleSub: both.sub, connectedAt: null });
+    expect(kept?.customerId).not.toBe(other);
   });
 });
 
@@ -634,10 +643,10 @@ describe("Verify: proving the card's address for a signed-in buyer", () => {
     const answer = await h.ambaron.account.emailSignIn(email);
     const visitor =
       answer.kind === "session" ? await h.ambaron.account.visitor(answer.secret) : undefined;
-    if (visitor?.kind !== "account") {
+    if (!visitor?.accountId) {
       throw new Error("expected an account with no phone yet");
     }
-    await h.ambaron.account.phoneStep(visitor.accountId, visitor.sessionId);
+    await h.ambaron.account.phoneStep(visitor.session.customerId, visitor.session.id);
     expect(await prove(h, buyer, email)).toBe("proved");
     expect(await accountById(h, visitor.accountId)).toMatchObject({ customerId: buyer });
     expect(await sessionsOf(h, visitor.accountId)).toHaveLength(0);
@@ -645,7 +654,7 @@ describe("Verify: proving the card's address for a signed-in buyer", () => {
       tx
         .select()
         .from(signups)
-        .where(and(eq(signups.accountId, visitor.accountId), isNull(signups.usedAt))),
+        .where(and(eq(signups.accountId, visitor.accountId ?? ""), isNull(signups.usedAt))),
     );
     expect(waiting.every((row) => row.expiresAt <= h.clock.now())).toBe(true);
   });

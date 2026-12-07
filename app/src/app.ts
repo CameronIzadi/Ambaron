@@ -8,6 +8,7 @@ import { GoogleFlow, googleDoor } from "./account/google.js";
 import { googleConnectGate } from "./account/google-connect.js";
 import type { GoogleDoor } from "./account/google-types.js";
 import { helpGate } from "./account/help.js";
+import { membersGate } from "./account/members-gate.js";
 import { Account } from "./account/service.js";
 import { welcomeGate } from "./account/welcome.js";
 import { Outbox } from "./actions/outbox.js";
@@ -31,7 +32,7 @@ import { PassReach } from "./billing/pass-reach.js";
 import { PassRefunder } from "./billing/pass-refunds.js";
 import { PassSending } from "./billing/pass-send.js";
 import { Passes } from "./billing/pass-service.js";
-import { useClosingNotes } from "./billing/pass-store.js";
+import { buyerPassOf, useClosingNotes } from "./billing/pass-store.js";
 import { passTimerHandlers } from "./billing/pass-timers.js";
 import { sweepPassWaitlist } from "./billing/pass-waitlist.js";
 import { FakePayments, type PaymentsAdapter } from "./billing/payments.js";
@@ -155,6 +156,11 @@ export interface Overrides {
    * OWNER_SALES with payments. For tests.
    */
   ownerSales?: () => boolean;
+  /**
+   * Whether a customer may text Ambaron (docs/account.md, "Who may text"), in place of the answer
+   * wired here. For tests, the eval and the demo, whose buyers text without a pass.
+   */
+  mayTextFor?: (customerId: string) => Promise<boolean>;
   clock?: Clock;
   /**
    * The time the scheduled check paces its provider requests by, in place of the real one.
@@ -793,7 +799,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   // mail sender, never the dealer channel's or the owner's. Off, the door is off.
   const fakeBuyerMail = config.BUYER_MAIL === "stand-in" ? new FakeBuyerMail() : undefined;
   if (fakeBuyerMail && config.AMBARON_ENV === "production") {
-    throw new SettingsError("production needs BUYER_MAIL to be off or ses");
+    throw new SettingsError("production needs BUYER_MAIL to be ses");
   }
   const email = emailDoor({
     account,
@@ -928,6 +934,14 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   // the allowance can hold a text back (docs/billing.md, rule 4).
   const gateDeps = { outbox, clock, config };
   const googleGate = googleConnectGate({ ...gateDeps, db });
+  // Who may text Ambaron (docs/account.md, "Who may text"): a live Buying Pass, for now.
+  // piece A wires entitlements here
+  const mayTextFor =
+    overrides.mayTextFor ??
+    (async (customerId: string): Promise<boolean> => {
+      const pass = await buyerPassOf(db, customerId);
+      return pass.kind === "live" && pass.asOf < pass.endsAt;
+    });
   // The welcome comes after the opt-out words, so "stop" as a first text is not welcomed, and
   // before the allowance, so the first text is welcomed whatever the month's count says.
   const gates: readonly MessageGate[] = overrides.gates ?? [
@@ -956,6 +970,9 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     // after the pass's end gate, so its question is answered first when it is the text before, and
     // before the allowance, so a buyer past their month's messages can still answer.
     ...(replyAsks ? [replyAskGate({ ...gateDeps, asks: replyAsks })] : []),
+    // Texting is for members: anyone else gets one fixed line a day and no model, after every
+    // question above has had its answer and before the allowance (src/account/members-gate.ts).
+    membersGate({ ...gateDeps, mayTextFor }),
     allowanceGate({ ...gateDeps, plans, commands }),
   ];
   // A dealer's run (docs/dealers.md, "A dealer's run"): the owner's gate and class desk, and the
@@ -1488,6 +1505,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
         // The line at the limit names the plans only when one holds more than the buyer's limit.
         mostCarsOnAPlan: Math.max(config.CARS_MAX_OWNER_SMALL, config.CARS_MAX_OWNER_HOUSEHOLD),
       },
+      // "One step left" is offered only to a buyer who may text (docs/account.md, "Who may text").
+      mayTextFor,
     },
     waitlist: {
       db,

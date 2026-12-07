@@ -188,6 +188,11 @@ describe("the dealer channel's stand-in", () => {
 describe("the setting that switches the dealer channel on", () => {
   const PRODUCTION = {
     AMBARON_ENV: "production",
+    BUYER_MAIL: "ses",
+    SES_REGION: "us-east-1",
+    SES_ACCESS_KEY_ID: "AKIAUNUSEDUNUSED0000",
+    SES_SECRET_ACCESS_KEY: "unused-secret",
+    BUYER_MAIL_FROM: "signin@example.org",
     DATABASE_URL: "postgres://unused",
     AMBARON_VAULT_KEY: Buffer.alloc(32, 7).toString("base64"),
     OPENAI_API_KEY: "unused",
@@ -246,6 +251,11 @@ describe("the app with the dealer channel off and on", () => {
     const forced: Config = {
       ...loadConfig(env(linq)),
       AMBARON_ENV: "production",
+      BUYER_MAIL: "ses",
+      SES_REGION: "us-east-1",
+      SES_ACCESS_KEY_ID: "AKIAUNUSEDUNUSED0000",
+      SES_SECRET_ACCESS_KEY: "unused-secret",
+      BUYER_MAIL_FROM: "signin@example.org",
       DEALER_EMAIL: "stand-in",
     };
     expect(() => createAmbaron(forced, { database })).toThrow(

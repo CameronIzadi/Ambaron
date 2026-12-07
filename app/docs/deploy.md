@@ -322,7 +322,7 @@ Check: the settings check lists the names and passes. Then, in a browser that is
 
 **Nothing of this has met AWS.** The code was written from AWS's pages and has sent no mail.
 
-To turn it off, set `BUYER_MAIL` to `off` (and remove `BUYER_MAIL_FROM`, which the server refuses with mail off): the email way in goes, and the routes answer 404. Accounts a code opened stay, with the address proved on them, and their sessions stay good until they end as any session does.
+Since 2026-12-06 production needs `BUYER_MAIL` to be `ses`: the website and email are the free way in, and an account is made by a mailed code or Google with no phone (`docs/account.md`, rules 49 to 53). The server refuses to start in production with it `off` or `stand-in`, and `render.yaml` sets it, asking for `BUYER_MAIL_FROM` and the three `SES_` sending settings by hand. So the email way in can be turned off only outside production, by setting `BUYER_MAIL` to `off` (and removing `BUYER_MAIL_FROM`, which the server refuses with mail off): the routes then answer 404. Accounts a code opened stay, with the address proved on them, and their sessions stay good until they end as any session does.
 
 ### 15. Car photos uploaded to Linq
 

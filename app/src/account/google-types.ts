@@ -82,11 +82,21 @@ export type GoogleSignInAnswer =
  */
 export type GoogleConnectAnswer = "connected" | "taken" | "has_google" | "no_session";
 
-/** The account page's Sign-in row. `id` is what the Disconnect form names. */
+/**
+ * The account page's Sign-in row. `id` is what the Disconnect form names. `onlyWayIn` is true when
+ * Google is the only way into the account (no address a code proved, and no phone for a texted
+ * link): then no Disconnect is offered, and Account.googleDisconnect changes nothing.
+ */
 export type GoogleAccountView =
   | { state: "off" }
   | { state: "none" }
-  | { state: "connected"; id: string; email: string; authoritative: boolean };
+  | {
+      state: "connected";
+      id: string;
+      email: string;
+      authoritative: boolean;
+      onlyWayIn?: boolean | undefined;
+    };
 
 export interface GoogleDoor {
   /** False unless both settings are given: no button is drawn and the routes answer 404. */

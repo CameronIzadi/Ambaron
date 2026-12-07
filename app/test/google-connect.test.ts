@@ -71,7 +71,11 @@ function wired(reply = "Hi!"): Harness {
 
 let subs = 0;
 
-/** A Google account that has signed in and has no phone yet, as Account.googleSignIn makes one. */
+/**
+ * A Google account with no phone and no customer: a row as the version before drizzle/0062 made
+ * it, which the phone's YES still ties to the number's buyer. An account made since has a customer
+ * of its own from its first sign-in; its YES is test/account-phone-yes.test.ts's.
+ */
 async function googleAccount(h: Harness, email = `person${subs + 1}@gmail.com`): Promise<string> {
   subs += 1;
   const [row] = await systemRun(h.ambaron.db, (tx) =>
@@ -745,7 +749,7 @@ describe("which YES ties the account (the pass's own tests for its question)", (
 });
 
 describe("the question beside the welcome", () => {
-  it("still asks after a refused welcome, and the model then answers the first text", async () => {
+  it("still asks after a refused welcome, and settles the code's text with no model run", async () => {
     const h = wired("Hello there.");
     const accountId = await googleAccount(h, "refused.welcome@gmail.com");
     const phone = newPhone();
@@ -755,8 +759,9 @@ describe("the question beside the welcome", () => {
     await h.text(phone, signUpText(await googleCode(h, accountId)), { chatId: CHAT });
     h.messaging.whileSending = undefined;
     expect(h.messaging.bodies(phone)).toContain(googleQuestionText("refused.welcome@gmail.com"));
-    expect(h.model.requests).toHaveLength(1);
-    expect(h.messaging.bodies(phone)).toContain("Hello there.");
+    // The number's buyer is only the text so far (provisional): the question is the whole answer.
+    expect(h.model.requests).toHaveLength(0);
+    expect(h.messaging.bodies(phone)).not.toContain("Hello there.");
   });
 
   it("asks nothing when the welcome's outcome is unknown: the prepared text is settled in silence", async () => {

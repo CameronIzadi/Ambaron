@@ -225,6 +225,11 @@ export function harness(
      * first, and the provider's Retry-After gets a tenth on top.
      */
     retrySpread?: () => number;
+    /**
+     * Whether a customer may text Ambaron (src/account/members-gate.ts). Left out, everyone may, so
+     * the many tests of a buyer's conversation run as they did before texting was for members.
+     */
+    mayTextFor?: (customerId: string) => Promise<boolean>;
   } = {},
 ): Harness {
   const clock = new ManualClock();
@@ -261,6 +266,7 @@ export function harness(
     ...(options.dealerOutreach ? { dealerOutreach: options.dealerOutreach } : {}),
     ...(options.googleFetch ? { googleFetch: options.googleFetch } : {}),
     retrySpread: options.retrySpread ?? (() => 0.5),
+    mayTextFor: options.mayTextFor ?? (async () => true),
   });
   if (!ambaron.fakes) {
     throw new Error("the test harness expects the stand-in providers");

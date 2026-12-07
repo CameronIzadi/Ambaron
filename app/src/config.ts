@@ -906,8 +906,8 @@ const Env = z.object({
    * they were before email sign-in); "ses", one mail for each code through Amazon SES, which
    * needs SES_REGION, SES_ACCESS_KEY_ID, SES_SECRET_ACCESS_KEY and BUYER_MAIL_FROM, and works
    * with DEALER_EMAIL off; or "stand-in", which sends nothing and keeps the mails in memory.
-   * Off unless set. Production refuses the stand-in. Set it only after the deploy that carries
-   * email sign-in has finished, so that no server of the version before is still running.
+   * Off unless set. Production needs ses: free accounts are made on the website by the emailed
+   * code, and texting is for members (docs/account.md, "Signing up").
    */
   BUYER_MAIL: z.enum(["off", "stand-in", "ses"]).default("off"),
   /**
@@ -1648,9 +1648,12 @@ const BUYER_MAIL_SES = ["SES_REGION", "SES_ACCESS_KEY_ID", "SES_SECRET_ACCESS_KE
 
 /** The checks of signing in by email's settings (docs/account.md, "Signing in by email"). */
 function checkBuyerMailSettings(config: Config): void {
-  if (config.AMBARON_ENV === "production" && config.BUYER_MAIL === "stand-in") {
-    // The stand-in sends nothing, so a person would wait for a code that never comes.
-    throw new SettingsError("production needs BUYER_MAIL to be off or ses");
+  if (config.AMBARON_ENV === "production" && config.BUYER_MAIL !== "ses") {
+    // Free is the website and email (docs/account.md, "Signing up"): the emailed code is how a
+    // person signs up and signs in there. Off, the website's sign-up would be the old typed one,
+    // which makes a customer only by a text, and texting is for members. The stand-in sends
+    // nothing, so a person would wait for a code that never comes.
+    throw new SettingsError("production needs BUYER_MAIL to be ses");
   }
   const from = config.BUYER_MAIL_FROM;
   if (from !== undefined) {
