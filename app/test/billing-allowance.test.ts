@@ -493,6 +493,33 @@ describe("the allowance, its grace and past it", () => {
     expect(fake(h).checkouts).toEqual([]);
   });
 
+  it("lets a buyer whose subscription is unpaid, and so no member, reach the page past the members gate", async () => {
+    // Who may text as the app wires it: an unpaid subscription is stored as Free, which is no member.
+    const h = harness(database, { script: replyOnce("ok"), mayTextFor: "wired" });
+    const phone = newPhone();
+    await texts(h, phone, ["text 1"]);
+    const { customerId } = await h.scopeFor(phone);
+    const cus = await h.ambaron.billing.providerCustomerFor(customerId);
+    fake(h).present.set(cus, {
+      plan: "free",
+      providerSubscriptionId: "sub_unpaid1",
+      status: "unpaid",
+    });
+    expect(await h.ambaron.billing.refresh(customerId)).toBe(true);
+    const requests = h.model.requests.length;
+
+    // Any other text gets the members line and no model.
+    await texts(h, phone, ["is the CR-V still there?"]);
+    expect(h.messaging.bodies(phone).at(-1)).toContain("Texting with Ambaron is for members.");
+
+    // The billing words reach the page that changes the card or cancels, not the members line.
+    for (const words of ["cancel my subscription", "billing"]) {
+      await texts(h, phone, [words]);
+      expect(h.messaging.bodies(phone).at(-1), words).toBe(withSignInLink(h, phone));
+    }
+    expect(h.model.requests.length).toBe(requests);
+  });
+
   it("offers nothing that cannot be given when payments are off", async () => {
     const off: PlanLinks = {
       connected: false,
