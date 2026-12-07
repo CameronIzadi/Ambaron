@@ -373,7 +373,7 @@ describe("render.yaml against the app", () => {
   it("says production, the queue in the process and sign-up required, and leaves NODE_ENV to the host", () => {
     const fixed = fixedValues();
     expect(fixed.AMBARON_ENV, "AMBARON_ENV in render.yaml").toBe("production");
-    expect(fixed.QUEUE, "QUEUE in render.yaml: Inngest is not used at launch").toBe("inline");
+    expect(fixed.QUEUE, "QUEUE in render.yaml: the queue runs in the server").toBe("inline");
     expect(fixed.SIGNUP_REQUIRED, "SIGNUP_REQUIRED in render.yaml").toBe("on");
     // Free accounts are made on the website by the emailed code (docs/account.md, "Signing up").
     expect(fixed.BUYER_MAIL, "BUYER_MAIL in render.yaml").toBe("ses");

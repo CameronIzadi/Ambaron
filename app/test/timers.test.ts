@@ -6,23 +6,17 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { WELCOME_TEXT } from "../src/account/welcome.js";
 import { UNASKED_HELD } from "../src/actions/outbox.js";
 import { stateNoteOf } from "../src/agent/model.js";
-import { ScriptedModel } from "../src/agent/models/scripted.js";
 import { allowMessageToCustomer } from "../src/agent/policy.js";
-import { createAmbaron } from "../src/app.js";
-import { loadConfig } from "../src/config.js";
-import { ManualClock } from "../src/core/clock.js";
 import type { Database } from "../src/db/client.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
-import { actions, customerIdentities, customers, events, timers } from "../src/db/schema.js";
+import { actions, customers, events, timers } from "../src/db/schema.js";
 import { customerScope, systemRun } from "../src/db/scope.js";
 import { sendTimerText, TimerHandlers } from "../src/timers/handlers.js";
 import { DEFAULT_TIMER_SETTINGS, isQuiet, mustWait } from "../src/timers/settings.js";
 import { alertTextKey, timerTextKey, unaskedTextsToday } from "../src/timers/unasked.js";
-import { EVENT_RECEIVED } from "../src/workflows/inngest.js";
-import { freshDatabase, harness, newPhone, refusal } from "./helpers.js";
+import { freshDatabase, harness, refusal } from "./helpers.js";
 import {
   addTimer,
   advanceTo,
@@ -579,91 +573,6 @@ describe("the run role and timers", () => {
         kind,
       ).toMatch(/timers_kind_check/);
     }
-  });
-});
-
-describe("through Inngest's wiring", () => {
-  it("runs the timer pass in the housekeeping function and queues a raised timer as one job", async () => {
-    const jobs: { eventId: string; customerId: string }[] = [];
-    // Stands in for the Inngest server. Nothing here reaches the network.
-    const fetchStub = vi.fn<typeof fetch>(async (_input, init) => {
-      const sent = JSON.parse(String(init?.body ?? "[]")) as unknown;
-      for (const entry of Array.isArray(sent) ? sent : []) {
-        const event = entry as { name?: string; data?: { eventId: string; customerId: string } };
-        if (event.name === EVENT_RECEIVED && event.data) {
-          jobs.push(event.data);
-        }
-      }
-      return new Response(JSON.stringify({ ids: ["01TEST"], status: 200 }), { status: 200 });
-    });
-    vi.stubGlobal("fetch", fetchStub);
-    const clock = new ManualClock();
-    const model = new ScriptedModel([]);
-    const ambaron = createAmbaron(
-      loadConfig({
-        AMBARON_ENV: "test",
-        PUBLIC_BASE_URL: "https://ambaron.test",
-        QUEUE: "inngest",
-        SIGNUP_REQUIRED: "off",
-      } as NodeJS.ProcessEnv),
-      // The script says nothing to the buyer's "hi", which a real model does not.
-      { database, model, clock, nothingSaidLine: false, mayTextFor: async () => true },
-    );
-    expect(ambaron.inlineQueue).toBeUndefined();
-    /** The status the SDK answers with when a step ran and its result is handed back. */
-    const STEP_DONE = 206;
-    /** What Inngest posts to run one of the two functions. */
-    const invoke = (fn: string, data: Record<string, unknown>) =>
-      ambaron.http.request(`/api/inngest?fnId=ambaron-${fn}&stepId=step`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          event: { name: EVENT_RECEIVED, data },
-          events: [],
-          steps: {},
-          ctx: { run_id: `run-${jobs.length}-${fn}`, attempt: 0 },
-        }),
-      });
-
-    const phone = newPhone();
-    await ambaron.router.ingestExternal({
-      type: "message.received",
-      source: "test",
-      externalId: "inngest-hi",
-      channel: "imessage",
-      from: phone,
-      body: "hi",
-    });
-    expect(jobs).toHaveLength(1);
-    expect((await invoke("process-event", jobs[0] ?? {})).status).toBe(STEP_DONE);
-    const [identity] = await systemRun(ambaron.db, (tx) =>
-      tx
-        .select({ customerId: customerIdentities.customerId })
-        .from(customerIdentities)
-        .where(eq(customerIdentities.value, phone)),
-    );
-    const scope = customerScope(ambaron.db, identity?.customerId ?? "");
-    await addTimer(ambaron.db, scope, { dueAt: clock.now() });
-
-    // The cron's function does the timer pass: the timer is handed over and queued as one
-    // job, and nothing runs until Inngest runs that job.
-    expect((await invoke("housekeeping", {})).status).toBe(STEP_DONE);
-    expect(jobs).toHaveLength(2);
-    expect(jobs[1]?.customerId).toBe(scope.customerId);
-    const [timer] = await systemRun(ambaron.db, (tx) => tx.select().from(timers));
-    expect(timer?.raisedAt).not.toBeNull();
-    // Only code's welcome to the first text has gone so far.
-    expect(ambaron.fakes?.messaging.bodies()).toEqual([WELCOME_TEXT]);
-
-    expect((await invoke("process-event", jobs[1] ?? {})).status).toBe(STEP_DONE);
-    expect(ambaron.fakes?.messaging.bodies(phone)).toEqual([WELCOME_TEXT, STILL_LOOKING]);
-
-    // The next minute's pass queues nothing more.
-    clock.advanceMinutes(1);
-    expect((await invoke("housekeeping", {})).status).toBe(STEP_DONE);
-    expect(jobs).toHaveLength(2);
-    expect(ambaron.fakes?.messaging.sent).toHaveLength(2);
-    expect(model.requests).toHaveLength(1);
   });
 });
 

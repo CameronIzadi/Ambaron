@@ -1,4 +1,4 @@
-import type { Handler, Hono } from "hono";
+import type { Hono } from "hono";
 import { hasPhone } from "./account/account-customer.js";
 import { FakeBuyerMail } from "./account/buyer-mail-fake.js";
 import { SesBuyerMail } from "./account/buyer-mail-ses.js";
@@ -143,7 +143,6 @@ import { VinDesk } from "./vehicles/desk.js";
 import { FakeVinDecoder } from "./vehicles/fake.js";
 import { NhtsaVpic } from "./vehicles/nhtsa.js";
 import type { VinDecoder } from "./vehicles/types.js";
-import { createWorkflows } from "./workflows/inngest.js";
 import { type PoolStopped, WorkerPool } from "./workflows/pool.js";
 import { type EventQueue, InlineQueue } from "./workflows/queue.js";
 import { Ticker } from "./workflows/ticker.js";
@@ -222,7 +221,7 @@ export interface Overrides {
    */
   gates?: readonly MessageGate[];
   /**
-   * For the server only: with QUEUE=inline, events are run by a worker pool that answers the
+   * For the server only: events are run by a worker pool that answers the
    * router at once and polls the database (src/workflows/pool.ts), in place of the inline
    * queue, and start() and stop() run the poll and housekeeping on a schedule. Tests, the demo
    * and the eval leave it out and keep the inline queue. A test may pass the timings.
@@ -267,7 +266,7 @@ export interface BackgroundTimings {
   now?: () => number;
 }
 
-/** How often the server runs housekeeping when nothing else schedules it (QUEUE=inline). */
+/** How often the server runs housekeeping. */
 export const HOUSEKEEPING_EVERY_MS = 60_000;
 
 /** What a stop found when its grace ran out, or when the last work ended. */
@@ -387,7 +386,7 @@ export interface Ambaron {
   cars: Cars;
   /** The in-process queue, when one is in use. */
   inlineQueue: InlineQueue | undefined;
-  /** The server's worker pool, when it is built with `background` and QUEUE=inline. */
+  /** The server's worker pool, when it is built with `background`. */
   pool: WorkerPool | undefined;
   /** The stand-in providers, when no real ones are connected. */
   fakes: { messaging: FakeMessaging } | undefined;
@@ -447,8 +446,8 @@ export interface Ambaron {
   searchCheck: SearchCheck;
   /**
    * Starts the background work, when the app was built with `background`: the pool's poll and
-   * housekeeping, a pass of each at once and then on their schedules. With QUEUE=inngest it
-   * starts nothing, because Inngest calls in. A second call does nothing.
+   * housekeeping, a pass of each at once and then on their schedules. A second call does
+   * nothing.
    */
   start(): void;
   /**
@@ -1396,26 +1395,10 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   let queue: EventQueue;
   let inlineQueue: InlineQueue | undefined;
   let pool: WorkerPool | undefined;
-  let inngestHandler: Handler | undefined;
   const background: BackgroundTimings =
     typeof overrides.background === "object" ? overrides.background : {};
 
-  if (config.QUEUE === "inngest") {
-    const workflows = createWorkflows(
-      {
-        processWaiting: (customerId) => runner.processWaiting(customerId),
-        housekeeping,
-      },
-      {
-        // Only production talks to Inngest's cloud, and there every request is signed.
-        isDev: config.AMBARON_ENV !== "production",
-        eventKey: config.INNGEST_EVENT_KEY,
-        signingKey: config.INNGEST_SIGNING_KEY,
-      },
-    );
-    queue = workflows.queue;
-    inngestHandler = workflows.handler;
-  } else if (overrides.background) {
+  if (overrides.background) {
     pool = new WorkerPool({
       workers: config.QUEUE_WORKERS,
       handler: async (customerId) => {
@@ -1423,8 +1406,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
           await runner.processWaiting(customerId);
         } catch (error) {
           // Not a failure: the buyer's oldest event failed and its next try is not due yet,
-          // and the poll comes back to it. Inngest needs the throw, to
-          // delay its own retry; here it would only fill the log.
+          // and the poll comes back to it. The throw would only fill the log.
           if (!(error instanceof Error && error.message === RETRY_TOO_SOON)) {
             throw error;
           }
@@ -1454,7 +1436,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     signUpCap: config.SIGNUP_CAP,
   });
 
-  // The server's schedule for housekeeping, with the pool. With Inngest, Inngest runs it.
+  // The server's schedule for housekeeping, with the pool.
   const housekeepingTicker = pool
     ? new Ticker({
         everyMs: background.housekeepingEveryMs ?? HOUSEKEEPING_EVERY_MS,
@@ -1485,7 +1467,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       const pass = housekeepingTicker?.stop() ?? Promise.resolve();
       const jobs: PoolStopped = pool ? await pool.stop(graceMs) : { stillRunning: [] };
       const passEnded = await settledBy(pass, deadline);
-      // With Inngest there is no pool: the runs it called in for are waited for here.
+      // Without a pool (tests, the demo, the eval) a run still in flight is waited for here.
       while (runner.holding() > 0 && Date.now() < deadline) {
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
@@ -1697,11 +1679,10 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
         : undefined,
     now: () => clock.now(),
     siteSettings: config,
-    inngestHandler,
     // Unhealthy from the moment a stop begins, so the host sends this instance nothing more.
     // Unhealthy too once the scheduled work has not moved on for HOUSEKEEPING_SILENT_MINUTES,
     // so the host restarts the server and emails the owner (docs/deploy.md). Only the server's
-    // own schedule is watched, once started: without `background`, and with Inngest, none is.
+    // own schedule is watched, once started: without `background`, none is.
     health: databaseHealth(db, {
       stopping: () => stopped !== undefined,
       scheduledWork: [housekeepingTicker, pool].flatMap((work) =>

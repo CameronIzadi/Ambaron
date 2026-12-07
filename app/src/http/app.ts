@@ -1,4 +1,4 @@
-import { type Context, type Handler, Hono } from "hono";
+import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
 import { routePath } from "hono/route";
@@ -134,8 +134,6 @@ export interface HttpDeps {
   now?: (() => Date) | undefined;
   /** The settings the pricing and policy pages state. Left out, they state the defaults. */
   siteSettings?: SiteHttpDeps["settings"];
-  /** Present only when Inngest is in use: its handler for /api/inngest. */
-  inngestHandler?: Handler | undefined;
   /** Whether this process can reach its database, for GET /health (src/http/health.ts). */
   health: HealthCheck;
   /**
@@ -315,10 +313,6 @@ export function createHttpApp(deps: HttpDeps): Hono {
     }
     return c.html(renderResultPage("approved", result.kind));
   });
-
-  if (deps.inngestHandler) {
-    app.on(["GET", "POST", "PUT"], "/api/inngest", deps.inngestHandler);
-  }
 
   // Provider webhooks, one route per provider. Each checks the provider's signature before
   // it calls router.ingestExternal: the router trusts the sender's number it is given.

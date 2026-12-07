@@ -161,7 +161,7 @@ describe("settings", () => {
 });
 
 describe("keys", () => {
-  const KEYS = ["OPENAI_API_KEY", "LINQ_API_KEY", "INNGEST_EVENT_KEY", "INNGEST_SIGNING_KEY"];
+  const KEYS = ["OPENAI_API_KEY", "LINQ_API_KEY"];
   // A newline, a space, a tab and a letter outside ASCII, each inside an otherwise good key.
   const SPOILERS = ["\n", " ", "\t", "\u00e9"];
 
@@ -178,11 +178,20 @@ describe("keys", () => {
     const config = loadConfig(
       env({
         OPENAI_API_KEY: LOOKS_SECRET,
-        INNGEST_EVENT_KEY: "aB3_-xyz.Q",
-        INNGEST_SIGNING_KEY: "signkey-prod-00ff",
       }),
     );
     expect(config.OPENAI_API_KEY).toBe(LOOKS_SECRET);
+  });
+});
+
+describe("the queue", () => {
+  it("runs in this process, and refuses the Inngest queue that was taken out", () => {
+    expect(loadConfig(env({})).QUEUE).toBe("inline");
+    expect(loadConfig(env({ QUEUE: "inline" })).QUEUE).toBe("inline");
+    // A host still set to the old adapter must not start on a queue that is not there.
+    expect(whatItSays(() => loadConfig(env({ QUEUE: "inngest" })))).toContain(
+      "these settings are not valid: QUEUE",
+    );
   });
 });
 
@@ -578,7 +587,7 @@ describe("the server, started with stand-ins for its parts", () => {
     }));
     // The app is a stand-in here, so nothing is started whichever queue is named.
     vi.stubEnv("AMBARON_ENV", "test");
-    vi.stubEnv("QUEUE", "inngest");
+    vi.stubEnv("QUEUE", "inline");
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     vi.spyOn(console, "log").mockImplementation(() => {});
     const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
@@ -1925,10 +1934,10 @@ describe("the .env file", () => {
   });
 
   it("lets the environment win over the file, even when the environment's value is empty", () => {
-    const path = settingsFile("override.env", "PORT=4100\nMODEL_TALK=from-file\nQUEUE=inngest\n");
+    const path = settingsFile("override.env", "PORT=4100\nMODEL_TALK=from-file\nQUEUE=inline\n");
     const target = env({ PORT: "4300", MODEL_TALK: "" });
     expect(loadEnvFile(path, target)).toBe("loaded");
-    expect(target).toEqual({ PORT: "4300", MODEL_TALK: "", QUEUE: "inngest" });
+    expect(target).toEqual({ PORT: "4300", MODEL_TALK: "", QUEUE: "inline" });
   });
 
   it("accepts a file URL", () => {

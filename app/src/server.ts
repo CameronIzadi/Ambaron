@@ -31,9 +31,8 @@ await runEntryPoint("Starting the server", async () => {
     );
   }
 
-  // With QUEUE=inline: the worker pool's poll and housekeeping, each a pass at once and then on
-  // its schedule (src/workflows/pool.ts, src/workflows/ticker.ts). With Inngest, nothing:
-  // Inngest calls in for each event and runs housekeeping as a scheduled function.
+  // The worker pool's poll and housekeeping, each a pass at once and then on its schedule
+  // (src/workflows/pool.ts, src/workflows/ticker.ts).
   ambaron.start();
 
   // Outside production the server has endpoints that can pose as any customer, so it
