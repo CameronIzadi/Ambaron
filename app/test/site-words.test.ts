@@ -107,7 +107,7 @@ describe("the figures a setting decides", () => {
       "Buying Pass, for dealer outreach, written quotes and negotiation $129 once $129 once $129 once",
       `includes 80 days of ${PLAN_NAMES.plans.owner_small}, yours to start within 4 months.`,
       `Every Buying Pass includes 80 days of ${planName("owner_small")}, whether or not you buy a car.`,
-      "anytime within 4 months of buying the pass. If you already pay for a plan, $31 comes off your next payment instead.",
+      "anytime within 4 months of buying the pass. Or choose a plan, and $31 comes off its first bill. If you already pay for a plan, $31 comes off your next payment instead.",
       "You can send Ambaron 90 texts a month",
     ]) {
       expect(pricing, figure).toContain(figure);
