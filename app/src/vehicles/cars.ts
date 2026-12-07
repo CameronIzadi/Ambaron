@@ -80,8 +80,11 @@ export type AddOutcome = { added: Car } | CarRefusal;
 
 export type RemoveOutcome = { removed: Car } | { refused: "not_found" } | { refused: "closing" };
 
-/** The most cars a customer may keep, asked when a car is added. */
-export type CarsMaxFor = (customerId: string) => Promise<number>;
+/**
+ * The most cars a customer may keep, asked in the customer's own transaction: under the customer's
+ * lock when a car is added, so that the plan read and the count beside it are of one moment.
+ */
+export type CarsMaxFor = (tx: Tx, customerId: string) => Promise<number>;
 
 export interface CarsDeps {
   vins: VinDesk;
@@ -175,7 +178,7 @@ export class Cars {
 
   /** How many cars the customer may keep. */
   maxFor(scope: Scope): Promise<number> {
-    return this.deps.carsMaxFor(scope.customerId);
+    return scope.run((tx) => this.deps.carsMaxFor(tx, scope.customerId));
   }
 
   /**
@@ -339,11 +342,11 @@ export class Cars {
    * the lock, so write() asks both again under it.
    */
   private async roomFor(scope: Scope, vin: string | null): Promise<CarRefusal | undefined> {
-    const max = await this.deps.carsMaxFor(scope.customerId);
     return scope.run(async (tx) => {
       if ((await standingOf(tx, scope.customerId)) !== "open") {
         return { refused: "closing" } as const;
       }
+      const max = await this.deps.carsMaxFor(tx, scope.customerId);
       return this.refusalIn(tx, scope.customerId, vin, max);
     });
   }
@@ -379,12 +382,12 @@ export class Cars {
     vin: string | null,
     values: Omit<typeof householdCars.$inferInsert, "customerId" | "id" | "createdAt">,
   ): Promise<AddOutcome> {
-    const max = await this.deps.carsMaxFor(scope.customerId);
     return scope.run(async (tx): Promise<AddOutcome> => {
       await lockCustomer(tx, scope.customerId);
       if ((await standingOf(tx, scope.customerId)) !== "open") {
         return { refused: "closing" };
       }
+      const max = await this.deps.carsMaxFor(tx, scope.customerId);
       const refusal = await this.refusalIn(tx, scope.customerId, vin, max);
       if (refusal) {
         return refusal;

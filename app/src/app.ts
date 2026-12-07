@@ -37,6 +37,7 @@ import { sweepPassWaitlist } from "./billing/pass-waitlist.js";
 import { FakePayments, type PaymentsAdapter } from "./billing/payments.js";
 import { planPricesFrom } from "./billing/prices.js";
 import { Billing, type ReconcilePass } from "./billing/service.js";
+import { carsMaxFor as carsMaxOfPlan } from "./billing/standing.js";
 import type { PassPrompt } from "./billing/stripe.js";
 import { StripePayments } from "./billing/stripe.js";
 import type { PlanLinks, ProviderChange } from "./billing/types.js";
@@ -150,8 +151,8 @@ export interface Overrides {
   /** How many cars a customer may keep, in place of the plan's. For tests. */
   carsMaxFor?: CarsMaxFor;
   /**
-   * Whether a plan that holds more cars is on sale, for the Cars view's line at the limit. Off
-   * until piece A wires entitlements here.
+   * Whether the owner plan is on sale, for the Cars view's line at the limit, in place of
+   * OWNER_SALES with payments. For tests.
    */
   ownerSales?: () => boolean;
   clock?: Clock;
@@ -669,8 +670,10 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     dailyMax: config.VIN_DECODES_DAILY_MAX,
     ...(overrides.vinsLog ? { log: overrides.vinsLog } : {}),
   });
-  // piece A wires entitlements here: until then every customer may keep CARS_MAX_FREE cars.
-  const carsMaxFor: CarsMaxFor = overrides.carsMaxFor ?? (async () => config.CARS_MAX_FREE);
+  // The plan's own limit (`Entitlements.carsMax`: the free plan's, or the cars a paid plan or a
+  // live grant covers when that is more), read in the customer's transaction under its lock.
+  const carsMaxFor: CarsMaxFor =
+    overrides.carsMaxFor ?? ((tx, customerId) => carsMaxOfPlan(tx, customerId, config));
   const cars = new Cars({ vins, carsMaxFor, clock });
 
   const timerSettings = timerSettingsFrom(config);
@@ -1479,7 +1482,11 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       // The Cars view (docs/vehicles.md, "The page"), each call in the session's customer's scope.
       cars: {
         customers: customerCars(cars, db),
-        ownerSales: overrides.ownerSales ?? (() => false),
+        // As the Plan view's "Get" buttons: the owner plan on sale, with payments connected.
+        ownerSales:
+          overrides.ownerSales ?? (() => config.OWNER_SALES === "on" && paymentsMode !== "off"),
+        // The line at the limit names the plans only when one holds more than the buyer's limit.
+        mostCarsOnAPlan: Math.max(config.CARS_MAX_OWNER_SMALL, config.CARS_MAX_OWNER_HOUSEHOLD),
       },
     },
     waitlist: {

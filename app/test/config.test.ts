@@ -1700,13 +1700,16 @@ describe("the settings of cars by VIN (docs/vehicles.md)", () => {
       expect(said, value).toContain("these settings are not valid: VIN_DECODES_DAILY_MAX");
       expect(said).not.toContain(LOOKS_SECRET);
     }
-    for (const value of ["0", "101", "2.5", LOOKS_SECRET]) {
+    // CARS_MAX_FREE is the plans' setting (docs/billing.md): 0 to 100, 0 meaning a free account
+    // keeps no car.
+    for (const value of ["-1", "101", "2.5", LOOKS_SECRET]) {
       const said = whatItSays(() => loadConfig(env({ CARS_MAX_FREE: value })));
       expect(said, value).toContain("these settings are not valid: CARS_MAX_FREE");
       expect(said).not.toContain(LOOKS_SECRET);
     }
     expect(loadConfig(env({ VIN_DECODES_DAILY_MAX: "0" })).VIN_DECODES_DAILY_MAX).toBe(0);
     expect(loadConfig(env({ CARS_MAX_FREE: "100" })).CARS_MAX_FREE).toBe(100);
+    expect(loadConfig(env({ CARS_MAX_FREE: "0" })).CARS_MAX_FREE).toBe(0);
     expect(loadConfig(env({ VPIC_BASE_URL: "https://vpic.example" })).VPIC_BASE_URL).toBe(
       "https://vpic.example",
     );

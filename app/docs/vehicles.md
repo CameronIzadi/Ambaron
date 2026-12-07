@@ -38,20 +38,20 @@ The makes offered on the page are the three kinds' lists together: Jeep and Ram 
 
 ## Settings
 
-| Setting                 | Default                                         | What it does                                                      |
-| ----------------------- | ----------------------------------------------- | ----------------------------------------------------------------- |
-| `VIN_DECODER`           | stand-in outside production, none in production | `nhtsa` or `stand-in`; production refuses `stand-in`              |
-| `VPIC_BASE_URL`         | `https://vpic.nhtsa.dot.gov/api`                | https only                                                        |
-| `VIN_DECODES_DAILY_MAX` | 1000                                            | requests to the decoder in a UTC day, 0 to 10,000                 |
-| `CARS_MAX_FREE`         | 5                                               | cars a customer keeps until plans give a number (below), 1 to 100 |
+| Setting                 | Default                                         | What it does                                                         |
+| ----------------------- | ----------------------------------------------- | -------------------------------------------------------------------- |
+| `VIN_DECODER`           | stand-in outside production, none in production | `nhtsa` or `stand-in`; production refuses `stand-in`                 |
+| `VPIC_BASE_URL`         | `https://vpic.nhtsa.dot.gov/api`                | https only                                                           |
+| `VIN_DECODES_DAILY_MAX` | 1000                                            | requests to the decoder in a UTC day, 0 to 10,000                    |
+| `CARS_MAX_FREE`         | 5                                               | cars a free account keeps; with the plans' own, in `docs/billing.md` |
 
 ## The service
 
-`Cars` (`src/vehicles/cars.ts`): `list`, `lookUp`, `addByVin`, `addTyped`, `remove`, `makes`, `models`, each with the customer's `Scope`; `customerCars` wraps it for the website, by the session's customer id. The car limit is the injected `carsMaxFor(customerId)`. A refusal is one fixed reason: `at_limit` (with the number), `vin_invalid` (with its problem), `not_decoded`, `decoder_unavailable` (off, over the cap, failed), `already_kept`, `typed_invalid` (with the field), `closing`. The limit and a VIN already kept are asked before the decoder too, so a refused add spends no request. A typed make or model longer than 60 characters is refused, never cut; one found in the decoder's lists for 1996 on takes the list's spelling.
+`Cars` (`src/vehicles/cars.ts`): `list`, `lookUp`, `addByVin`, `addTyped`, `remove`, `makes`, `models`, each with the customer's `Scope`; `customerCars` wraps it for the website, by the session's customer id. The car limit is the injected `carsMaxFor(tx, customerId)`, asked in the customer's own transaction under the lock when a car is written; the app wires it to `carsMaxFor` in `src/billing/standing.ts`, the plan's `Entitlements.carsMax` (the free plan's, or the cars the paid plan or a live grant covers when that is more). A refusal is one fixed reason: `at_limit` (with the number), `vin_invalid` (with its problem), `not_decoded`, `decoder_unavailable` (off, over the cap, failed), `already_kept`, `typed_invalid` (with the field), `closing`. The limit and a VIN already kept are asked before the decoder too, so a refused add spends no request. A typed make or model longer than 60 characters is refused, never cut; one found in the decoder's lists for 1996 on takes the list's spelling.
 
 ## The page
 
-`/account/cars`, the account's fourth view, between Plan and Account. The household's cars, each with Remove; Add by VIN (looked up, then "Is this your car?" under the view, kept only on Add this car); Add by year, make and model (the year and the make, the decoder's makes offered as suggestions, then the model from the decoder's list with "My model is not listed", or typed). Every form carries the session's token; a refused one goes back to the Cars view. At the limit the view says so and hides the two ways to add, and points to the plans only while `ownerSales()` says a plan that holds more is on sale. It shows nothing of a search or a listing.
+`/account/cars`, the account's fourth view, between Plan and Account. The household's cars, each with Remove; Add by VIN (looked up, then "Is this your car?" under the view, kept only on Add this car); Add by year, make and model (the year and the make, the decoder's makes offered as suggestions, then the model from the decoder's list with "My model is not listed", or typed). Every form carries the session's token; a refused one goes back to the Cars view. At the limit the view says so and hides the two ways to add, and points to the plans only while the owner plan is on sale (`OWNER_SALES` on, with payments) and one of its sizes holds more cars than the buyer's limit. It shows nothing of a search or a listing.
 
 ## The tools
 
@@ -61,14 +61,9 @@ The makes offered on the page are the three kinds' lists together: Jeep and Ram 
 
 `test/vehicles-decoder.test.ts` (the VIN check, the recorded answers, the adapter, the desk), `test/vehicles-cars.test.ts` (the service, the limit under the lock), `test/account-cars.test.ts` (the page), `test/vehicles-tools.test.ts` (the tools and the buyer's words), `test/db-rights.test.ts`, `test/deletion-rows.test.ts`, `test/architecture.test.ts` and `test/config.test.ts`.
 
-## Wired at the merge with plans
-
-- `carsMaxFor` in `src/app.ts` returns `CARS_MAX_FREE` for every customer, marked `// piece A wires entitlements here`. Plans replace it with each plan's number.
-- `ownerSales` is false until plans say a plan that holds more cars is on sale.
-
 ## Choices made here that Cameron should confirm
 
-- Five cars until plans give each its number (`CARS_MAX_FREE`).
+- With the defaults a free account and the plan for more cars both keep five, and the plan for fewer cars keeps five too (it covers two: `docs/billing.md`), so the line at the limit names no plan until a plan holds more than five.
 - Removing a car asks no confirmation: adding it back is one step.
 - A car added by text is kept at once and the reply names it; the page shows what a VIN stands for before it is kept.
 - The text tools are offered to every buyer's own run, whatever the plan, since texting is for payers.

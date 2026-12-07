@@ -3,6 +3,7 @@
 // confirmed) and by year, make and model, the limit, and the forms' token. The VIN decoder is the
 // stand-in, whose answers are made up (src/vehicles/fake.ts); nothing here reaches vPIC.
 
+import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   atLimitLine,
@@ -12,6 +13,8 @@ import {
   countLine,
   problemLine,
 } from "../src/account/cars-pages.js";
+import { customers } from "../src/db/schema.js";
+import { systemRun } from "../src/db/scope.js";
 import { escapeHtml } from "../src/site/html.js";
 import { PRIVATE_CSP } from "../src/site/policy.js";
 import { FAKE_VINS } from "../src/vehicles/fake.js";
@@ -47,6 +50,7 @@ interface Buyer {
   h: Harness;
   cookie: string;
   token: string;
+  phone: string;
 }
 
 /** A buyer made by texting, signed in through the texted link, with the form token of the session. */
@@ -71,7 +75,7 @@ async function signedIn(settings: Record<string, string> = {}): Promise<Buyer> {
   ).text();
   const token = /name="form" value="([0-9a-f]{64})"/.exec(html)?.[1] ?? "";
   expect(token).not.toBe("");
-  return { h, cookie, token };
+  return { h, cookie, token, phone };
 }
 
 async function get(buyer: Buyer, path: string): Promise<Response> {
@@ -337,5 +341,70 @@ describe("the limit on the Cars view", () => {
     expect(atLimitLine(5, true)).toBe(
       "Your plan holds 5 cars. Remove one to add another, or see the plans that hold more.",
     );
+  });
+});
+
+describe("the limit follows the plan the buyer has (Entitlements.carsMax)", () => {
+  /** Puts the buyer on a plan, as the payment provider's word would. */
+  async function onPlan(buyer: Buyer, plan: "owner_small" | "owner_household"): Promise<void> {
+    const scope = await buyer.h.scopeFor(buyer.phone);
+    await systemRun(buyer.h.ambaron.db, (tx) =>
+      tx.update(customers).set({ plan }).where(eq(customers.id, scope.customerId)),
+    );
+  }
+
+  /** Adds `count` typed cars, a minute apart; two alike are two cars. */
+  async function addTyped(buyer: Buyer, count: number): Promise<number[]> {
+    const statuses: number[] = [];
+    for (let i = 0; i < count; i += 1) {
+      buyer.h.clock.advanceMinutes(1);
+      const response = await post(buyer, "/account/cars/add", {
+        year: "2019",
+        make: "HONDA",
+        model: "CR-V",
+      });
+      statuses.push(response.status);
+    }
+    return statuses;
+  }
+
+  it("keeps five cars on the free plan and five on the plan for more cars, by default", async () => {
+    const free = await signedIn();
+    const household = await signedIn();
+    await onPlan(household, "owner_household");
+    for (const buyer of [free, household]) {
+      expect(await addTyped(buyer, 6)).toEqual([303, 303, 303, 303, 303, 409]);
+      const html = await view(buyer);
+      expect(carNames(html)).toHaveLength(5);
+      expect(html).toContain(escapeHtml(atLimitLine(5, false)));
+    }
+  });
+
+  it("holds a free buyer to the free limit and a paying one to the plan's", async () => {
+    const settings = { CARS_MAX_FREE: "1", CARS_MAX_OWNER_HOUSEHOLD: "3" };
+    const free = await signedIn(settings);
+    const household = await signedIn(settings);
+    await onPlan(household, "owner_household");
+    expect(await addTyped(free, 2)).toEqual([303, 409]);
+    expect(await view(free)).toContain(escapeHtml(atLimitLine(1, false)));
+    expect(await addTyped(household, 4)).toEqual([303, 303, 303, 409]);
+    const full = await view(household);
+    expect(carNames(full)).toHaveLength(3);
+    expect(full).toContain(escapeHtml(atLimitLine(3, false)));
+  });
+
+  it("points to the plans at the limit only when the owner plan is on sale and holds more", async () => {
+    const free = await signedIn({ CARS_MAX_FREE: "1", OWNER_SALES: "on" });
+    await addTyped(free, 1);
+    const html = await view(free);
+    expect(html).toContain(escapeHtml(atLimitLine(1, true)));
+    expect(html).toContain('<a class="kt-link" href="/pricing">See plans</a>');
+    // At the most any plan holds, no plan holds more, so the line names none.
+    const most = await signedIn({ OWNER_SALES: "on" });
+    await onPlan(most, "owner_household");
+    await addTyped(most, 5);
+    const top = await view(most);
+    expect(top).toContain(escapeHtml(atLimitLine(5, false)));
+    expect(top).not.toContain("See plans");
   });
 });

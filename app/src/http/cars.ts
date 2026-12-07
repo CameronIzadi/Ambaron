@@ -27,10 +27,15 @@ import { FIELD_MAX, YEAR_MIN } from "../vehicles/desk.js";
 export interface AccountCars {
   customers: CustomerCars;
   /**
-   * Whether a plan that holds more cars is on sale. Only then does the limit's line point to the
-   * plans. Off until whoever owns plans says otherwise.
+   * Whether the owner plan is on sale (OWNER_SALES, with payments). The limit's line points to
+   * the plans only then, and only when a plan holds more than the buyer's limit.
    */
   ownerSales: () => boolean;
+  /**
+   * The most cars any owner plan holds (CARS_MAX_OWNER_SMALL and CARS_MAX_OWNER_HOUSEHOLD).
+   * Unset means the line does not weigh it.
+   */
+  mostCarsOnAPlan?: number;
 }
 
 interface CarsWeb {
@@ -118,7 +123,9 @@ export function registerCars(app: Hono, web: CarsWeb): void {
         formToken: session.formToken,
         cars,
         max,
-        sales: web.cars.ownerSales(),
+        sales:
+          web.cars.ownerSales() &&
+          (web.cars.mostCarsOnAPlan === undefined || max < web.cars.mostCarsOnAPlan),
         makes,
         problem,
         latestYear: customers.latestYear(),

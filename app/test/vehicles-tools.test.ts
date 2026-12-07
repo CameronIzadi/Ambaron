@@ -3,8 +3,11 @@
 // decodes, checks the limit and writes, in the run's own scope. The VIN decoder is the stand-in.
 
 import { randomUUID } from "node:crypto";
+import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { executeTool, type ToolContext, toolsFor } from "../src/agent/tools.js";
+import { customers } from "../src/db/schema.js";
+import { systemRun } from "../src/db/scope.js";
 import { FAKE_VINS } from "../src/vehicles/fake.js";
 import { inBuyersWords, yearInBuyersWords } from "../src/vehicles/tools.js";
 import {
@@ -165,6 +168,34 @@ describe("add_car", () => {
     ] as const) {
       expect(await call(ctx, name, args), name).toMatchObject({ ok: false });
     }
+  });
+
+  it("holds the buyer to the plan's own limit (Entitlements.carsMax)", async () => {
+    const settings = { CARS_MAX_FREE: "1", CARS_MAX_OWNER_HOUSEHOLD: "3" };
+    const words = [`${FAKE_VINS.accord} ${FAKE_VINS.rav4} ${FAKE_VINS.cx5} ${FAKE_VINS.model3}`];
+    const free = await buyerRun(words, settings);
+    expect(await call(free.ctx, "add_car", { vin: FAKE_VINS.accord })).toMatchObject({ ok: true });
+    expect(await call(free.ctx, "add_car", { vin: FAKE_VINS.rav4 })).toMatchObject({
+      ok: false,
+      status: "at_limit",
+      limit: 1,
+    });
+    const paying = await buyerRun(words, settings);
+    await systemRun(paying.h.ambaron.db, (tx) =>
+      tx
+        .update(customers)
+        .set({ plan: "owner_household" })
+        .where(eq(customers.id, paying.ctx.scope.customerId)),
+    );
+    for (const vin of [FAKE_VINS.accord, FAKE_VINS.rav4, FAKE_VINS.cx5]) {
+      expect(await call(paying.ctx, "add_car", { vin }), vin).toMatchObject({ status: "added" });
+    }
+    expect(await call(paying.ctx, "add_car", { vin: FAKE_VINS.model3 })).toMatchObject({
+      ok: false,
+      status: "at_limit",
+      limit: 3,
+    });
+    expect(await call(paying.ctx, "list_cars", {})).toMatchObject({ limit: 3 });
   });
 });
 

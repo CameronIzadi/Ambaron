@@ -38,7 +38,7 @@ function setUp(options: { max?: number; decoder?: FakeVinDecoder | "none" } = {}
   const cars = new Cars({
     vins,
     clock,
-    carsMaxFor: async (customerId) => {
+    carsMaxFor: async (_tx, customerId) => {
       asked.push(customerId);
       return options.max ?? 5;
     },
