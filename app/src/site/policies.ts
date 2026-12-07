@@ -8,7 +8,7 @@
 import { viewPath } from "../account/account-frame.js";
 import { IMPROVE_SENTENCE } from "../account/account-page.js";
 import { NOTIFIED_KEEP_DAYS } from "../billing/pass-waitlist.js";
-import { PLAN_NAMES } from "../billing/plan-names.js";
+import { ownerPlanNames, PLAN_NAMES } from "../billing/plan-names.js";
 import { FULL_NOT_A_QUOTE, TAX_ONLY_NOT_A_QUOTE } from "../estimate/wording.js";
 import { SiteFileError } from "./assets.js";
 import { escapeHtml } from "./html.js";
@@ -59,7 +59,7 @@ export function policyWords(settings: SiteSettings): Readonly<Record<string, str
     "switch-page": viewPath("privacy"),
     "full-not-a-quote": FULL_NOT_A_QUOTE,
     "tax-only-not-a-quote": TAX_ONLY_NOT_A_QUOTE,
-    "owner-name": PLAN_NAMES.owner,
+    "owner-names": ownerPlanNames("and"),
     "small-name": PLAN_NAMES.plans.owner_small,
     "household-name": PLAN_NAMES.plans.owner_household,
     "small-quarter": dollars(settings.OWNER_SMALL_QUARTER_DOLLARS),

@@ -244,9 +244,9 @@ describe("explain_pass_refund", () => {
     await h.text(phone, REFUND);
     expect(h.messaging.bodies(phone).slice(before)).toEqual([passRefundRuleText(h.ambaron.config)]);
     expect(passRefundRuleText(h.ambaron.config)).toBe(
-      "Here's how refunds work for the Buying Pass: if you cancel before I've emailed any dealer, you get your $99 back in full. If a problem on my side keeps me from reaching dealers, you get it back too. Once I've emailed a dealer, it isn't refunded. I can't promise a lower price or a set number of quotes.",
+      "Here's how refunds work for the Buying Pass: if you cancel before I've emailed any dealer, you get your $100 back in full. If a problem on my side keeps me from reaching dealers, you get it back too. Once I've emailed a dealer, it isn't refunded. I can't promise a lower price or a set number of quotes.",
     );
-    const who = await bought(h, { amountPaidCents: 9_900 });
+    const who = await bought(h, { amountPaidCents: 10_000 });
     const from = h.messaging.bodies(who.phone).length;
     await h.text(who.phone, REFUND);
     expect(h.messaging.bodies(who.phone).slice(from)).toEqual([

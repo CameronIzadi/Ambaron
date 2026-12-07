@@ -324,6 +324,8 @@ const settingsFor = (at: string, on: number, mail: boolean) =>
     PAYMENTS: "stand-in",
     // The owner plan's "Get" buttons, so the walk reaches a checkout as a browser would.
     OWNER_SALES: "on",
+    // The pricing page's "Contact us" on Business and Enterprise, to a placeholder address.
+    SUPPORT_EMAIL: "support@example.org",
     DEALER_EMAIL: "off",
     DEALER_SITE_READER: "off",
     OWNER_ALERTS: "off",

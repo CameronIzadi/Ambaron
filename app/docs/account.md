@@ -2,7 +2,7 @@
 
 This is the contract for the pages a customer sees in a browser: where the buyer starts, how the buyer signs in, and their settings. It was written before the code. Where the code and this file disagree, one of them is wrong: fix it and say which.
 
-**Plus was retired on 2026-12-06** (`docs/billing.md`, "Plans and prices"). The Plan view now offers the owner plan's four prices (one "Get" button for each plan and term, only with `OWNER_SALES` on) and the Buying Pass's free quarter ("Start free quarter"). Where the sections below, written for Plus, still say "Plus", they mean the buyer's paid plan; the buttons read "Cancel plan" and "Keep plan". The Plan view's sentences new on that day are in `src/account/account-page.ts` (`grantLine`, `creditLine`, `creditWaitsLine`, `CREDIT_PENDING_LINE`, `firstPaymentLine`).
+**The $20-a-month Plus was retired on 2026-12-06**; since 2026-12-07 "Plus" names the owner plan for one or two cars (`docs/billing.md`, "Plans and prices"). The Plan view now offers the owner plan's four prices (one "Get" button for each plan and term, only with `OWNER_SALES` on) and the Buying Pass's free quarter ("Start free quarter"). Where the sections below, written for Plus, still say "Plus", they mean the buyer's paid plan; the buttons read "Cancel plan" and "Keep plan". The Plan view's sentences new on that day are in `src/account/account-page.ts` (`grantLine`, `creditLine`, `creditWaitsLine`, `CREDIT_PENDING_LINE`, `firstPaymentLine`).
 
 Decided by the user on 2026-11-15:
 
@@ -626,7 +626,7 @@ The pages of signing up and signing in are the design's sign-in page (`prototype
 
 > Ambaron here, the AI advocate for car buyers. Text me the car you want and I'll watch the listings and text you matches. Message frequency varies. Message and data rates may apply. Reply STOP to stop alerts. Help: support@ambaron.ai Terms: ambaron.ai/terms Privacy: ambaron.ai/privacy
 
-`SUPPORT_EMAIL` is one plain address and nothing else, refused on `ambaron.com` or a name under it (that domain belongs to someone else), and the settings report prints its name only. No page shows it yet. No mailbox has been chosen for it.
+`SUPPORT_EMAIL` is one plain address and nothing else, refused on `ambaron.com` or a name under it (that domain belongs to someone else), and the settings report prints its name only. The pricing page's "Contact us" on Business and Enterprise is a `mailto:` to it (`docs/site.md`); no other page shows it. No mailbox has been chosen for it.
 
 When no text of Ambaron's is stored as sent in the thread the HELP came in (`threadHasOurText`, the question that keeps a text with cars from being a chat's first, `AGENTS.md` rule 8), the answer goes without its last parts (the support address too, when one is set, since an email address may be read as a link), because the texting provider refuses a web address in the first message of a chat. That happens when the welcome to a first text of HELP was refused, and when a known buyer writes HELP first in a new thread on another channel. It is the second fixed form (`HELP_TEXT_FIRST`), keyed and recorded the same way:
 

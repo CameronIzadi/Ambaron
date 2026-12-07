@@ -165,8 +165,9 @@ const RETIRED_PRODUCT_SETTINGS: Readonly<Record<string, string>> = {
 };
 
 /**
- * The settings of the Plus plan, retired on 2026-12-06 (docs/billing.md, "Plans"), with what
- * takes each one's place, in fixed words.
+ * The settings of the $20-a-month Plus plan of 2026-11-28, retired on 2026-12-06 (docs/billing.md,
+ * "Plans"), with what takes each one's place, in fixed words. "Plus" has named the owner plan for
+ * one or two cars since 2026-12-07; these settings are not its.
  */
 const RETIRED_PLAN_SETTINGS: Readonly<Record<string, string>> = {
   STRIPE_PRICE_PLUS: "Use the four STRIPE_PRICE_OWNER_ settings",
@@ -607,8 +608,9 @@ const Env = z.object({
     .prefault("31536000"),
   /**
    * The one email address the answer to HELP gives for support (src/account/help.ts,
-   * docs/account.md): carriers' rules ask that the answer carry a way to reach support. Optional:
-   * unset, the answer is as it was. One plain address and nothing else, never on ambaron.com or a
+   * docs/account.md): carriers' rules ask that the answer carry a way to reach support. The pricing
+   * page's "Contact us" on Business and Enterprise is a mailto: to it too (docs/site.md). Optional:
+   * unset, the answer is as it was and those cards have no button. One plain address and nothing else, never on ambaron.com or a
    * name under it (that domain belongs to someone else). The settings report prints its name only,
    * as for every setting.
    */
@@ -732,7 +734,7 @@ const Env = z.object({
    * a Stripe price whose amount is not this one (docs/pass.md, rule 6): the two are changed
    * together (docs/deploy.md).
    */
-  PASS_PRICE_DOLLARS: wholeNumber(1, 10_000, 99),
+  PASS_PRICE_DOLLARS: wholeNumber(1, 10_000, 100),
   /** How many days a Buying Pass lasts from the moment it becomes live. */
   PASS_DAYS: wholeNumber(1, 365, 90),
   // The reach shown before paying (docs/pass.md, "The reach shown before paying").
@@ -989,13 +991,18 @@ const Env = z.object({
    * The four prices in whole dollars, as the pages and texts state them. What is really charged
    * is Stripe's price object: the two are kept the same by hand (docs/deploy.md).
    */
-  OWNER_SMALL_QUARTER_DOLLARS: wholeNumber(1, 10_000, 29),
-  OWNER_SMALL_YEAR_DOLLARS: wholeNumber(1, 10_000, 89),
-  OWNER_HOUSEHOLD_QUARTER_DOLLARS: wholeNumber(1, 10_000, 49),
-  OWNER_HOUSEHOLD_YEAR_DOLLARS: wholeNumber(1, 10_000, 149),
-  /** The fleet plan's price a month, in whole dollars. Nothing charges it yet. */
-  FLEET_PRICE_DOLLARS: wholeNumber(1, 100_000, 299),
-  /** The most vehicles the fleet plan keeps and covers. */
+  OWNER_SMALL_QUARTER_DOLLARS: wholeNumber(1, 10_000, 30),
+  OWNER_SMALL_YEAR_DOLLARS: wholeNumber(1, 10_000, 90),
+  OWNER_HOUSEHOLD_QUARTER_DOLLARS: wholeNumber(1, 10_000, 50),
+  OWNER_HOUSEHOLD_YEAR_DOLLARS: wholeNumber(1, 10_000, 150),
+  /**
+   * The fleet plan's price for each vehicle a month, in whole dollars (Cameron, 2026-12-07: $20 a
+   * vehicle a month with a 5-vehicle minimum). Nothing charges it yet.
+   */
+  FLEET_VEHICLE_MONTH_DOLLARS: wholeNumber(1, 10_000, 20),
+  /** The fewest vehicles the fleet plan is priced for: a smaller fleet pays for this many. */
+  FLEET_VEHICLES_MIN: wholeNumber(1, 1000, 5),
+  /** The most vehicles the fleet plan keeps and covers. At least FLEET_VEHICLES_MIN. */
   FLEET_VEHICLES_MAX: wholeNumber(1, 1000, 40),
   /** The most cars a free account keeps (`carsMax` in src/billing/entitlements.ts). */
   CARS_MAX_FREE: wholeNumber(0, 100, 5),
@@ -1225,7 +1232,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     if (env[retired]) {
       // A settings file from before the plans of 6 December would otherwise be read with these
       // ignored in silence: a Plus price nothing charges any more, or limits that moved.
-      throw new SettingsError(`${retired}: Plus was retired. ${instead}`);
+      throw new SettingsError(
+        `${retired}: the $20-a-month Plus of 2026-11-28 was retired. ${instead}`,
+      );
     }
   }
   // Hosts set NODE_ENV=production as a matter of course, and an unset AMBARON_ENV means
@@ -1784,6 +1793,9 @@ function checkPlanSettings(config: Config): void {
     if (config.PAYMENTS === "stripe" && missing.length > 0) {
       throw new SettingsError(`OWNER_SALES=on with PAYMENTS=stripe needs: ${missing.join(", ")}`);
     }
+  }
+  if (config.FLEET_VEHICLES_MIN > config.FLEET_VEHICLES_MAX) {
+    throw new SettingsError("FLEET_VEHICLES_MIN must not be more than FLEET_VEHICLES_MAX");
   }
   if (config.FLEET_SALES === "on") {
     // The fleet plan has no price to charge yet (a later step prices it), so nothing can sell it.

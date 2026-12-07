@@ -183,7 +183,7 @@ describe("the reminder of a free quarter", () => {
     });
     expect(await housekeeping(h).creditReminders()).toBeGreaterThanOrEqual(1);
     const [mail] = sentTo(h, email);
-    expect(mail?.subject).toBe(`Your free quarter of ${PLAN_NAMES.owner}`);
+    expect(mail?.subject).toBe(`Your free quarter of ${PLAN_NAMES.plans.owner_small}`);
     expect(mail?.text).toContain(`${h.ambaron.config.PUBLIC_BASE_URL}/account`);
     const [credit] = await systemRun(h.ambaron.db, (tx) =>
       tx.select().from(passCredits).where(eq(passCredits.id, creditId)),

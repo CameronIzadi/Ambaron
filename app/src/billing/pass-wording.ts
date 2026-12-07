@@ -266,7 +266,7 @@ export function creditLapseDate(lapsesAt: Date, timezone: string, months: number
  * The sentence that offers the pass's free quarter (docs/billing.md, "The free quarter with a
  * Buying Pass"), added to the text that ends a pass while its credit is open: "for your new car"
  * when the buyer bought one, "for the car you drive" otherwise. With a credit open to June 4:
- * "Your Buying Pass also comes with a free quarter of Garage Individual for your new car. Start it
+ * "Your Buying Pass also comes with a free quarter of Plus for your new car. Start it
  * on your account page any time until June 4."
  */
 export function creditOfferText(

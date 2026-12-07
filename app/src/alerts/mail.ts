@@ -90,7 +90,7 @@ export function mailSubject(kind: MailKind, cars: number): string {
     case "paused":
       return "Your car search is paused";
     case "credit_reminder":
-      return asciiOnly(`Your free quarter of ${PLAN_NAMES.owner}`);
+      return asciiOnly(`Your free quarter of ${PLAN_NAMES.plans.owner_small}`);
   }
 }
 
@@ -108,7 +108,7 @@ export function creditReminderLead(lapsesAt: Date, accountLink: string): string 
     year: "numeric",
     timeZone: "UTC",
   }).format(lapsesAt);
-  return `Your free quarter of ${PLAN_NAMES.owner} is yours to start until ${day}. Start it on your account page: ${accountLink}`;
+  return `Your free quarter of ${PLAN_NAMES.plans.owner_small} is yours to start until ${day}. Start it on your account page: ${accountLink}`;
 }
 
 function asciiOnly(value: string): string {

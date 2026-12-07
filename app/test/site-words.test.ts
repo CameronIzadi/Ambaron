@@ -56,6 +56,9 @@ const CHANGED: Record<string, string> = {
   CARS_MAX_FREE: "4",
   CARS_MAX_OWNER_SMALL: "3",
   CARS_MAX_OWNER_HOUSEHOLD: "7",
+  FLEET_VEHICLE_MONTH_DOLLARS: "23",
+  FLEET_VEHICLES_MIN: "6",
+  FLEET_VEHICLES_MAX: "35",
   PASS_PRICE_DOLLARS: "129",
   PASS_DAYS: "60",
   PASS_CREDIT_DAYS: "80",
@@ -81,23 +84,26 @@ describe("the figures a setting decides", () => {
 
     const pricing = await read("/pricing");
     for (const figure of [
-      `${planName("owner_small")} For your own car $31 every 3 months or $95 a year`,
-      `${planName("owner_household")} For the whole household's cars $55 every 3 months or $160 a year`,
+      // The month leads, to the nearest dollar, and the saving is worked out: 95 against 4 x 31.
+      `${planName("owner_small")} For one to three cars $10 /month billed $31 every 3 months, or $95 a year (save 23%)`,
+      `${planName("owner_household")} For four to seven cars $18 /month billed $55 every 3 months, or $160 a year (save 27%)`,
+      `${planName("fleet")} For fleets of 6–35 vehicles $23 /vehicle/month 6-vehicle minimum`,
+      "Up to 35 vehicles",
+      "Enterprise More than 35 vehicles",
       "$129 once",
       "It lasts 60 days or until you buy",
       "The pass then lasts 60 days",
-      "Up to two saved searches",
+      "Up to two saved searches, checked twice a day, with alerts by email",
       "Up to four saved searches, checked 3 times a day",
-      "Listings checked twice a day",
-      "Covers up to three cars",
-      "Covers up to seven cars",
-      "Text Ambaron, with about 90 of your texts answered a month",
+      "A basic garage for up to four cars",
+      `Everything in ${planName("owner_small")}, for four to seven cars`,
+      "Blue-bubble texting with Ambaron, with about 90 of your texts answered a month",
       "Cars covered Up to 4 3 7",
       "Saved searches Up to 2 Up to 4 Up to 4",
       "Listing checks Twice a day 3 times a day 3 times a day",
       "Your texts answered a month Not included About 90 About 90",
       "Buying Pass, for dealer outreach, written quotes and negotiation $129 once $129 once $129 once",
-      `includes a free quarter of ${PLAN_NAMES.owner} (the ${PLAN_NAMES.plans.owner_small} size), yours to start within 4 months.`,
+      `includes 80 days of ${PLAN_NAMES.plans.owner_small}, yours to start within 4 months.`,
       `Every Buying Pass includes 80 days of ${planName("owner_small")}, whether or not you buy a car.`,
       "any time within 4 months of buying the pass. If you already pay for a plan, $31 comes off your next payment instead.",
       "Ambaron answers about 90 of your texts a month",
@@ -107,6 +113,10 @@ describe("the figures a setting decides", () => {
     for (const stale of [
       "$20",
       "$29",
+      "$30",
+      "$90",
+      "$100",
+      "$150",
       "$49",
       "$89",
       "$99",
@@ -118,7 +128,10 @@ describe("the figures a setting decides", () => {
       "about 150",
       "five saved",
       "once a day",
-      "Plus ",
+      "Garage ",
+      "5–40",
+      "5-vehicle",
+      "40 vehicles",
     ]) {
       expect(pricing, stale).not.toContain(stale);
     }
@@ -126,7 +139,7 @@ describe("the figures a setting decides", () => {
     // The home page's one price is the pass's, from the same setting.
     const home = await read("/");
     expect(home).toContain("$129 once.");
-    expect(home).not.toMatch(/\$99\b|\$199\b/);
+    expect(home).not.toMatch(/\$99\b|\$100\b|\$199\b/);
 
     const terms = await read("/terms");
     for (const figure of [
@@ -145,7 +158,7 @@ describe("the figures a setting decides", () => {
       expect(terms, figure).toContain(figure);
     }
     expect(terms).not.toMatch(
-      /\$20\b|\$29\b|\$49\b|\$89\b|\$99\b|\$149\b|\$199\b|90 days|about 30\b|about 150\b|9 p\.m\.|\bPlus\b/,
+      /\$20\b|\$29\b|\$30\b|\$49\b|\$50\b|\$89\b|\$90\b|\$99\b|\$100\b|\$149\b|\$150\b|\$199\b|90 days|about 30\b|about 150\b|9 p\.m\.|Garage|Individual/,
     );
   });
 
@@ -154,11 +167,15 @@ describe("the figures a setting decides", () => {
     const site = await siteWith(undefined);
     const pricing = words(await site.read("/pricing"));
     expect(pricing).toContain(
-      `$${defaults.OWNER_SMALL_QUARTER_DOLLARS} every 3 months or $${defaults.OWNER_SMALL_YEAR_DOLLARS} a year`,
+      `$${Math.round(defaults.OWNER_SMALL_QUARTER_DOLLARS / 3)} /month billed $${defaults.OWNER_SMALL_QUARTER_DOLLARS} every 3 months, or $${defaults.OWNER_SMALL_YEAR_DOLLARS} a year`,
     );
     expect(pricing).toContain(
-      `$${defaults.OWNER_HOUSEHOLD_QUARTER_DOLLARS} every 3 months or $${defaults.OWNER_HOUSEHOLD_YEAR_DOLLARS} a year`,
+      `$${Math.round(defaults.OWNER_HOUSEHOLD_QUARTER_DOLLARS / 3)} /month billed $${defaults.OWNER_HOUSEHOLD_QUARTER_DOLLARS} every 3 months, or $${defaults.OWNER_HOUSEHOLD_YEAR_DOLLARS} a year`,
     );
+    expect(pricing).toContain(
+      `$${defaults.FLEET_VEHICLE_MONTH_DOLLARS} /vehicle/month ${defaults.FLEET_VEHICLES_MIN}-vehicle minimum`,
+    );
+    expect(pricing).toContain(`More than ${defaults.FLEET_VEHICLES_MAX} vehicles`);
     expect(pricing).toContain(`$${defaults.PASS_PRICE_DOLLARS} once`);
     expect(pricing).toContain(`about ${defaults.TEXTS_PER_MONTH_PAID} of your texts`);
     expect(pricing).toContain(`yours to start within ${defaults.PASS_CREDIT_MONTHS} months.`);
@@ -286,7 +303,7 @@ describe("the Buying Pass's free quarter on the pricing page", () => {
       const text = words(await (await siteWith(settings)).read("/pricing"));
       const monthWords = `${months} ${months === 1 ? "month" : "months"}`;
       expect(text, monthWords).toContain(
-        `includes a free quarter of ${PLAN_NAMES.owner} (the ${PLAN_NAMES.plans.owner_small} size), yours to start within ${monthWords}.`,
+        `includes ${days} days of ${PLAN_NAMES.plans.owner_small}, yours to start within ${monthWords}.`,
       );
       expect(text, monthWords).toContain(
         `Every Buying Pass includes ${days} days of ${planName("owner_small")}`,

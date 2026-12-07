@@ -427,7 +427,7 @@ describe("redeeming for a buyer who pays", () => {
         providerCustomerId: FakePayments.customerIdFor(who.customerId),
         idempotencyKey: creditKey(credit.id),
         creditId: credit.id,
-        amountCents: 2_900,
+        amountCents: 3_000,
       },
     ]);
     expect(creditKey(credit.id)).toBe(`pass-credit-${credit.id}`);
@@ -838,7 +838,7 @@ describe("the texts that end a pass", () => {
     await h.text(who.phone, "yes");
     const [text] = since(h, who, from);
     expect(text).toBe(await withCreditOffer(h, who, PASS_ENDED_ON_WORD_TEXT, true));
-    expect(text).toContain("a free quarter of Garage Individual for your new car.");
+    expect(text).toContain("a free quarter of Plus for your new car.");
     expect(text).toContain("Start it on your account page any time until ");
     // Ending the pass leaves its credit open.
     expect((await systemRun(h.ambaron.db, (tx) => readBuyerCredit(tx, who.customerId))).kind).toBe(

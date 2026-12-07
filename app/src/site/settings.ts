@@ -1,5 +1,6 @@
 // The settings the public pages state (docs/site.md): the prices, each plan's numbers, the quiet
-// hours, the pass's days and whether the owner plan is on sale. The pages are built once at start from
+// hours, the pass's days, whether the owner and fleet plans are on sale, and the support address
+// the pricing page's "Contact us" writes to. The pages are built once at start from
 // the settings the server is running with, so a figure on a page is never a default the server
 // does not use, and never typed. A test that builds the website by hand without them gets the
 // loader's defaults.
@@ -16,6 +17,11 @@ export type SiteSettings = Pick<
   | "OWNER_SMALL_YEAR_DOLLARS"
   | "OWNER_HOUSEHOLD_QUARTER_DOLLARS"
   | "OWNER_HOUSEHOLD_YEAR_DOLLARS"
+  | "FLEET_SALES"
+  | "FLEET_VEHICLE_MONTH_DOLLARS"
+  | "FLEET_VEHICLES_MIN"
+  | "FLEET_VEHICLES_MAX"
+  | "SUPPORT_EMAIL"
   | "CARS_MAX_FREE"
   | "CARS_MAX_OWNER_SMALL"
   | "CARS_MAX_OWNER_HOUSEHOLD"
@@ -89,6 +95,16 @@ export function hourText(hour: number): string {
     return "noon";
   }
   return hour < 12 ? `${hour} a.m.` : `${hour - 12} p.m.`;
+}
+
+/**
+ * Whether the fleet plan is on sale: FLEET_SALES on, with payments. Off, the pricing page's Business
+ * card offers "Contact us" in place of "Get started", and nothing says why (docs/site.md).
+ */
+export function fleetSalesOn(
+  settings: Pick<SiteSettings, "PAYMENTS" | "AMBARON_ENV" | "FLEET_SALES">,
+): boolean {
+  return settings.FLEET_SALES === "on" && paymentsOn(settings);
 }
 
 /** A whole-dollar price as the pages write it: "$29", "$1,200". */
