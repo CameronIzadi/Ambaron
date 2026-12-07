@@ -838,8 +838,8 @@ describe("the texts that end a pass", () => {
     await h.text(who.phone, "yes");
     const [text] = since(h, who, from);
     expect(text).toBe(await withCreditOffer(h, who, PASS_ENDED_ON_WORD_TEXT, true));
-    expect(text).toContain("a free quarter of Plus for your new car.");
-    expect(text).toContain("Start it on your account page any time until ");
+    expect(text).toContain("90 days of Plus for your new car.");
+    expect(text).toContain("Start them on your account page anytime until ");
     // Ending the pass leaves its credit open.
     expect((await systemRun(h.ambaron.db, (tx) => readBuyerCredit(tx, who.customerId))).kind).toBe(
       "open",

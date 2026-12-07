@@ -220,7 +220,7 @@ export class DemoModel implements ModelClient {
     }
 
     // "Start my free quarter": the Buying Pass's free quarter, which code checks and starts.
-    if (offered.has("redeem_free_quarter") && /\bfree quarter\b/i.test(text)) {
+    if (offered.has("redeem_free_quarter") && /\b(free quarter|90 days of plus)\b/i.test(text)) {
       return { toolCalls: [toolCall("redeem_free_quarter", {})] };
     }
 

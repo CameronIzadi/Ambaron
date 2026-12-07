@@ -1040,7 +1040,7 @@ export class StripePayments implements PaymentsAdapter {
     const form = new URLSearchParams({
       amount: String(-input.amountCents),
       currency: "usd",
-      description: "Buying Pass free quarter",
+      description: "Buying Pass: 90 days of Plus",
     });
     form.set(`metadata[${CREDIT_METADATA_KEY}]`, input.creditId);
     let answer: unknown;
