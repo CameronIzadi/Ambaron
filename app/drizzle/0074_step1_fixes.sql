@@ -35,3 +35,22 @@ $$;
 --> statement-breakpoint
 CREATE TRIGGER searches_idle_pause_ends BEFORE UPDATE ON searches
   FOR EACH ROW EXECUTE FUNCTION searches_idle_pause_ends();
+--> statement-breakpoint
+-- Finding L1. The run role inserts whole rows of searches (0001), so it could store a search with
+-- the owner's mail columns already set: mail_off_at (a stop pressed in an email, 0063, which the run
+-- role may not update since 0064) or idle_paused_at (above). A run's insert keeps both empty here.
+-- customers needs nothing of the kind: the run role inserts no customer.
+CREATE FUNCTION searches_run_inserts_no_mail_columns() RETURNS trigger
+  LANGUAGE plpgsql
+  AS $$
+BEGIN
+  IF current_user = 'ambaron_app'
+     AND (NEW.mail_off_at IS NOT NULL OR NEW.idle_paused_at IS NOT NULL) THEN
+    RAISE EXCEPTION 'a run adds a search with its mail_off_at and idle_paused_at empty';
+  END IF;
+  RETURN NEW;
+END
+$$;
+--> statement-breakpoint
+CREATE TRIGGER searches_run_inserts_no_mail_columns BEFORE INSERT ON searches
+  FOR EACH ROW EXECUTE FUNCTION searches_run_inserts_no_mail_columns();
