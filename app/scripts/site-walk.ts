@@ -26,7 +26,7 @@
 // the development server's stand-in texting route (POST /dev/text) with the code the form's
 // answer showed, then the sign-in form, and the link read from what the stand-in texting adapter
 // was asked to send. The account's states are reached the same way where a browser can reach them
-// (Plus through the page's own "Get Plus" form and the return from checkout, with the stand-in
+// (a paid plan through the page's own "Get" form and the return from checkout, with the stand-in
 // payment provider told what the subscription is; Google through the Account view's own link).
 // A search is written straight into the database, as the owner: it is made by the model in a text
 // conversation, and the walk asks no model. A texted link lives ten minutes, so `GET /__walk/fresh`
@@ -322,6 +322,8 @@ const settingsFor = (at: string, on: number, mail: boolean) =>
     LISTINGS: "stand-in",
     RECALLS: "stand-in",
     PAYMENTS: "stand-in",
+    // The owner plan's "Get" buttons, so the walk reaches a checkout as a browser would.
+    OWNER_SALES: "on",
     DEALER_EMAIL: "off",
     DEALER_SITE_READER: "off",
     OWNER_ALERTS: "off",
@@ -792,8 +794,8 @@ interface Walk {
   linkBuyer: { phone: string; email: string };
   /**
    * The account's three views (/account, /account/details, /account/privacy) for a buyer in each
-   * state, by a short name. `press` is a renewing Plus buyer kept for pressing things on (Cancel
-   * Plus, the switch, Disconnect), so that the pictures of `plus` stay as they are.
+   * state, by a short name. `press` is a renewing paid buyer kept for pressing things on (Cancel
+   * plan, the switch, Disconnect), so that the pictures of `plus` stay as they are.
    */
   account: Record<string, AccountState>;
   /**
@@ -944,14 +946,14 @@ async function giveSearches(buyer: Buyer, cars: [make: string, model: string][])
 /**
  * A subscription for this buyer, the way a browser reaches one: the stand-in provider told it has
  * this customer with no subscription (one it was told nothing of is one it cannot answer for, and
- * nothing is sold then), the plan card's own "Get Plus" form, which makes the checkout, then the
+ * nothing is sold then), the plan card's own "Get" form for the plan, which makes the checkout, then the
  * stand-in told what the subscription is now, then the return from checkout, which asks the
  * provider and applies it.
  */
 async function subscribe(
   buyer: Buyer,
   cookie: Cookie,
-  state: Pick<StandInPresent, "plan" | "status"> & { endsAtPeriodEnd?: boolean },
+  state: Pick<StandInPresent, "plan" | "status" | "term"> & { endsAtPeriodEnd?: boolean },
 ): Promise<void> {
   const sent = cookieHeader(cookie);
   const plan = await (await call("/account", { cookie: sent })).text();
@@ -965,21 +967,25 @@ async function subscribe(
     providerSubscriptionId: null,
   });
   const made = payments.checkouts.length;
-  const asked = await call("/account/plus", { form: { form: token }, cookie: sent });
+  const asked = await call("/account/plan/checkout", {
+    form: { form: token, plan: "owner_small", term: "quarter" },
+    cookie: sent,
+  });
   await asked.text();
   const checkout = payments.checkouts[made];
   if (asked.status !== 200 || !checkout) {
-    throw new Error(`site-walk: "Get Plus" made no checkout (${asked.status})`);
+    throw new Error(`site-walk: the "Get" form made no checkout (${asked.status})`);
   }
   payments.checkoutStates.set(checkout.sessionId, "complete");
   payments.present.set(checkout.providerCustomerId, {
     plan: state.plan,
     status: state.status,
+    ...(state.term ? { term: state.term } : {}),
     providerSubscriptionId: `sub_walk_${buyer.n}`,
     endsAtPeriodEnd: state.endsAtPeriodEnd ?? false,
     periodEndsAt: new Date(Date.now() + 19 * DAY_MS),
   });
-  const back = await call("/account/plus/done", { cookie: sent });
+  const back = await call("/account/plan/done", { cookie: sent });
   if (back.status !== 303) {
     throw new Error(`site-walk: the return from checkout did not answer (${back.status})`);
   }
@@ -1001,20 +1007,36 @@ async function accountStates(first: AccountState): Promise<Walk["account"]> {
     giveSearches(buyer, [["Honda", "CR-V"]]),
   );
   for (const name of ["plus", "press"]) {
-    await add(name, "Plus, renewing, with two searches", async (buyer, cookie) => {
-      await giveSearches(buyer, [
-        ["Honda", "CR-V"],
-        ["Toyota", "RAV4"],
-      ]);
-      await subscribe(buyer, cookie, { plan: "plus", status: "active" });
-    });
+    await add(
+      name,
+      "The owner plan for fewer cars, renewing, with two searches",
+      async (buyer, cookie) => {
+        await giveSearches(buyer, [
+          ["Honda", "CR-V"],
+          ["Toyota", "RAV4"],
+        ]);
+        await subscribe(buyer, cookie, { plan: "owner_small", term: "quarter", status: "active" });
+      },
+    );
   }
-  await add("ending", "Plus, ending at the end of its paid period", async (buyer, cookie) => {
-    await giveSearches(buyer, [["Mazda", "CX-5"]]);
-    await subscribe(buyer, cookie, { plan: "plus", status: "active", endsAtPeriodEnd: true });
-  });
-  await add("retrying", "Plus, the last payment failed and is being retried", (buyer, cookie) =>
-    subscribe(buyer, cookie, { plan: "plus", status: "past_due" }),
+  await add(
+    "ending",
+    "The owner plan, ending at the end of its paid period",
+    async (buyer, cookie) => {
+      await giveSearches(buyer, [["Mazda", "CX-5"]]);
+      await subscribe(buyer, cookie, {
+        plan: "owner_small",
+        term: "quarter",
+        status: "active",
+        endsAtPeriodEnd: true,
+      });
+    },
+  );
+  await add(
+    "retrying",
+    "The owner plan, the last payment failed and is being retried",
+    (buyer, cookie) =>
+      subscribe(buyer, cookie, { plan: "owner_small", term: "quarter", status: "past_due" }),
   );
   await add("stopped", "Free, where the provider has stopped retrying a payment", (buyer, cookie) =>
     subscribe(buyer, cookie, { plan: "free", status: "unpaid" }),
@@ -1099,20 +1121,22 @@ const DELETE_STATES: Record<
     prepare: async () => {},
   },
   plus: {
-    what: "Plus, renewing, signed in a moment ago",
+    what: "The owner plan, renewing, signed in a moment ago",
     shows: BEFORE.page,
-    prepare: (buyer, cookie) => subscribe(buyer, cookie, { plan: "plus", status: "active" }),
+    prepare: (buyer, cookie) =>
+      subscribe(buyer, cookie, { plan: "owner_small", term: "quarter", status: "active" }),
   },
   retrying: {
-    what: "Plus, the last payment failed and is being retried, signed in a moment ago",
+    what: "The owner plan, the last payment failed and is being retried, signed in a moment ago",
     shows: BEFORE.page,
-    prepare: (buyer, cookie) => subscribe(buyer, cookie, { plan: "plus", status: "past_due" }),
+    prepare: (buyer, cookie) =>
+      subscribe(buyer, cookie, { plan: "owner_small", term: "quarter", status: "past_due" }),
   },
   slow: {
-    what: "Plus, signed in a moment ago, and the payment provider does not answer the deletion",
+    what: "The owner plan, signed in a moment ago, and the payment provider does not answer the deletion",
     shows: BEFORE.page,
     prepare: async (buyer, cookie) => {
-      await subscribe(buyer, cookie, { plan: "plus", status: "active" });
+      await subscribe(buyer, cookie, { plan: "owner_small", term: "quarter", status: "active" });
       providerSilentFor.add(FakePayments.customerIdFor(await customerIdOf(buyer)));
     },
   },

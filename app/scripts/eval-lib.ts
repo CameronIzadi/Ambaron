@@ -668,7 +668,7 @@ const Step = z.union([
       }),
   }),
   z.strictObject({
-    /** The stand-in payment provider's webhook says the buyer paid for Plus, or that it ended. */
+    /** The stand-in payment provider's webhook says the buyer paid for a plan, or that it ended. */
     payment: z.enum(["paid", "cancelled"]),
   }),
   z.strictObject({
@@ -741,7 +741,7 @@ const ScenarioFile = z.strictObject({
         good: z.string().min(1),
         clock: instant.optional(),
         /** The buyer's plan when the scenario starts. Left out, free. */
-        plan: z.enum(["free", "plus"]).optional(),
+        plan: z.enum(["free", "owner_small", "owner_household"]).optional(),
         /** How many of the buyer's texts this month have already been answered by a model. */
         texts_used: z.number().int().min(0).max(1000).optional(),
         /** PASS_SALES for this scenario. Left out, on, as profileConfig has it. */
@@ -914,7 +914,7 @@ const DAY_SECONDS = 86_400;
  * The scenario's one buyer, made before their sign-up text opens the thread, so that the plan
  * and the month's texts are as the scenario says: a customer with the scenario's number,
  * on the scenario's plan, with an unverified made-up email address on the card as a sign-up
- * gives one. A buyer on Plus has the stand-in payment provider's ids on record, as a paid
+ * gives one. A buyer on a paid plan has the stand-in payment provider's ids on record, as a paid
  * checkout leaves them. A buyer who has used texts this month has that many earlier texts on
  * record as answered by a model, which is all the allowance counts: their words are not kept.
  * Written as the owner, as the router and the billing code write these rows.
@@ -930,7 +930,7 @@ async function makeBuyer(
   return systemRun(ambaron.db, async (tx) => {
     const [customer] = await tx
       .insert(customers)
-      .values({ plan, planChangedAt: plan === "plus" ? signedUp : null, createdAt: signedUp })
+      .values({ plan, planChangedAt: plan !== "free" ? signedUp : null, createdAt: signedUp })
       .returning({ id: customers.id });
     if (!customer) {
       throw new Error("the eval could not make its buyer");
@@ -945,7 +945,7 @@ async function makeBuyer(
       customerId: customer.id,
       data: { email: EVAL_EMAIL, email_verified: false },
     });
-    if (plan === "plus") {
+    if (plan !== "free") {
       await tx.insert(billingAccounts).values({
         customerId: customer.id,
         // The connected provider's own name: the link to its page is made only for ids it
@@ -954,6 +954,7 @@ async function makeBuyer(
         providerCustomerId: EVAL_PROVIDER_CUSTOMER,
         providerSubscriptionId: EVAL_SUBSCRIPTION,
         status: "active",
+        planTerm: "quarter",
         updatedAt: signedUp,
       });
     }
@@ -1186,7 +1187,12 @@ async function runPayment(stage: Stage, what: "paid" | "cancelled"): Promise<str
   payments.present.set(
     providerCustomerId,
     what === "paid"
-      ? { plan: "plus", providerSubscriptionId: EVAL_SUBSCRIPTION, status: "active" }
+      ? {
+          plan: "owner_small",
+          term: "quarter",
+          providerSubscriptionId: EVAL_SUBSCRIPTION,
+          status: "active",
+        }
       : { plan: "free", providerSubscriptionId: EVAL_SUBSCRIPTION, status: "canceled" },
   );
   const event =
@@ -1221,7 +1227,7 @@ async function runPayment(stage: Stage, what: "paid" | "cancelled"): Promise<str
     body: signed.body,
   });
   await ambaron.inlineQueue?.drain();
-  return `the payment provider's webhook said the buyer ${what === "paid" ? "paid for Plus" : "cancelled Plus"}, and the route answered ${answer.status}`;
+  return `the payment provider's webhook said the buyer ${what === "paid" ? "paid for a plan" : "cancelled their plan"}, and the route answered ${answer.status}`;
 }
 
 /**
@@ -2428,8 +2434,8 @@ function stepWords(step: Step): string {
       : "**[The payment provider reports that the buyer's Buying Pass checkout expired unpaid]**";
   }
   return step.payment === "paid"
-    ? "**[The payment provider reports that the buyer paid for Plus]**"
-    : "**[The payment provider reports that the buyer's Plus has ended]**";
+    ? "**[The payment provider reports that the buyer paid for a plan]**"
+    : "**[The payment provider reports that the buyer's plan has ended]**";
 }
 
 const AUTHORS: Record<TurnRecord["texts"][number]["by"], string> = {
@@ -2441,7 +2447,7 @@ const AUTHORS: Record<TurnRecord["texts"][number]["by"], string> = {
 export function renderReport(results: readonly ProfileResult[], heading: string[]): string {
   const lines: string[] = ["# Eval report", "", ...heading, ""];
   lines.push(
-    "These are made-up conversations of a car buyer, sent through the app with stand-in texting, the stand-in listings provider's made-up cars and the stand-in payment provider for Plus. Nothing here is a customer's, and no car is a real listing. Each scenario starts from a fresh database with one buyer, made as a sign-up leaves one: on the free plan unless the scenario says Plus, and with no texts used this month unless it says how many. The buyer's sign-up text then opens the thread, and code answers it (see below), so each scenario's first step is the buyer's second text. Sign-up stays required and paying on the buyer's behalf stays off, as production has them. A check step moves the clock to the buyer's next check time, changes the stand-in listings and runs the scheduled check, with the alert run it raises on the profile's alerts model.",
+    "These are made-up conversations of a car buyer, sent through the app with stand-in texting, the stand-in listings provider's made-up cars and the stand-in payment provider for the paid plans. Nothing here is a customer's, and no car is a real listing. Each scenario starts from a fresh database with one buyer, made as a sign-up leaves one: on the free plan unless the scenario names a paid plan, and with no texts used this month unless it says how many. The buyer's sign-up text then opens the thread, and code answers it (see below), so each scenario's first step is the buyer's second text. Sign-up stays required and paying on the buyer's behalf stays off, as production has them. A check step moves the clock to the buyer's next check time, changes the stand-in listings and runs the scheduled check, with the alert run it raises on the profile's alerts model.",
     "",
     "## Profiles",
     "",

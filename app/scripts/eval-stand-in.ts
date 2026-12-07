@@ -157,13 +157,8 @@ export class EvalStandIn implements ModelClient {
     ) {
       return { toolCalls: [toolCall("turn_off_texts", {})] };
     }
-    if (
-      /\b(upgrade|get plus|sign me up for plus)\b/i.test(text) &&
-      offered.has("upgrade_to_plus")
-    ) {
-      return {
-        toolCalls: [say("Here is how to get Plus.", false), toolCall("upgrade_to_plus", {})],
-      };
+    if (/\bfree quarter\b/i.test(text) && offered.has("redeem_free_quarter")) {
+      return { toolCalls: [toolCall("redeem_free_quarter", {})] };
     }
     if (
       /\b(dealers?|quotes?|negotiate|buying pass)\b/i.test(text) &&
