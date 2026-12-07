@@ -183,25 +183,34 @@ export function creditLine(input: { date: string; paidCents: number | undefined 
   const offer = `Your Buying Pass comes with a free quarter of ${planName("owner_small")}. Start it any time until ${input.date}`;
   return input.paidCents === undefined
     ? `${offer}.`
-    : `${offer}, and $${(input.paidCents / 100).toLocaleString("en-US")} comes off your next payment.`;
+    : `${offer}, and $${(input.paidCents / 100).toLocaleString("en-US")} comes off your next bill.`;
+}
+
+/**
+ * For a buyer whose last payment failed (the subscription is `past_due` or `unpaid`): the quarter
+ * waits, and the card is changed first. No button.
+ */
+export function creditCardFirstLine(date: string): string {
+  return `Your Buying Pass comes with a free quarter of ${planName("owner_small")}, yours to start until ${date}. Your last payment did not go through, so change your card first, then start it here.`;
 }
 
 /** For a buyer who pays and whose plan is set to end: the quarter waits. */
 export function creditWaitsLine(date: string): string {
-  return `Your Buying Pass comes with a free quarter of ${planName("owner_small")}, yours to start until ${date}. Keep your plan to take it off your next payment, or start it here once your plan has ended.`;
+  return `Your Buying Pass comes with a free quarter of ${planName("owner_small")}, yours to start until ${date}. Keep your plan to take it off your next bill, or start it here once your plan has ended.`;
 }
 
 /** While a free quarter for a buyer who pays is being put on their next payment. */
 export const CREDIT_PENDING_LINE =
-  "Your free quarter from the Buying Pass is being taken off your next payment.";
+  "Your free quarter from the Buying Pass is being checked. Once it is confirmed, it comes off your next bill.";
 
 /**
  * Over the four "Get" buttons for a buyer whose plan came with a Buying Pass and ends far enough off
  * for the checkout to put the first payment there (CHECKOUT_TRIAL_MIN_HOURS in
- * src/billing/service.ts): what was decided with Stripe's `trial_end`, said in one sentence.
+ * src/billing/service.ts): what was decided with Stripe's `trial_end`, which only the plan the grant
+ * covers is given, and that the larger plan is charged at once.
  */
 export function firstPaymentLine(date: string): string {
-  return `If you choose a plan now, your first payment is on ${date}, when your free quarter from the Buying Pass ends.`;
+  return `If you choose ${planName("owner_small")} now, your first payment is on ${date}, when your free quarter from the Buying Pass ends. ${planName("owner_household")} is charged when you choose it.`;
 }
 
 /** How far off a grant's end must be for the page to say the first payment falls there, in hours. */
@@ -351,6 +360,16 @@ function creditBlock(view: AccountView, token: string): string {
   }
   const date = planDate(credit.lapsesAt, view.now, view.timezone);
   const paying = view.plan.stored !== "free";
+  // As the redeem refuses (src/billing/pass-credit.ts): a failed payment comes first.
+  if (
+    view.billing.connected &&
+    (view.billing.status === "past_due" || view.billing.status === "unpaid")
+  ) {
+    return `
+<div class="kt-account__manage">
+<p class="kt-account__desc">${escapeHtml(creditCardFirstLine(date))}</p>
+</div>`;
+  }
   if (paying && view.billing.endsAtPeriodEnd) {
     return `
 <div class="kt-account__manage">

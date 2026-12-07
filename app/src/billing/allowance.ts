@@ -142,6 +142,38 @@ export function allowanceGate(deps: AllowanceDeps): MessageGate {
   };
 }
 
+/** Whether a message is, whole, one of MANAGE_PLAN_WORDS. */
+export function isManagePlanWords(body: string): boolean {
+  return (MANAGE_PLAN_WORDS as readonly string[]).includes(wholeMessage(body));
+}
+
+/**
+ * The gate that answers MANAGE_PLAN_WORDS before the members gate (docs/billing.md, rule 11), so a
+ * buyer whose subscription the provider stopped retrying (`unpaid`, stored as Free, so no member)
+ * can still reach the page that changes the card or cancels. It acts on those whole messages only,
+ * through the same registered command the allowance gate runs: every other text, and these words
+ * when the command hands them back, go on to the members gate, and the model stays behind it.
+ */
+export function planCommandsGate(deps: Pick<AllowanceDeps, "commands">): MessageGate {
+  return {
+    name: "plan_commands",
+    async check(input): Promise<GateAnswer> {
+      if (!isManagePlanWords(input.message.body)) {
+        return "go_on";
+      }
+      const command = deps.commands.find(input.message.body);
+      if (!command) {
+        return "go_on";
+      }
+      const plan = await input.scope.run(async (tx) => {
+        const [customer] = await tx.select({ plan: customers.plan }).from(customers).limit(1);
+        return customer?.plan ?? "free";
+      });
+      return (await command({ ...input, plan })) === "done" ? "handled" : "go_on";
+    },
+  };
+}
+
 /**
  * The whole messages that text a buyer a sign-in link to their account page, where a plan is
  * cancelled, kept or given a new card, at every point in the month. A bare "cancel" is not one:

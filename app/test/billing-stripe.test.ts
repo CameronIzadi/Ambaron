@@ -13,6 +13,7 @@ import {
   readStripeEvent,
   STRIPE_API_VERSION,
   StripePayments,
+  TRIAL_METADATA_KEY,
   verifyStripeSignature,
 } from "../src/billing/stripe.js";
 import { PAYMENT_PAGE_HOSTS, redactInbound } from "../src/secrets/redact.js";
@@ -346,8 +347,34 @@ describe("the Stripe adapter", () => {
   const answering = (status: number, body: unknown, sent: Sent[]) =>
     (async (url: unknown, init?: RequestInit) => {
       sent.push({ url: String(url), init: init ?? {} });
-      return new Response(typeof body === "string" ? body : JSON.stringify(body), { status });
+      return new Response(
+        typeof body === "string" ? body : JSON.stringify(echoMetadata(String(url), init, body)),
+        { status },
+      );
     }) as typeof fetch;
+  /**
+   * As Stripe, a made checkout answers with the metadata it was made with, unless the test's own
+   * answer says what its metadata is.
+   */
+  const echoMetadata = (url: string, init: RequestInit | undefined, body: unknown): unknown => {
+    if (
+      !url.endsWith("/v1/checkout/sessions") ||
+      init?.method !== "POST" ||
+      typeof body !== "object" ||
+      body === null ||
+      "metadata" in body
+    ) {
+      return body;
+    }
+    const metadata: Record<string, string> = {};
+    for (const [key, value] of new URLSearchParams(String(init.body))) {
+      const named = /^metadata\[(.+)\]$/.exec(key);
+      if (named?.[1]) {
+        metadata[named[1]] = value;
+      }
+    }
+    return { ...body, metadata };
+  };
   const adapter = (send: typeof globalThis.fetch) =>
     new StripePayments({
       secretKey: "sk_test_123",
@@ -498,6 +525,7 @@ describe("the Stripe adapter", () => {
       sessionId: "cs_test_abc",
       expiresAt: new Date(EXPIRES * 1000),
       priceId: "price_SmallQ",
+      trialEnd: null,
     });
     expect(sent).toHaveLength(1);
     expect(sent[0]?.url).toBe("https://api.stripe.com/v1/checkout/sessions");
@@ -509,8 +537,9 @@ describe("the Stripe adapter", () => {
     const form = new URLSearchParams(String(sent[0]?.init.body));
     expect(form.get("mode")).toBe("subscription");
     expect(form.get("line_items[0][price]")).toBe("price_SmallQ");
-    // No trial unless one is asked for.
+    // No trial unless one is asked for, and the session says so.
     expect(form.has("subscription_data[trial_end]")).toBe(false);
+    expect(form.get(`metadata[${TRIAL_METADATA_KEY}]`)).toBe("none");
     expect(form.get("line_items[0][quantity]")).toBe("1");
     expect(form.get("client_reference_id")).toBe(CUSTOMER);
     expect(form.get(`subscription_data[metadata][${CUSTOMER_METADATA_KEY}]`)).toBe(CUSTOMER);
@@ -621,6 +650,23 @@ describe("the Stripe adapter", () => {
     });
     const form = new URLSearchParams(String(sent[0]?.init.body));
     expect(form.get("subscription_data[trial_end]")).toBe(String(Date.UTC(2027, 2, 1, 12) / 1000));
+    // The same time goes in the session's metadata, where a read of the session shows it.
+    expect(form.get(`metadata[${TRIAL_METADATA_KEY}]`)).toBe(
+      String(Date.UTC(2027, 2, 1, 12) / 1000),
+    );
+    // An answer whose metadata does not name the time asked for is not taken.
+    for (const metadata of [{}, { [TRIAL_METADATA_KEY]: "none" }, { [TRIAL_METADATA_KEY]: "1" }]) {
+      await expect(
+        adapter(answering(200, { ...made, metadata }, [])).createCheckout({
+          ...SMALL_QUARTER,
+          customerRef: CUSTOMER,
+          idempotencyKey: "k",
+          providerCustomerId: "cus_Bound1",
+          trialEnd: new Date("2027-03-01T12:00:00.750Z"),
+        }),
+        JSON.stringify(metadata),
+      ).rejects.toThrow("Stripe's checkout answer could not be read");
+    }
     for (const trialEnd of [new Date(Number.NaN), new Date(0), new Date(-5000)]) {
       await expect(
         stripe.createCheckout({
@@ -870,7 +916,26 @@ describe("the Stripe adapter", () => {
     expect(await adapter(answering(200, session(), sent)).readCheckout(asked)).toEqual({
       status: "open",
       url: "https://checkout.stripe.com/c/pay/cs_test_abc",
+      trialEnd: undefined,
     });
+    // The first charge's time is read from the session's own metadata: a time, at once, or not
+    // known when it names neither.
+    const trialOf = async (metadata: unknown) => {
+      const read = await adapter(answering(200, session({ metadata }), [])).readCheckout(asked);
+      return read.status === "open" ? read.trialEnd : "not open";
+    };
+    expect(await trialOf({ [TRIAL_METADATA_KEY]: "1803988800" })).toEqual(
+      new Date(1_803_988_800_000),
+    );
+    expect(await trialOf({ [TRIAL_METADATA_KEY]: "none" })).toBeNull();
+    for (const metadata of [
+      null,
+      {},
+      { [TRIAL_METADATA_KEY]: "soon" },
+      { [TRIAL_METADATA_KEY]: "0" },
+    ]) {
+      expect(await trialOf(metadata), JSON.stringify(metadata)).toBeUndefined();
+    }
     expect(sent[0]?.url).toBe("https://api.stripe.com/v1/checkout/sessions/cs_test_abc");
     expect(sent[0]?.init.method).toBe("GET");
     expect(sent[0]?.init.body).toBeUndefined();

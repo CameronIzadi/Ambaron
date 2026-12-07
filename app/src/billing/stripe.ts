@@ -154,6 +154,37 @@ const MAX_SIGNATURES = 10;
  */
 export const CUSTOMER_METADATA_KEY = "ambaron_customer";
 
+/**
+ * The metadata key under which a checkout for a plan carries the first charge's time it was made
+ * with: the `subscription_data[trial_end]` in whole seconds, or "none". The Checkout Session object
+ * returns its `metadata` and not its `subscription_data` ("The Checkout Session object" on
+ * docs.stripe.com, read 2026-12-07, lists no subscription_data among its attributes), so this is
+ * how a session read back says when its first payment is taken.
+ */
+export const TRIAL_METADATA_KEY = "ambaron_trial_end";
+
+/** The metadata value of a checkout's first charge's time, as `TRIAL_METADATA_KEY` holds it. */
+export function trialMetadata(trialEnd: Date | null | undefined): string {
+  return trialEnd ? String(Math.floor(trialEnd.getTime() / 1000)) : "none";
+}
+
+/**
+ * The first charge's time a checkout's metadata names: a time, null for "none", or undefined when
+ * it names neither (a checkout made before the key, or not ours), which is never taken as either.
+ */
+export function trialFromMetadata(
+  metadata: Record<string, string> | null | undefined,
+): Date | null | undefined {
+  const value = metadata?.[TRIAL_METADATA_KEY];
+  if (value === "none") {
+    return null;
+  }
+  if (value === undefined || !/^[1-9][0-9]{0,10}$/.test(value)) {
+    return undefined;
+  }
+  return epochSeconds(Number(value)) ?? undefined;
+}
+
 /** Stripe's ids are letters, digits and underscores. Nothing else is stored as one. */
 const STRIPE_ID = /^[A-Za-z0-9_]{1,200}$/;
 
@@ -279,12 +310,25 @@ export class StripePayments implements PaymentsAdapter {
       // The first charge at the end of a plan granted by a purchase: the card is still taken now
       // (payment_method_collection's default, "always"), and nothing is charged before then.
       ...(trialEnd === undefined ? {} : { "subscription_data[trial_end]": String(trialEnd) }),
+      // The same time where a session read back shows it (TRIAL_METADATA_KEY).
+      [`metadata[${TRIAL_METADATA_KEY}]`]: trialMetadata(input.trialEnd),
     });
     const answer = await this.post("/v1/checkout/sessions", form, input.idempotencyKey);
     const read = z
-      .object({ id: z.string().regex(STRIPE_ID), url: z.string(), expires_at: z.unknown() })
+      .object({
+        id: z.string().regex(STRIPE_ID),
+        url: z.string(),
+        expires_at: z.unknown(),
+        metadata: z.record(z.string(), z.string()).nullable().optional(),
+      })
       .safeParse(answer);
     if (!read.success) {
+      throw new PaymentsError("Stripe's checkout answer could not be read");
+    }
+    // The first charge's time is the session's own, as Stripe answers it, and must be the one asked.
+    const madeTrial = trialFromMetadata(read.data.metadata);
+    const askedTrial = trialEnd === undefined ? null : new Date(trialEnd * 1000);
+    if (madeTrial === undefined || madeTrial?.getTime() !== askedTrial?.getTime()) {
       throw new PaymentsError("Stripe's checkout answer could not be read");
     }
     const url = paymentPage(read.data.url);
@@ -296,7 +340,7 @@ export class StripePayments implements PaymentsAdapter {
     if (!expiresAt) {
       throw new PaymentsError("Stripe's checkout answer could not be read");
     }
-    return { url, sessionId: read.data.id, expiresAt, priceId };
+    return { url, sessionId: read.data.id, expiresAt, priceId, trialEnd: madeTrial ?? null };
   }
 
   /**
@@ -358,7 +402,7 @@ export class StripePayments implements PaymentsAdapter {
     if (!url) {
       throw new PaymentsError("Stripe's checkout answer could not be read");
     }
-    return { status: "open", url };
+    return { status: "open", url, trialEnd: trialFromMetadata(read.data.metadata) };
   }
 
   /**
@@ -1440,6 +1484,7 @@ const PlanSession = z.object({
   status: z.enum(["open", "complete", "expired"]).nullable(),
   customer: CustomerField,
   url: z.string().nullish(),
+  metadata: z.record(z.string(), z.string()).nullable().optional(),
 });
 
 /** Stripe's answer to making a card set-up. */

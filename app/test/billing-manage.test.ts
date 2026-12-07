@@ -913,6 +913,51 @@ describe("one checkout for a plan, from the account page", () => {
     });
   });
 
+  it("reuses an open checkout only when its first charge's time matches, and gives back the time the session holds", async () => {
+    const h = harness(database, { script: replyOnce("hi") });
+    const who = await bought(h);
+    const cus = FakePayments.customerIdFor(who.customerId);
+    fake(h).present.set(cus, { plan: "free", providerSubscriptionId: null, status: "none" });
+    // Opened before the quarter is redeemed: charged at once, and no day is given.
+    const before = await checkoutFor(h, who.customerId);
+    expect(before).toEqual({ kind: "page", url: fake(h).checkouts[0]?.url });
+    const first = fake(h).checkouts[0]?.sessionId ?? "";
+    // The quarter is redeemed, and the same plan and term are asked for again.
+    const redeemed = await h.ambaron.billing.redeemCredit(who.customerId);
+    if (redeemed.kind !== "granted") {
+      throw new Error("no quarter was granted");
+    }
+    const after = await checkoutFor(h, who.customerId);
+    // The open session with no trial was expired, not handed back under the quarter's date.
+    expect(fake(h).planCheckoutsExpired).toEqual([first]);
+    expect(fake(h).checkouts).toHaveLength(2);
+    const second = fake(h).checkouts[1];
+    expect(second?.trialEnd).toEqual(redeemed.endsAt);
+    const held = new Date(Math.floor(redeemed.endsAt.getTime() / 1000) * 1000);
+    expect(after).toEqual({ kind: "page", url: second?.url, firstPaymentAt: held });
+    // Asked again with the same terms: the same session, and its own time read back from it.
+    expect(await checkoutFor(h, who.customerId)).toEqual(after);
+    expect(fake(h).checkouts).toHaveLength(2);
+  });
+
+  it("puts no trial on a checkout for the household plan during a grant, which covers only the smaller plan", async () => {
+    const h = harness(database, { script: replyOnce("hi") });
+    const who = await bought(h);
+    expect((await h.ambaron.billing.redeemCredit(who.customerId)).kind).toBe("granted");
+    const cus = FakePayments.customerIdFor(who.customerId);
+    fake(h).present.set(cus, { plan: "free", providerSubscriptionId: null, status: "none" });
+    for (const term of ["quarter", "year"] as const) {
+      const old = fake(h).checkouts.at(-1)?.sessionId;
+      if (old) {
+        fake(h).checkoutStates.set(old, "expired");
+      }
+      expect(
+        (await h.ambaron.billing.planCheckout(who.customerId, "owner_household", term)).kind,
+      ).toBe("page");
+      expect(fake(h).checkouts.at(-1)?.trialEnd, term).toBeUndefined();
+    }
+  });
+
   it("makes none blind when the last one cannot be read", async () => {
     const h = harness(database, { script: replyOnce("hi") });
     const { customerId } = await freeBuyer(h);

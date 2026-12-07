@@ -1598,6 +1598,8 @@ describe("the run role's rights on what listings, searches and plans need", () =
     ).toEqual(
       [
         "customer_id",
+        // For the free quarter's one check of eligibility (src/billing/pass-credit.ts).
+        "disputed_at",
         "end_asked_at",
         "end_asked_reason",
         "end_reason",
@@ -1644,6 +1646,8 @@ describe("the run role's rights on what listings, searches and plans need", () =
           startsAt: passes.startsAt,
           endsAt: passes.endsAt,
           endedAt: passes.endedAt,
+          // Since migration 0073, for the free quarter's one check of eligibility.
+          disputedAt: passes.disputedAt,
         })
         .from(passes),
     );
@@ -1660,7 +1664,6 @@ describe("the run role's rights on what listings, searches and plans need", () =
       () => scope.run((tx) => tx.select({ cents: passes.refundedCents }).from(passes)),
       () => scope.run((tx) => tx.select({ cents: passes.refundAmountCents }).from(passes)),
       () => scope.run((tx) => tx.select({ id: passes.providerRefundId }).from(passes)),
-      () => scope.run((tx) => tx.select({ disputed: passes.disputedAt }).from(passes)),
       () => scope.run((tx) => tx.update(passes).set({ endAskedReason: null, endAskedAt: null })),
       () => scope.run((tx) => tx.insert(passes).values(passFor(scope.customerId))),
       () => scope.run((tx) => tx.update(passes).set({ status: "ended" })),
@@ -3508,9 +3511,23 @@ describe("the Buying Pass's free quarter and the plans it grants", () => {
     ] as const) {
       expect(await change(set), label).toContain("a credit keeps its customer, pass and dates");
     }
+    // An attempt at a balance credit is counted once as it starts, and at no other time.
+    for (const [label, set] of [
+      ["started, not counted", { redeemStartedAt: new Date() }],
+      ["started, counted twice", { redeemStartedAt: new Date(), balanceAttempts: 2 }],
+      ["counted, not started", { balanceAttempts: 1 }],
+    ] as const) {
+      expect(await change(set), label).toContain(
+        "an attempt at a balance credit is counted once, as it starts",
+      );
+    }
     // While unredeemed, the owner records a balance credit asked for and a reminder.
-    expect(await change({ redeemStartedAt: new Date(), remindedAt: new Date() })).toBe(
-      "nothing was refused",
+    expect(
+      await change({ redeemStartedAt: new Date(), balanceAttempts: 1, remindedAt: new Date() }),
+    ).toBe("nothing was refused");
+    // An open attempt's count stays as it is until the attempt is closed.
+    expect(await change({ balanceAttempts: 0 })).toContain(
+      "an attempt at a balance credit is counted once, as it starts",
     );
     expect(
       await change({ redeemedAt: new Date(), redeemedAs: "balance", providerRef: "cbtxn_test_1" }),

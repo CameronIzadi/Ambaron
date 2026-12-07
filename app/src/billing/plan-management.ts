@@ -74,8 +74,11 @@ export type PlanChangeOutcome =
 
 /** A checkout for a plan, asked for from the account page by a buyer with no paid plan. */
 export type PlanCheckout =
-  /** The provider's own checkout page. */
-  | { kind: "page"; url: string }
+  /**
+   * The provider's own checkout page, and when its first charge is taken when that is not at once,
+   * as the provider holds it for this very checkout (never worked out from the buyer's grant).
+   */
+  | { kind: "page"; url: string; firstPaymentAt?: Date }
   /**
    * The provider says this buyer already has a subscription for a plan: one that gives it (a paid
    * one, or one whose payment Stripe is retrying), or one Stripe stopped retrying that may still

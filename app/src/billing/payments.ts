@@ -279,6 +279,8 @@ export interface MadeCheckout {
   expiresAt: Date;
   /** The provider's id of the price it is for (`planPriceId`). */
   priceId: string;
+  /** When its first charge is taken, as the provider answered it: null for at once. */
+  trialEnd: Date | null;
 }
 
 /**
@@ -289,7 +291,15 @@ export interface MadeCheckout {
  * - "expired": it can no longer be paid, and was not.
  */
 export type CheckoutPresent =
-  | { status: "open"; url: string }
+  | {
+      status: "open";
+      url: string;
+      /**
+       * When its first charge is taken, as the provider holds it: a time, null for at once, or
+       * undefined when the provider's answer does not say (then it is never reused).
+       */
+      trialEnd: Date | null | undefined;
+    }
   | { status: "complete" }
   | { status: "expired" };
 
@@ -362,6 +372,11 @@ export interface CheckoutReturn {
  * browser reads as another host. Anything else is refused in fixed words before a request is
  * made, by the Stripe adapter and the stand-in alike.
  */
+/** A checkout's first charge's time as Stripe holds it, in whole seconds; null for at once. */
+function wholeSeconds(at: Date | undefined): Date | null {
+  return at === undefined ? null : new Date(Math.floor(at.getTime() / 1000) * 1000);
+}
+
 export function checkReturnPath(path: string): string {
   if (!/^\/(?![/\\])[!-~]*$/.test(path) || path.includes("\\") || path.length > 200) {
     throw new PaymentsError("a checkout's return path is not a path on our own site");
@@ -710,6 +725,7 @@ export class FakePayments implements PaymentsAdapter {
         sessionId: earlier.sessionId,
         expiresAt: earlier.expiresAt,
         priceId,
+        trialEnd: wholeSeconds(earlier.trialEnd),
       };
     }
     const sessionId = `cs_test_${randomBytes(16).toString("hex")}`;
@@ -720,7 +736,7 @@ export class FakePayments implements PaymentsAdapter {
     );
     this.checkouts.push({ ...input, priceId, url, sessionId, expiresAt });
     this.checkoutStates.set(sessionId, "open");
-    return { url, sessionId, expiresAt, priceId };
+    return { url, sessionId, expiresAt, priceId, trialEnd: wholeSeconds(input.trialEnd) };
   }
 
   async expirePlanCheckout(input: {
@@ -756,7 +772,9 @@ export class FakePayments implements PaymentsAdapter {
     if (made.providerCustomerId !== input.providerCustomerId) {
       throw new PaymentsError("the checkout is not for the buyer's provider customer");
     }
-    return state === "open" ? { status: "open", url: made.url } : { status: state };
+    return state === "open"
+      ? { status: "open", url: made.url, trialEnd: wholeSeconds(made.trialEnd) }
+      : { status: state };
   }
 
   /**

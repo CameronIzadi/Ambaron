@@ -17,6 +17,7 @@ import {
 import { createAmbaron } from "../src/app.js";
 import type { CreditRedeemed } from "../src/billing/pass-credit.js";
 import type { FakePayments } from "../src/billing/payments.js";
+import { TRIAL_METADATA_KEY } from "../src/billing/stripe.js";
 import { LINK_REPLY_FIRST, reportRedeemed } from "../src/billing/tools.js";
 import type { PlanLinks } from "../src/billing/types.js";
 import {
@@ -566,7 +567,7 @@ describe("redeem_free_quarter", () => {
         {
           ok: true,
           status: "credited",
-          note: "The buyer already pays for a plan, so the free quarter was put on their account as $29 off their next payment. Tell them so.",
+          note: "The buyer already pays for a plan, so the free quarter was put on their account as $29 that comes off their next bill. Tell them so.",
         },
       ],
       [
@@ -594,6 +595,14 @@ describe("redeem_free_quarter", () => {
         },
       ],
       [
+        { kind: "card_first" },
+        {
+          ok: false,
+          status: "card_first",
+          note: "The buyer's last payment for their plan did not go through, so the free quarter was not used. Tell them to change their card on their account page first, and then start it.",
+        },
+      ],
+      [
         { kind: "not_confirmed" },
         {
           ok: false,
@@ -606,20 +615,29 @@ describe("redeem_free_quarter", () => {
       expect(reportRedeemed(result), result.kind).toEqual(told);
     }
     // A balance credit is said in whole dollars, from the cents code was given.
-    expect(reportRedeemed({ kind: "credited", cents: 4_900 }).note).toContain("$49 off");
+    expect(reportRedeemed({ kind: "credited", cents: 4_900 }).note).toContain("$49 that comes off");
   });
 
   it("redeems for the buyer of the run and no one else, and texts nothing itself", async () => {
     const h = harness(database, { script: planScript });
     const phone = newPhone();
     await h.text(phone, "hello");
-    const { customerId } = await h.scopeFor(phone);
+    const scope = await h.scopeFor(phone);
+    const { customerId } = scope;
+    const eventsOfRuns = () =>
+      scope
+        .run((tx) => tx.select({ eventId: runs.eventId }).from(runs))
+        .then((rows) => rows.map((row) => row.eventId));
+    const before = await eventsOfRuns();
     const redeem = vi.spyOn(h.ambaron.plans as Required<PlanLinks>, "redeemCredit");
     const sent = h.messaging.bodies(phone).length;
     await h.text(phone, "start my free quarter");
     // A buyer with no Buying Pass has no free quarter: the model is told so.
     expect(planOutputs(h)).toContainEqual(expect.objectContaining({ ok: false, status: "none" }));
-    expect(redeem.mock.calls).toEqual([[customerId]]);
+    // Keyed to the run's own event, so a retry of the event takes no second credit.
+    const added = (await eventsOfRuns()).filter((eventId) => !before.includes(eventId));
+    expect(new Set(added).size).toBe(1);
+    expect(redeem.mock.calls).toEqual([[customerId, added[0]]]);
     // The tool itself texts nothing: telling the buyer is the model's, in its own words.
     expect(h.messaging.bodies(phone).slice(sent)).toEqual([]);
   });
@@ -711,6 +729,8 @@ describe("payments at start", () => {
                 status: "open",
                 customer: "cus_Made1",
                 url: "https://checkout.stripe.com/c/pay/cs_test_x",
+                // Made with no deferred first charge, as the create below asked.
+                metadata: { [TRIAL_METADATA_KEY]: "none" },
               }),
             );
           }
@@ -722,6 +742,8 @@ describe("payments at start", () => {
               url: "https://checkout.stripe.com/c/pay/cs_test_x",
               // A day from the real clock, which this app runs on.
               expires_at: Math.floor(Date.now() / 1000) + 24 * 60 * 60,
+              // Stripe answers a create with the metadata it was given.
+              metadata: { [TRIAL_METADATA_KEY]: form.get(`metadata[${TRIAL_METADATA_KEY}]`) },
             }),
           );
         }) as typeof fetch,

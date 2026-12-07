@@ -13,7 +13,12 @@ import { ensureCustomerConversation } from "../db/queries.js";
 import { customerScope } from "../db/scope.js";
 import type { Vault } from "../secrets/vault.js";
 import type { PlanSettings } from "./entitlements.js";
-import { type CreditRedeemed, redeemPassCredit } from "./pass-credit.js";
+import {
+  type CreditDeps,
+  type CreditRedeemed,
+  redeemPassCredit,
+  settlePassCredits,
+} from "./pass-credit.js";
 import {
   CARD_SETUP_ID,
   type CardSetupState,
@@ -155,6 +160,24 @@ function holdsSubscription(present: PresentState): boolean {
 }
 
 /**
+ * Whether a checkout read back takes its first charge when this one would: the same time in whole
+ * seconds, or both at once. A session whose time is not known (undefined) is never the same.
+ */
+function sameTrial(held: Date | null | undefined, wanted: Date | undefined): boolean {
+  if (held === undefined) {
+    return false;
+  }
+  const want = wanted === undefined ? null : Math.floor(wanted.getTime() / 1000);
+  const have = held === null ? null : Math.floor(held.getTime() / 1000);
+  return want === have;
+}
+
+/** The page of a checkout, with its first charge's time when that is not at once. */
+function pageOf(url: string, trialEnd: Date | null): CheckoutMade {
+  return trialEnd ? { kind: "page", url, firstPaymentAt: trialEnd } : { kind: "page", url };
+}
+
+/**
  * Which change of a plan the account page asked for, each its own form: "end" (cancel a plan that
  * renews), "keep" (keep it) and "now" (cancel a subscription whose payment failed: past_due or
  * unpaid). Each acts only on the kind of subscription it was shown for.
@@ -173,7 +196,7 @@ interface Unresolved {
 
 /** What the one way to a checkout for a plan came to (`planCheckoutFor`). */
 type CheckoutMade =
-  | { kind: "page"; url: string }
+  | { kind: "page"; url: string; firstPaymentAt?: Date }
   | { kind: "has_subscription" }
   /** The plan and term have no price. */
   | { kind: "off" }
@@ -307,6 +330,17 @@ export class Billing implements BillingEvents, Omit<PlanLinks, "accountLink">, P
     const payments = this.deps.payments;
     if (!payments) {
       return done;
+    }
+    // First the free quarters whose balance credit is being checked: each is settled by reading
+    // the provider, never asked for again (src/billing/pass-credit.ts). A failure is logged and
+    // leaves the plans' asks below to run.
+    try {
+      await settlePassCredits(this.creditDeps(), { limit: RECONCILE_BATCH });
+    } catch (error) {
+      const kind = error instanceof Error ? error.constructor.name : typeof error;
+      console.error(
+        `billing: the free quarters being checked could not be read, and the next housekeeping reads them again (${/^\w{1,60}$/.test(kind) ? kind : "Error"})`,
+      );
     }
     const due = await reconcileDue(this.deps.db, {
       provider: payments.name,
@@ -506,15 +540,16 @@ export class Billing implements BillingEvents, Omit<PlanLinks, "accountLink">, P
    * page's press and the redeem_free_quarter tool. The customer id is always the caller's own
    * scope's or session's, never a model's or a form's.
    */
-  redeemCredit(customerId: string): Promise<CreditRedeemed> {
-    return redeemPassCredit(
-      {
-        db: this.deps.db,
-        payments: this.deps.payments,
-        cents: this.deps.settings.OWNER_SMALL_QUARTER_DOLLARS * 100,
-      },
-      customerId,
-    );
+  redeemCredit(customerId: string, eventId?: string): Promise<CreditRedeemed> {
+    return redeemPassCredit(this.creditDeps(), customerId, eventId);
+  }
+
+  private creditDeps(): CreditDeps {
+    return {
+      db: this.deps.db,
+      payments: this.deps.payments,
+      cents: this.deps.settings.OWNER_SMALL_QUARTER_DOLLARS * 100,
+    };
   }
 
   /**
@@ -571,7 +606,9 @@ export class Billing implements BillingEvents, Omit<PlanLinks, "accountLink">, P
     let trialEnd: Date | undefined;
     try {
       stored = await storedPlanCheckout(this.deps.db, target);
-      trialEnd = await this.trialEndFor(customerId);
+      // Only the plan the grant covers waits for the grant's end: a checkout for the larger plan
+      // during a grant is charged at once, so its higher tier is never had unpaid.
+      trialEnd = plan === "owner_small" ? await this.trialEndFor(customerId) : undefined;
     } catch {
       return failed("the stored checkout or grant could not be read");
     }
@@ -598,15 +635,20 @@ export class Billing implements BillingEvents, Omit<PlanLinks, "accountLink">, P
         return { kind: "has_subscription" };
       }
       if (state.status === "open") {
-        if (stored.priceId === priceId) {
-          return { kind: "page", url: state.url };
+        // Reused only for the same price and the same first charge's time, as the session read
+        // back says it (finding H4 of the review of 2026-12-07: a session made before a free
+        // quarter was redeemed, with no trial, was handed back under the quarter's date).
+        if (stored.priceId === priceId && sameTrial(state.trialEnd, trialEnd)) {
+          return pageOf(state.url, state.trialEnd ?? null);
         }
-        // Open for another plan or term: expired first, so the buyer never holds two payable
-        // checkouts. Stripe refuses one that is no longer open, and then nothing is made.
+        // Open for another plan, term or first charge: expired first, so the buyer never holds two
+        // payable checkouts. Stripe refuses one that is no longer open, and then nothing is made.
         try {
           await payments.expirePlanCheckout({ providerCustomerId, sessionId: stored.id });
         } catch {
-          return failed("the last checkout, for another price, could not be expired");
+          return failed(
+            "the last checkout, for another price or first charge, could not be expired",
+          );
         }
       }
     }
@@ -651,7 +693,7 @@ export class Billing implements BillingEvents, Omit<PlanLinks, "accountLink">, P
       // Another press stored a newer checkout meanwhile: that one is the buyer's, not this.
       return failed("another checkout was stored meanwhile");
     }
-    return { kind: "page", url: made.url };
+    return pageOf(made.url, made.trialEnd);
   }
 
   async cardSetup(customerId: string): Promise<CardSetup> {

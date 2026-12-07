@@ -29,7 +29,12 @@ import { Alerts } from "./alerts/runner.js";
 import { type ChatHealthRecorded, recordChatHealth, unaskedTextsSwitch } from "./alerts/store.js";
 import type { AlertRunner } from "./alerts/types.js";
 import { Approvals } from "./approvals/service.js";
-import { allowanceGate, registerPlanCommands, WholeMessageCommands } from "./billing/allowance.js";
+import {
+  allowanceGate,
+  planCommandsGate,
+  registerPlanCommands,
+  WholeMessageCommands,
+} from "./billing/allowance.js";
 import { usePassCredits } from "./billing/pass-credit.js";
 import { heldNoticesGate, passEndGate } from "./billing/pass-end-gate.js";
 import { passOutreach } from "./billing/pass-outreach.js";
@@ -891,7 +896,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     hasProviderCustomer: (customerId) => billing.hasProviderCustomer(customerId),
     refresh: (customerId) => billing.refresh(customerId),
     accountLink: (input) => account.accountLink(input),
-    redeemCredit: (customerId) => billing.redeemCredit(customerId),
+    redeemCredit: (customerId, eventId) => billing.redeemCredit(customerId, eventId),
   };
   const deletions = new Deletions({
     db,
@@ -1009,6 +1014,10 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     // after the pass's end gate, so its question is answered first when it is the text before, and
     // before the allowance, so a buyer past their month's messages can still answer.
     ...(replyAsks ? [replyAskGate({ ...gateDeps, asks: replyAsks })] : []),
+    // The whole-message plan commands ("manage plan", "cancel my subscription" and the rest):
+    // before the members gate, so a buyer whose subscription the provider stopped retrying, who is
+    // stored as Free and so no member, can still reach the page that changes the card or cancels.
+    planCommandsGate({ commands }),
     // Texting is for members: anyone else gets one fixed line a day and no model, after every
     // question above has had its answer and before the allowance (src/account/members-gate.ts).
     membersGate({ ...gateDeps, mayTextFor }),

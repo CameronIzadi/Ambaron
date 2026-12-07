@@ -16,6 +16,7 @@
 // the provider answered. It never says the plan is as it was, since billing asks the provider
 // again after every request and the account page shows what it last reported.
 
+import { planName } from "../billing/plan-names.js";
 import type { PlanTerm } from "../billing/prices.js";
 import { escapeHtml } from "../site/html.js";
 import { sitePage } from "../site/layout.js";
@@ -48,18 +49,23 @@ ${actions(BACK)}`,
 
 /**
  * What the checkout panel says of the plan and its price: "$29 every 3 months" or "$89 a year",
- * then, for a buyer whose granted plan ends far enough off, when the first payment is taken.
+ * then, for a checkout whose first payment waits for the end of a granted plan, when it is taken;
+ * or, for a checkout of a larger plan during a grant (`chargedDuringGrant`), that the grant does not
+ * cover it and the first payment is taken at once.
  */
 export function checkoutLead(input: {
   priceDollars: number;
   term: PlanTerm;
   firstPaymentOn?: string | undefined;
+  chargedDuringGrant?: boolean | undefined;
 }): string {
   const price = `$${input.priceDollars.toLocaleString("en-US")} ${termWords(input.term)}`;
   const first =
-    input.firstPaymentOn === undefined
-      ? ""
-      : ` Your first payment is on ${input.firstPaymentOn}, when your free quarter from the Buying Pass ends.`;
+    input.firstPaymentOn !== undefined
+      ? ` Your first payment is on ${input.firstPaymentOn}, when your free quarter from the Buying Pass ends.`
+      : input.chargedDuringGrant
+        ? ` Your free quarter from the Buying Pass covers ${planName("owner_small")} only, so your first payment is taken when you pay.`
+        : "";
   return `${price}.${first} You pay on Stripe's page, and you can cancel on your account page.`;
 }
 
@@ -80,6 +86,7 @@ export function checkoutPage(
     priceDollars: number;
     term: PlanTerm;
     firstPaymentOn?: string | undefined;
+    chargedDuringGrant?: boolean | undefined;
   },
 ): string {
   return signedInPanel(

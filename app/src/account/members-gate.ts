@@ -3,9 +3,9 @@
 // to a text, at most once a day, and nothing else; no model is asked. A number that is no
 // customer's is turned away by the router before any gate, as before.
 //
-// The gate is asked after the opt-out, welcome, help, Google, pass-end and reply-ask gates, so a
-// STOP, HELP, a code's question, a YES and the pass's own questions are still answered, and before
-// the allowance gate and the model (src/app.ts).
+// The gate is asked after the opt-out, welcome, help, Google, pass-end, reply-ask and plan-command
+// gates, so a STOP, HELP, a code's question, a YES, the pass's own questions and "manage plan" are
+// still answered, and before the allowance gate and the model (src/app.ts).
 
 import { and, eq, gte, inArray, notInArray, sql } from "drizzle-orm";
 import type { ActionRow } from "../actions/outbox.js";
