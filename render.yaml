@@ -49,7 +49,7 @@ services:
         value: 26.13.1
       - key: AMBARON_ENV
         value: production
-      # The queue and housekeeping run in the server's own process. No Inngest at launch.
+      # The queue and housekeeping run in the server's own process, the only queue there is.
       - key: QUEUE
         value: inline
       - key: QUEUE_WORKERS

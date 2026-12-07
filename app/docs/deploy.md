@@ -370,9 +370,11 @@ That was Windows and Node 26, not Render's Linux, and a real model's answers are
 
 ## The packages' security advisories
 
-`npm audit` on 2026-11-29 reported seven advisories in what the server installs to run (five moderate, two high) and a few more in development tools that never reach the server. All seven come in through one package, `inngest`: two high ones in the copy of `zod` it carries, and five moderate ones under its telemetry packages. Inngest is not used at launch (`QUEUE=inline`): its code is loaded, its web address is not registered, and nothing outside can reach the parts the advisories are about.
+`npm audit --omit=dev` on 2026-12-07 reported eight advisories in what the server installs to run (one critical, two high, five moderate), all of them brought in by one package, `inngest`: the high one on `inngest` itself and the one on `zod` are about the copy of `zod` 3 it carries, and the rest (`cross-spawn`, `glob`, `minimatch`, `rimraf`, `gaxios`, `gcp-metadata`) sit under its telemetry packages. None of the flagged code was loaded with `QUEUE=inline`, but `inngest` itself was, at every start, because `src/app.ts` imported the adapter.
 
-So nothing is done about them before hosting. Two ways to be rid of them later, both Cameron's to choose: update `inngest` when it ships with the fixed packages, or take the Inngest adapter out of the code, which the hosting decision of 2026-11-29 said to leave in place.
+Inngest was never used at launch, and no release of it could clear them: its newest, 4.27.0 of 2026-11-23, still depends on `zod` 3, for which no fixed release exists, and an override that lifts it to `zod` 4 would quiet the report without changing the array code the SDK runs (inngest-js issue 1845). So on 2026-12-07 the adapter was taken out with its package, its settings (`INNGEST_EVENT_KEY`, `INNGEST_SIGNING_KEY`), its route (`/api/inngest`) and its tests, and `QUEUE` takes `inline` alone: a host still set to `inngest` is refused at the migration step. After it, `npm audit --omit=dev` reports none. The research is `output/research/npm-audit-inngest.md`, which is not committed. The adapter is in git history (the last commit that has it is `6eb5eadc`).
+
+`npm audit` with the development tools reports four moderate advisories under `drizzle-kit`, which writes migrations on a developer's machine and is not installed on the server.
 
 ## Live checks
 
