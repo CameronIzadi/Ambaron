@@ -922,6 +922,31 @@ const Env = z.object({
    */
   BUYER_MAIL_DAILY_MAX: wholeNumber(1, 100_000, 1000),
 
+  // --- The free watch by email (docs/alerts.md, "Alerts by email"). ---
+  /**
+   * The most emails to customers (alerts, a new search's first cars, the paused note, the
+   * reminder of a free quarter) sent in 24 hours, for everyone together, apart from the sign-in
+   * codes' own cap, so that a flood cannot spend the sender's quota or standing with AWS. Past it
+   * an email is not sent, and the cars it would have shown wait for the next check. 1 to 1,000,000.
+   */
+  ALERT_MAIL_DAILY_MAX: wholeNumber(1, 1_000_000, 5000),
+  /**
+   * The sender's postal address, printed in every email to a customer's footer, as CAN-SPAM asks
+   * of a commercial email (15 U.S.C. 7704(a)(5)). One line of 5 to 200 characters, with no line
+   * break. Production refuses to start without it while emails to customers can be sent; outside
+   * production an email with none is not sent.
+   */
+  ALERT_MAIL_POSTAL_ADDRESS: z
+    .string()
+    .regex(/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]{5,200}$/u)
+    .optional(),
+  /**
+   * How many days a customer who gets alerts by email may go with no sign of reading them (a
+   * press of a car's link, a visit to the account while signed in, a change to a search) before
+   * their search is paused, with one email that says so. Opens are never counted. 7 to 365.
+   */
+  MAIL_IDLE_PAUSE_DAYS: wholeNumber(7, 365, 28),
+
   // --- Cars by VIN: the cars a household keeps and the VIN decoder (docs/vehicles.md). ---
   /**
    * Where a VIN is decoded: "nhtsa", NHTSA's public vPIC API, or "stand-in" for made-up answers.
@@ -1673,6 +1698,17 @@ function checkBuyerMailSettings(config: Config): void {
   } else if (config.BUYER_MAIL === "off" && from !== undefined) {
     // An address with nothing to send from it would be ignored in silence.
     throw new SettingsError("BUYER_MAIL_FROM is given, but BUYER_MAIL is off");
+  }
+  if (
+    config.AMBARON_ENV === "production" &&
+    config.BUYER_MAIL !== "off" &&
+    config.ALERT_MAIL_POSTAL_ADDRESS === undefined
+  ) {
+    // Every email to a customer carries the sender's postal address (docs/alerts.md, "Alerts by
+    // email"); with buyer mail on, the free watch emails its alerts.
+    throw new SettingsError(
+      "production needs ALERT_MAIL_POSTAL_ADDRESS while emails to customers can be sent",
+    );
   }
 }
 

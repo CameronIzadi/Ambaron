@@ -194,6 +194,7 @@ describe("paying on the buyer's behalf", () => {
     SES_ACCESS_KEY_ID: "AKIAUNUSEDUNUSED0000",
     SES_SECRET_ACCESS_KEY: "unused-secret",
     BUYER_MAIL_FROM: "signin@example.org",
+    ALERT_MAIL_POSTAL_ADDRESS: "100 Example Street, Miami, FL 33101",
     DATABASE_URL: "postgres://unused",
     AMBARON_VAULT_KEY: Buffer.alloc(32, 7).toString("base64"),
     OPENAI_API_KEY: "unused",
@@ -869,6 +870,7 @@ const PRODUCTION = {
   SES_ACCESS_KEY_ID: "AKIAUNUSEDUNUSED0000",
   SES_SECRET_ACCESS_KEY: "unused-secret",
   BUYER_MAIL_FROM: "signin@example.org",
+  ALERT_MAIL_POSTAL_ADDRESS: "100 Example Street, Miami, FL 33101",
   DATABASE_URL: "postgres://unused",
   AMBARON_VAULT_KEY: Buffer.alloc(32, 7).toString("base64"),
   OPENAI_API_KEY: "unused",
@@ -1975,6 +1977,7 @@ describe("the public address and the website's settings", () => {
     SES_ACCESS_KEY_ID: "AKIAUNUSEDUNUSED0000",
     SES_SECRET_ACCESS_KEY: "unused-secret",
     BUYER_MAIL_FROM: "signin@example.org",
+    ALERT_MAIL_POSTAL_ADDRESS: "100 Example Street, Miami, FL 33101",
     DATABASE_URL: "postgres://unused",
     AMBARON_VAULT_KEY: Buffer.alloc(32, 7).toString("base64"),
     OPENAI_API_KEY: "unused",
@@ -2125,6 +2128,7 @@ describe("production is said, never assumed", () => {
     SES_ACCESS_KEY_ID: "AKIAUNUSEDUNUSED0000",
     SES_SECRET_ACCESS_KEY: "unused-secret",
     BUYER_MAIL_FROM: "signin@example.org",
+    ALERT_MAIL_POSTAL_ADDRESS: "100 Example Street, Miami, FL 33101",
     DATABASE_URL: "postgres://unused",
     AMBARON_VAULT_KEY: Buffer.alloc(32, 7).toString("base64"),
     OPENAI_API_KEY: "unused",
@@ -2187,6 +2191,7 @@ describe("the dealer channel's settings for Amazon SES", () => {
     SES_ACCESS_KEY_ID: "AKIAUNUSEDUNUSED0000",
     SES_SECRET_ACCESS_KEY: "unused-secret",
     BUYER_MAIL_FROM: "signin@example.org",
+    ALERT_MAIL_POSTAL_ADDRESS: "100 Example Street, Miami, FL 33101",
     CLIENT_ADDRESS_HEADER: "true-client-ip",
     DATABASE_URL: "postgres://unused",
     AMBARON_VAULT_KEY: Buffer.alloc(32, 7).toString("base64"),
@@ -2354,6 +2359,7 @@ describe("the settings of the owner's alerts (docs/owner.md)", () => {
     SES_ACCESS_KEY_ID: "AKIAUNUSEDUNUSED0000",
     SES_SECRET_ACCESS_KEY: "unused-secret",
     BUYER_MAIL_FROM: "signin@example.org",
+    ALERT_MAIL_POSTAL_ADDRESS: "100 Example Street, Miami, FL 33101",
     CLIENT_ADDRESS_HEADER: "true-client-ip",
     DATABASE_URL: "postgres://unused",
     AMBARON_VAULT_KEY: Buffer.alloc(32, 7).toString("base64"),
@@ -2504,6 +2510,7 @@ describe("the settings of signing in by email (docs/account.md)", () => {
     SES_ACCESS_KEY_ID: "AKIAUNUSEDUNUSED0000",
     SES_SECRET_ACCESS_KEY: "unused-secret",
     BUYER_MAIL_FROM: "signin@example.org",
+    ALERT_MAIL_POSTAL_ADDRESS: "100 Example Street, Miami, FL 33101",
     CLIENT_ADDRESS_HEADER: "true-client-ip",
     DATABASE_URL: "postgres://unused",
     AMBARON_VAULT_KEY: Buffer.alloc(32, 7).toString("base64"),
@@ -2523,6 +2530,50 @@ describe("the settings of signing in by email (docs/account.md)", () => {
       expect(SETTING_NAMES, name).toContain(name);
       expect(example, name).toContain(`# ${name}=`);
     }
+  });
+
+  it("has the free watch's email settings, their defaults and their bounds, in .env.example", () => {
+    const config = loadConfig(env({}));
+    expect(config.ALERT_MAIL_DAILY_MAX).toBe(5000);
+    expect(config.ALERT_MAIL_POSTAL_ADDRESS).toBeUndefined();
+    expect(config.MAIL_IDLE_PAUSE_DAYS).toBe(28);
+    const example = readFileSync(new URL("../.env.example", import.meta.url), "utf8");
+    expect(example).toContain("# ALERT_MAIL_DAILY_MAX=5000");
+    expect(example).toContain("# MAIL_IDLE_PAUSE_DAYS=28");
+    for (const name of [
+      "ALERT_MAIL_DAILY_MAX",
+      "ALERT_MAIL_POSTAL_ADDRESS",
+      "MAIL_IDLE_PAUSE_DAYS",
+    ]) {
+      expect(SETTING_NAMES, name).toContain(name);
+      expect(example, name).toContain(`# ${name}=`);
+    }
+    const address = "100 Example Street, Suite 1, Miami, FL 33101";
+    expect(loadConfig(env({ ALERT_MAIL_POSTAL_ADDRESS: address })).ALERT_MAIL_POSTAL_ADDRESS).toBe(
+      address,
+    );
+    for (const [name, value] of [
+      ["ALERT_MAIL_DAILY_MAX", "0"],
+      ["MAIL_IDLE_PAUSE_DAYS", "6"],
+      ["MAIL_IDLE_PAUSE_DAYS", "366"],
+      ["ALERT_MAIL_POSTAL_ADDRESS", "1 St"],
+      ["ALERT_MAIL_POSTAL_ADDRESS", "100 Example Street\nMiami"],
+      ["ALERT_MAIL_POSTAL_ADDRESS", "x".repeat(201)],
+    ] as const) {
+      expect(
+        whatItSays(() => loadConfig(env({ [name]: value }))),
+        value,
+      ).toContain(`these settings are not valid: ${name}`);
+    }
+  });
+
+  it("refuses production without a postal address while emails to customers can be sent", () => {
+    const { ALERT_MAIL_POSTAL_ADDRESS: _, ...without } = production;
+    expect(whatItSays(() => loadConfig(env(without)))).toContain(
+      "production needs ALERT_MAIL_POSTAL_ADDRESS while emails to customers can be sent",
+    );
+    // Outside production it is not needed: an email with none is not sent.
+    expect(loadConfig(env(mail)).ALERT_MAIL_POSTAL_ADDRESS).toBeUndefined();
   });
 
   it("takes a day's ceiling from 1 to 100,000 and refuses any other by name", () => {
