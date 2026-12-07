@@ -9,9 +9,13 @@
 
 import { escapeHtml } from "../site/html.js";
 import { sitePage } from "../site/layout.js";
+import { exampleResult } from "./example.js";
+import { markedResult } from "./marks.js";
 import type { CheckRefusal } from "./service.js";
 import type { StoredCheck } from "./store.js";
 import type { CheckKind, Finding } from "./types.js";
+import { cardMarkup, DROP_WORDS, documentMarkup, summaryMarkup } from "./view.js";
+import { findingWords } from "./wording.js";
 
 export const CHECK_PATH = "/check";
 export const RESULT_PATH = "/check/r";
@@ -112,51 +116,106 @@ export const QUOTES_WORDS = {
   button: "Create a free account",
 } as const;
 
-function page(options: { kind: "public" | "private"; title: string; body: string }): string {
+function page(options: {
+  kind: "public" | "private";
+  title: string;
+  body: string;
+  examples?: boolean;
+}): string {
   return sitePage({
     kind: options.kind,
     title: escapeHtml(options.title),
     styles: CHECK_STYLES,
     body: options.body,
+    examples: options.examples === true,
   });
 }
 
 /** The form, with a sentence above it when the last try had no result. */
-export function checkFormPage(refusal?: CheckRefusal): string {
+export function checkFormPage(refusal?: CheckRefusal, asOf: Date = new Date()): string {
   const w = CHECK_PAGE_WORDS;
+  const d = DROP_WORDS;
   const problem =
     refusal === undefined
       ? ""
-      : `<p class="kt-check__problem" role="alert">${escapeHtml(REFUSAL_WORDS[refusal])}</p>`;
+      : `<p class="kt-check__problem kt-up__problem" role="alert">${escapeHtml(REFUSAL_WORDS[refusal])}</p>`;
   return page({
     kind: refusal === undefined ? "public" : "private",
     title: w.title,
-    body: `<section class="kt-check" aria-labelledby="check-h">
-  <div class="wrap kt-check__frame">
-    <h1 class="h1" id="check-h">${escapeHtml(w.heading)}</h1>
-    <p class="lead">${escapeHtml(w.lead)}</p>
+    examples: true,
+    body: `<section class="kt-up" aria-labelledby="check-h">
+  <div class="wrap kt-up__frame">
+    <header class="kt-up__head">
+      <h1 class="kt-up__h1" id="check-h">${escapeHtml(w.heading)}</h1>
+      <p class="kt-up__lead">${escapeHtml(w.lead)}</p>
+    </header>
     ${problem}
-    <form class="kt-check__form" method="post" action="${CHECK_PATH}" enctype="multipart/form-data">
-      <label class="kt-check__label" for="check-pictures">${escapeHtml(w.pictures)}</label>
-      <input class="kt-check__file" id="check-pictures" name="pictures" type="file" multiple accept="image/jpeg,image/png,image/webp" aria-describedby="check-pictures-hint">
-      <p class="kt-check__hint" id="check-pictures-hint">${escapeHtml(w.picturesHint)}</p>
-      <label class="kt-check__label" for="check-link">${escapeHtml(w.link)}</label>
-      <input class="kt-check__input" id="check-link" name="link" type="url" inputmode="url" autocomplete="off" placeholder="https://">
-      <label class="kt-check__label" for="check-zip">${escapeHtml(w.zip)}</label>
-      <input class="kt-check__input kt-check__zip" id="check-zip" name="zip" type="text" inputmode="numeric" autocomplete="postal-code" maxlength="5" aria-describedby="check-zip-hint">
-      <p class="kt-check__hint" id="check-zip-hint">${escapeHtml(w.zipHint)}</p>
-      <fieldset class="kt-check__kind">
-        <legend class="kt-check__label">${escapeHtml(w.kind)}</legend>
-        <label><input type="radio" name="kind" value="car_quote"> ${escapeHtml(w.kindCar)}</label>
-        <label><input type="radio" name="kind" value="repair"> ${escapeHtml(w.kindRepair)}</label>
-        <label><input type="radio" name="kind" value="" checked> ${escapeHtml(w.kindEither)}</label>
-      </fieldset>
-      <button class="btn btn--dark" type="submit">${escapeHtml(w.button)}</button>
-      <p class="kt-check__kept">${escapeHtml(w.kept)}</p>
+    <form class="kt-check__form kt-up__form" method="post" action="${CHECK_PATH}" enctype="multipart/form-data">
+      <div class="kt-up__tool">
+        <div class="kt-drop">
+          <div class="kt-drop__face">
+            <span class="kt-drop__pages" aria-hidden="true"><span></span><span></span><span></span></span>
+            <span class="kt-drop__btn" aria-hidden="true"><span class="kt-drop__plus"></span>${escapeHtml(d.button)}</span>
+            <span class="kt-drop__or" aria-hidden="true">${escapeHtml(d.drop)}</span>
+            <span class="kt-drop__hint" id="check-pictures-hint">${escapeHtml(w.picturesHint)}</span>
+          </div>
+          <label class="sr" for="check-pictures">${escapeHtml(w.pictures)}</label>
+          <input class="kt-drop__input" id="check-pictures" name="pictures" type="file" multiple accept="image/jpeg,image/png,image/webp" aria-describedby="check-pictures-hint">
+          <div class="kt-drop__reading" aria-hidden="true">
+            <span class="kt-drop__skeleton"><i></i><i></i><i></i><i></i></span>
+            <span class="kt-drop__readline">${escapeHtml(d.reading)}</span>
+          </div>
+        </div>
+        ${exampleCards(asOf)}
+      </div>
+      <div class="kt-up__more">
+        <div class="kt-field kt-up__link">
+          <label for="check-link">${escapeHtml(w.link)}</label>
+          <input id="check-link" name="link" type="url" inputmode="url" autocomplete="off" placeholder="https://">
+        </div>
+        <div class="kt-field kt-up__zip">
+          <label for="check-zip">${escapeHtml(w.zip)}</label>
+          <input id="check-zip" name="zip" type="text" inputmode="numeric" autocomplete="postal-code" maxlength="5" aria-describedby="check-zip-hint">
+          <p class="kt-up__note" id="check-zip-hint">${escapeHtml(w.zipHint)}</p>
+        </div>
+        <fieldset class="kt-up__kind">
+          <legend>${escapeHtml(w.kind)}</legend>
+          <label><input type="radio" name="kind" value="car_quote"><span>${escapeHtml(w.kindCar)}</span></label>
+          <label><input type="radio" name="kind" value="repair"><span>${escapeHtml(w.kindRepair)}</span></label>
+          <label><input type="radio" name="kind" value="" checked><span>${escapeHtml(w.kindEither)}</span></label>
+        </fieldset>
+      </div>
+      <div class="kt-up__go">
+        <button class="btn btn--lg kt-up__submit" type="submit">${escapeHtml(w.button)}</button>
+        <p class="kt-up__kept">${escapeHtml(w.kept)}</p>
+      </div>
     </form>
+  </div>
+  <div class="kt-drag" aria-hidden="true">
+    <span class="kt-drag__art"><span></span></span>
+    <span class="kt-drag__line">${escapeHtml(d.dragging)}</span>
   </div>
 </section>`,
   });
+}
+
+/**
+ * What the form shows before anything is chosen, as Photoroom's two tilted cards show a finished
+ * result: the example quote's lines with its mark, and the card of its one check, drawn by the
+ * result page's own functions from code's own findings (example.ts).
+ */
+function exampleCards(asOf: Date): string {
+  const result = exampleResult(asOf);
+  const marked = markedResult(result);
+  const index = result.findings.findIndex((finding) => finding.severity === "check");
+  const finding = result.findings[index];
+  if (finding === undefined) {
+    return "";
+  }
+  const words = findingWords(finding);
+  const only = { ...marked, marks: marked.marks.map((ids, i) => (i === index ? ids : [])) };
+  return `<div class="kt-up__eg kt-up__eg--doc" aria-hidden="true"><div class="kt-doc">${documentMarkup(only, result.findings, { links: false })}</div></div>
+        <ul class="kt-up__eg kt-up__eg--card" aria-hidden="true">${cardMarkup(finding, index, { headline: words.title, detail: words.sentence }, marked, { links: false, id: false })}</ul>`;
 }
 
 // No source's citation is printed: a finding's sentence names the law it rests on, and a
@@ -186,7 +245,11 @@ function findingsSections(stored: StoredCheck, wordsOf: WordsOf): string {
   return `<h2 class="kt-check__h2">${escapeHtml(r.checks)}</h2>${checksBody}${notesBody}`;
 }
 
-/** The private result: the business's name when it was read, the card, the findings, the buttons. */
+/**
+ * The private result: the business's name when it was read, the counts, the document as read with
+ * its marks beside the findings' cards, then the two buttons, the card as a share shows it, and how
+ * long the page is kept.
+ */
 export function resultPage(stored: StoredCheck, wordsOf: WordsOf, keepDays: number): string {
   const r = RESULT_WORDS;
   const car = stored.result.kind === "car_quote";
@@ -194,22 +257,54 @@ export function resultPage(stored: StoredCheck, wordsOf: WordsOf, keepDays: numb
     stored.result.kind === "car_quote" ? stored.result.reading.dealer : stored.result.reading.shop;
   const name = business.name.state === "read" ? business.name.value : null;
   const id = escapeHtml(stored.id);
+  const findings = stored.result.findings;
+  const marked = markedResult(stored.result);
+  const cards = (severity: Finding["severity"]) =>
+    findings
+      .map((finding, index) =>
+        finding.severity === severity ? cardMarkup(finding, index, wordsOf(finding), marked) : "",
+      )
+      .join("");
+  const checks = findings.some((finding) => finding.severity === "check")
+    ? `<ul class="kt-check__findings kt-res__cards">${cards("check")}</ul>`
+    : `<p class="kt-res__none">${escapeHtml(r.none)}</p>`;
+  const notes = findings.some((finding) => finding.severity === "note")
+    ? `<h2 class="kt-res__h2">${escapeHtml(r.notes)}</h2><ul class="kt-check__findings kt-res__cards">${cards("note")}</ul>`
+    : "";
   return page({
     kind: "private",
     title: car ? r.titleCar : r.titleRepair,
-    body: `<section class="kt-check" aria-labelledby="result-h">
-  <div class="wrap kt-check__frame">
-    <h1 class="h1" id="result-h">${escapeHtml(car ? r.headingCar : r.headingRepair)}</h1>
-    ${name ? `<p class="lead">${escapeHtml(r.from(name))}</p>` : ""}
-    <img class="kt-check__card" src="${RESULT_PATH}/${id}/card.png" width="1200" height="630" alt="${escapeHtml(r.card)}">
-    ${findingsSections(stored, wordsOf)}
-    <h2 class="kt-check__h2">${escapeHtml(car ? r.quotesHeadingCar : r.quotesHeadingRepair)}</h2>
-    <form method="post" action="${RESULT_PATH}/${id}/quotes"><button class="btn btn--dark" type="submit">${escapeHtml(r.quotesButton)}</button></form>
-    <h2 class="kt-check__h2">${escapeHtml(r.shareHeading)}</h2>
-    <p>${escapeHtml(r.shareLine)}</p>
-    <form method="post" action="${RESULT_PATH}/${id}/share"><button class="btn" type="submit">${escapeHtml(r.shareButton)}</button></form>
-    <p class="kt-check__kept">${escapeHtml(r.kept(keepDays))}</p>
-    <p><a href="${CHECK_PATH}">${escapeHtml(r.again)}</a></p>
+    body: `<section class="kt-res" aria-labelledby="result-h">
+  <div class="wrap kt-res__frame">
+    <header class="kt-res__head">
+      <h1 class="kt-res__h1" id="result-h">${escapeHtml(car ? r.headingCar : r.headingRepair)}</h1>
+      ${name ? `<p class="kt-res__from">${escapeHtml(r.from(name))}</p>` : ""}
+      ${summaryMarkup(findings)}
+    </header>
+    <div class="kt-res__tool">
+      <div class="kt-doc kt-res__doc">${documentMarkup(marked, findings)}</div>
+      <div class="kt-res__panel">
+        <h2 class="kt-res__h2">${escapeHtml(r.checks)}</h2>
+        ${checks}
+        ${notes}
+      </div>
+    </div>
+    <div class="kt-res__next">
+      <div class="kt-res__act">
+        <h2 class="kt-res__h2">${escapeHtml(car ? r.quotesHeadingCar : r.quotesHeadingRepair)}</h2>
+        <form method="post" action="${RESULT_PATH}/${id}/quotes"><button class="btn btn--lg" type="submit">${escapeHtml(r.quotesButton)}</button></form>
+      </div>
+      <div class="kt-res__act kt-res__act--share">
+        <h2 class="kt-res__h2">${escapeHtml(r.shareHeading)}</h2>
+        <p class="kt-res__line">${escapeHtml(r.shareLine)}</p>
+        <form method="post" action="${RESULT_PATH}/${id}/share"><button class="btn btn--line btn--lg" type="submit">${escapeHtml(r.shareButton)}</button></form>
+        <img class="kt-res__card" src="${RESULT_PATH}/${id}/card.png" width="1200" height="630" alt="${escapeHtml(r.card)}">
+      </div>
+    </div>
+    <div class="kt-res__foot">
+      <p class="kt-res__kept">${escapeHtml(r.kept(keepDays))}</p>
+      <p><a class="kt-link" href="${CHECK_PATH}">${escapeHtml(r.again)}</a></p>
+    </div>
   </div>
 </section>`,
   });
