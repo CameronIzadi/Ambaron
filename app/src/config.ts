@@ -608,8 +608,9 @@ const Env = z.object({
     .prefault("31536000"),
   /**
    * The one email address the answer to HELP gives for support (src/account/help.ts,
-   * docs/account.md): carriers' rules ask that the answer carry a way to reach support. Optional:
-   * unset, the answer is as it was. One plain address and nothing else, never on ambaron.com or a
+   * docs/account.md): carriers' rules ask that the answer carry a way to reach support. The pricing
+   * page's "Contact us" on Business and Enterprise is a mailto: to it too (docs/site.md). Optional:
+   * unset, the answer is as it was and those cards have no button. One plain address and nothing else, never on ambaron.com or a
    * name under it (that domain belongs to someone else). The settings report prints its name only,
    * as for every setting.
    */

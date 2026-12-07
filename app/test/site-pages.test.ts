@@ -912,13 +912,18 @@ describe("the pricing page", () => {
   it("states the plans' prices and the pass as a product, with no not-on-sale line", async () => {
     const { html } = await page("/pricing");
     expect(html).toContain('<span class="kt-pricing__fig">$0</span>');
+    // The month leads on both paid cards alike, with what is billed under it (the lead's decision of
+    // 7 December, from the study of five companies' pricing pages).
     expect(html).toContain(
-      '<span class="kt-pricing__fig">$30</span> <span class="kt-pricing__unit">every 3 months</span> <span class="kt-pricing__alt">or $90 a year</span>',
+      '<span class="kt-pricing__fig">$10</span> <span class="kt-pricing__unit">/month</span> <span class="kt-pricing__alt">billed $30 every 3 months, or $90 a year (save 25%)</span>',
     );
     expect(html).toContain(
-      '<span class="kt-pricing__fig">$50</span> <span class="kt-pricing__unit">every 3 months</span> <span class="kt-pricing__alt">or $150 a year</span>',
+      '<span class="kt-pricing__fig">$17</span> <span class="kt-pricing__unit">/month</span> <span class="kt-pricing__alt">billed $50 every 3 months, or $150 a year (save 25%)</span>',
     );
     expect(html).toContain('<span class="kt-pricing__fig">$100</span>');
+    expect(html).toContain(
+      '<span class="kt-pricing__fig">$20</span> <span class="kt-pricing__unit">/vehicle/month</span> <span class="kt-pricing__alt">5-vehicle minimum</span>',
+    );
     // The $20-a-month Plus of November is retired, and the placeholder names of 6 December are gone.
     expect(html).not.toMatch(/\$20 a month|\$199\b|Garage|Individual/);
     // The owner, 2 December 2026: the pricing page too is written for the product as designed.

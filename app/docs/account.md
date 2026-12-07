@@ -626,7 +626,7 @@ The pages of signing up and signing in are the design's sign-in page (`prototype
 
 > Ambaron here, the AI advocate for car buyers. Text me the car you want and I'll watch the listings and text you matches. Message frequency varies. Message and data rates may apply. Reply STOP to stop alerts. Help: support@ambaron.ai Terms: ambaron.ai/terms Privacy: ambaron.ai/privacy
 
-`SUPPORT_EMAIL` is one plain address and nothing else, refused on `ambaron.com` or a name under it (that domain belongs to someone else), and the settings report prints its name only. No page shows it yet. No mailbox has been chosen for it.
+`SUPPORT_EMAIL` is one plain address and nothing else, refused on `ambaron.com` or a name under it (that domain belongs to someone else), and the settings report prints its name only. The pricing page's "Contact us" on Business and Enterprise is a `mailto:` to it (`docs/site.md`); no other page shows it. No mailbox has been chosen for it.
 
 When no text of Ambaron's is stored as sent in the thread the HELP came in (`threadHasOurText`, the question that keeps a text with cars from being a chat's first, `AGENTS.md` rule 8), the answer goes without its last parts (the support address too, when one is set, since an email address may be read as a link), because the texting provider refuses a web address in the first message of a chat. That happens when the welcome to a first text of HELP was refused, and when a known buyer writes HELP first in a new thread on another channel. It is the second fixed form (`HELP_TEXT_FIRST`), keyed and recorded the same way:
 
