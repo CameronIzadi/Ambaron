@@ -22,7 +22,6 @@ import {
   accountPrivacyPage,
   BILLING_OFF,
   EMAIL_VERIFY_PATH,
-  FIRST_PAYMENT_AT_GRANT_END_HOURS,
   planDate,
 } from "../account/account-page.js";
 import { CARS_PATH } from "../account/cars-pages.js";
@@ -903,23 +902,24 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
         case "page": {
           // A link on a page of ours, never a redirect, and never logged: the address is Stripe's
           // page for this one checkout. The first payment's day is said as the Plan view says it.
-          // Only the plan the grant covers waits for its end (src/billing/service.ts); a larger
-          // plan during a grant is charged at once, and the panel says so.
+          // The first payment's day is the checkout's own, as Stripe holds it for the session handed
+          // out, never worked out here. Only the plan the grant covers waits for its end
+          // (src/billing/service.ts); a larger plan during a grant is charged at once, and the
+          // panel says so.
           const grantEnd = view.plan.grantEndsAt;
           const grantLive = grantEnd !== undefined && grantEnd.getTime() > view.now.getTime();
           const firstPaymentOn =
-            plan === "owner_small" &&
-            grantEnd !== undefined &&
-            grantEnd.getTime() - view.now.getTime() > FIRST_PAYMENT_AT_GRANT_END_HOURS * 3_600_000
-              ? planDate(grantEnd, view.now, view.timezone)
-              : undefined;
+            checkout.firstPaymentAt === undefined
+              ? undefined
+              : planDate(checkout.firstPaymentAt, view.now, view.timezone);
           return c.html(
             checkoutPage(checkout.url, {
               name: planName(plan),
               priceDollars: planDollars(settings, plan, term),
               term,
               firstPaymentOn,
-              chargedDuringGrant: plan !== "owner_small" && grantLive,
+              chargedDuringGrant:
+                plan !== "owner_small" && grantLive && firstPaymentOn === undefined,
             }),
           );
         }

@@ -544,7 +544,7 @@ describe("a plan's checkout", () => {
     }
   });
 
-  it("says on the checkout's panel that the first payment waits for the end of a plan that came with a Buying Pass", async () => {
+  it("says on the checkout's panel the first payment's day the checkout itself holds, never one worked out from the grant", async () => {
     const plans = new FakePlans();
     const app = site(plans);
     const { cookie, token, phone } = await buyer(app);
@@ -557,7 +557,10 @@ describe("a plan's checkout", () => {
         .where(eq(customers.id, scope.customerId)),
     );
     const date = planDate(ends, h.clock.now(), String(row?.timezone));
-    // The buyer is stored on Free and has the owner plan by the grant: the checkout is offered.
+    const url = "https://checkout.stripe.com/c/pay/cs_test_1";
+    // The buyer is stored on Free and has the owner plan by the grant: the checkout is offered,
+    // and its session takes the first payment at the grant's end.
+    plans.checkout = { kind: "page", url, firstPaymentAt: ends };
     const response = await app.request(
       "/account/plan/checkout",
       form({ form: token, plan: "owner_small", term: "year" }, { cookie }),
@@ -565,6 +568,15 @@ describe("a plan's checkout", () => {
     expect(response.status).toBe(200);
     expect(lead(await response.text())).toBe(
       `$89 a year. Your first payment is on ${date}, when your free quarter from the Buying Pass ends. You pay on Stripe&#39;s page, and you can cancel on your account page.`,
+    );
+    // A session handed out that takes the first payment at once says no day, whatever the grant.
+    plans.checkout = { kind: "page", url };
+    const atOnce = await app.request(
+      "/account/plan/checkout",
+      form({ form: token, plan: "owner_small", term: "year" }, { cookie }),
+    );
+    expect(lead(await atOnce.text())).toBe(
+      "$89 a year. You pay on Stripe&#39;s page, and you can cancel on your account page.",
     );
   });
 

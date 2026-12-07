@@ -160,6 +160,24 @@ function holdsSubscription(present: PresentState): boolean {
 }
 
 /**
+ * Whether a checkout read back takes its first charge when this one would: the same time in whole
+ * seconds, or both at once. A session whose time is not known (undefined) is never the same.
+ */
+function sameTrial(held: Date | null | undefined, wanted: Date | undefined): boolean {
+  if (held === undefined) {
+    return false;
+  }
+  const want = wanted === undefined ? null : Math.floor(wanted.getTime() / 1000);
+  const have = held === null ? null : Math.floor(held.getTime() / 1000);
+  return want === have;
+}
+
+/** The page of a checkout, with its first charge's time when that is not at once. */
+function pageOf(url: string, trialEnd: Date | null): CheckoutMade {
+  return trialEnd ? { kind: "page", url, firstPaymentAt: trialEnd } : { kind: "page", url };
+}
+
+/**
  * Which change of a plan the account page asked for, each its own form: "end" (cancel a plan that
  * renews), "keep" (keep it) and "now" (cancel a subscription whose payment failed: past_due or
  * unpaid). Each acts only on the kind of subscription it was shown for.
@@ -178,7 +196,7 @@ interface Unresolved {
 
 /** What the one way to a checkout for a plan came to (`planCheckoutFor`). */
 type CheckoutMade =
-  | { kind: "page"; url: string }
+  | { kind: "page"; url: string; firstPaymentAt?: Date }
   | { kind: "has_subscription" }
   /** The plan and term have no price. */
   | { kind: "off" }
@@ -617,15 +635,20 @@ export class Billing implements BillingEvents, Omit<PlanLinks, "accountLink">, P
         return { kind: "has_subscription" };
       }
       if (state.status === "open") {
-        if (stored.priceId === priceId) {
-          return { kind: "page", url: state.url };
+        // Reused only for the same price and the same first charge's time, as the session read
+        // back says it (finding H4 of the review of 2026-12-07: a session made before a free
+        // quarter was redeemed, with no trial, was handed back under the quarter's date).
+        if (stored.priceId === priceId && sameTrial(state.trialEnd, trialEnd)) {
+          return pageOf(state.url, state.trialEnd ?? null);
         }
-        // Open for another plan or term: expired first, so the buyer never holds two payable
-        // checkouts. Stripe refuses one that is no longer open, and then nothing is made.
+        // Open for another plan, term or first charge: expired first, so the buyer never holds two
+        // payable checkouts. Stripe refuses one that is no longer open, and then nothing is made.
         try {
           await payments.expirePlanCheckout({ providerCustomerId, sessionId: stored.id });
         } catch {
-          return failed("the last checkout, for another price, could not be expired");
+          return failed(
+            "the last checkout, for another price or first charge, could not be expired",
+          );
         }
       }
     }
@@ -670,7 +693,7 @@ export class Billing implements BillingEvents, Omit<PlanLinks, "accountLink">, P
       // Another press stored a newer checkout meanwhile: that one is the buyer's, not this.
       return failed("another checkout was stored meanwhile");
     }
-    return { kind: "page", url: made.url };
+    return pageOf(made.url, made.trialEnd);
   }
 
   async cardSetup(customerId: string): Promise<CardSetup> {
