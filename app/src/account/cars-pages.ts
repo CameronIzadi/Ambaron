@@ -37,14 +37,14 @@ const VIN_ANCHOR = "add-vin";
 const TYPED_ANCHOR = "add-typed";
 
 export const CARS_LEAD =
-  "The vehicles you own, so Ambaron can tell you about recalls, renewals and what each is worth.";
+  "The vehicles you own, so Ambaron can tell you about recalls, renewals and what each one's worth.";
 export const CARS_NONE = "No vehicles yet. Add one by its VIN, or by its year, make and model.";
 export const CARS_VIN_HINT =
-  "17 characters, on the driver's side of the dashboard, the driver's door frame, or your registration and insurance card.";
-export const CARS_TYPED_HINT = "For a car whose VIN you do not have to hand.";
+  "It's 17 characters, on the driver's side of the dashboard, the driver's door frame, or your registration or insurance card.";
+export const CARS_TYPED_HINT = "Don't have the VIN handy?";
 export const CARS_TYPED_VIN_LINE =
-  "Vehicles added this way have no VIN, so nothing is looked up for them.";
-export const CARS_FOUND_LEAD = "This is what the VIN stands for. Add it if it is your car.";
+  "Vehicles added this way don't have a VIN, so Ambaron can't look them up.";
+export const CARS_FOUND_LEAD = "This is the car that VIN belongs to. Add it if it's yours.";
 export const CARS_MODEL_NOT_LISTED = "My model is not listed";
 
 /** The line under a car's name. */
@@ -55,16 +55,19 @@ export function carLine(car: Car): string {
   return `VIN ${car.vin}`;
 }
 
-/** How many cars the household keeps against its plan's number. */
-export function countLine(kept: number, max: number): string {
-  return `${kept} of ${max} ${max === 1 ? "vehicle" : "vehicles"} on your plan.`;
+/**
+ * How many cars the customer has added, of the most they may add. A person reads vehicles as
+ * "added" or "saved", never "kept" (Cameron, 2026-12-07); "covers" is only for a paid plan's work.
+ */
+export function countLine(added: number, max: number): string {
+  return `${added} of ${max} ${max === 1 ? "vehicle" : "vehicles"} added.`;
 }
 
 /** Said at the limit, in place of the two ways to add. */
 export function atLimitLine(max: number, sales: boolean): string {
-  const held = `Your plan holds ${max} ${max === 1 ? "vehicle" : "vehicles"}.`;
+  const held = `You can add up to ${max} ${max === 1 ? "vehicle" : "vehicles"}.`;
   return sales
-    ? `${held} Remove one to add another, or see the plans that hold more.`
+    ? `${held} Remove one to add another, or see the plans that let you add more.`
     : `${held} Remove one to add another.`;
 }
 
@@ -86,15 +89,15 @@ export function problemLine(problem: CarProblem, latestYear: number): string {
     case "vin_length":
       return "A VIN has 17 characters. Check it and try again.";
     case "vin_letters_ioq":
-      return "A VIN never has the letters I, O or Q. Check for a 1 or a 0 in their place.";
+      return "A VIN never has the letters I, O or Q. Check for a 1 or a 0 instead.";
     case "vin_characters":
       return "A VIN has only letters and numbers. Check it and try again.";
     case "vin_check_digit":
-      return "That VIN does not add up. Check each character and try again.";
+      return "That VIN doesn't add up. Check each character and try again.";
     case "not_decoded":
-      return "That VIN could not be matched to a car. Check it, or add the car by its year, make and model.";
+      return "That VIN doesn't match a car. Check it, or add the car by its year, make and model.";
     case "decoder_unavailable":
-      return "VINs cannot be looked up right now. Try again later, or add the car by its year, make and model.";
+      return "VINs can't be looked up right now. Try again later, or add the car by its year, make and model.";
     case "already_kept":
       return "That car is already on your list.";
     case "year":

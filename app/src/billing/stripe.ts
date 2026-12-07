@@ -111,9 +111,14 @@ import {
   CARD_SETUP_ID,
   CARD_SETUP_USE,
   type CardSetupState,
+  type CheckoutCredit,
   type CheckoutPresent,
   type CheckoutReturn,
+  CREDIT_ID,
+  checkCheckoutCredit,
   checkReturnPath,
+  creditCouponId,
+  creditCouponKey,
   type MadeCheckout,
   type PassCheckout,
   type PassPresent,
@@ -265,6 +270,8 @@ export class StripePayments implements PaymentsAdapter {
     term: PlanTerm;
     trialEnd?: Date | undefined;
     returnTo?: CheckoutReturn | undefined;
+    credit?: CheckoutCredit | undefined;
+    expiresAt?: Date | undefined;
   }): Promise<MadeCheckout> {
     if (!STRIPE_ID.test(input.providerCustomerId)) {
       throw new PaymentsError("the Stripe customer id is not in Stripe's shape");
@@ -273,6 +280,9 @@ export class StripePayments implements PaymentsAdapter {
     if (!priceId) {
       throw new PaymentsError("the plan has no price");
     }
+    // A credit's coupon never beside a trial, and an end inside Stripe's range, before anything is
+    // sent (`checkCheckoutCredit`). Our clock decides the range; Stripe's own refuses the rest.
+    checkCheckoutCredit(input, new Date());
     // Whole seconds, as Stripe reads a time. The billing service gives a trial's end only when it
     // is past Stripe's 48 hours (CHECKOUT_TRIAL_MIN_HOURS in src/billing/service.ts).
     const trialEnd =
@@ -312,6 +322,16 @@ export class StripePayments implements PaymentsAdapter {
       ...(trialEnd === undefined ? {} : { "subscription_data[trial_end]": String(trialEnd) }),
       // The same time where a session read back shows it (TRIAL_METADATA_KEY).
       [`metadata[${TRIAL_METADATA_KEY}]`]: trialMetadata(input.trialEnd),
+      // The Buying Pass credit whose coupon it carries, or "none", for the same reason: a session
+      // read back says what it was made with (CREDIT_METADATA_KEY).
+      [`metadata[${CREDIT_METADATA_KEY}]`]: input.credit?.creditId ?? "none",
+      // The credit's one-time coupon off the first bill ("Create a Checkout Session", `discounts`:
+      // "Currently, only up to one may be specified"). No `allow_promotion_codes` is ever sent here.
+      ...(input.credit ? { "discounts[0][coupon]": input.credit.couponId } : {}),
+      // A credit lapsing within the day: the checkout ends with it.
+      ...(input.expiresAt === undefined
+        ? {}
+        : { expires_at: String(Math.floor(input.expiresAt.getTime() / 1000)) }),
     });
     const answer = await this.post("/v1/checkout/sessions", form, input.idempotencyKey);
     const read = z
@@ -320,6 +340,7 @@ export class StripePayments implements PaymentsAdapter {
         url: z.string(),
         expires_at: z.unknown(),
         metadata: z.record(z.string(), z.string()).nullable().optional(),
+        discounts: z.array(SessionDiscount).max(20).nullable().optional(),
       })
       .safeParse(answer);
     if (!read.success) {
@@ -331,6 +352,18 @@ export class StripePayments implements PaymentsAdapter {
     if (madeTrial === undefined || madeTrial?.getTime() !== askedTrial?.getTime()) {
       throw new PaymentsError("Stripe's checkout answer could not be read");
     }
+    // So is the credit: the metadata names the one asked for (or none), and the discounts carry its
+    // coupon and no other.
+    const madeCredit = creditFromMetadata(read.data.metadata);
+    const coupons = couponsOf(read.data.discounts);
+    if (
+      madeCredit === undefined ||
+      madeCredit !== (input.credit?.creditId ?? null) ||
+      coupons.length !== (input.credit ? 1 : 0) ||
+      (input.credit !== undefined && coupons[0] !== input.credit.couponId)
+    ) {
+      throw new PaymentsError("Stripe's checkout answer could not be read");
+    }
     const url = paymentPage(read.data.url);
     if (!url) {
       throw new PaymentsError("Stripe's checkout answer named a page not on its own hosts");
@@ -340,7 +373,67 @@ export class StripePayments implements PaymentsAdapter {
     if (!expiresAt) {
       throw new PaymentsError("Stripe's checkout answer could not be read");
     }
-    return { url, sessionId: read.data.id, expiresAt, priceId, trialEnd: madeTrial ?? null };
+    return {
+      url,
+      sessionId: read.data.id,
+      expiresAt,
+      priceId,
+      trialEnd: madeTrial ?? null,
+      creditId: madeCredit,
+    };
+  }
+
+  /**
+   * A Buying Pass credit's one-time coupon (`POST /v1/coupons`, "Create a coupon" on
+   * docs.stripe.com, read 2026-12-07): our own `id`, `amount_off` in cents in `usd`,
+   * `duration=once` ("Applies to the first charge from a subscription with this coupon applied"),
+   * `max_redemptions=1`, `redeem_by` at the credit's lapse, a name Stripe shows on invoices and
+   * receipts, and the credit in its metadata, under the key `pass-credit-coupon-<credit id>`. A
+   * coupon moves no money, so a later press may send the same create again under the same key, as
+   * `ensureCustomer` does; inside one press it is sent once. Stripe's `resource_already_exists`
+   * ("A resource with a user-specified ID (for example, plan or coupon) already exists", "Error
+   * codes", read 2026-12-07), a 408, 409, 429 or 5xx, and no answer are each settled by one read of
+   * the fixed id (`GET /v1/coupons/{id}`): found, it is held to the same checks; not found, this
+   * throws. Not yet run against Stripe.
+   */
+  async ensureCreditCoupon(input: {
+    creditId: string;
+    amountCents: number;
+    redeemBy: Date;
+  }): Promise<{ couponId: string; valid: boolean }> {
+    const couponId = creditCouponId(input.creditId);
+    if (!Number.isInteger(input.amountCents) || input.amountCents <= 0) {
+      throw new PaymentsError("the credit is not a whole number of cents above zero");
+    }
+    const redeemBy = Math.floor(input.redeemBy.getTime() / 1000);
+    if (!Number.isSafeInteger(redeemBy) || redeemBy <= 0) {
+      throw new PaymentsError("a coupon's last day is not a time");
+    }
+    const form = new URLSearchParams({
+      id: couponId,
+      amount_off: String(input.amountCents),
+      currency: "usd",
+      duration: "once",
+      max_redemptions: "1",
+      redeem_by: String(redeemBy),
+      name: CREDIT_COUPON_NAME,
+    });
+    form.set(`metadata[${CREDIT_METADATA_KEY}]`, input.creditId);
+    let answer: unknown;
+    try {
+      answer = await this.post("/v1/coupons", form, creditCouponKey(input.creditId));
+    } catch (error) {
+      const status = error instanceof PaymentsError ? error.details.status : undefined;
+      const exists =
+        error instanceof PaymentsError && error.details.stripeCode === "resource_already_exists";
+      // A refusal with a reason other than "already exists" made nothing: thrown as it is.
+      if (status !== undefined && REFUSED.has(status) && !exists) {
+        throw error;
+      }
+      // Already there, or an outcome not known: one read of the fixed id.
+      answer = await this.request("GET", `/v1/coupons/${couponId}`);
+    }
+    return { couponId, valid: checkCoupon(answer, { ...input, couponId, redeemBy }) };
   }
 
   /**
@@ -394,15 +487,29 @@ export class StripePayments implements PaymentsAdapter {
     if (read.data.mode !== "subscription") {
       throw new PaymentsError("the checkout is not a subscription");
     }
-    if (read.data.status === "complete" || read.data.status === "expired") {
-      return { status: read.data.status };
+    const creditId = creditFromMetadata(read.data.metadata);
+    if (read.data.status === "expired") {
+      return { status: "expired", creditId };
+    }
+    if (read.data.status === "complete") {
+      // What its discounts took off ("The Checkout Session object": `total_details`, "Tax and
+      // discount details for the computed total amount"; its `amount_discount` is "the sum of all
+      // the discounts" in Stripe's own Node library's types, read 2026-12-07), so a tax added
+      // later does not change the figure compared.
+      const discount = read.data.total_details?.amount_discount;
+      return {
+        status: "complete",
+        creditId,
+        coupons: couponsOf(read.data.discounts),
+        discountCents: typeof discount === "number" ? discount : null,
+      };
     }
     const url =
       read.data.status === "open" && read.data.url ? paymentPage(read.data.url) : undefined;
     if (!url) {
       throw new PaymentsError("Stripe's checkout answer could not be read");
     }
-    return { status: "open", url, trialEnd: trialFromMetadata(read.data.metadata) };
+    return { status: "open", url, trialEnd: trialFromMetadata(read.data.metadata), creditId };
   }
 
   /**
@@ -1040,7 +1147,7 @@ export class StripePayments implements PaymentsAdapter {
     const form = new URLSearchParams({
       amount: String(-input.amountCents),
       currency: "usd",
-      description: "Buying Pass free quarter",
+      description: "Buying Pass: 90 days of Plus",
     });
     form.set(`metadata[${CREDIT_METADATA_KEY}]`, input.creditId);
     let answer: unknown;
@@ -1477,6 +1584,82 @@ const UpdatedSubscription = z.object({
   status: z.string().max(60).optional(),
 });
 
+/**
+ * One entry of a Checkout Session's `discounts`: its `coupon` an id, an object with one, or null
+ * (`Session.Discount` in Stripe's own Node library, read 2026-12-07: "coupon: string | Coupon |
+ * null").
+ */
+const SessionDiscount = z.object({
+  coupon: z.union([z.string(), z.object({ id: z.string() }), z.null()]).optional(),
+});
+
+/** The coupon ids a session's discounts name, in order; an entry with no coupon names none. */
+function couponsOf(discounts: z.infer<typeof SessionDiscount>[] | null | undefined): string[] {
+  return (discounts ?? []).flatMap((entry) => {
+    const coupon = entry.coupon;
+    if (typeof coupon === "string") {
+      return [coupon];
+    }
+    return coupon ? [coupon.id] : [];
+  });
+}
+
+/**
+ * The Buying Pass credit a checkout's metadata names (CREDIT_METADATA_KEY): its id, null for
+ * "none", or undefined when it names neither, which is never taken as either.
+ */
+function creditFromMetadata(
+  metadata: Record<string, string> | null | undefined,
+): string | null | undefined {
+  const value = metadata?.[CREDIT_METADATA_KEY];
+  if (value === "none") {
+    return null;
+  }
+  return value !== undefined && CREDIT_ID.test(value) ? value : undefined;
+}
+
+/** What Stripe shows on invoices and receipts for a credit's coupon (at most 40 characters). */
+export const CREDIT_COUPON_NAME = "Buying Pass credit";
+
+/** The fields of a coupon that `ensureCreditCoupon` checks, and no others. */
+const CouponAnswer = z.object({
+  id: z.string(),
+  object: z.literal("coupon"),
+  amount_off: z.number().int().nullable(),
+  currency: z.string().nullable(),
+  duration: z.string(),
+  max_redemptions: z.number().int().nullable(),
+  redeem_by: z.number().int().nullable(),
+  valid: z.boolean(),
+  metadata: z.record(z.string(), z.string()).nullable().optional(),
+});
+
+/**
+ * Holds a coupon Stripe answered to what was asked for: the credit's id, amount, currency, once,
+ * one redemption, the last day and the credit in its metadata. Answers whether it can still be
+ * applied (`valid`, "whether this coupon can still be applied to a customer", "The Coupon object",
+ * read 2026-12-07). Anything else is refused in fixed words.
+ */
+function checkCoupon(
+  answer: unknown,
+  asked: { couponId: string; creditId: string; amountCents: number; redeemBy: number },
+): boolean {
+  const read = CouponAnswer.safeParse(answer);
+  if (
+    !read.success ||
+    read.data.id !== asked.couponId ||
+    read.data.amount_off !== asked.amountCents ||
+    read.data.currency !== "usd" ||
+    read.data.duration !== "once" ||
+    read.data.max_redemptions !== 1 ||
+    read.data.redeem_by !== asked.redeemBy ||
+    read.data.metadata?.[CREDIT_METADATA_KEY] !== asked.creditId
+  ) {
+    throw new PaymentsError("Stripe's coupon answer is not the one asked for");
+  }
+  return read.data.valid;
+}
+
 /** The fields of a Checkout Session for a plan that say whether it can still be paid, and no others. */
 const PlanSession = z.object({
   id: z.string().regex(STRIPE_ID),
@@ -1485,6 +1668,8 @@ const PlanSession = z.object({
   customer: CustomerField,
   url: z.string().nullish(),
   metadata: z.record(z.string(), z.string()).nullable().optional(),
+  discounts: z.array(SessionDiscount).max(20).nullable().optional(),
+  total_details: z.object({ amount_discount: z.number().int() }).nullable().optional(),
 });
 
 /** Stripe's answer to making a card set-up. */

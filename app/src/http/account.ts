@@ -920,6 +920,8 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
               firstPaymentOn,
               chargedDuringGrant:
                 plan !== "owner_small" && grantLive && firstPaymentOn === undefined,
+              creditDollars:
+                checkout.creditCents === undefined ? undefined : checkout.creditCents / 100,
             }),
           );
         }

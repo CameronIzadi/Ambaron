@@ -957,6 +957,47 @@
   });
 })();
 
+/* The Personal panel's billing switch, Every 3 months | Yearly, the WAI-ARIA radio group pattern
+   (pricing.css; the study of the field's switches is output/research/billing-switch.md). Each paid
+   card carries both billed figures; a choice marks the panel data-period="year", or takes the mark
+   off, and the stylesheet hides the other figure, at once. A press, or an arrow key, Home or End on
+   the group, chooses, and the chosen one is the one in the tab order. It reads nothing but its own
+   aria-checked, is not written to the address and is not remembered. With no script the switch is
+   not drawn and both figures show. */
+(() => {
+  const group = document.querySelector(".kt-pricing__period");
+  const panel = document.getElementById("personal");
+  if (!group || !panel) return;
+  const options = Array.from(group.querySelectorAll('[role="radio"]'));
+  if (options.length < 2) return;
+
+  function choose(n, focus) {
+    options.forEach((option, i) => {
+      const on = i === n;
+      option.setAttribute("aria-checked", on ? "true" : "false");
+      option.tabIndex = on ? 0 : -1;
+    });
+    if (options[n].dataset.period === "year") panel.dataset.period = "year";
+    else delete panel.dataset.period;
+    if (focus) options[n].focus();
+  }
+
+  options.forEach((option, i) => {
+    option.addEventListener("click", () => choose(i, false));
+    option.addEventListener("keydown", (e) => {
+      const last = options.length - 1;
+      let n = null;
+      if (e.key === "ArrowRight" || e.key === "ArrowDown") n = i === last ? 0 : i + 1;
+      else if (e.key === "ArrowLeft" || e.key === "ArrowUp") n = i === 0 ? last : i - 1;
+      else if (e.key === "Home") n = 0;
+      else if (e.key === "End") n = last;
+      if (n === null) return;
+      e.preventDefault();
+      choose(n, true);
+    });
+  });
+})();
+
 /* The free check's form (/check): the canvas's own file field takes a file dropped on the canvas
    with no script. Here, while a file is dragged over the window, the whole window becomes that
    field (Photoroom's drop layer), by a class alone: the field is laid over the window by check.css,

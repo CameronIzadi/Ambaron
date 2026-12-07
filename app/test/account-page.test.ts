@@ -20,11 +20,13 @@ import {
   CHECKING_LINE,
   NO_SEARCHES_LINE,
   NO_SEARCHES_WEB_LINE,
+  NO_SEARCHES_WEB_LINK_WORDS,
   PAST_DUE_LINE,
   planDate,
   planHeading,
   RETRYING_LINE,
   RETRYING_LINE_WITH_CARD,
+  SEARCHES_LINK,
   SIGNIN_BY_LINK,
   verifiedByGoogle,
 } from "../src/account/account-page.js";
@@ -184,7 +186,16 @@ function figureRow(label: string, used: number, of: number): string {
 
 /** Every line under the plan card on a page, in its words. */
 function underLines(html: string): string[] {
-  return [...html.matchAll(/<p class="kt-account__under">([^<]*)<\/p>/g)].map((m) => String(m[1]));
+  return [...html.matchAll(/<p class="kt-account__under">([\s\S]*?)<\/p>/g)]
+    .filter((m) => !String(m[1]).startsWith("<a "))
+    .map((m) => String(m[1]).replace(/<[^>]*>/g, ""));
+}
+
+/** The words of every link to the search page under the plan card. */
+function searchPageLinks(html: string): string[] {
+  return [...html.matchAll(/<a class="kt-link" href="\/account\/search">([^<]*)<\/a>/g)].map((m) =>
+    String(m[1]),
+  );
 }
 
 /** The account's list of views: each link's address, whether it is marked open, and its word. */
@@ -223,7 +234,7 @@ describe("the Plan view of a buyer on Free", () => {
     const html = await accountHtml(h, await signIn(h, phone));
     expect(html).toContain("<title>Your plan | Ambaron</title>");
     expect(html).toContain('<h1 class="kt-account__title" id="account-title">Plan</h1>');
-    expect(html).toContain('<h2 class="kt-account__planname">Ambaron Free</h2>');
+    expect(html).toContain('<h2 class="kt-account__planname">Free</h2>');
     expect(html).toContain(
       '<p class="kt-account__plansub">One saved search, checked once a day</p>',
     );
@@ -268,16 +279,22 @@ describe("the Plan view of a buyer on Free", () => {
     const html = await accountHtml(h, await signIn(h, phone));
     const forms = [
       ...html.matchAll(
-        /<form class="kt-account__actform" method="post" action="\/account\/plan\/checkout">\n<input type="hidden" name="form" value="[0-9a-f]{64}">\n<input type="hidden" name="plan" value="([a-z_]+)">\n<input type="hidden" name="term" value="([a-z]+)">\n<button class="btn btn--sm" type="submit">([^<]*)<\/button>\n<\/form>/g,
+        /<form class="kt-account__actform" method="post" action="\/account\/plan\/checkout">\n<input type="hidden" name="form" value="[0-9a-f]{64}">\n<input type="hidden" name="plan" value="([a-z_]+)">\n<input type="hidden" name="term" value="([a-z]+)">\n<button class="(btn(?: btn--line)? btn--sm)" type="submit">([^<]*)<\/button>\n<\/form>/g,
       ),
-    ].map((m) => [m[1], m[2], m[3]]);
+    ].map((m) => [m[1], m[2], m[4], m[3]]);
     const small = PLAN_NAMES.plans.owner_small;
     const household = PLAN_NAMES.plans.owner_household;
+    // One button is solid, Plus every 3 months, as on the pricing page; the others are outlined.
     expect(forms).toEqual([
-      ["owner_small", "quarter", `Get ${small}, $30 every 3 months`],
-      ["owner_small", "year", `Get ${small}, $90 a year`],
-      ["owner_household", "quarter", `Get ${household}, $50 every 3 months`],
-      ["owner_household", "year", `Get ${household}, $150 a year`],
+      ["owner_small", "quarter", `Get ${small}, $30 every 3 months`, "btn btn--sm"],
+      ["owner_small", "year", `Get ${small}, $90 a year`, "btn btn--line btn--sm"],
+      [
+        "owner_household",
+        "quarter",
+        `Get ${household}, $50 every 3 months`,
+        "btn btn--line btn--sm",
+      ],
+      ["owner_household", "year", `Get ${household}, $150 a year`, "btn btn--line btn--sm"],
     ]);
     // No sentence of a first payment's day: no plan came with a Buying Pass.
     expect(html).not.toContain("your first payment is on");
@@ -308,7 +325,7 @@ describe("the Plan view of a buyer who pays", () => {
     // Four texts were answered by a model. A paused search takes no place under the limit.
     expect(await textsThisMonth(h, scope)).toBe(4);
     expect(html).toContain(figureRow("Texts this month", 4, 150));
-    expect(html).toContain("Alerts are not counted, and reaching the limit does not stop them.");
+    expect(html).toContain("Alerts don't count, and reaching the limit doesn't stop them.");
     expect(await scope.run((tx) => placesTaken(tx))).toBe(1);
     expect(html).toContain(figureRow("Running searches", 1, 5));
     // The most cars kept: the free plan's number, or the plan's own when that is higher.
@@ -351,9 +368,12 @@ describe("the line under the plan card", () => {
     const { phone } = await greeted(h);
     const html = await accountHtml(h, await signIn(h, phone));
     expect(underLines(html)).toEqual([NO_SEARCHES_WEB_LINE]);
+    // Free does not text, so the line points to the search page, its words the link, and the
+    // separate "Your searches" link is not drawn beside it.
     expect(html).toContain(
-      '<p class="kt-account__under">No searches yet: tell Ambaron the car you want.</p>',
+      '<p class="kt-account__under">No searches yet. Save the car you want on your <a class="kt-link" href="/account/search">searches page</a>.</p>',
     );
+    expect(searchPageLinks(html)).toEqual([NO_SEARCHES_WEB_LINK_WORDS]);
     expect(html).toContain(figureRow("Running searches", 0, 1));
   });
 
@@ -366,6 +386,7 @@ describe("the line under the plan card", () => {
     expect(html).toContain(
       '<p class="kt-account__under">To change, pause or stop a search, open your searches.</p>',
     );
+    expect(searchPageLinks(html)).toEqual([SEARCHES_LINK]);
   });
 
   it("tells a buyer whose only search is paused how to change it, with no search running", async () => {
@@ -875,7 +896,7 @@ describe("the views as functions of their view", () => {
       '<p class="kt-account__tlabel">Texts this month</p>\n<p class="kt-account__fig"><b>12</b> of 30</p>',
     );
     expect(texting).toContain(
-      '<p class="kt-account__note">Alerts are not counted, and reaching the limit does not stop them.</p>',
+      "<p class=\"kt-account__note\">Alerts don't count, and reaching the limit doesn't stop them.</p>",
     );
     // Four tiles are laid out two by two, then in one row; three stay in one row.
     expect(free).toContain('<div class="kt-account__tiles">');
@@ -939,7 +960,7 @@ describe("the views as functions of their view", () => {
       const html = accountPage(view({ plan: { ...FREE, plan, stored: plan } }));
       expect(html, plan).toContain(`<h2 class="kt-account__planname">${planHeading(plan)}</h2>`);
     }
-    expect(planHeading("free")).toBe("Ambaron Free");
+    expect(planHeading("free")).toBe("Free");
     expect(planHeading("owner_small")).toBe(planName("owner_small"));
     expect(planHeading("owner_household")).toBe(planName("owner_household"));
   });
@@ -1168,9 +1189,23 @@ ${changeCard}${changeCard === "" ? "" : "\n"}<details class="kt-account__cancel"
       const on = planOf(accountPage(view({ billing: connected, ownerSales: true })));
       const small = PLAN_NAMES.plans.owner_small;
       expect(on).toContain(
-        `<div class="kt-account__manage">\n<div class="kt-account__acts">\n<form class="kt-account__actform" method="post" action="/account/plan/checkout">\n<input type="hidden" name="form" value="${TOKEN}">\n<input type="hidden" name="plan" value="owner_small">\n<input type="hidden" name="term" value="quarter">\n<button class="btn btn--sm" type="submit">Get ${small}, $29 every 3 months</button>\n</form>`,
+        `<div class="kt-account__manage">\n<div class="kt-account__acts kt-account__acts--plan">\n<form class="kt-account__actform" method="post" action="/account/plan/checkout">\n<input type="hidden" name="form" value="${TOKEN}">\n<input type="hidden" name="plan" value="owner_small">\n<input type="hidden" name="term" value="quarter">\n<button class="btn btn--sm" type="submit">Get ${small}, $29 every 3 months</button>\n</form>`,
       );
       expect(on.match(/action="\/account\/plan\/checkout"/g)).toHaveLength(4);
+      // One row a plan, its two terms together: every 3 months, then a year.
+      const rows = [
+        ...on.matchAll(/<div class="kt-account__acts kt-account__acts--plan">([\s\S]*?)\n<\/div>/g),
+      ].map((m) =>
+        [
+          ...String(m[1]).matchAll(
+            /name="plan" value="([a-z_]+)">\n<input type="hidden" name="term" value="([a-z]+)">/g,
+          ),
+        ].map((f) => `${f[1]} ${f[2]}`),
+      );
+      expect(rows).toEqual([
+        ["owner_small quarter", "owner_small year"],
+        ["owner_household quarter", "owner_household year"],
+      ]);
       expect(on).not.toMatch(/Change card|Cancel plan|Renews/);
       // The buttons' prices are the view's, from the settings.
       const dearer = planOf(
@@ -1200,7 +1235,7 @@ ${changeCard}${changeCard === "" ? "" : "\n"}<details class="kt-account__cancel"
         cancelRow(
           CHANGE_CARD,
           "/account/plan/cancel",
-          "Your plan stays on until December 28. After that your account is on Free. Searches past Free&#39;s limit are saved, not deleted.",
+          "You keep your plan until December 28. Then you&#39;re on Free. Searches past Free&#39;s limit are saved, not deleted.",
         ),
       );
       // No pill on a renewing plan, no band, and nothing of the old way.
@@ -1218,7 +1253,7 @@ ${changeCard}${changeCard === "" ? "" : "\n"}<details class="kt-account__cancel"
       );
       expect(plan).not.toContain("Renews on");
       expect(plan).toContain(
-        '<p class="kt-account__desc">Your plan stays on until the end of the billing period. After that your account is on Free. Searches past Free&#39;s limit are saved, not deleted.</p>',
+        '<p class="kt-account__desc">You keep your plan until this billing period ends. Then you&#39;re on Free. Searches past Free&#39;s limit are saved, not deleted.</p>',
       );
       expect(plan).not.toContain("Change card");
       expect(plan).toContain(
@@ -1231,7 +1266,7 @@ ${changeCard}${changeCard === "" ? "" : "\n"}<details class="kt-account__cancel"
         accountPage(view({ plan: PAID, billing: paying({ endsAtPeriodEnd: true }) })),
       );
       expect(plan).toContain(
-        '<p class="kt-account__planline">Your plan ends on December 28. After that your account is on Free.</p>',
+        '<p class="kt-account__planline">Your plan ends on December 28. Then you&#39;re on Free.</p>',
       );
       // Keep plan is a button of the row.
       expect(plan).toContain(
@@ -1247,7 +1282,7 @@ ${changeCard}${changeCard === "" ? "" : "\n"}<details class="kt-account__cancel"
         ),
       );
       expect(undated).toContain(
-        '<p class="kt-account__planline">Your plan ends at the end of the billing period. After that your account is on Free.</p>',
+        '<p class="kt-account__planline">Your plan ends when this billing period does. Then you&#39;re on Free.</p>',
       );
       expect(undated).toContain(
         `<div class="kt-account__acts">\n<form class="kt-account__actform" method="post" action="/account/plan/resume">\n<input type="hidden" name="form" value="${TOKEN}">\n<button class="btn btn--sm" type="submit">Keep plan</button>\n</form>\n</div>`,
@@ -1261,14 +1296,14 @@ ${changeCard}${changeCard === "" ? "" : "\n"}<details class="kt-account__cancel"
       );
       expect(renewing).not.toMatch(/Renews on|November/);
       expect(renewing).toContain(
-        "Your plan stays on until the end of the billing period. After that your account is on Free.",
+        "You keep your plan until this billing period ends. Then you&#39;re on Free.",
       );
       const ending = planOf(
         accountPage(
           view({ plan: PAID, billing: paying({ endsAtPeriodEnd: true, periodEndsAt: passed }) }),
         ),
       );
-      expect(ending).toContain("Your plan ends at the end of the billing period.");
+      expect(ending).toContain("Your plan ends when this billing period does.");
       expect(ending).not.toContain("November");
       // The very instant of the page's clock has passed too.
       const now = planOf(
@@ -1283,7 +1318,7 @@ ${changeCard}${changeCard === "" ? "" : "\n"}<details class="kt-account__cancel"
     const CANCEL_AT_ONCE = cancelRow(
       CHANGE_CARD,
       "/account/plan/cancel-now",
-      "Your plan is cancelled at once, and Stripe stops trying the payment.",
+      "Your plan is canceled right away, and Stripe stops trying the payment.",
     );
 
     it("keeps the plan on the page while Stripe retries a failed payment, says so in a band at the head of the card with no renewal date, and offers Change card and Cancel plan at once", () => {
@@ -1350,7 +1385,7 @@ ${changeCard}${changeCard === "" ? "" : "\n"}<details class="kt-account__cancel"
     it("says under the plan's lines that the page may be behind while an ask of the provider is owed", () => {
       const CHECKING = `<p class="kt-account__planline">${CHECKING_LINE}</p>`;
       expect(CHECKING_LINE).toBe(
-        "Ambaron is checking your plan with Stripe, so this page may be a few minutes behind.",
+        "Ambaron is checking your plan with Stripe, so this page might be a few minutes behind.",
       );
       const renewing = planOf(
         accountPage(view({ plan: PAID, billing: paying({ checking: true }) })),

@@ -8,7 +8,7 @@ import type { Outbox } from "../actions/outbox.js";
 import type { Clock } from "../core/clock.js";
 import { idempotencyKey } from "../core/ids.js";
 import { eachWithProgress } from "../core/progress.js";
-import type { Db } from "../db/client.js";
+import type { Db, Tx } from "../db/client.js";
 import { ensureCustomerConversation } from "../db/queries.js";
 import { customerScope } from "../db/scope.js";
 import type { Vault } from "../secrets/vault.js";
@@ -16,7 +16,12 @@ import type { PlanSettings } from "./entitlements.js";
 import {
   type CreditDeps,
   type CreditRedeemed,
+  creditForCheckoutOf,
+  heldCreditOf,
   redeemPassCredit,
+  settleCheckoutCredits,
+  settleCheckoutRead,
+  settleHeldCredit,
   settlePassCredits,
 } from "./pass-credit.js";
 import {
@@ -172,9 +177,17 @@ function sameTrial(held: Date | null | undefined, wanted: Date | undefined): boo
   return want === have;
 }
 
-/** The page of a checkout, with its first charge's time when that is not at once. */
-function pageOf(url: string, trialEnd: Date | null): CheckoutMade {
-  return trialEnd ? { kind: "page", url, firstPaymentAt: trialEnd } : { kind: "page", url };
+/**
+ * The page of a checkout, with its first charge's time when that is not at once, and the Buying
+ * Pass credit's amount in cents when its coupon comes off the first bill.
+ */
+function pageOf(url: string, trialEnd: Date | null, creditCents?: number): CheckoutMade {
+  return {
+    kind: "page",
+    url,
+    ...(trialEnd ? { firstPaymentAt: trialEnd } : {}),
+    ...(creditCents !== undefined ? { creditCents } : {}),
+  };
 }
 
 /**
@@ -196,7 +209,7 @@ interface Unresolved {
 
 /** What the one way to a checkout for a plan came to (`planCheckoutFor`). */
 type CheckoutMade =
-  | { kind: "page"; url: string; firstPaymentAt?: Date }
+  | { kind: "page"; url: string; firstPaymentAt?: Date; creditCents?: number }
   | { kind: "has_subscription" }
   /** The plan and term have no price. */
   | { kind: "off" }
@@ -224,6 +237,12 @@ export interface BillingDeps {
   payments?: PaymentsAdapter | undefined;
   /** What the plans allow, for the texts that tell the buyer of a change of plan. */
   settings: PlanSettings;
+  /**
+   * Whether alerts can reach a buyer by email, asked inside the transaction that changes their plan
+   * (mailAddressOf, src/account/service.ts, while email to customers is on): the text that a plan
+   * ended says alerts go on by email only then. Left out, it promises no email.
+   */
+  alertsByMail?: ((tx: Tx, customerId: string) => Promise<boolean>) | undefined;
   /**
    * The provider's publishable key, which its own card fields on the card page need
    * (STRIPE_PUBLISHABLE_KEY). Left out, the card page is not offered.
@@ -306,8 +325,11 @@ export class Billing implements BillingEvents, Omit<PlanLinks, "accountLink">, P
       eventId: input.eventId,
       conversationId,
       settings: this.deps.settings,
+      alertsByMail: this.deps.alertsByMail,
       now: this.deps.clock.now(),
     });
+    // A delivery may be a checkout's completion: a credit set aside for one is settled by its read.
+    await this.settleHeld(scope.customerId);
     if (!text) {
       return { replied: false };
     }
@@ -336,6 +358,12 @@ export class Billing implements BillingEvents, Omit<PlanLinks, "accountLink">, P
     // leaves the plans' asks below to run.
     try {
       await settlePassCredits(this.creditDeps(), { limit: RECONCILE_BATCH });
+      // And the credits set aside for a checkout that is no longer the stored one or has passed its
+      // end, each settled by one read of that checkout.
+      await settleCheckoutCredits(this.creditDeps(), {
+        limit: RECONCILE_BATCH,
+        graceMinutes: CHECKOUT_CLOCK_GRACE_MINUTES,
+      });
     } catch (error) {
       const kind = error instanceof Error ? error.constructor.name : typeof error;
       console.error(
@@ -381,6 +409,7 @@ export class Billing implements BillingEvents, Omit<PlanLinks, "accountLink">, P
           lookupSeq,
           conversationId,
           settings: this.deps.settings,
+          alertsByMail: this.deps.alertsByMail,
           now: this.deps.clock.now(),
         });
         if (result.applied) {
@@ -489,12 +518,32 @@ export class Billing implements BillingEvents, Omit<PlanLinks, "accountLink">, P
       };
     }
     const stored = await storedPlanBilling(this.deps.db, { customerId, provider: payments.name });
-    return { connected: true, ...stored, cardForm: this.deps.publishableKey !== undefined };
+    const held = await heldCreditOf(this.deps.db, customerId);
+    return {
+      connected: true,
+      ...stored,
+      cardForm: this.deps.publishableKey !== undefined,
+      creditHeld: held !== undefined,
+    };
   }
 
   async refresh(customerId: string): Promise<boolean> {
+    // The checkout's return: a credit set aside for it is settled by one read first, so the page
+    // shows it used or open again. A read that fails leaves it to housekeeping.
+    await this.settleHeld(customerId);
     const asked = await this.askAndApply(customerId);
     return asked.kind === "answered" && asked.applied;
+  }
+
+  /** Settles a credit set aside for a plan checkout, logging in fixed words when it fails. */
+  private async settleHeld(customerId: string): Promise<void> {
+    try {
+      await settleHeldCredit(this.creditDeps(), customerId);
+    } catch {
+      console.warn(
+        `billing: a Buying Pass credit set aside for a checkout could not be settled, and housekeeping reads it again (customer ${customerId})`,
+      );
+    }
   }
 
   cancelAtPeriodEnd(customerId: string): Promise<PlanChangeOutcome> {
@@ -604,52 +653,135 @@ export class Billing implements BillingEvents, Omit<PlanLinks, "accountLink">, P
     }
     let stored: Awaited<ReturnType<typeof storedPlanCheckout>>;
     let trialEnd: Date | undefined;
+    let held: Awaited<ReturnType<typeof heldCreditOf>>;
+    let wanted: Awaited<ReturnType<typeof creditForCheckoutOf>>;
     try {
       stored = await storedPlanCheckout(this.deps.db, target);
       // Only the plan the grant covers waits for the grant's end: a checkout for the larger plan
       // during a grant is charged at once, so its higher tier is never had unpaid.
       trialEnd = plan === "owner_small" ? await this.trialEndFor(customerId) : undefined;
+      // The Buying Pass credit set aside for a checkout, and the one this checkout would carry: none
+      // beside a trial, since Stripe's pages differ on whether a `once` coupon is used by the
+      // trial's $0 invoice (output/research/credit-toward-family.md).
+      held = await heldCreditOf(this.deps.db, customerId);
+      wanted = trialEnd ? undefined : await creditForCheckoutOf(this.deps.db, customerId);
     } catch {
       return failed("the stored checkout or grant could not be read");
     }
     if (!stored) {
       return failed("the buyer's binding changed");
     }
+    const creditDeps = this.creditDeps();
+    // A credit set aside for a checkout that is no longer the stored one is settled first, by one
+    // read: a new checkout never sets it aside while that one may still be paid with it.
+    // An open one is expired first, as the stored one would be: only Stripe's answer frees it.
+    if (held && held.sessionId !== stored.id) {
+      const ids = { providerCustomerId, sessionId: held.sessionId };
+      let settled: Awaited<ReturnType<typeof settleCheckoutRead>>;
+      try {
+        let state = await payments.readCheckout(ids);
+        if (state.status === "open") {
+          await payments.expirePlanCheckout(ids);
+          state = { status: "expired", creditId: state.creditId };
+        }
+        settled = await settleCheckoutRead(this.deps.db, {
+          customerId,
+          sessionId: held.sessionId,
+          state,
+          cents: creditDeps.cents,
+        });
+      } catch {
+        return failed(
+          "a Buying Pass credit set aside for an earlier checkout could not be settled",
+        );
+      }
+      if (settled === "used") {
+        await this.askAndApply(customerId);
+        return { kind: "has_subscription" };
+      }
+    }
     const now = this.deps.clock.now();
     // Asked about until its stored end has passed by more than the grace on our clock: Stripe's
-    // clock decides when it expires, and an open one is never replaced unexpired.
+    // clock decides when it expires, and an open one is never replaced unexpired. One that holds a
+    // credit is always read, so the credit is settled before another checkout is made.
     const askAbout =
       stored.id !== null &&
       (stored.expiresAt === null ||
-        stored.expiresAt.getTime() + CHECKOUT_CLOCK_GRACE_MINUTES * 60_000 > now.getTime());
+        stored.expiresAt.getTime() + CHECKOUT_CLOCK_GRACE_MINUTES * 60_000 > now.getTime() ||
+        held?.sessionId === stored.id);
     if (stored.id && askAbout) {
+      const sessionId = stored.id;
       let state: CheckoutPresent;
       try {
-        state = await payments.readCheckout({ providerCustomerId, sessionId: stored.id });
+        state = await payments.readCheckout({ providerCustomerId, sessionId });
       } catch {
         return failed("the last checkout could not be read");
       }
+      // The read settles the credit it holds: used when complete with its coupon, freed when
+      // expired or complete without it.
+      const settle = (read: CheckoutPresent) =>
+        settleCheckoutRead(this.deps.db, {
+          customerId,
+          sessionId,
+          state: read,
+          cents: creditDeps.cents,
+        });
       if (state.status === "complete") {
+        await settle(state).catch(() => undefined);
         // A subscription was made from it: asked for, so the plan and the page show it.
         await this.askAndApply(customerId);
         return { kind: "has_subscription" };
       }
       if (state.status === "open") {
-        // Reused only for the same price and the same first charge's time, as the session read
-        // back says it (finding H4 of the review of 2026-12-07: a session made before a free
-        // quarter was redeemed, with no trial, was handed back under the quarter's date).
-        if (stored.priceId === priceId && sameTrial(state.trialEnd, trialEnd)) {
-          return pageOf(state.url, state.trialEnd ?? null);
-        }
-        // Open for another plan, term or first charge: expired first, so the buyer never holds two
-        // payable checkouts. Stripe refuses one that is no longer open, and then nothing is made.
-        try {
-          await payments.expirePlanCheckout({ providerCustomerId, sessionId: stored.id });
-        } catch {
-          return failed(
-            "the last checkout, for another price or first charge, could not be expired",
+        // Reused only for the same price, the same first charge's time and the same credit, as the
+        // session read back says them (finding H4 of the review of 2026-12-07: a session made
+        // before a free quarter was redeemed, with no trial, was handed back under the quarter's
+        // date). A session whose metadata names no credit is never reused.
+        if (
+          stored.priceId === priceId &&
+          sameTrial(state.trialEnd, trialEnd) &&
+          state.creditId !== undefined &&
+          state.creditId === (wanted?.id ?? null)
+        ) {
+          return pageOf(
+            state.url,
+            state.trialEnd ?? null,
+            state.creditId ? creditDeps.cents : undefined,
           );
         }
+        // Open for another plan, term, first charge or credit: expired first, so the buyer never
+        // holds two payable checkouts. Stripe refuses one that is no longer open, and then nothing
+        // is made.
+        try {
+          await payments.expirePlanCheckout({ providerCustomerId, sessionId });
+        } catch {
+          return failed(
+            "the last checkout, for another price, first charge or credit, could not be expired",
+          );
+        }
+        state = { status: "expired", creditId: state.creditId };
+      }
+      try {
+        await settle(state);
+      } catch {
+        return failed("the Buying Pass credit of the last checkout could not be freed");
+      }
+    }
+    // The credit's one-time coupon, made once for the credit (or found): one that can no longer be
+    // applied is left off, and the checkout is made without it.
+    let credit: { couponId: string; creditId: string; endsWithin: Date | undefined } | undefined;
+    if (wanted && this.deps.payments) {
+      try {
+        const coupon = await payments.ensureCreditCoupon({
+          creditId: wanted.id,
+          amountCents: creditDeps.cents,
+          redeemBy: wanted.lapsesAt,
+        });
+        credit = coupon.valid
+          ? { couponId: coupon.couponId, creditId: wanted.id, endsWithin: wanted.endsWithin }
+          : undefined;
+      } catch {
+        return failed("the Buying Pass credit's coupon could not be made or found");
       }
     }
     let made: MadeCheckout;
@@ -657,14 +789,15 @@ export class Billing implements BillingEvents, Omit<PlanLinks, "accountLink">, P
       made = await payments.createCheckout({
         customerRef: customerId,
         // The UTC day: a create whose answer was lost is not answered again by Stripe from its
-        // saved answer once that checkout may have expired. The price and the trial's end: Stripe
-        // refuses one key sent with different parameters.
+        // saved answer once that checkout may have expired. The price, the trial's end and the
+        // coupon: Stripe refuses one key sent with different parameters.
         idempotencyKey: idempotencyKey(
           "plan-checkout",
           customerId,
           providerCustomerId,
           priceId,
           trialEnd ? String(Math.floor(trialEnd.getTime() / 1000)) : "no-trial",
+          credit ? credit.couponId : "no-credit",
           stored.id ?? "first",
           now.toISOString().slice(0, 10),
         ),
@@ -673,6 +806,12 @@ export class Billing implements BillingEvents, Omit<PlanLinks, "accountLink">, P
         term,
         trialEnd,
         returnTo: ACCOUNT_CHECKOUT_RETURN,
+        ...(credit
+          ? {
+              credit: { couponId: credit.couponId, creditId: credit.creditId },
+              expiresAt: credit.endsWithin,
+            }
+          : {}),
       });
     } catch {
       return failed("the provider failed");
@@ -685,6 +824,7 @@ export class Billing implements BillingEvents, Omit<PlanLinks, "accountLink">, P
         id: made.sessionId,
         expiresAt: made.expiresAt,
         priceId: made.priceId,
+        creditId: made.creditId ?? undefined,
       });
     } catch {
       return failed("the new checkout could not be stored");
@@ -693,7 +833,7 @@ export class Billing implements BillingEvents, Omit<PlanLinks, "accountLink">, P
       // Another press stored a newer checkout meanwhile: that one is the buyer's, not this.
       return failed("another checkout was stored meanwhile");
     }
-    return pageOf(made.url, made.trialEnd);
+    return pageOf(made.url, made.trialEnd, made.creditId ? creditDeps.cents : undefined);
   }
 
   async cardSetup(customerId: string): Promise<CardSetup> {
@@ -1250,6 +1390,7 @@ export class Billing implements BillingEvents, Omit<PlanLinks, "accountLink">, P
         lookupSeq,
         conversationId,
         settings: this.deps.settings,
+        alertsByMail: this.deps.alertsByMail,
         now: this.deps.clock.now(),
       });
       if (result.text) {

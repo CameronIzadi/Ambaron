@@ -8,8 +8,15 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { hasMailAddress, mailAddressOf } from "../src/account/service.js";
 import { allowAlert, allowMessageToCustomer } from "../src/agent/policy.js";
-import { MAIL_WORDS, mailSubject, pausedLead, writeMail } from "../src/alerts/mail.js";
+import {
+  creditReminderLead,
+  MAIL_WORDS,
+  mailSubject,
+  pausedLead,
+  writeMail,
+} from "../src/alerts/mail.js";
 import { stopAllMail, stopSearchMail } from "../src/alerts/mail-store.js";
+import { PLAN_NAMES } from "../src/billing/plan-names.js";
 import type { Database, Tx } from "../src/db/client.js";
 import { ownerFaults } from "../src/db/schema/live.js";
 import { actions, customers, listings, searches, webAccounts } from "../src/db/schema.js";
@@ -409,15 +416,44 @@ describe("the email's words", () => {
     expect(withPicture.html).toContain('alt="2024 Honda CR-V EX"');
   });
 
+  it("gives the reminder the other emails' button to the account page, and its address in the text", () => {
+    const lead = creditReminderLead(new Date("2027-06-04T12:00:00Z"));
+    expect(lead).toBe(
+      `You can start your 90 days of ${PLAN_NAMES.plans.owner_small} anytime until June 4, 2027, on your account page.`,
+    );
+    expect(MAIL_WORDS.startButton).toBe(`Start 90 days of ${PLAN_NAMES.plans.owner_small}`);
+    const mail = writeMail({ kind: "credit_reminder", lead, cards: [], ...base });
+    // The same pill as "Resume search" and "View listing", to the account page.
+    expect(mail.html).toMatch(
+      new RegExp(
+        `<p style="margin:0 0 20px"><a href="https://ambaron\\.test/account" style="[^"]*border-radius:999px">${MAIL_WORDS.startButton}</a></p>`,
+      ),
+    );
+    const resume = writeMail({
+      kind: "paused",
+      lead: "Paused.",
+      cards: [],
+      resumeLink: "https://ambaron.test/mail-resume/token",
+      ...base,
+    });
+    const pill = (html: string) => /<a href="[^"]*" (style="[^"]*")>/.exec(html)?.[1];
+    expect(pill(mail.html)).toBe(pill(resume.html));
+    expect(mail.text).toContain(
+      `${lead}\n\n${MAIL_WORDS.startButton}: https://ambaron.test/account`,
+    );
+    // Only the reminder carries it.
+    expect(resume.html).not.toContain(MAIL_WORDS.startButton);
+  });
+
   it("keeps every subject plain ASCII, and says the pause in weeks or days", () => {
     for (const kind of ["alert", "first", "paused", "credit_reminder"] as const) {
       for (const cars of [0, 1, 5]) {
         expect(mailSubject(kind, cars)).toMatch(/^[ -~]{1,80}$/);
       }
     }
-    expect(pausedLead(28)).toContain("in 4 weeks,");
-    expect(pausedLead(7)).toContain("in 1 week,");
-    expect(pausedLead(30)).toContain("in 30 days,");
+    expect(pausedLead(28)).toContain("in 4 weeks.");
+    expect(pausedLead(7)).toContain("in 1 week.");
+    expect(pausedLead(30)).toContain("in 30 days.");
   });
 });
 

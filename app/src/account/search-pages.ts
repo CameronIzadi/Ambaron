@@ -44,10 +44,10 @@ export const SEARCH_WORDS = {
   pause: "Pause",
   resume: "Resume",
   stop: "Stop",
-  paused: "Paused. It is not checked until you resume it.",
+  paused: "Paused. It won't be checked until you resume it.",
   firstCheck: "Running. Its first check is being scheduled.",
   mailOff: "You stopped this search's emails.",
-  allMailOff: "You stopped email from Ambaron, so no search emails you.",
+  allMailOff: "You stopped email from Ambaron, so your searches won't email you.",
 } as const;
 
 /** The state line of a running search, with its next check in the customer's own time. */
@@ -65,7 +65,7 @@ export function nextCheckLine(at: Date, timezone: string): string {
 
 /** Said at the plan's limit, in place of the form for a new search. */
 export function searchLimitLine(max: number): string {
-  return `Your plan keeps ${max} ${max === 1 ? "search" : "searches"} running. Stop one to start another.`;
+  return `Your plan runs ${max} ${max === 1 ? "search" : "searches"} at a time. Stop one to start another.`;
 }
 
 /** Why a form was refused, as the customer reads it. */
@@ -95,7 +95,7 @@ export function searchProblemLine(problem: SearchProblem, max: number): string {
     case "at_limit":
       return searchLimitLine(max);
     case "provider":
-      return "Car listings cannot be searched right now. Try again in a few minutes.";
+      return "Car listings can't be searched right now. Try again in a few minutes.";
     case "not_found":
       return "No listings match that make or model. Check the spelling and try again.";
     case "gone":
@@ -103,7 +103,7 @@ export function searchProblemLine(problem: SearchProblem, max: number): string {
     case "too_short":
       return "Write a few words about the car you want.";
     case "not_read":
-      return "Ambaron could not read a car from that. Fill in the form instead.";
+      return "Ambaron couldn't tell which car you mean. Fill in the form instead.";
   }
 }
 

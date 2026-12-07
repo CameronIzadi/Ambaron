@@ -266,15 +266,15 @@ export function creditLapseDate(lapsesAt: Date, timezone: string, months: number
  * The sentence that offers the pass's free quarter (docs/billing.md, "The free quarter with a
  * Buying Pass"), added to the text that ends a pass while its credit is open: "for your new car"
  * when the buyer bought one, "for the car you drive" otherwise. With a credit open to June 4:
- * "Your Buying Pass also comes with a free quarter of Plus for your new car. Start it
- * on your account page any time until June 4."
+ * "Your Buying Pass also comes with 90 days of Plus for your new car. Start them on your account
+ * page anytime until June 4."
  */
 export function creditOfferText(
   input: { lapsesAt: Date; timezone: string; months: number },
   bought: boolean,
 ): string {
   const car = bought ? "your new car" : "the car you drive";
-  return `Your Buying Pass also comes with a free quarter of ${planName("owner_small")} for ${car}. Start it on your account page any time until ${creditLapseDate(input.lapsesAt, input.timezone, input.months)}.`;
+  return `Your Buying Pass also comes with 90 days of ${planName("owner_small")} for ${car}. Start them on your account page anytime until ${creditLapseDate(input.lapsesAt, input.timezone, input.months)}.`;
 }
 
 /** The name of the sealed value the pass's checkout link is kept under in a text's payload. */

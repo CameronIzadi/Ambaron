@@ -3572,6 +3572,91 @@ describe("the Buying Pass's free quarter and the plans it grants", () => {
     });
   });
 
+  // The credit taken as $30 off a plan checkout's first bill (drizzle/0075_pass_credit_checkout.sql).
+  it("never lets a run read or write the checkout a credit is set aside for", async () => {
+    const scope = await newScope();
+    await addCredit(scope);
+    for (const attempt of [
+      () => scope.run((tx) => tx.select({ held: passCredits.checkoutSessionId }).from(passCredits)),
+      () => scope.run((tx) => tx.update(passCredits).set({ checkoutSessionId: "cs_test_run" })),
+    ]) {
+      expect(await refusal(attempt())).toContain("permission denied");
+    }
+  });
+
+  it("sets a credit aside for one checkout only while it can be used, and redeems it at that checkout alone", async () => {
+    const scope = await newScope();
+    const credit = await addCredit(scope);
+    const byId = eq(passCredits.id, credit.id);
+    const change = (set: Partial<typeof passCredits.$inferInsert>, id = credit.id) =>
+      refusal(
+        systemRun(database.db, (tx) =>
+          tx.update(passCredits).set(set).where(eq(passCredits.id, id)),
+        ),
+      );
+    // Redeemed at a checkout that does not hold it: refused.
+    expect(
+      await change({ redeemedAt: new Date(), redeemedAs: "checkout", providerRef: "cs_test_1" }),
+    ).toContain("a credit is redeemed at a checkout only by the checkout it is set aside for");
+    expect(await change({ checkoutSessionId: "cs_test_1" })).toBe("nothing was refused");
+    // Held by one checkout, it is cleared before another holds it, and no balance attempt starts.
+    expect(await change({ checkoutSessionId: "cs_test_2" })).toContain(
+      "a credit set aside for one checkout is cleared before it is set aside for another",
+    );
+    expect(await change({ redeemStartedAt: new Date(), balanceAttempts: 1 })).toContain(
+      "a credit set aside for a checkout is not asked for on the balance",
+    );
+    // Its provider's id is that checkout, and nothing else.
+    expect(
+      await change({ redeemedAt: new Date(), redeemedAs: "checkout", providerRef: "cs_test_9" }),
+    ).toContain("pass_credits_values_check");
+    expect(
+      await change({ redeemedAt: new Date(), redeemedAs: "checkout", providerRef: "cs_test_1" }),
+    ).toBe("nothing was refused");
+    // Once redeemed, the checkout it names stays.
+    for (const set of [{ checkoutSessionId: null }, { checkoutSessionId: "cs_test_2" }]) {
+      expect(await change(set)).toContain("a redeemed credit stays as it was redeemed");
+    }
+    const [kept] = await systemRun(database.db, (tx) => tx.select().from(passCredits).where(byId));
+    expect(kept).toMatchObject({ redeemedAs: "checkout", providerRef: "cs_test_1" });
+
+    // Never on a credit being asked for on the balance, a redeemed one, a lapsed one, or one whose
+    // pass was refunded; and never an id of another shape.
+    const asked = await addCredit(scope);
+    expect(await change({ redeemStartedAt: new Date(), balanceAttempts: 1 }, asked.id)).toBe(
+      "nothing was refused",
+    );
+    expect(await change({ checkoutSessionId: "cs_test_3" }, asked.id)).toContain(
+      "only a credit that is unredeemed and not being asked for is set aside for a checkout",
+    );
+    const granted = await addCredit(scope, { redeemedAt: new Date(), redeemedAs: "grant" });
+    expect(await change({ checkoutSessionId: "cs_test_4" }, granted.id)).toContain(
+      "a redeemed credit stays as it was redeemed",
+    );
+    const lapsed = await addCredit(scope, {
+      grantedAt: new Date(Date.now() - 200 * DAY_MS),
+      lapsesAt: new Date(Date.now() - DAY_MS),
+    });
+    expect(await change({ checkoutSessionId: "cs_test_5" }, lapsed.id)).toContain(
+      "a credit that has lapsed or whose pass was refunded or disputed is not set aside",
+    );
+    const refunded = await addCredit(scope);
+    await systemRun(database.db, (tx) =>
+      tx.update(passes).set({ disputedAt: new Date() }).where(eq(passes.id, refunded.passId)),
+    );
+    expect(await change({ checkoutSessionId: "cs_test_6" }, refunded.id)).toContain(
+      "a credit that has lapsed or whose pass was refunded or disputed is not set aside",
+    );
+    const fresh = await addCredit(scope);
+    expect(await change({ checkoutSessionId: "cs test 7" }, fresh.id)).toContain(
+      "pass_credits_values_check",
+    );
+    // Cleared while unredeemed, it can be set aside for another checkout.
+    expect(await change({ checkoutSessionId: "cs_test_7" }, fresh.id)).toBe("nothing was refused");
+    expect(await change({ checkoutSessionId: null }, fresh.id)).toBe("nothing was refused");
+    expect(await change({ checkoutSessionId: "cs_test_8" }, fresh.id)).toBe("nothing was refused");
+  });
+
   it("holds a credit's and a grant's values, and their pass to their own customer, even for the owner", async () => {
     const scope = await newScope();
     const other = await newScope();

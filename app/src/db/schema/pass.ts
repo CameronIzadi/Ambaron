@@ -1445,10 +1445,23 @@ export const passCredits = pgTable(
      * of the same event finds it here and takes no other credit. Kept once set.
      */
     redeemEventId: text("redeem_event_id"),
-    /** When it was redeemed, and as what: "grant" (a plan_grants row) or "balance". */
+    /**
+     * The plan checkout that carries this credit's one-time coupon, while it is set aside for it
+     * (docs/billing.md, "The free quarter with a Buying Pass"): set with the checkout when it is
+     * stored, cleared when a read of the checkout shows it expired, and kept once the credit is
+     * redeemed as "checkout". Written by the owner only; the run role neither reads nor writes it.
+     */
+    checkoutSessionId: text("checkout_session_id"),
+    /**
+     * When it was redeemed, and as what: "grant" (a plan_grants row), "balance" (a credit on the
+     * provider's balance) or "checkout" (the coupon came off the first bill of a plan's checkout).
+     */
     redeemedAt: ts("redeemed_at"),
-    redeemedAs: text("redeemed_as").$type<"grant" | "balance">(),
-    /** The provider's id of the balance credit, for one redeemed as "balance". */
+    redeemedAs: text("redeemed_as").$type<"grant" | "balance" | "checkout">(),
+    /**
+     * The provider's id of what the credit became: the balance transaction for one redeemed as
+     * "balance", the checkout for one redeemed as "checkout".
+     */
     providerRef: text("provider_ref"),
     /** When the email that it lapses soon was recorded (the reminder is piece C's to send). */
     remindedAt: ts("reminded_at"),

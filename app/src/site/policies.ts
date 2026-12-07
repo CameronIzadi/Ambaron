@@ -15,7 +15,7 @@ import { escapeHtml } from "./html.js";
 import { sitePage } from "./layout.js";
 import { fillPart } from "./parts.js";
 import {
-  aboutTexts,
+  carsRange,
   counted,
   defaultSiteSettings,
   dollars,
@@ -23,6 +23,9 @@ import {
   inWords,
   paymentsOn,
   type SiteSettings,
+  savedSearches,
+  textsAMonth,
+  timesADay,
 } from "./settings.js";
 
 /**
@@ -71,11 +74,19 @@ export function policyWords(settings: SiteSettings): Readonly<Record<string, str
     "credit-days": counted(settings.PASS_CREDIT_DAYS, "day", "days"),
     "credit-months": counted(settings.PASS_CREDIT_MONTHS, "month", "months"),
     "credit-size": PLAN_NAMES.plans.owner_small,
-    "free-searches": counted(settings.SEARCHES_MAX_FREE, "saved search", "saved searches"),
-    "paid-searches": counted(settings.SEARCHES_MAX_PAID, "saved search", "saved searches"),
-    "free-checks": `${counted(settings.CHECK_TIMES_FREE.length, "check", "checks")} a day`,
-    "paid-checks": `${counted(settings.CHECK_TIMES_PAID.length, "check", "checks")} a day`,
-    "paid-texts": aboutTexts(settings.TEXTS_PER_MONTH_PAID),
+    // Said as the pricing page says them: "one saved search", "up to five saved searches", "checked twice a day".
+    "free-searches": savedSearches(settings.SEARCHES_MAX_FREE),
+    "paid-searches": savedSearches(settings.SEARCHES_MAX_PAID),
+    "free-checks": `checked ${timesADay(settings.CHECK_TIMES_FREE.length)}`,
+    "paid-checks": `checked ${timesADay(settings.CHECK_TIMES_PAID.length)}`,
+    "paid-texts": textsAMonth(settings.TEXTS_PER_MONTH_PAID),
+    "paid-grace": settings.TEXTS_GRACE_PAID.toLocaleString("en-US"),
+    "cars-max": counted(settings.CARS_MAX_FREE, "vehicle", "vehicles"),
+    "small-covers": carsRange(1, settings.CARS_MAX_OWNER_SMALL),
+    "household-covers": carsRange(
+      settings.CARS_MAX_OWNER_SMALL + 1,
+      settings.CARS_MAX_OWNER_HOUSEHOLD,
+    ),
     "quiet-start": hourText(settings.QUIET_HOURS_START),
     "quiet-end": hourText(settings.QUIET_HOURS_END),
     unasked: inWords(settings.UNASKED_TEXTS_PER_DAY),

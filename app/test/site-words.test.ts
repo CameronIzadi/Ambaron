@@ -85,8 +85,8 @@ describe("the figures a setting decides", () => {
     const pricing = await read("/pricing");
     for (const figure of [
       // The month leads, to the nearest dollar, and the saving is worked out: 95 against 4 x 31.
-      `${planName("owner_small")} For one to three vehicles $10 /month billed $31 every 3 months, or $95 a year (save 23%)`,
-      `${planName("owner_household")} For four to seven vehicles $18 /month billed $55 every 3 months, or $160 a year (save 27%)`,
+      `${planName("owner_small")} For one to three vehicles $31 / 3 months $95 / year`,
+      `${planName("owner_household")} For four to seven vehicles $55 / 3 months $160 / year`,
       `${planName("fleet")} For fleets of 6–35 vehicles $23 /vehicle/month 6-vehicle minimum`,
       "Up to 35 vehicles",
       "Enterprise More than 35 vehicles",
@@ -97,18 +97,18 @@ describe("the figures a setting decides", () => {
       "Up to four saved searches, checked 3 times a day",
       "Up to four vehicles, with recall and renewal alerts by email",
       `Everything in ${planName("owner_small")}, for four to seven vehicles`,
-      "Blue-bubble texting with Ambaron, with about 90 of your texts answered a month",
+      "Text Ambaron from any phone, 90 texts a month",
       // The garage is every plan's, the free number or the plan's own when higher; the covered count is the paid plans'.
       "Vehicles Up to 4 Up to 4 Up to 7",
       "Vehicles your plan covers None 3 7",
       "Saved searches Up to 2 Up to 4 Up to 4",
       "Listing checks Twice a day 3 times a day 3 times a day",
-      "Your texts answered a month Not included About 90 About 90",
+      "Texts a month Not included 90 90",
       "Buying Pass, for dealer outreach, written quotes and negotiation $129 once $129 once $129 once",
       `includes 80 days of ${PLAN_NAMES.plans.owner_small}, yours to start within 4 months.`,
       `Every Buying Pass includes 80 days of ${planName("owner_small")}, whether or not you buy a car.`,
-      "any time within 4 months of buying the pass. If you already pay for a plan, $31 comes off your next payment instead.",
-      "Ambaron answers about 90 of your texts a month",
+      "anytime within 4 months of buying the pass. Or choose a plan, and $31 comes off its first bill. If you already pay for a plan, $31 comes off your next payment instead.",
+      "You can send Ambaron 90 texts a month",
     ]) {
       expect(pricing, figure).toContain(figure);
     }
@@ -145,14 +145,14 @@ describe("the figures a setting decides", () => {
 
     const terms = await read("/terms");
     for (const figure of [
-      "Free: two saved searches, two checks a day, alerts by email",
-      `${planName("owner_small")}, $31 every 3 months or $95 a year: four saved searches, three checks a day, texting with Ambaron with answers to about 90 of your texts a month`,
-      `${planName("owner_household")}, $55 every 3 months or $160 a year:`,
+      "Free: checks of dealer quotes and repair estimates on the web; up to four vehicles, with recall and renewal alerts by email; up to two saved searches, checked twice a day, with alerts by email",
+      `${planName("owner_small")}, $31 every 3 months or $95 a year, for one to three vehicles: everything in Free, plus texting Ambaron from any phone, 90 texts a month; calls to repair shops for competing quotes; recall parts checks and booking; loan and insurance checks; up to four saved searches, checked 3 times a day;`,
+      `${planName("owner_household")}, $55 every 3 months or $160 a year, for four to seven vehicles:`,
       "The Buying Pass, $129 once:",
       "The Buying Pass is one payment of $129",
       "It lasts 60 days, or until you buy a car.",
-      `Every Buying Pass includes a free quarter of ${planName("owner_small")}, 80 days, whether or not you buy a car.`,
-      "any time within four months of buying the pass",
+      `Every Buying Pass includes 80 days of ${planName("owner_small")}, whether or not you buy a car.`,
+      "anytime within four months of buying the pass",
       "$31 comes off your next payment instead.",
       "only between 7 a.m. and 10 p.m.",
       "no more than two of them a day",
@@ -169,17 +169,17 @@ describe("the figures a setting decides", () => {
     const site = await siteWith(undefined);
     const pricing = words(await site.read("/pricing"));
     expect(pricing).toContain(
-      `$${Math.round(defaults.OWNER_SMALL_QUARTER_DOLLARS / 3)} /month billed $${defaults.OWNER_SMALL_QUARTER_DOLLARS} every 3 months, or $${defaults.OWNER_SMALL_YEAR_DOLLARS} a year`,
+      `$${defaults.OWNER_SMALL_QUARTER_DOLLARS} / 3 months $${defaults.OWNER_SMALL_YEAR_DOLLARS} / year`,
     );
     expect(pricing).toContain(
-      `$${Math.round(defaults.OWNER_HOUSEHOLD_QUARTER_DOLLARS / 3)} /month billed $${defaults.OWNER_HOUSEHOLD_QUARTER_DOLLARS} every 3 months, or $${defaults.OWNER_HOUSEHOLD_YEAR_DOLLARS} a year`,
+      `$${defaults.OWNER_HOUSEHOLD_QUARTER_DOLLARS} / 3 months $${defaults.OWNER_HOUSEHOLD_YEAR_DOLLARS} / year`,
     );
     expect(pricing).toContain(
       `$${defaults.FLEET_VEHICLE_MONTH_DOLLARS} /vehicle/month ${defaults.FLEET_VEHICLES_MIN}-vehicle minimum`,
     );
     expect(pricing).toContain(`More than ${defaults.FLEET_VEHICLES_MAX} vehicles`);
     expect(pricing).toContain(`$${defaults.PASS_PRICE_DOLLARS} once`);
-    expect(pricing).toContain(`about ${defaults.TEXTS_PER_MONTH_PAID} of your texts`);
+    expect(pricing).toContain(`${defaults.TEXTS_PER_MONTH_PAID} texts a month`);
     expect(pricing).toContain(`yours to start within ${defaults.PASS_CREDIT_MONTHS} months.`);
   });
 });
@@ -310,7 +310,7 @@ describe("the Buying Pass's free quarter on the pricing page", () => {
       expect(text, monthWords).toContain(
         `Every Buying Pass includes ${days} days of ${planName("owner_small")}`,
       );
-      expect(text, monthWords).toContain(`any time within ${monthWords} of buying the pass`);
+      expect(text, monthWords).toContain(`anytime within ${monthWords} of buying the pass`);
     }
   });
 });

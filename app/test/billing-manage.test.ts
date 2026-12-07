@@ -29,8 +29,25 @@ import { freshDatabase, type Harness, harness, newPhone, replyOnce } from "./hel
 import { bought } from "./pass-helpers.js";
 
 const DEFAULTS = loadConfig({} as NodeJS.ProcessEnv);
-const NOW_PAID_TEXT = nowPaidText("owner_small", DEFAULTS);
-const BACK_TO_FREE_TEXT = backToFreeText(DEFAULTS);
+const NOW_PAID_TEXT = nowPaidText("owner_small");
+// These buyers keep no search, and the harness wires no email: the text is its first sentence.
+const BACK_TO_FREE_TEXT = backToFreeText(DEFAULTS, {
+  active: 0,
+  paused: 0,
+  running: 0,
+  alertsBy: "none",
+  stillTexts: undefined,
+  ended: true,
+});
+// Stripe stopped retrying a failed payment: the subscription is open, so the text says only Free.
+const FREE_NOT_ENDED_TEXT = backToFreeText(DEFAULTS, {
+  active: 0,
+  paused: 0,
+  running: 0,
+  alertsBy: "none",
+  stillTexts: undefined,
+  ended: false,
+});
 /** When the stand-in's paid period ends, unless a test says otherwise. */
 const PERIOD_END = new Date("2026-12-28T15:00:00.000Z");
 const KEY = "pk_test_standin";
@@ -211,6 +228,7 @@ describe("cancelling a plan at the period's end, and keeping it", () => {
       term: "quarter",
       cardForm: false,
       checking: false,
+      creditHeld: false,
     });
 
     expect(await h.ambaron.billing.cancelAtPeriodEnd(customerId)).toBe("done");
@@ -688,7 +706,8 @@ describe("one checkout for a plan, from the account page", () => {
     day: string,
     price = SMALL_QUARTER_PRICE,
     trial = "no-trial",
-  ) => idempotencyKey("plan-checkout", customerId, cus, price, trial, replaced, day);
+    credit = "no-credit",
+  ) => idempotencyKey("plan-checkout", customerId, cus, price, trial, credit, replaced, day);
 
   it("makes a checkout for a bound Free buyer for the plan and term asked, with the account's own paths, and answers a second press with the same one", async () => {
     const h = harness(database, { script: replyOnce("hi") });
@@ -918,11 +937,13 @@ describe("one checkout for a plan, from the account page", () => {
     const who = await bought(h);
     const cus = FakePayments.customerIdFor(who.customerId);
     fake(h).present.set(cus, { plan: "free", providerSubscriptionId: null, status: "none" });
-    // Opened before the quarter is redeemed: charged at once, and no day is given.
+    // Opened before the quarter is redeemed: charged at once, no day is given, and the pass's
+    // credit comes off its first bill.
     const before = await checkoutFor(h, who.customerId);
-    expect(before).toEqual({ kind: "page", url: fake(h).checkouts[0]?.url });
+    expect(before).toEqual({ kind: "page", url: fake(h).checkouts[0]?.url, creditCents: 3000 });
     const first = fake(h).checkouts[0]?.sessionId ?? "";
-    // The quarter is redeemed, and the same plan and term are asked for again.
+    // The quarter is redeemed (which expires that checkout, to free the credit it held), and the
+    // same plan and term are asked for again.
     const redeemed = await h.ambaron.billing.redeemCredit(who.customerId);
     if (redeemed.kind !== "granted") {
       throw new Error("no quarter was granted");
@@ -992,7 +1013,7 @@ describe("one checkout for a plan, from the account page", () => {
     }
     expect(fake(h).checkouts).toEqual([]);
     // Moving into the retry sent nothing; Stripe stopping its retries sent the one back-to-free text.
-    expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PAID_TEXT, BACK_TO_FREE_TEXT]);
+    expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PAID_TEXT, FREE_NOT_ENDED_TEXT]);
   });
 
   it("answers off with payments off, for a plan and term with no price and for words that are no plan's, and failed with the provider down, making nothing", async () => {
@@ -1550,7 +1571,7 @@ describe("each cancel acts only on the kind of subscription its form was shown f
         row: { status, changePendingUntil: null },
       });
     }
-    expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PAID_TEXT, BACK_TO_FREE_TEXT]);
+    expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PAID_TEXT, FREE_NOT_ENDED_TEXT]);
   });
 
   it("cancels nothing for a failed payment's form sent after the payment went through", async () => {

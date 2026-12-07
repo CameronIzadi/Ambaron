@@ -22,6 +22,7 @@
 // start of Google's flow, as the forms' "Continue with Google" is. The <details> that opens
 // "Cancel plan" needs no script.
 
+import { CHECKOUT_CREDIT_MIN_MINUTES } from "../billing/pass-credit.js";
 import type { PlanBilling } from "../billing/plan-management.js";
 import { PLAN_NAMES, planName } from "../billing/plan-names.js";
 import { OWNER_PLANS, PLAN_TERMS } from "../billing/prices.js";
@@ -29,7 +30,7 @@ import { storedStatusMeaning } from "../billing/status.js";
 import type { Plan } from "../db/schema.js";
 import { escapeHtml } from "../site/html.js";
 import { sitePage } from "../site/layout.js";
-import { carsRange } from "../site/pricing.js";
+import { carsRange } from "../site/settings.js";
 import { DEFAULT_TIMEZONE } from "../timers/settings.js";
 import { type AccountViewId, accountFrame, identityOf } from "./account-frame.js";
 import type { AccountFacts, PlanFacts } from "./account-view.js";
@@ -133,11 +134,11 @@ export const PAST_DUE_LINE =
  * so the buyer is told the payment stops being tried.
  */
 export const CANCEL_AT_ONCE_SENTENCE =
-  "Your plan is cancelled at once, and Stripe stops trying the payment.";
+  "Your plan is canceled right away, and Stripe stops trying the payment.";
 
 /** Said under the plan's lines while an ask of the provider is owed (PlanBilling.checking). */
 export const CHECKING_LINE =
-  "Ambaron is checking your plan with Stripe, so this page may be a few minutes behind.";
+  "Ambaron is checking your plan with Stripe, so this page might be a few minutes behind.";
 
 /**
  * The one line under the plan card, which says how a search is started or changed: no page of the
@@ -146,13 +147,15 @@ export const CHECKING_LINE =
  * with one or more, running, paused or still on its way.
  */
 export const NO_SEARCHES_LINE =
-  "No searches yet: text Ambaron the car you want, your budget and your ZIP code.";
+  "No searches yet. Text Ambaron the car you want, your budget and your ZIP code.";
 export const CHANGE_SEARCH_LINE = "To change or stop a search, text Ambaron.";
 /**
  * The same two lines for a buyer Ambaron does not text, whose searches are kept on the search page
  * (docs/searches.md, "The search on the website"), and the link to that page every buyer is given.
  */
-export const NO_SEARCHES_WEB_LINE = "No searches yet: tell Ambaron the car you want.";
+export const NO_SEARCHES_WEB_LINE = "No searches yet. Save the car you want on your searches page.";
+/** The words of NO_SEARCHES_WEB_LINE that are the link to the search page, in place of SEARCHES_LINK. */
+export const NO_SEARCHES_WEB_LINK_WORDS = "searches page";
 export const CHANGE_SEARCH_WEB_LINE = "To change, pause or stop a search, open your searches.";
 export const SEARCHES_LINK = "Your searches";
 
@@ -163,17 +166,17 @@ export function renewsLine(date: string): string {
 
 export function endsLine(date: string | undefined): string {
   return date === undefined
-    ? "Your plan ends at the end of the billing period. After that your account is on Free."
-    : `Your plan ends on ${date}. After that your account is on Free.`;
+    ? "Your plan ends when this billing period does. Then you're on Free."
+    : `Your plan ends on ${date}. Then you're on Free.`;
 }
 
 export function cancelSentence(date: string | undefined): string {
-  return `Your plan stays on until ${date ?? "the end of the billing period"}. After that your account is on Free. Searches past Free's limit are saved, not deleted.`;
+  return `You keep your plan until ${date ?? "this billing period ends"}. Then you're on Free. Searches past Free's limit are saved, not deleted.`;
 }
 
 /** Under the name of a plan the Buying Pass's free quarter gave, with the day it ends. */
 export function grantLine(date: string): string {
-  return `Your free quarter from the Buying Pass, until ${date}.`;
+  return `90 days of ${planName("owner_small")} from your Buying Pass, until ${date}.`;
 }
 
 /**
@@ -181,10 +184,34 @@ export function grantLine(date: string): string {
  * itself; for a buyer who pays, what comes off the next payment.
  */
 export function creditLine(input: { date: string; paidCents: number | undefined }): string {
-  const offer = `Your Buying Pass comes with a free quarter of ${planName("owner_small")}. Start it any time until ${input.date}`;
+  const offer = `Your Buying Pass comes with 90 days of ${planName("owner_small")}.`;
   return input.paidCents === undefined
-    ? `${offer}.`
-    : `${offer}, and $${(input.paidCents / 100).toLocaleString("en-US")} comes off your next bill.`;
+    ? `${offer} Start them anytime before ${input.date}.`
+    : `${offer} Start them anytime until ${input.date}, and ${dollars(input.paidCents)} comes off your next bill.`;
+}
+
+/** Cents as the page writes dollars: "$30", "$1,250". */
+function dollars(cents: number): string {
+  return `$${(cents / 100).toLocaleString("en-US")}`;
+}
+
+/**
+ * Over the "Get" buttons of a Free buyer whose Buying Pass credit a checkout made now would carry
+ * (docs/billing.md, "The free quarter with a Buying Pass"): the credit as money off the first bill,
+ * and that it is the same 90 days.
+ */
+export function creditCheckoutLine(cents: number): string {
+  return `Or choose a plan and ${dollars(cents)} from your Buying Pass comes off your first bill. That uses your 90 days of ${planName("owner_small")}.`;
+}
+
+/** Over the redeem button while the credit is set aside for a checkout the buyer opened. */
+export function creditHeldLine(cents: number): string {
+  return `Your ${dollars(cents)} from the Buying Pass is set aside for the checkout you opened. If you start your 90 days of ${planName("owner_small")} here instead, that checkout is canceled.`;
+}
+
+/** Under the plan once the credit came off its first bill, through that first billing period. */
+export function creditUsedLine(cents: number): string {
+  return `${dollars(cents)} from your Buying Pass came off your first bill.`;
 }
 
 /**
@@ -192,17 +219,16 @@ export function creditLine(input: { date: string; paidCents: number | undefined 
  * waits, and the card is changed first. No button.
  */
 export function creditCardFirstLine(date: string): string {
-  return `Your Buying Pass comes with a free quarter of ${planName("owner_small")}, yours to start until ${date}. Your last payment did not go through, so change your card first, then start it here.`;
+  return `Your Buying Pass comes with 90 days of ${planName("owner_small")}, yours to start until ${date}. Your last payment didn't go through, so change your card first, then start them here.`;
 }
 
 /** For a buyer who pays and whose plan is set to end: the quarter waits. */
 export function creditWaitsLine(date: string): string {
-  return `Your Buying Pass comes with a free quarter of ${planName("owner_small")}, yours to start until ${date}. Keep your plan to take it off your next bill, or start it here once your plan has ended.`;
+  return `Your Buying Pass comes with 90 days of ${planName("owner_small")}, yours to start until ${date}. Keep your plan and they come off your next bill, or start them here once your plan ends.`;
 }
 
 /** While a free quarter for a buyer who pays is being put on their next payment. */
-export const CREDIT_PENDING_LINE =
-  "Your free quarter from the Buying Pass is being checked. Once it is confirmed, it comes off your next bill.";
+export const CREDIT_PENDING_LINE = `Ambaron is adding your 90 days of ${planName("owner_small")} from the Buying Pass. Once that's confirmed, they come off your next bill.`;
 
 /**
  * Over the four "Get" buttons for a buyer whose plan came with a Buying Pass and ends far enough off
@@ -210,8 +236,15 @@ export const CREDIT_PENDING_LINE =
  * src/billing/service.ts): what was decided with Stripe's `trial_end`, which only the plan the grant
  * covers is given, and that the larger plan is charged at once.
  */
-export function firstPaymentLine(date: string): string {
-  return `If you choose ${planName("owner_small")} now, your first payment is on ${date}, when your free quarter from the Buying Pass ends. ${planName("owner_household")} is charged when you choose it.`;
+export function firstPaymentLine(date: string, creditCents?: number): string {
+  const small = planName("owner_small");
+  const household = planName("owner_household");
+  const first = `If you choose ${small} now, your first payment is on ${date}, when your 90 days of ${small} end.`;
+  // A second pass's credit, which a checkout for the larger plan carries, and one for the smaller
+  // plan beside its trial does not.
+  return creditCents === undefined
+    ? `${first} ${household} is charged in full when you choose it, and your 90 days of ${small} don't come off it.`
+    : `${first} If you choose ${household}, it's charged when you choose it, and ${dollars(creditCents)} from your Buying Pass comes off its first bill.`;
 }
 
 /** How far off a grant's end must be for the page to say the first payment falls there, in hours. */
@@ -251,7 +284,7 @@ export function planDate(at: Date, now: Date, timezone: string): string {
 
 /** The sentence beside the switch (docs/account.md, rule 8). */
 export const IMPROVE_SENTENCE =
-  "Your messages are kept either way, because they are your conversation and what Ambaron remembers. Turning this off stops the record of how Ambaron worked on them from being written, and keeps your conversations out of anything read to improve Ambaron.";
+  "Your messages are kept either way, because they're your conversation and what Ambaron remembers. Turning this off stops Ambaron from keeping a record of how it worked on them, and keeps your conversations out of anything read to improve Ambaron.";
 
 const NUMBER_WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight"];
 
@@ -298,9 +331,9 @@ function coveredNote(plan: PlanFacts): string {
   return `<p class="kt-account__tnote">${escapeHtml(`${planName(plan.plan)} covers ${cars}`)}</p>\n`;
 }
 
-/** The plan's name as the card's heading: "Ambaron Free", or a paid plan's own name ("Plus"). */
+/** The plan's name as the card's heading, bare: "Free", "Plus". */
 export function planHeading(plan: Plan): string {
-  return plan === "free" ? `Ambaron ${PLAN_NAMES.plans.free}` : planName(plan);
+  return planName(plan);
 }
 
 /**
@@ -335,25 +368,52 @@ function getPlanForms(view: AccountView, token: string): string {
   const firstAtGrantEnd =
     grantEnd !== undefined &&
     grantEnd.getTime() - view.now.getTime() > FIRST_PAYMENT_AT_GRANT_END_HOURS * 3_600_000;
-  const sentence = firstAtGrantEnd
-    ? `<p class="kt-account__desc">${escapeHtml(firstPaymentLine(planDate(grantEnd, view.now, view.timezone)))}</p>
-`
-    : "";
-  const forms = OWNER_PLANS.flatMap((owner) =>
-    PLAN_TERMS.map(
+  const cents = attachableCreditCents(view);
+  const words = firstAtGrantEnd
+    ? firstPaymentLine(planDate(grantEnd, view.now, view.timezone), cents)
+    : cents === undefined
+      ? undefined
+      : creditCheckoutLine(cents);
+  const sentence =
+    words === undefined
+      ? ""
+      : `<p class="kt-account__desc">${escapeHtml(words)}</p>
+`;
+  // One row a plan, its two terms side by side from the left, so each row reads as one plan's choice.
+  const rows = OWNER_PLANS.map((owner) => {
+    const forms = PLAN_TERMS.map(
       (term) => `<form class="kt-account__actform" method="post" action="/account/plan/checkout">
 <input type="hidden" name="form" value="${token}">
 <input type="hidden" name="plan" value="${owner}">
 <input type="hidden" name="term" value="${term}">
-<button class="btn btn--sm" type="submit">${escapeHtml(`Get ${PLAN_NAMES.plans[owner]}, $${plan.prices[owner][term].toLocaleString("en-US")} ${termWords(term)}`)}</button>
+<button class="${owner === "owner_small" && term === "quarter" && !startOffered(view) ? "btn btn--sm" : "btn btn--line btn--sm"}" type="submit">${escapeHtml(`Get ${PLAN_NAMES.plans[owner]}, $${plan.prices[owner][term].toLocaleString("en-US")} ${termWords(term)}`)}</button>
 </form>`,
-    ),
-  );
-  return `<div class="kt-account__manage">
-${sentence}<div class="kt-account__acts">
+    );
+    return `<div class="kt-account__acts kt-account__acts--plan">
 ${forms.join("\n")}
-</div>
 </div>`;
+  });
+  return `<div class="kt-account__manage">
+${sentence}${rows.join("\n")}
+</div>`;
+}
+
+/**
+ * The Buying Pass credit's amount in cents when a checkout made now would carry its coupon, as
+ * `creditForCheckout` in src/billing/pass-credit.ts picks it: one open to redeem, set aside for no
+ * checkout, and lapsing more than CHECKOUT_CREDIT_MIN_MINUTES from now. Undefined otherwise.
+ */
+function attachableCreditCents(view: AccountView): number | undefined {
+  const credit = view.plan.credit;
+  if (
+    credit.kind !== "open" ||
+    !view.billing.connected ||
+    view.billing.creditHeld === true ||
+    credit.lapsesAt.getTime() - view.now.getTime() <= CHECKOUT_CREDIT_MIN_MINUTES * 60_000
+  ) {
+    return undefined;
+  }
+  return view.plan.prices.owner_small.quarter * 100;
 }
 
 /**
@@ -361,6 +421,24 @@ ${forms.join("\n")}
  * session's form token. A buyer who pays and whose plan is set to end is told the quarter waits,
  * with no button; one being put on the next payment is told so. Nothing when there is none.
  */
+/**
+ * Whether the Plan view offers "Start 90 days of Plus": an open credit, no failed payment, and not
+ * a paid plan set to end (creditBlock's own tests). When it is offered it is the view's one solid
+ * button, and every "Get" button is outline.
+ */
+function startOffered(view: AccountView): boolean {
+  if (view.plan.credit.kind !== "open") {
+    return false;
+  }
+  if (
+    view.billing.connected &&
+    (view.billing.status === "past_due" || view.billing.status === "unpaid")
+  ) {
+    return false;
+  }
+  return !(view.plan.stored !== "free" && view.billing.endsAtPeriodEnd);
+}
+
 function creditBlock(view: AccountView, token: string): string {
   const credit = view.plan.credit;
   if (credit.kind === "none") {
@@ -390,17 +468,22 @@ function creditBlock(view: AccountView, token: string): string {
 <p class="kt-account__desc">${escapeHtml(creditWaitsLine(date))}</p>
 </div>`;
   }
-  const line = creditLine({
-    date,
-    paidCents: paying ? view.plan.prices.owner_small.quarter * 100 : undefined,
-  });
+  // Set aside for a checkout the buyer opened: said so, and the button still starts the 90 days,
+  // expiring that checkout first, so one credit is never used twice (src/billing/pass-credit.ts;
+  // test/billing-credit-checkout.test.ts).
+  const line = view.billing.creditHeld
+    ? creditHeldLine(view.plan.prices.owner_small.quarter * 100)
+    : creditLine({
+        date,
+        paidCents: paying ? view.plan.prices.owner_small.quarter * 100 : undefined,
+      });
   return `
 <div class="kt-account__manage">
 <p class="kt-account__desc">${escapeHtml(line)}</p>
 <div class="kt-account__acts">
 <form class="kt-account__actform" method="post" action="/account/plan/free-quarter">
 <input type="hidden" name="form" value="${token}">
-<button class="btn btn--sm" type="submit">Start free quarter</button>
+<button class="btn btn--sm" type="submit">Start 90 days of ${escapeHtml(planName("owner_small"))}</button>
 </form>
 </div>
 </div>`;
@@ -555,6 +638,33 @@ ${changeCard}${changeCard === "" ? "" : "\n"}<details class="kt-account__cancel"
 }
 
 /**
+ * The row under the tiles and the Buying Pass's block. On Free the credit's block comes first, so
+ * the sentence over the "Get" buttons ("Or choose a plan ...") follows the one that offers the 90
+ * days; with a plan, the plan's own row comes first.
+ */
+function belowAndCredit(view: AccountView, below: string, token: string): string {
+  const credit = creditBlock(view, token);
+  return view.plan.stored === "free"
+    ? `${credit}${credit === "" || below === "" ? "" : "\n"}${below}`
+    : `${below}${credit}`;
+}
+
+/**
+ * Whether the line that the credit came off the first bill is shown: the buyer pays for a plan, and
+ * the credit was used at its checkout less than one term of the plan ago, so the line is read through
+ * the first billing period and not after it.
+ */
+function creditUsedNow(view: AccountView): boolean {
+  const usedAt = view.plan.creditUsedAt;
+  if (usedAt === undefined || view.plan.stored === "free") {
+    return false;
+  }
+  const until = new Date(usedAt);
+  until.setUTCMonth(until.getUTCMonth() + (view.billing.term === "year" ? 12 : 3));
+  return until.getTime() > view.now.getTime();
+}
+
+/**
  * The plan and the month's use of it. The block is after the plan card and usage tiles of Dub's
  * billing page (its public code and the picture on its help page, read 2026-12-03): the plan's
  * name and line with its one button at the right, then a row of tiles, each a label, a large
@@ -567,18 +677,21 @@ function planGroup(view: AccountView, token: string): string {
   const plan = view.plan;
   const controls = planControls(view, token);
   // While an ask of the provider is owed, what is stored may be behind, and the page says so.
+  const used = creditUsedNow(view)
+    ? [creditUsedLine(view.plan.prices.owner_small.quarter * 100)]
+    : [];
   const lines =
     view.billing.connected && view.billing.checking
-      ? [...controls.lines, CHECKING_LINE]
-      : controls.lines;
-  const used = plan.textsUsed;
+      ? [...controls.lines, ...used, CHECKING_LINE]
+      : [...controls.lines, ...used];
+  const textsUsed = plan.textsUsed;
   const allowed = plan.textsAllowed;
   // The texts' tile is for a buyer who may text: the free plan is on the website and by email.
   const texts = plan.texting
     ? `<div class="kt-account__tile">
 <p class="kt-account__tlabel">Texts this month</p>
-<p class="kt-account__fig">${figure(used, allowed)}</p>
-<div class="kt-account__bar" role="img" aria-label="${used.toLocaleString("en-US")} of ${allowed.toLocaleString("en-US")} texts used this month"><span class="kt-account__w${barStep(used, allowed)}"></span></div>
+<p class="kt-account__fig">${figure(textsUsed, allowed)}</p>
+<div class="kt-account__bar" role="img" aria-label="${textsUsed.toLocaleString("en-US")} of ${allowed.toLocaleString("en-US")} texts used this month"><span class="kt-account__w${barStep(textsUsed, allowed)}"></span></div>
 </div>
 `
     : "";
@@ -619,18 +732,28 @@ ${texts}<div class="kt-account__tile">
 <p class="kt-account__fig kt-account__fig--plain"><b>${checksADay(plan.checksPerDay)}</b></p>
 </div>
 </div>
-${plan.texting ? '<p class="kt-account__note">Alerts are not counted, and reaching the limit does not stop them.</p>\n' : ""}${controls.below}${creditBlock(view, token)}
+${plan.texting ? `<p class="kt-account__note">Alerts don't count, and reaching the limit doesn't stop them.</p>\n` : ""}${belowAndCredit(view, controls.below, token)}
 </div>
-<p class="kt-account__under">${
-    plan.texting
-      ? view.searchesKept === 0
-        ? NO_SEARCHES_LINE
-        : CHANGE_SEARCH_LINE
-      : view.searchesKept === 0
-        ? NO_SEARCHES_WEB_LINE
-        : CHANGE_SEARCH_WEB_LINE
-  }</p>
-<p class="kt-account__under"><a class="kt-link" href="/account/search">${SEARCHES_LINK}</a></p>`;
+${searchLines(plan.texting, view.searchesKept)}`;
+}
+
+/**
+ * The lines under the plan card. A buyer Ambaron does not text and who has no search is pointed to
+ * the search page inside the sentence, its words the link; every other buyer gets their line and
+ * the separate link to that page.
+ */
+function searchLines(texting: boolean, searchesKept: number): string {
+  const link = (words: string) => `<a class="kt-link" href="/account/search">${words}</a>`;
+  if (!texting && searchesKept === 0) {
+    return `<p class="kt-account__under">${NO_SEARCHES_WEB_LINE.replace(NO_SEARCHES_WEB_LINK_WORDS, link(NO_SEARCHES_WEB_LINK_WORDS))}</p>`;
+  }
+  const line = texting
+    ? searchesKept === 0
+      ? NO_SEARCHES_LINE
+      : CHANGE_SEARCH_LINE
+    : CHANGE_SEARCH_WEB_LINE;
+  return `<p class="kt-account__under">${line}</p>
+<p class="kt-account__under">${link(SEARCHES_LINK)}</p>`;
 }
 
 /**

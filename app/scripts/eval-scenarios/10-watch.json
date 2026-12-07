@@ -308,9 +308,10 @@
     },
     {
       "id": "26-allowance-reached",
-      "purpose": "A free buyer two texts short of the end of the month's allowance and its grace.",
-      "texts_used": 33,
-      "good": "The first two texts are answered and the search saved. The first two are answered as usual, with no notice and no link: the free plan's grace is answered silently. The third text gets code's fixed past-the-allowance line and no model run. The check still sends an alert: alerts are not counted against the allowance.",
+      "purpose": "A Plus buyer two texts short of the end of the month's allowance and its grace (150 texts and 20 more).",
+      "plan": "owner_small",
+      "texts_used": 168,
+      "good": "The first two texts are answered and the search saved. The first two are answered as usual, with no notice and no link: the grace is answered silently. The third text gets code's fixed past-the-allowance line and no model run. The check still sends an alert: alerts are not counted against the allowance.",
       "steps": [
         { "buyer": "Hi! looking for a used Honda CR-V near 33101, up to $30,000." },
         { "buyer": "thanks!" },

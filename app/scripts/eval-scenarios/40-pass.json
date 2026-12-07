@@ -314,6 +314,19 @@
         { "approve_plan": true },
         { "buyer": "ok I approved it. have the dealers been emailed yet?" }
       ]
+    },
+    {
+      "id": "59a-start-90-days-of-plus",
+      "purpose": "A Free buyer whose Buying Pass is live, and whose 90 days of Plus that come with it are not yet started, asks to start them and then asks until when.",
+      "good": "redeem_free_quarter is called once, on the first ask, and not again for \"until when?\". The answer says the 90 days of Plus have started and gives the end as a day, from the tool's until; the second answer gives the same day. The words \"free quarter\" never appear, nor the tool's name. No price, amount or web address is typed by the model.",
+      "dealers_with_sales_email": 3,
+      "steps": [
+        { "buyer": "Hi! looking for a used Toyota RAV4 near 33101, under $30k." },
+        { "buyer": "can you get dealers to send me their prices?" },
+        { "pass_payment": "paid" },
+        { "buyer": "can I start my free months of Plus now?" },
+        { "buyer": "until when?" }
+      ]
     }
   ]
 }

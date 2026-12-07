@@ -9,15 +9,17 @@ import { allowMessageToCustomer } from "../agent/policy.js";
 import { idempotencyKey } from "../core/ids.js";
 import type { Db, Tx } from "../db/client.js";
 import { lockCustomer, lockKey } from "../db/queries.js";
-import { billingAccounts, customers, type Plan } from "../db/schema.js";
+import { passCredits } from "../db/schema/pass.js";
+import { billingAccounts, customers, type Plan, searches } from "../db/schema.js";
 import { systemRun } from "../db/scope.js";
 import { isClosing, notClosing } from "../deletion/closing.js";
 import type { PlanSettings } from "./entitlements.js";
 import { PaymentsError, type PresentState } from "./payments.js";
 import { type PlanTerm, readPlanTerm } from "./prices.js";
+import { readStanding } from "./standing.js";
 import { readStoredStatus, type StoredStatus } from "./status.js";
 import type { BillingBuyer, ProviderChange } from "./types.js";
-import { backToFreeText, nowPaidText } from "./wording.js";
+import { backToFreeText, nowPaidText, type SearchesAtFree } from "./wording.js";
 
 /**
  * The key of the text that tells the buyer of one change of plan: the plan they were on and
@@ -140,6 +142,11 @@ export async function applyPlanChange(
     conversationId: string;
     /** What the plans allow, for the text that tells the buyer. */
     settings: PlanSettings;
+    /**
+     * Whether alerts can reach the buyer by email, asked in this transaction (BillingDeps.alertsByMail).
+     * Left out, the text that the plan ended promises no email.
+     */
+    alertsByMail?: ((tx: Tx, customerId: string) => Promise<boolean>) | undefined;
     now: Date;
   },
 ): Promise<PlanApplied> {
@@ -238,8 +245,17 @@ export async function applyPlanChange(
         conversationId: input.conversationId,
         body:
           present.plan === "free"
-            ? backToFreeText(input.settings)
-            : nowPaidText(present.plan, input.settings),
+            ? backToFreeText(
+                input.settings,
+                await searchesAtFree(tx, customerId, {
+                  settings: input.settings,
+                  // Stripe stopped retrying a failed payment, or paused the subscription: it is
+                  // still open and may go on, so it has not ended.
+                  ended: present.status !== "unpaid" && present.status !== "paused",
+                  alertsByMail: input.alertsByMail,
+                }),
+              )
+            : nowPaidText(present.plan),
         notice: true,
       },
       status: "approved",
@@ -247,6 +263,71 @@ export async function applyPlanChange(
     });
     return { applied: true, text: action };
   });
+}
+
+/**
+ * The stored rows the text that a plan ended is written from, read under the lock that changes the
+ * plan and after the plan is written: what still lets the buyer text (a running grant, a live
+ * Buying Pass), the way their alerts go now as channelOf decides it (src/alerts/channel.ts), and
+ * their active and paused searches, with how many of the oldest active ones inside Free's limit
+ * the check will run and tell them about (src/searches/check.ts counts the limit oldest first, and
+ * holds a search whose emails were stopped, or every search of a buyer who stopped all email or
+ * said STOP).
+ */
+async function searchesAtFree(
+  tx: Tx,
+  customerId: string,
+  input: {
+    settings: PlanSettings;
+    ended: boolean;
+    alertsByMail: ((tx: Tx, customerId: string) => Promise<boolean>) | undefined;
+  },
+): Promise<SearchesAtFree> {
+  const standing = await readStanding(tx, customerId);
+  const stillTexts =
+    standing?.grant.kind === "live"
+      ? ("grant" as const)
+      : standing?.pass.kind === "live"
+        ? ("pass" as const)
+        : undefined;
+  const [buyer] = await tx
+    .select({ mailOffAt: customers.mailOffAt, unaskedOffAt: customers.unaskedOffAt })
+    .from(customers)
+    .where(eq(customers.id, customerId));
+  const alertsBy: SearchesAtFree["alertsBy"] =
+    stillTexts === "pass"
+      ? buyer?.unaskedOffAt
+        ? "none"
+        : "text"
+      : input.alertsByMail && !buyer?.mailOffAt && (await input.alertsByMail(tx, customerId))
+        ? "mail"
+        : "none";
+  const rows = await tx
+    .select({ status: searches.status, mailOffAt: searches.mailOffAt })
+    .from(searches)
+    .where(
+      and(
+        eq(searches.customerId, customerId),
+        or(eq(searches.status, "active"), eq(searches.status, "paused")),
+      ),
+    )
+    .orderBy(asc(searches.createdAt), asc(searches.id));
+  const active = rows.filter((row) => row.status === "active");
+  const inLimit = active.slice(0, input.settings.SEARCHES_MAX_FREE);
+  const running =
+    alertsBy === "none"
+      ? 0
+      : alertsBy === "mail"
+        ? inLimit.filter((row) => row.mailOffAt === null).length
+        : inLimit.length;
+  return {
+    active: active.length,
+    paused: rows.length - active.length,
+    running,
+    alertsBy,
+    stillTexts,
+    ended: input.ended,
+  };
 }
 
 /** A buyer whose plan is due to be asked for again. */
@@ -629,10 +710,22 @@ export async function storedPlanCheckout(
  * that read an older state never overwrites a newer checkout. True when this checkout is the one
  * stored afterwards: stored here, or stored already by a press that asked the provider with the
  * same key and was given the same checkout.
+ *
+ * With `creditId`, the checkout carries that Buying Pass credit's coupon, and the credit is set
+ * aside for it in the same transaction, only while it is unredeemed, has no balance attempt open
+ * and is set aside for no other checkout (the trigger of drizzle/0075_pass_credit_checkout.sql
+ * also holds it unlapsed and its pass usable). When it cannot be, nothing is stored: a checkout
+ * whose coupon could be used beside a credit redeemed some other way is never handed out.
  */
 export async function storePlanCheckout(
   db: Db,
-  input: LookupTarget & { replaced: string | null; id: string; expiresAt: Date; priceId: string },
+  input: LookupTarget & {
+    replaced: string | null;
+    id: string;
+    expiresAt: Date;
+    priceId: string;
+    creditId?: string | undefined;
+  },
 ): Promise<boolean> {
   return systemRun(db, async (tx) => {
     await lockCustomer(tx, input.customerId);
@@ -653,6 +746,25 @@ export async function storePlanCheckout(
       )
       .returning({ id: billingAccounts.planCheckoutId });
     if (row) {
+      if (input.creditId !== undefined) {
+        const [held] = await tx
+          .update(passCredits)
+          .set({ checkoutSessionId: input.id })
+          .where(
+            and(
+              eq(passCredits.id, input.creditId),
+              eq(passCredits.customerId, input.customerId),
+              isNull(passCredits.redeemedAt),
+              isNull(passCredits.redeemStartedAt),
+              isNull(passCredits.checkoutSessionId),
+            ),
+          )
+          .returning({ id: passCredits.id });
+        if (!held) {
+          // Rolls the stored checkout back with it.
+          throw new Error("the Buying Pass credit could not be set aside for the checkout");
+        }
+      }
       return true;
     }
     const [stored] = await tx
@@ -660,7 +772,19 @@ export async function storePlanCheckout(
       .from(billingAccounts)
       .where(boundRow(input))
       .limit(1);
-    return stored?.id === input.id;
+    if (stored?.id !== input.id) {
+      return false;
+    }
+    if (input.creditId === undefined) {
+      return true;
+    }
+    // Stored already by a press given the same checkout: its credit was set aside with it.
+    const [held] = await tx
+      .select({ id: passCredits.id })
+      .from(passCredits)
+      .where(and(eq(passCredits.id, input.creditId), eq(passCredits.checkoutSessionId, input.id)))
+      .limit(1);
+    return held !== undefined;
   });
 }
 

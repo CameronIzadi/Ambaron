@@ -136,6 +136,89 @@
   }
 }
 
+/* ---------- The billing switch, on the Personal panel ---------- */
+/* Every 3 months | Yearly, centred under the plan tabs and above the cards, in the tabs' own family
+   and a step smaller (36px segments to their 40px): Runway, ElevenLabs, HeyGen, Synthesia and
+   Microsoft all put billing below plan type and smaller. The open segment lifts in place as the
+   tabs' does, with no slide (Synthesia's, and our tabs'). "save 25%" sits inside Yearly, quieter
+   (HeyGen, Synthesia, Miro). Each paid card carries both billed figures; the script marks the panel
+   data-period="year" and the other figure is hidden, at once (all five). With no script the
+   switch is not drawn and both figures show, the yearly one a step smaller (Microsoft's
+   script-off card lists both). Sizes are ours, from no reference. */
+.kt-pricing__period {
+  display: none;
+}
+@media (scripting: enabled) {
+  .kt-pricing__period {
+    display: flex;
+    width: fit-content;
+    margin: 0 auto 32px;
+    padding: 3px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--bg-2);
+  }
+  #personal:not([data-period="year"]) .kt-pricing__per[data-period="year"],
+  #personal[data-period="year"] .kt-pricing__per[data-period="quarter"] {
+    display: none;
+  }
+}
+.kt-pricing__period-opt {
+  min-height: 36px;
+  padding: 0 20px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-3);
+  font: 500 15px / 1 var(--sans);
+  letter-spacing: -0.006em;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 0.2s ease-in-out,
+    box-shadow 0.2s ease-in-out,
+    color 0.15s ease-in-out;
+}
+.kt-pricing__period-opt:hover {
+  color: var(--ink-2);
+}
+.kt-pricing__period-opt[aria-checked="true"] {
+  background: var(--card);
+  color: var(--ink);
+  box-shadow:
+    0 0 0 1px rgba(40, 30, 20, 0.05),
+    0 1px 3px rgba(40, 30, 20, 0.08);
+}
+.kt-pricing__period-opt:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 999px;
+}
+.kt-pricing__save {
+  margin-left: 4px;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--ink-3);
+}
+/* One figure and its period on a line; with no script the yearly one follows, a step smaller. */
+.kt-pricing__per {
+  display: flex;
+  flex-basis: 100%;
+  align-items: baseline;
+  gap: 4px 10px;
+}
+@media (scripting: none) {
+  .kt-pricing__per[data-period="year"] .kt-pricing__fig {
+    font-size: clamp(30px, 2.6vw, 36px);
+    color: var(--ink-2);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .kt-pricing__period-opt {
+    transition: none;
+  }
+}
+
 /* ---------- The plan cards, after Claude's ---------- */
 /* Claude's: a grid of 310px cards with 24px between; each card is itself a grid whose rows are the
    outer grid's (grid-template-rows: subgrid; grid-row: span 5), so the drawing, the name, the price,

@@ -17,7 +17,7 @@ import {
 import { createAmbaron } from "../src/app.js";
 import type { CreditRedeemed } from "../src/billing/pass-credit.js";
 import type { FakePayments } from "../src/billing/payments.js";
-import { TRIAL_METADATA_KEY } from "../src/billing/stripe.js";
+import { CREDIT_METADATA_KEY, TRIAL_METADATA_KEY } from "../src/billing/stripe.js";
 import { LINK_REPLY_FIRST, reportRedeemed } from "../src/billing/tools.js";
 import type { PlanLinks } from "../src/billing/types.js";
 import {
@@ -536,7 +536,7 @@ describe("who is offered the plan tools", () => {
     });
     expect(await executeTool(ctx, "redeem_free_quarter", "{}")).toEqual({
       ok: false,
-      error: "the free quarter cannot be started here. Tell the buyer.",
+      error: "the 90 days of the plan can't be started here. Tell the buyer.",
     });
   });
 });
@@ -545,7 +545,7 @@ describe("redeem_free_quarter", () => {
   it("is offered only to a run the buyer's own text started, acts for nobody else, and names the plan from one place", () => {
     const tool = toolsFor("customer").find((entry) => entry.name === "redeem_free_quarter");
     expect(toolsFor("third_party").map((entry) => entry.name)).not.toContain("redeem_free_quarter");
-    expect(tool?.description).toContain("free quarter of Plus");
+    expect(tool?.description).toContain("90 days of Plus");
     expect(tool?.description).not.toMatch(/Garage|Individual/);
     expect(toolMarks().find((mark) => mark.name === "redeem_free_quarter")?.acts).toBe(false);
   });
@@ -559,7 +559,7 @@ describe("redeem_free_quarter", () => {
           ok: true,
           status: "started",
           until: "2027-03-06T15:00:00.000Z",
-          note: "The buyer's free quarter of Plus is on until the time given. Tell them it is started and until when, as a day.",
+          note: "The buyer's 90 days of Plus are on until the time given. Tell them they've started and until when, as a day.",
         },
       ],
       [
@@ -567,7 +567,7 @@ describe("redeem_free_quarter", () => {
         {
           ok: true,
           status: "credited",
-          note: "The buyer already pays for a plan, so the free quarter was put on their account as $29 that comes off their next bill. Tell them so.",
+          note: "The buyer already pays for a plan, so their 90 days of Plus were put on their account as $29 that comes off their next bill. Tell them so.",
         },
       ],
       [
@@ -575,7 +575,7 @@ describe("redeem_free_quarter", () => {
         {
           ok: false,
           status: "none",
-          note: "The buyer has no free quarter to start: it was already used, it lapsed, or their Buying Pass was refunded. Tell them so, without guessing which.",
+          note: "The buyer has no 90 days of Plus to start: they were already used, they lapsed, or their Buying Pass was refunded. Tell them so, without guessing which.",
         },
       ],
       [
@@ -583,7 +583,7 @@ describe("redeem_free_quarter", () => {
         {
           ok: false,
           status: "plan_ending",
-          note: "The buyer's paid plan is set to end, so the free quarter was not used. It can be started once the plan has ended, or after they keep their plan on the account page. Tell them so.",
+          note: "The buyer's paid plan is set to end, so their 90 days of Plus weren't used. They can start them once the plan has ended, or after they keep their plan on the account page. Tell them so.",
         },
       ],
       [
@@ -591,7 +591,7 @@ describe("redeem_free_quarter", () => {
         {
           ok: false,
           status: "not_reached",
-          note: "The free quarter could not be started just now, and nothing was changed. Tell the buyer to try again from their account page later.",
+          note: "The 90 days of Plus couldn't be started just now, and nothing changed. Tell the buyer to try again from their account page later.",
         },
       ],
       [
@@ -599,7 +599,7 @@ describe("redeem_free_quarter", () => {
         {
           ok: false,
           status: "card_first",
-          note: "The buyer's last payment for their plan did not go through, so the free quarter was not used. Tell them to change their card on their account page first, and then start it.",
+          note: "The buyer's last payment for their plan didn't go through, so their 90 days of Plus weren't used. Tell them to change their card on their account page first, and then start them.",
         },
       ],
       [
@@ -607,7 +607,7 @@ describe("redeem_free_quarter", () => {
         {
           ok: false,
           status: "not_confirmed",
-          note: "Starting the free quarter could not be confirmed. Do not call this again in this run. Tell the buyer it will show on their account page once it is confirmed.",
+          note: "Starting the 90 days of Plus couldn't be confirmed. Don't call this again in this run. Tell the buyer it'll show on their account page once it's confirmed.",
         },
       ],
     ];
@@ -662,7 +662,7 @@ describe("redeem_free_quarter", () => {
     } as unknown as ToolContext;
     expect(await executeTool(ctx, "redeem_free_quarter", "{}")).toEqual({
       ok: false,
-      error: "the free quarter cannot be started here. Tell the buyer.",
+      error: "the 90 days of the plan can't be started here. Tell the buyer.",
     });
   });
 });
@@ -729,8 +729,9 @@ describe("payments at start", () => {
                 status: "open",
                 customer: "cus_Made1",
                 url: "https://checkout.stripe.com/c/pay/cs_test_x",
-                // Made with no deferred first charge, as the create below asked.
-                metadata: { [TRIAL_METADATA_KEY]: "none" },
+                // Made with no deferred first charge and no Buying Pass credit, as the create
+                // below asked.
+                metadata: { [TRIAL_METADATA_KEY]: "none", [CREDIT_METADATA_KEY]: "none" },
               }),
             );
           }
@@ -743,7 +744,10 @@ describe("payments at start", () => {
               // A day from the real clock, which this app runs on.
               expires_at: Math.floor(Date.now() / 1000) + 24 * 60 * 60,
               // Stripe answers a create with the metadata it was given.
-              metadata: { [TRIAL_METADATA_KEY]: form.get(`metadata[${TRIAL_METADATA_KEY}]`) },
+              metadata: {
+                [TRIAL_METADATA_KEY]: form.get(`metadata[${TRIAL_METADATA_KEY}]`),
+                [CREDIT_METADATA_KEY]: form.get(`metadata[${CREDIT_METADATA_KEY}]`),
+              },
             }),
           );
         }) as typeof fetch,

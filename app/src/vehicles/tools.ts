@@ -157,7 +157,7 @@ function refusedAdd(outcome: Exclude<AddOutcome, { added: Car }>): ToolOutput {
         ok: false,
         status: "at_limit",
         limit: outcome.max,
-        error: `the buyer's plan holds ${outcome.max} vehicles and they keep that many. Nothing was added. Tell them to remove one first, by text or on the Vehicles page of their account.`,
+        error: `the buyer's plan holds ${outcome.max} vehicles and they've added that many. Nothing was added. Tell them to remove one first, by text or on the Vehicles page of their account.`,
       };
     case "vin_invalid":
       return {

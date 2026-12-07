@@ -300,7 +300,9 @@ describe("the search page", () => {
     ).toBe(403);
     expect((await post(customer, "/account/search/pause", { search: id })).status).toBe(303);
     expect((await liveSearches(h, customer.customerId))[0]?.status).toBe("paused");
-    expect(await (await get(customer, "/account/search")).text()).toContain(SEARCH_WORDS.paused);
+    expect(await (await get(customer, "/account/search")).text()).toContain(
+      escapeHtml(SEARCH_WORDS.paused),
+    );
 
     h.clock.advanceMinutes(5);
     expect((await post(customer, "/account/search/resume", { search: id })).status).toBe(303);

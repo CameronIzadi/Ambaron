@@ -69,12 +69,14 @@ export interface WrittenMail {
 export const MAIL_WORDS = {
   firstLead: "Your search is saved. These match now.",
   firstNoneLead:
-    "Your search is saved. Nothing matches it right now, so Ambaron will email you when a car does.",
+    "Your search is saved. Nothing matches it yet, so Ambaron will email you when a car does.",
   resumeButton: "Resume search",
+  /** The reminder's button to the account page: the Plan view's own button's words. */
+  startButton: `Start 90 days of ${PLAN_NAMES.plans.owner_small}`,
   viewListing: "View listing",
   searchLine: "Your search",
-  whySearch: "You get this email because you saved a car search on Ambaron.",
-  whyAccount: "You get this email because you have an Ambaron account.",
+  whySearch: "You're getting this email because you saved a car search on Ambaron.",
+  whyAccount: "You're getting this email because you have an Ambaron account.",
   stopSearch: "Stop these emails",
   stopAll: "Stop email from Ambaron",
   account: "Your account",
@@ -90,25 +92,28 @@ export function mailSubject(kind: MailKind, cars: number): string {
     case "paused":
       return "Your car search is paused";
     case "credit_reminder":
-      return asciiOnly(`Your free quarter of ${PLAN_NAMES.plans.owner_small}`);
+      return asciiOnly(`Start your 90 days of ${PLAN_NAMES.plans.owner_small}`);
   }
 }
 
 /** The paused email's lead-in, for MAIL_IDLE_PAUSE_DAYS: "4 weeks" or "30 days". */
 export function pausedLead(days: number): string {
   const span = days % 7 === 0 ? `${days / 7} ${days === 7 ? "week" : "weeks"}` : `${days} days`;
-  return `Your search is paused. You have not opened a car from its emails or visited your account in ${span}, so Ambaron stopped checking it. Press Resume and it starts again.`;
+  return `Your search is paused because you haven't opened a car from its emails or visited your account in ${span}. Resume it anytime.`;
 }
 
-/** The reminder's lead-in (docs/alerts.md, "Alerts by email"). */
-export function creditReminderLead(lapsesAt: Date, accountLink: string): string {
+/**
+ * The reminder's lead-in (docs/alerts.md, "Alerts by email"). The account page's address is the
+ * button under it, and the line after it in the text part.
+ */
+export function creditReminderLead(lapsesAt: Date): string {
   const day = new Intl.DateTimeFormat("en-US", {
     month: "long",
     day: "numeric",
     year: "numeric",
     timeZone: "UTC",
   }).format(lapsesAt);
-  return `Your free quarter of ${PLAN_NAMES.plans.owner_small} is yours to start until ${day}. Start it on your account page: ${accountLink}`;
+  return `You can start your 90 days of ${PLAN_NAMES.plans.owner_small} anytime until ${day}, on your account page.`;
 }
 
 function asciiOnly(value: string): string {
@@ -154,6 +159,9 @@ function textOf(input: MailInput): string {
   }
   if (input.resumeLink) {
     blocks.push(`${MAIL_WORDS.resumeButton}: ${input.resumeLink}`);
+  }
+  if (input.kind === "credit_reminder") {
+    blocks.push(`${MAIL_WORDS.startButton}: ${input.accountLink}`);
   }
   const why = input.searchWords !== undefined ? MAIL_WORDS.whySearch : MAIL_WORDS.whyAccount;
   const stop = input.searchWords !== undefined ? MAIL_WORDS.stopSearch : MAIL_WORDS.stopAll;
@@ -217,7 +225,9 @@ function htmlOf(input: MailInput, subject: string): string {
     : "";
   const resume = input.resumeLink
     ? `<p style="margin:0 0 20px">${button(input.resumeLink, MAIL_WORDS.resumeButton)}</p>`
-    : "";
+    : input.kind === "credit_reminder"
+      ? `<p style="margin:0 0 20px">${button(input.accountLink, MAIL_WORDS.startButton)}</p>`
+      : "";
   const small = `font-size:12px;line-height:18px;color:${SOFT}`;
   const link = (href: string, words: string) =>
     `<a href="${escapeHtml(href)}" style="color:${SOFT};text-decoration:underline">${escapeHtml(words)}</a>`;

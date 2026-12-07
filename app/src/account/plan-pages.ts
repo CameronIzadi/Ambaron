@@ -51,22 +51,35 @@ ${actions(BACK)}`,
  * What the checkout panel says of the plan and its price: "$30 every 3 months" or "$90 a year",
  * then, for a checkout whose first payment waits for the end of a granted plan, when it is taken;
  * or, for a checkout of a larger plan during a grant (`chargedDuringGrant`), that the grant does not
- * cover it and the first payment is taken at once.
+ * cover it and the first payment is taken at once. A checkout that carries the Buying Pass credit
+ * (`creditDollars`) says instead what comes off the first bill and what is paid today and after
+ * (docs/billing.md, "The free quarter with a Buying Pass").
  */
 export function checkoutLead(input: {
   priceDollars: number;
   term: PlanTerm;
   firstPaymentOn?: string | undefined;
   chargedDuringGrant?: boolean | undefined;
+  creditDollars?: number | undefined;
 }): string {
   const price = `$${input.priceDollars.toLocaleString("en-US")} ${termWords(input.term)}`;
+  if (input.creditDollars !== undefined) {
+    const credit = `$${input.creditDollars.toLocaleString("en-US")}`;
+    const today = Math.max(0, input.priceDollars - input.creditDollars);
+    const cancel = "You can cancel anytime on your account page.";
+    // The first bill is all of it: no day is said, since Stripe gives none before the payment.
+    if (today === 0) {
+      return `${credit} from your Buying Pass covers your first ${input.term === "quarter" ? "3 months" : "year"}. Stripe asks for your card now. You'll pay ${price} after that. ${cancel}`;
+    }
+    return `${credit} from your Buying Pass comes off your first bill. You'll pay $${today.toLocaleString("en-US")} today, then ${price}. ${cancel}`;
+  }
   const first =
     input.firstPaymentOn !== undefined
-      ? ` Your first payment is on ${input.firstPaymentOn}, when your free quarter from the Buying Pass ends.`
+      ? ` Your first payment is on ${input.firstPaymentOn}, when your 90 days from the Buying Pass end.`
       : input.chargedDuringGrant
-        ? ` Your free quarter from the Buying Pass covers ${planName("owner_small")} only, so your first payment is taken when you pay.`
+        ? ` Your 90 days from the Buying Pass cover ${planName("owner_small")} only, so you pay for this plan now.`
         : "";
-  return `${price}.${first} You pay on Stripe's page, and you can cancel on your account page.`;
+  return `${price}.${first} You'll pay on Stripe's page, and you can cancel anytime on your account page.`;
 }
 
 /** "every 3 months" or "a year": a quarterly plan renews every 3 calendar months. */
@@ -87,6 +100,7 @@ export function checkoutPage(
     term: PlanTerm;
     firstPaymentOn?: string | undefined;
     chargedDuringGrant?: boolean | undefined;
+    creditDollars?: number | undefined;
   },
 ): string {
   return signedInPanel(

@@ -206,7 +206,7 @@ describe("the Cars view", () => {
     buyer.h.ambaron.fakeVins?.failNext();
     const response = await post(buyer, "/account/vehicles/vin", { vin: FAKE_VINS.rav4 });
     expect(response.status).toBe(503);
-    expect(await response.text()).toContain(problemLine("decoder_unavailable", LATEST));
+    expect(await response.text()).toContain(escapeHtml(problemLine("decoder_unavailable", LATEST)));
   });
 
   it("adds a car by year, make and model, offering the decoder's models and a way to type one", async () => {
@@ -324,7 +324,7 @@ describe("the limit on the Cars view", () => {
     const html = await view(buyer);
     expect(carNames(html)).toEqual(["2020 Tesla Model 3"]);
     expect(html).toContain(escapeHtml(atLimitLine(1, false)));
-    expect(html).toContain("Your plan holds 1 vehicle. Remove one to add another.");
+    expect(html).toContain("You can add up to 1 vehicle. Remove one to add another.");
     // No bigger plan is named while none is on sale.
     expect(html).not.toContain("See plans");
     expect(html).not.toContain('id="car-vin"');
@@ -339,9 +339,9 @@ describe("the limit on the Cars view", () => {
   });
 
   it("names the plans that hold more only when they are on sale", () => {
-    expect(atLimitLine(5, false)).toBe("Your plan holds 5 vehicles. Remove one to add another.");
+    expect(atLimitLine(5, false)).toBe("You can add up to 5 vehicles. Remove one to add another.");
     expect(atLimitLine(5, true)).toBe(
-      "Your plan holds 5 vehicles. Remove one to add another, or see the plans that hold more.",
+      "You can add up to 5 vehicles. Remove one to add another, or see the plans that let you add more.",
     );
   });
 });

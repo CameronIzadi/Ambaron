@@ -51,13 +51,39 @@ export interface PaymentsAdapter {
      * adapter's return address (`checkReturnPath`). Left out, both are that address itself.
      */
     returnTo?: CheckoutReturn | undefined;
+    /**
+     * The Buying Pass credit whose one-time coupon comes off the first bill
+     * (`ensureCreditCoupon`), named in the checkout's metadata. Never with `trialEnd`: refused in
+     * fixed words before any request.
+     */
+    credit?: CheckoutCredit | undefined;
+    /**
+     * When the checkout stops being payable, when sooner than the provider's default of a day: the
+     * credit's lapse. Refused in fixed words unless it is between 30 minutes and 24 hours off.
+     */
+    expiresAt?: Date | undefined;
   }): Promise<MadeCheckout>;
   /**
    * What the provider says of one checkout for a plan now (docs/billing.md, "Managing the plan on
-   * the account page"): open with its page, complete, or expired. Refused in fixed words, never
-   * answered, when it is not this customer's or not a subscription's.
+   * the account page"): open with its page, complete, or expired, with the Buying Pass credit its
+   * metadata names and, when complete, the coupons it carried and what they took off. Refused in
+   * fixed words, never answered, when it is not this customer's or not a subscription's.
    */
   readCheckout(input: { providerCustomerId: string; sessionId: string }): Promise<CheckoutPresent>;
+  /**
+   * The one-time coupon of one Buying Pass credit (docs/billing.md, "The free quarter with a
+   * Buying Pass"): made under the fixed id `creditCouponId(creditId)` and the key
+   * `pass-credit-coupon-<credit id>`, worth `amountCents` off the first bill, redeemable once and
+   * not after `redeemBy`. A create that the provider says already exists, or whose outcome is not
+   * known, is settled by one read of that id. Answers `valid` false for one of ours that can no
+   * longer be applied (used, or past `redeemBy`). Throws when it could not be made or found, or
+   * when what was found is not what was asked for.
+   */
+  ensureCreditCoupon(input: {
+    creditId: string;
+    amountCents: number;
+    redeemBy: Date;
+  }): Promise<{ couponId: string; valid: boolean }>;
   /**
    * Expires one open checkout for a plan of this customer's, so it can no longer be paid: done
    * before a checkout for another plan or term is made, so a buyer never holds two payable ones.
@@ -281,6 +307,37 @@ export interface MadeCheckout {
   priceId: string;
   /** When its first charge is taken, as the provider answered it: null for at once. */
   trialEnd: Date | null;
+  /** The Buying Pass credit whose coupon it carries, as the provider answered it: null for none. */
+  creditId: string | null;
+}
+
+/** A Buying Pass credit put on a checkout: its coupon's id and the credit it is for. */
+export interface CheckoutCredit {
+  couponId: string;
+  creditId: string;
+}
+
+/**
+ * The fixed id of one credit's coupon at the provider: `ambaron-pass-credit-<credit id>`. A credit
+ * id is our own uuid, so the id is held to that shape.
+ */
+export function creditCouponId(creditId: string): string {
+  if (!CREDIT_ID.test(creditId)) {
+    throw new PaymentsError("a Buying Pass credit's id is not in its shape");
+  }
+  return `ambaron-pass-credit-${creditId}`;
+}
+
+/** Our credits' ids: uuids, in lower case. */
+export const CREDIT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** The shape of a credit's coupon id (`creditCouponId`). */
+export const CREDIT_COUPON_ID =
+  /^ambaron-pass-credit-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** The idempotency key of a credit's coupon: one for each credit, whatever presses ask for it. */
+export function creditCouponKey(creditId: string): string {
+  return `pass-credit-coupon-${creditId}`;
 }
 
 /**
@@ -289,6 +346,9 @@ export interface MadeCheckout {
  * - "complete": the buyer finished it, so a subscription was made (its payment may still be
  *   settling). It cannot be paid again.
  * - "expired": it can no longer be paid, and was not.
+ *
+ * `creditId` is the Buying Pass credit its metadata names: an id, null for none, or undefined when
+ * the metadata says neither (a checkout made before the key, or not ours), which is never reused.
  */
 export type CheckoutPresent =
   | {
@@ -299,9 +359,17 @@ export type CheckoutPresent =
        * undefined when the provider's answer does not say (then it is never reused).
        */
       trialEnd: Date | null | undefined;
+      creditId: string | null | undefined;
     }
-  | { status: "complete" }
-  | { status: "expired" };
+  | {
+      status: "complete";
+      creditId: string | null | undefined;
+      /** The coupons the checkout's discounts name, by id. */
+      coupons: string[];
+      /** What its discounts took off, in cents (`total_details.amount_discount`), or null when unsaid. */
+      discountCents: number | null;
+    }
+  | { status: "expired"; creditId: string | null | undefined };
 
 /** A provider customer's plan as the provider gives it now. */
 export interface PresentState {
@@ -375,6 +443,38 @@ export interface CheckoutReturn {
 /** A checkout's first charge's time as Stripe holds it, in whole seconds; null for at once. */
 function wholeSeconds(at: Date | undefined): Date | null {
   return at === undefined ? null : new Date(Math.floor(at.getTime() / 1000) * 1000);
+}
+
+/** Stripe's range for a checkout's own end: "anywhere from 30 minutes to 24 hours" after it is made. */
+export const CHECKOUT_END_MIN_MINUTES = 30;
+export const CHECKOUT_END_MAX_HOURS = 24;
+
+/**
+ * Holds a checkout's credit and its own end to what the billing service sends, by the Stripe
+ * adapter and the stand-in alike, before any request: a credit's coupon is that credit's, never
+ * beside a trial (Stripe's pages differ on whether a `once` coupon is used by a trial's $0 invoice,
+ * output/research/credit-toward-family.md), and an end inside Stripe's range.
+ */
+export function checkCheckoutCredit(
+  input: { trialEnd?: Date | undefined; credit?: CheckoutCredit | undefined; expiresAt?: Date },
+  now: Date,
+): void {
+  if (input.credit) {
+    if (input.trialEnd !== undefined) {
+      throw new PaymentsError("a checkout with a trial carries no Buying Pass credit");
+    }
+    if (input.credit.couponId !== creditCouponId(input.credit.creditId)) {
+      throw new PaymentsError("a checkout's coupon is not its Buying Pass credit's");
+    }
+  }
+  if (input.expiresAt !== undefined) {
+    const ahead = input.expiresAt.getTime() - now.getTime();
+    if (
+      !(ahead >= CHECKOUT_END_MIN_MINUTES * 60_000 && ahead <= CHECKOUT_END_MAX_HOURS * 3_600_000)
+    ) {
+      throw new PaymentsError("a checkout's end is not inside Stripe's range");
+    }
+  }
 }
 
 export function checkReturnPath(path: string): string {
@@ -483,7 +583,32 @@ export class FakePayments implements PaymentsAdapter {
     expiresAt: Date;
     /** The return paths asked for, when any were. */
     returnTo?: CheckoutReturn | undefined;
+    /** The Buying Pass credit whose coupon it carries, when one was asked for. */
+    credit?: CheckoutCredit | undefined;
+    /** The end asked for, when one was (a credit lapsing within the day). */
+    expiresAtAsked?: Date | undefined;
   }[] = [];
+  /**
+   * Every coupon of a Buying Pass credit the stand-in holds, by its id: made by
+   * `ensureCreditCoupon`, and used once a checkout carrying it is completed (`completeCheckout`).
+   */
+  readonly coupons = new Map<
+    string,
+    { creditId: string; amountCents: number; redeemBy: Date; timesRedeemed: number }
+  >();
+  /** Every coupon create asked for, oldest first, by its key: a repeat of a key included. */
+  readonly couponsAsked: string[] = [];
+  /** Every coupon read, oldest first, by its id. */
+  readonly couponsRead: string[] = [];
+  /**
+   * What the next coupon create does: "made" makes it (or answers it again for the same key);
+   * "exists" refuses it as one whose id is taken, as Stripe does once its saved answer is gone;
+   * "lost" makes it and then fails to answer; "down" fails to answer having made nothing;
+   * "refused" refuses it with a reason and makes nothing.
+   */
+  couponAnswer: "made" | "exists" | "lost" | "down" | "refused" = "made";
+  /** Set by a test to make a coupon's read fail as a provider that is down. */
+  couponReadFailing = false;
   /**
    * What the stand-in says of each checkout for a plan now, by its session id: open when made, and
    * changed by a test to stand for one paid ("complete") or run out ("expired").
@@ -699,6 +824,8 @@ export class FakePayments implements PaymentsAdapter {
     term: PlanTerm;
     trialEnd?: Date | undefined;
     returnTo?: CheckoutReturn | undefined;
+    credit?: CheckoutCredit | undefined;
+    expiresAt?: Date | undefined;
   }): Promise<MadeCheckout> {
     if (input.returnTo) {
       checkReturnPath(input.returnTo.successPath);
@@ -708,6 +835,7 @@ export class FakePayments implements PaymentsAdapter {
     if (!priceId) {
       throw new PaymentsError("the plan has no price");
     }
+    checkCheckoutCredit(input, this.now());
     if (this.failing) {
       throw new PaymentsError("the stand-in payment provider is set to fail", { status: 503 });
     }
@@ -716,7 +844,8 @@ export class FakePayments implements PaymentsAdapter {
       // As Stripe: one key sent with other parameters is refused, not answered with the first.
       if (
         earlier.priceId !== priceId ||
-        earlier.trialEnd?.getTime() !== input.trialEnd?.getTime()
+        earlier.trialEnd?.getTime() !== input.trialEnd?.getTime() ||
+        earlier.credit?.couponId !== input.credit?.couponId
       ) {
         throw new PaymentsError("Stripe refused the request", { status: 400, code: 4 });
       }
@@ -726,17 +855,121 @@ export class FakePayments implements PaymentsAdapter {
         expiresAt: earlier.expiresAt,
         priceId,
         trialEnd: wholeSeconds(earlier.trialEnd),
+        creditId: earlier.credit?.creditId ?? null,
       };
+    }
+    if (input.credit) {
+      // As Stripe: a coupon it does not hold, or one that can no longer be applied, is refused.
+      const coupon = this.coupons.get(input.credit.couponId);
+      if (!coupon || !this.couponValid(coupon)) {
+        throw new PaymentsError("Stripe refused the request", { status: 400, code: 4 });
+      }
     }
     const sessionId = `cs_test_${randomBytes(16).toString("hex")}`;
     const url = `https://${this.host}/checkout/${sessionId}`;
     // Whole seconds, as Stripe's `expires_at` is.
-    const expiresAt = new Date(
-      Math.floor((this.now().getTime() + this.checkoutLifeMinutes * 60_000) / 1000) * 1000,
-    );
-    this.checkouts.push({ ...input, priceId, url, sessionId, expiresAt });
+    const expiresAt =
+      input.expiresAt === undefined
+        ? new Date(
+            Math.floor((this.now().getTime() + this.checkoutLifeMinutes * 60_000) / 1000) * 1000,
+          )
+        : (wholeSeconds(input.expiresAt) ?? input.expiresAt);
+    const { expiresAt: expiresAtAsked, ...rest } = input;
+    this.checkouts.push({ ...rest, expiresAtAsked, priceId, url, sessionId, expiresAt });
     this.checkoutStates.set(sessionId, "open");
-    return { url, sessionId, expiresAt, priceId, trialEnd: wholeSeconds(input.trialEnd) };
+    return {
+      url,
+      sessionId,
+      expiresAt,
+      priceId,
+      trialEnd: wholeSeconds(input.trialEnd),
+      creditId: input.credit?.creditId ?? null,
+    };
+  }
+
+  /**
+   * Stands for the buyer paying a checkout: it is complete, and the coupon it carries, if any, is
+   * used, as Stripe counts a coupon redeemed when it is applied.
+   */
+  completeCheckout(sessionId: string): void {
+    const made = this.checkouts.find((entry) => entry.sessionId === sessionId);
+    if (!made || this.checkoutStates.get(sessionId) !== "open") {
+      throw new Error("the stand-in holds no open checkout of that id");
+    }
+    this.checkoutStates.set(sessionId, "complete");
+    const coupon = made.credit ? this.coupons.get(made.credit.couponId) : undefined;
+    if (coupon) {
+      coupon.timesRedeemed += 1;
+    }
+  }
+
+  async ensureCreditCoupon(input: {
+    creditId: string;
+    amountCents: number;
+    redeemBy: Date;
+  }): Promise<{ couponId: string; valid: boolean }> {
+    const couponId = creditCouponId(input.creditId);
+    const key = creditCouponKey(input.creditId);
+    this.couponsAsked.push(key);
+    const make = () => {
+      if (!this.coupons.has(couponId)) {
+        this.coupons.set(couponId, {
+          creditId: input.creditId,
+          amountCents: input.amountCents,
+          redeemBy: wholeSeconds(input.redeemBy) ?? input.redeemBy,
+          timesRedeemed: 0,
+        });
+      }
+    };
+    const answer = this.failing ? "down" : this.couponAnswer;
+    if (answer === "refused") {
+      throw new PaymentsRefused("Stripe refused the request", {
+        status: 400,
+        code: 4,
+        readable: true,
+      });
+    }
+    if (answer === "made" && !this.coupons.has(couponId)) {
+      make();
+      return this.couponAnswerFor(couponId, input);
+    }
+    if (answer === "lost") {
+      make();
+    }
+    // Already there, or an outcome not known: one read of the fixed id settles it.
+    this.couponsRead.push(couponId);
+    if (this.couponReadFailing || this.failing) {
+      throw new PaymentsError("the stand-in payment provider cannot say", { status: 503 });
+    }
+    if (!this.coupons.has(couponId)) {
+      throw new PaymentsError("the Buying Pass credit's coupon is not at Stripe", {
+        status: 404,
+        stripeCode: "resource_missing",
+        readable: true,
+      });
+    }
+    return this.couponAnswerFor(couponId, input);
+  }
+
+  /** A coupon of the stand-in's checked as the adapter checks Stripe's answer. */
+  private couponAnswerFor(
+    couponId: string,
+    input: { creditId: string; amountCents: number; redeemBy: Date },
+  ): { couponId: string; valid: boolean } {
+    const coupon = this.coupons.get(couponId);
+    if (
+      !coupon ||
+      coupon.creditId !== input.creditId ||
+      coupon.amountCents !== input.amountCents ||
+      coupon.redeemBy.getTime() !== wholeSeconds(input.redeemBy)?.getTime()
+    ) {
+      throw new PaymentsError("Stripe's coupon answer is not the one asked for");
+    }
+    return { couponId, valid: this.couponValid(coupon) };
+  }
+
+  private couponValid(coupon: { redeemBy: Date; timesRedeemed: number }): boolean {
+    return coupon.timesRedeemed < 1 && coupon.redeemBy.getTime() > this.now().getTime();
   }
 
   async expirePlanCheckout(input: {
@@ -772,9 +1005,37 @@ export class FakePayments implements PaymentsAdapter {
     if (made.providerCustomerId !== input.providerCustomerId) {
       throw new PaymentsError("the checkout is not for the buyer's provider customer");
     }
-    return state === "open"
-      ? { status: "open", url: made.url, trialEnd: wholeSeconds(made.trialEnd) }
-      : { status: state };
+    const creditId = made.credit?.creditId ?? null;
+    if (state === "open") {
+      return { status: "open", url: made.url, trialEnd: wholeSeconds(made.trialEnd), creditId };
+    }
+    if (state === "expired") {
+      return { status: "expired", creditId };
+    }
+    // What its coupon took off: the coupon's amount, at most the price.
+    const coupon = made.credit ? this.coupons.get(made.credit.couponId) : undefined;
+    const price = this.priceCents(made.plan, made.term);
+    return {
+      status: "complete",
+      creditId,
+      coupons: made.credit ? [made.credit.couponId] : [],
+      discountCents: coupon ? Math.min(coupon.amountCents, price) : 0,
+    };
+  }
+
+  /**
+   * What the stand-in's prices cost, in cents, for the discount a completed checkout reports: a
+   * test sets them to the settings it uses. By default the settings' own defaults.
+   */
+  readonly priceCentsByPlan = new Map<string, number>([
+    ["owner_small/quarter", 3_000],
+    ["owner_small/year", 9_000],
+    ["owner_household/quarter", 5_000],
+    ["owner_household/year", 15_000],
+  ]);
+
+  private priceCents(plan: OwnerPlan, term: PlanTerm): number {
+    return this.priceCentsByPlan.get(`${plan}/${term}`) ?? 0;
   }
 
   /**

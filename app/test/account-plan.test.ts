@@ -434,7 +434,7 @@ describe("a plan's checkout", () => {
     expect(html).toContain(`${planName("owner_small")}</h1>`);
     // The price is the setting's, 31 here.
     expect(lead(html)).toBe(
-      "$31 every 3 months. You pay on Stripe&#39;s page, and you can cancel on your account page.",
+      "$31 every 3 months. You&#39;ll pay on Stripe&#39;s page, and you can cancel anytime on your account page.",
     );
     expect(html).toContain(
       '<a class="btn btn--lg btn--block" href="https://checkout.stripe.com/c/pay/cs_test_a1?x=1&amp;y=&quot;2&quot;&lt;b&gt;">Continue to payment</a>',
@@ -474,7 +474,7 @@ describe("a plan's checkout", () => {
       const html = await response.text();
       expect(html).toContain(`<h1 class="kt-signin__cardh1">${planName(plan)}</h1>`);
       expect(
-        lead(html)?.startsWith(`${words} You pay on Stripe&#39;s page`),
+        lead(html)?.startsWith(`${words} You&#39;ll pay on Stripe&#39;s page`),
         `${plan} ${term}`,
       ).toBe(true);
     }
@@ -567,7 +567,7 @@ describe("a plan's checkout", () => {
     );
     expect(response.status).toBe(200);
     expect(lead(await response.text())).toBe(
-      `$90 a year. Your first payment is on ${date}, when your free quarter from the Buying Pass ends. You pay on Stripe&#39;s page, and you can cancel on your account page.`,
+      `$90 a year. Your first payment is on ${date}, when your 90 days from the Buying Pass end. You&#39;ll pay on Stripe&#39;s page, and you can cancel anytime on your account page.`,
     );
     // A session handed out that takes the first payment at once says no day, whatever the grant.
     plans.checkout = { kind: "page", url };
@@ -576,7 +576,39 @@ describe("a plan's checkout", () => {
       form({ form: token, plan: "owner_small", term: "year" }, { cookie }),
     );
     expect(lead(await atOnce.text())).toBe(
-      "$90 a year. You pay on Stripe&#39;s page, and you can cancel on your account page.",
+      "$90 a year. You&#39;ll pay on Stripe&#39;s page, and you can cancel anytime on your account page.",
+    );
+  });
+
+  it("says on the checkout's panel what the Buying Pass credit the session carries takes off the first bill", async () => {
+    const plans = new FakePlans();
+    const app = site(plans);
+    const { cookie, token } = await buyer(app);
+    plans.checkout = {
+      kind: "page",
+      url: "https://checkout.stripe.com/c/pay/cs_test_2",
+      creditCents: 3_000,
+    };
+    const family = await app.request(
+      "/account/plan/checkout",
+      form({ form: token, plan: "owner_household", term: "quarter" }, { cookie }),
+    );
+    expect(family.status).toBe(200);
+    expect(lead(await family.text())).toBe(
+      "$30 from your Buying Pass comes off your first bill. You&#39;ll pay $20 today, then $50 every 3 months. You can cancel anytime on your account page.",
+    );
+    // This site's Plus is $31 every 3 months, and so is the credit, as both are the one setting.
+    plans.checkout = {
+      kind: "page",
+      url: "https://checkout.stripe.com/c/pay/cs_test_3",
+      creditCents: 3_100,
+    };
+    const plus = await app.request(
+      "/account/plan/checkout",
+      form({ form: token, plan: "owner_small", term: "quarter" }, { cookie }),
+    );
+    expect(lead(await plus.text())).toBe(
+      "$31 from your Buying Pass covers your first 3 months. Stripe asks for your card now. You&#39;ll pay $31 every 3 months after that. You can cancel anytime on your account page.",
     );
   });
 
@@ -591,7 +623,7 @@ describe("a plan's checkout", () => {
     );
     expect(response.status).toBe(200);
     expect(lead(await response.text())).toBe(
-      `$50 every 3 months. Your free quarter from the Buying Pass covers ${planName("owner_small")} only, so your first payment is taken when you pay. You pay on Stripe&#39;s page, and you can cancel on your account page.`,
+      `$50 every 3 months. Your 90 days from the Buying Pass cover ${planName("owner_small")} only, so you pay for this plan now. You&#39;ll pay on Stripe&#39;s page, and you can cancel anytime on your account page.`,
     );
   });
 
@@ -1120,7 +1152,7 @@ describe("a call to billing that throws", () => {
     const page = await app.request("/account", { headers: { cookie } });
     expect(page.status).toBe(200);
     const html = await page.text();
-    expect(html).toContain('<h2 class="kt-account__planname">Ambaron Free</h2>');
+    expect(html).toContain('<h2 class="kt-account__planname">Free</h2>');
     expect(html).not.toMatch(/provider words|>Get |action="\/account\/plan\/checkout"|Change card/);
     expect(logged.mock.calls.at(-1)?.[0]).toBe("account: GET /account failed (Error)");
     logged.mockRestore();
@@ -1139,7 +1171,7 @@ describe("the account page with the plan's stored billing", () => {
     // form with the session's token.
     const gets = [
       ...free.matchAll(
-        /<form class="kt-account__actform" method="post" action="\/account\/plan\/checkout">\n<input type="hidden" name="form" value="([0-9a-f]{64})">\n<input type="hidden" name="plan" value="([a-z_]+)">\n<input type="hidden" name="term" value="([a-z]+)">\n<button class="btn btn--sm" type="submit">([^<]*)<\/button>/g,
+        /<form class="kt-account__actform" method="post" action="\/account\/plan\/checkout">\n<input type="hidden" name="form" value="([0-9a-f]{64})">\n<input type="hidden" name="plan" value="([a-z_]+)">\n<input type="hidden" name="term" value="([a-z]+)">\n<button class="btn(?: btn--line)? btn--sm" type="submit">([^<]*)<\/button>/g,
       ),
     ].map((m) => [m[1], m[2], m[3], m[4]]);
     const small = PLAN_NAMES.plans.owner_small;

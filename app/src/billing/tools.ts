@@ -192,14 +192,17 @@ export function billingTools(kit: ToolKit): ToolDef<any>[] {
   // words. Nothing is texted by the tool itself.
   const redeemFreeQuarter: ToolDef<Record<string, never>> = {
     name: "redeem_free_quarter",
-    description: `Start the free quarter of ${planName("owner_small")} that comes with the buyer's Buying Pass. Use only when the buyer asks to start it or to use it. Code checks whether they have one to start.`,
+    description: `Start the 90 days of ${planName("owner_small")} that come with the buyer's Buying Pass. Use only when the buyer asks to start them or to use them. Code checks whether they have them to start.`,
     args: z.strictObject({}),
     trust: ["customer"],
     label: "plan",
     async run(ctx) {
       const redeem = ctx.plans?.redeemCredit;
       if (!redeem) {
-        return { ok: false, error: "the free quarter cannot be started here. Tell the buyer." };
+        return {
+          ok: false,
+          error: "the 90 days of the plan can't be started here. Tell the buyer.",
+        };
       }
       // Keyed to the event: a retry of a run whose earlier try redeemed answers from that credit.
       return reportRedeemed(await redeem(ctx.scope.customerId, ctx.eventId));
@@ -217,43 +220,43 @@ export function reportRedeemed(result: CreditRedeemed): ToolOutput {
         ok: true,
         status: "started",
         until: result.endsAt.toISOString(),
-        note: `The buyer's free quarter of ${planName("owner_small")} is on until the time given. Tell them it is started and until when, as a day.`,
+        note: `The buyer's 90 days of ${planName("owner_small")} are on until the time given. Tell them they've started and until when, as a day.`,
       };
     case "credited":
       return {
         ok: true,
         status: "credited",
-        note: `The buyer already pays for a plan, so the free quarter was put on their account as $${(result.cents / 100).toFixed(0)} that comes off their next bill. Tell them so.`,
+        note: `The buyer already pays for a plan, so their 90 days of ${planName("owner_small")} were put on their account as $${(result.cents / 100).toFixed(0)} that comes off their next bill. Tell them so.`,
       };
     case "none":
       return {
         ok: false,
         status: "none",
-        note: "The buyer has no free quarter to start: it was already used, it lapsed, or their Buying Pass was refunded. Tell them so, without guessing which.",
+        note: `The buyer has no 90 days of ${planName("owner_small")} to start: they were already used, they lapsed, or their Buying Pass was refunded. Tell them so, without guessing which.`,
       };
     case "plan_ending":
       return {
         ok: false,
         status: "plan_ending",
-        note: "The buyer's paid plan is set to end, so the free quarter was not used. It can be started once the plan has ended, or after they keep their plan on the account page. Tell them so.",
+        note: `The buyer's paid plan is set to end, so their 90 days of ${planName("owner_small")} weren't used. They can start them once the plan has ended, or after they keep their plan on the account page. Tell them so.`,
       };
     case "card_first":
       return {
         ok: false,
         status: "card_first",
-        note: "The buyer's last payment for their plan did not go through, so the free quarter was not used. Tell them to change their card on their account page first, and then start it.",
+        note: `The buyer's last payment for their plan didn't go through, so their 90 days of ${planName("owner_small")} weren't used. Tell them to change their card on their account page first, and then start them.`,
       };
     case "not_reached":
       return {
         ok: false,
         status: "not_reached",
-        note: "The free quarter could not be started just now, and nothing was changed. Tell the buyer to try again from their account page later.",
+        note: `The 90 days of ${planName("owner_small")} couldn't be started just now, and nothing changed. Tell the buyer to try again from their account page later.`,
       };
     default:
       return {
         ok: false,
         status: "not_confirmed",
-        note: "Starting the free quarter could not be confirmed. Do not call this again in this run. Tell the buyer it will show on their account page once it is confirmed.",
+        note: `Starting the 90 days of ${planName("owner_small")} couldn't be confirmed. Don't call this again in this run. Tell the buyer it'll show on their account page once it's confirmed.`,
       };
   }
 }
