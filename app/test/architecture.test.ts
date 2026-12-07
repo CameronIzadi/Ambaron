@@ -126,6 +126,7 @@ describe("boundaries in the code", () => {
       "src/actions/outbox.ts", // the sweeps, which look across customers for stuck work
       "src/agent/runner.ts", // claiming an event, before its customer's scope is opened
       "src/agent/trace-sweep.ts", // deleting steps of runs past TRACE_KEPT_DAYS, across customers: the run role may not delete a step
+      "src/alerts/mail-housekeeping.ts", // the idle pause by email and the credit reminder: what is due is found across customers, and the pause is the owner's write
       "src/alerts/mail-store.ts", // email to customers: the switches for it and the last sign of reading it, which the run role may not write, and a car link's email and car found by a checked token before any customer is known
       "src/alerts/store.ts", // turning the buyer's unasked texts off and on: the run role cannot write unasked_off_at
       "src/approvals/service.ts", // finding an approval by its token

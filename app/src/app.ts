@@ -20,6 +20,7 @@ import { OpenAIModel } from "./agent/models/openai.js";
 import { RETRY_COOLDOWN_SECONDS, RETRY_TOO_SOON, Runner } from "./agent/runner.js";
 import { TraceSweep } from "./agent/trace-sweep.js";
 import { type ChannelOf, channelDecider } from "./alerts/channel.js";
+import { MailHousekeeping } from "./alerts/mail-housekeeping.js";
 import { readCarToken, readResumeToken, readStopToken } from "./alerts/mail-links.js";
 import { MAIL_PAGE_WORDS } from "./alerts/mail-pages.js";
 import { carTarget, markMailActive, stopAllMail, stopSearchMail } from "./alerts/mail-store.js";
@@ -1143,7 +1144,32 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     idle: { askDays: config.IDLE_ASK_DAYS, pauseDays: config.IDLE_PAUSE_DAYS },
     passTimers: { noticeDays: config.PASS_ENDING_NOTICE_DAYS },
     pacing: pacingSettings,
+    channelOf,
   });
+  // Housekeeping's emails to customers (docs/alerts.md, "Alerts by email"), only with buyer mail on.
+  const mailHousekeeping = buyerMail
+    ? new MailHousekeeping({
+        db,
+        clock,
+        outbox,
+        channelOf,
+        idleDays: config.MAIL_IDLE_PAUSE_DAYS,
+        baseUrl: config.PUBLIC_BASE_URL,
+      })
+    : undefined;
+  // A failure is logged in fixed words and leaves the rest of housekeeping to go on: each email is
+  // recorded once under its key, so the next pass does what this one could not.
+  const mailStep = async (what: string, run: () => Promise<number>): Promise<number> => {
+    try {
+      return await run();
+    } catch (error) {
+      const kind = error instanceof Error ? error.constructor.name : typeof error;
+      console.error(
+        `mail: ${what} failed, and the next housekeeping runs it again (${/^\w{1,60}$/.test(kind) ? kind : "Error"})`,
+      );
+      return 0;
+    }
+  };
   const searchCheck = new SearchCheck({
     onProgress: beat,
     db,
@@ -1198,6 +1224,15 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       released: await outbox.sweepApproved().finally(beat),
       requeued: router ? await router.requeueStale().finally(beat) : 0,
     };
+    // After the checks: a search paused here is not checked again, and its email goes now.
+    if (mailHousekeeping) {
+      await mailStep("pausing the searches whose emails go unread", () =>
+        mailHousekeeping.idlePause(),
+      ).finally(beat);
+      await mailStep("reminding of free quarters about to lapse", () =>
+        mailHousekeeping.creditReminders(),
+      ).finally(beat);
+    }
     // Old sign-ups, links and ended sessions are removed. Nothing waits on this.
     await account.sweep().finally(beat);
     // And the Buying Pass's waitlist rows from the website that have been kept long enough
