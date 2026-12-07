@@ -6,12 +6,13 @@
 
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { hasMailAddress, mailAddressOf } from "../src/account/service.js";
 import { allowAlert, allowMessageToCustomer } from "../src/agent/policy.js";
 import { MAIL_WORDS, mailSubject, pausedLead, writeMail } from "../src/alerts/mail.js";
 import { stopAllMail, stopSearchMail } from "../src/alerts/mail-store.js";
 import type { Database } from "../src/db/client.js";
 import { ownerFaults } from "../src/db/schema/live.js";
-import { actions, listings } from "../src/db/schema.js";
+import { actions, customers, listings, webAccounts } from "../src/db/schema.js";
 import { customerScope, systemRun } from "../src/db/scope.js";
 import { unaskedTextsToday } from "../src/timers/unasked.js";
 import { freshDatabase, type Harness, harness } from "./helpers.js";
@@ -87,6 +88,58 @@ async function actionRow(h: Harness, id: string) {
   );
   return row;
 }
+
+describe("the address an email goes to (mailAddressOf)", () => {
+  /**
+   * A customer whose only web account is a Google one, authoritative for its address or not. The
+   * table holds the flag on every row with a Google account (google_accounts_google_together).
+   */
+  async function googleOnly(h: Harness, email: string, authoritative: boolean) {
+    return systemRun(h.ambaron.db, async (tx) => {
+      const [customer] = await tx.insert(customers).values({}).returning({ id: customers.id });
+      if (!customer) {
+        throw new Error("no customer");
+      }
+      await tx.insert(webAccounts).values({
+        googleSub: `sub-${Math.random().toString(36).slice(2)}`,
+        googleEmail: email,
+        googleAuthoritative: authoritative,
+        customerId: customer.id,
+      });
+      return customer.id;
+    });
+  }
+
+  it("takes a Google address only when Google is authoritative for it, and a proved one always", async () => {
+    const h = mailHarness();
+    const db = h.ambaron.db;
+    const gmail = await googleOnly(h, "owner@gmail.com", true);
+    const workspace = await googleOnly(h, "buyer@company.example", true);
+    // A Google account made with an outside address: Google verified it once, and the mailbox may
+    // be someone else's now.
+    const outside = await googleOnly(h, "reused@example.org", false);
+    const read = (customerId: string) => systemRun(db, (tx) => mailAddressOf(tx, customerId));
+    expect(await read(gmail)).toBe("owner@gmail.com");
+    expect(await read(workspace)).toBe("buyer@company.example");
+    expect(await read(outside)).toBeUndefined();
+    expect(await hasMailAddress(db, outside)).toBe(false);
+    const { customerId, email } = await webCustomer(db);
+    expect(await read(customerId)).toBe(email);
+    // The email search a buyer with only an outside Google address asks for has nowhere to go:
+    // an alert to them is ended unsent.
+    const searchId = await activeSearch(db, outside, { models: ["CX-5"], makes: ["Mazda"] });
+    const cars = await storedCars(db, outside, searchId, [cleanCar()], h.clock.now());
+    const { result } = await recordAndSend(h, outside, {
+      kind: "alert",
+      searchId,
+      lead: "A new match.",
+      cars: cars.map((car) => car.id),
+      unasked: true,
+    });
+    expect(result.status).not.toBe("sent");
+    expect(fakeMail(h).sent).toHaveLength(0);
+  });
+});
 
 describe("an alert email through the outbox", () => {
   it("goes to the proved address with both parts, the one-click headers and the postal address", async () => {
