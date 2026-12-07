@@ -16,7 +16,7 @@ import {
 } from "../src/billing/entitlements.js";
 import { ownerPlanNames, PLAN_NAMES, planName } from "../src/billing/plan-names.js";
 import { carsMaxFor, readStanding, textingIn } from "../src/billing/standing.js";
-import { backToFreeText, nowPaidText } from "../src/billing/wording.js";
+import { backToFreeText, nowPaidText, type SearchesAtFree } from "../src/billing/wording.js";
 import { loadConfig, SETTING_NAMES } from "../src/config.js";
 import type { Database } from "../src/db/client.js";
 import { passes, planGrants } from "../src/db/schema/pass.js";
@@ -149,41 +149,72 @@ describe("what a plan allows", () => {
     );
     expect(nowPaidText("fleet")).toMatch(/^Welcome to Business\. /);
 
+    // The facts the store reads, with every active search counted as running unless said.
+    const facts = (
+      active: number,
+      paused: number,
+      alertsBy: SearchesAtFree["alertsBy"],
+      more: Partial<SearchesAtFree> = {},
+    ): SearchesAtFree => ({
+      active,
+      paused,
+      running: active,
+      alertsBy,
+      stillTexts: undefined,
+      ended: true,
+      ...more,
+    });
     const ended = "Your plan has ended, so you're on Free, which doesn't include texting.";
     // No search: only that texting has ended.
-    expect(backToFreeText(defaults, { active: 0, paused: 0, byMail: true })).toBe(ended);
+    expect(backToFreeText(defaults, facts(0, 0, "mail"))).toBe(ended);
     // One running search and an address: it keeps running, as Free checks, by email.
-    expect(backToFreeText(defaults, { active: 1, paused: 0, byMail: true })).toBe(
+    expect(backToFreeText(defaults, facts(1, 0, "mail"))).toBe(
       `${ended} Your first search keeps running once a day, with alerts by email.`,
     );
     // More than Free runs, and a paused one: the rest are saved.
-    expect(backToFreeText(defaults, { active: 3, paused: 1, byMail: true })).toBe(
+    expect(backToFreeText(defaults, facts(3, 1, "mail"))).toBe(
       `${ended} Your first search keeps running once a day, with alerts by email. Your other searches are saved for when you choose a plan again on your account page.`,
     );
-    expect(backToFreeText(defaults, { active: 2, paused: 0, byMail: true })).toMatch(
+    expect(backToFreeText(defaults, facts(2, 0, "mail"))).toMatch(
       / Your other search is saved for when/,
     );
     // No address to email: nothing is promised to run, and every search is saved.
-    expect(backToFreeText(defaults, { active: 1, paused: 0, byMail: false })).toBe(
+    expect(backToFreeText(defaults, facts(1, 0, "none"))).toBe(
       `${ended} Your search is saved for when you choose a plan again on your account page.`,
     );
-    expect(backToFreeText(defaults, { active: 2, paused: 1, byMail: false })).toMatch(
+    expect(backToFreeText(defaults, facts(2, 1, "none"))).toMatch(
       / Your searches are saved for when/,
+    );
+    // The oldest search's emails were stopped: the check holds it, so nothing is promised to run.
+    expect(backToFreeText(defaults, facts(1, 0, "mail", { running: 0 }))).toBe(
+      `${ended} Your search is saved for when you choose a plan again on your account page.`,
+    );
+    // A live Buying Pass still lets the buyer text, and their alerts go by text.
+    expect(backToFreeText(defaults, facts(1, 0, "text", { stillTexts: "pass" }))).toBe(
+      "Your plan has ended, so you're on Free. Your Buying Pass still lets you text me. Your first search keeps running once a day, with alerts by text.",
+    );
+    // A running 90 days of Plus: nothing changes until they end.
+    expect(backToFreeText(defaults, facts(3, 1, "text", { stillTexts: "grant" }))).toBe(
+      "Your plan has ended. Your 90 days of Plus are still on, and you'll be on Free when they end.",
+    );
+    // Stripe stopped retrying a failed payment: the subscription is open, so it has not ended.
+    expect(backToFreeText(defaults, facts(0, 0, "mail", { ended: false }))).toBe(
+      "You're now on Free, which doesn't include texting.",
     );
 
     const changed = loadConfig(env({ SEARCHES_MAX_FREE: "2", CHECK_TIMES_FREE: "08:00,17:00" }));
-    expect(backToFreeText(changed, { active: 3, paused: 0, byMail: true })).toBe(
+    expect(backToFreeText(changed, facts(3, 0, "mail"))).toBe(
       `${ended} Your first two searches keep running twice a day, with alerts by email. Your other search is saved for when you choose a plan again on your account page.`,
     );
     // None of these speaks of the $20-a-month Plus retired on 6 December.
     for (const text of [
       nowPaidText("owner_small"),
       nowPaidText("fleet"),
-      backToFreeText(changed, { active: 3, paused: 2, byMail: true }),
+      backToFreeText(changed, facts(3, 2, "mail")),
     ]) {
       expect(text).not.toMatch(/\$20|a month/);
     }
-    expect(backToFreeText(changed, { active: 3, paused: 2, byMail: true })).not.toMatch(/plus/i);
+    expect(backToFreeText(changed, facts(3, 2, "mail"))).not.toMatch(/plus/i);
   });
   it("names each plan from one place", () => {
     expect(PLANS.map(planName)).toEqual(["Free", "Plus", "Family", "Business"]);

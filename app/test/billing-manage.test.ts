@@ -31,7 +31,23 @@ import { bought } from "./pass-helpers.js";
 const DEFAULTS = loadConfig({} as NodeJS.ProcessEnv);
 const NOW_PAID_TEXT = nowPaidText("owner_small");
 // These buyers keep no search, and the harness wires no email: the text is its first sentence.
-const BACK_TO_FREE_TEXT = backToFreeText(DEFAULTS, { active: 0, paused: 0, byMail: false });
+const BACK_TO_FREE_TEXT = backToFreeText(DEFAULTS, {
+  active: 0,
+  paused: 0,
+  running: 0,
+  alertsBy: "none",
+  stillTexts: undefined,
+  ended: true,
+});
+// Stripe stopped retrying a failed payment: the subscription is open, so the text says only Free.
+const FREE_NOT_ENDED_TEXT = backToFreeText(DEFAULTS, {
+  active: 0,
+  paused: 0,
+  running: 0,
+  alertsBy: "none",
+  stillTexts: undefined,
+  ended: false,
+});
 /** When the stand-in's paid period ends, unless a test says otherwise. */
 const PERIOD_END = new Date("2026-12-28T15:00:00.000Z");
 const KEY = "pk_test_standin";
@@ -997,7 +1013,7 @@ describe("one checkout for a plan, from the account page", () => {
     }
     expect(fake(h).checkouts).toEqual([]);
     // Moving into the retry sent nothing; Stripe stopping its retries sent the one back-to-free text.
-    expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PAID_TEXT, BACK_TO_FREE_TEXT]);
+    expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PAID_TEXT, FREE_NOT_ENDED_TEXT]);
   });
 
   it("answers off with payments off, for a plan and term with no price and for words that are no plan's, and failed with the provider down, making nothing", async () => {
@@ -1555,7 +1571,7 @@ describe("each cancel acts only on the kind of subscription its form was shown f
         row: { status, changePendingUntil: null },
       });
     }
-    expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PAID_TEXT, BACK_TO_FREE_TEXT]);
+    expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PAID_TEXT, FREE_NOT_ENDED_TEXT]);
   });
 
   it("cancels nothing for a failed payment's form sent after the payment went through", async () => {

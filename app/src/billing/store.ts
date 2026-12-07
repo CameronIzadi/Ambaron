@@ -16,6 +16,7 @@ import { isClosing, notClosing } from "../deletion/closing.js";
 import type { PlanSettings } from "./entitlements.js";
 import { PaymentsError, type PresentState } from "./payments.js";
 import { type PlanTerm, readPlanTerm } from "./prices.js";
+import { readStanding } from "./standing.js";
 import { readStoredStatus, type StoredStatus } from "./status.js";
 import type { BillingBuyer, ProviderChange } from "./types.js";
 import { backToFreeText, nowPaidText, type SearchesAtFree } from "./wording.js";
@@ -246,7 +247,13 @@ export async function applyPlanChange(
           present.plan === "free"
             ? backToFreeText(
                 input.settings,
-                await searchesAtFree(tx, customerId, input.alertsByMail),
+                await searchesAtFree(tx, customerId, {
+                  settings: input.settings,
+                  // Stripe stopped retrying a failed payment, or paused the subscription: it is
+                  // still open and may go on, so it has not ended.
+                  ended: present.status !== "unpaid" && present.status !== "paused",
+                  alertsByMail: input.alertsByMail,
+                }),
               )
             : nowPaidText(present.plan),
         notice: true,
@@ -259,16 +266,44 @@ export async function applyPlanChange(
 }
 
 /**
- * The stored rows the text that a plan ended is written from: the buyer's active and paused
- * searches, counted under the lock that changes the plan, and whether an email can reach them.
+ * The stored rows the text that a plan ended is written from, read under the lock that changes the
+ * plan and after the plan is written: what still lets the buyer text (a running grant, a live
+ * Buying Pass), the way their alerts go now as channelOf decides it (src/alerts/channel.ts), and
+ * their active and paused searches, with how many of the oldest active ones inside Free's limit
+ * the check will run and tell them about (src/searches/check.ts counts the limit oldest first, and
+ * holds a search whose emails were stopped, or every search of a buyer who stopped all email or
+ * said STOP).
  */
 async function searchesAtFree(
   tx: Tx,
   customerId: string,
-  alertsByMail: ((tx: Tx, customerId: string) => Promise<boolean>) | undefined,
+  input: {
+    settings: PlanSettings;
+    ended: boolean;
+    alertsByMail: ((tx: Tx, customerId: string) => Promise<boolean>) | undefined;
+  },
 ): Promise<SearchesAtFree> {
+  const standing = await readStanding(tx, customerId);
+  const stillTexts =
+    standing?.grant.kind === "live"
+      ? ("grant" as const)
+      : standing?.pass.kind === "live"
+        ? ("pass" as const)
+        : undefined;
+  const [buyer] = await tx
+    .select({ mailOffAt: customers.mailOffAt, unaskedOffAt: customers.unaskedOffAt })
+    .from(customers)
+    .where(eq(customers.id, customerId));
+  const alertsBy: SearchesAtFree["alertsBy"] =
+    stillTexts === "pass"
+      ? buyer?.unaskedOffAt
+        ? "none"
+        : "text"
+      : input.alertsByMail && !buyer?.mailOffAt && (await input.alertsByMail(tx, customerId))
+        ? "mail"
+        : "none";
   const rows = await tx
-    .select({ status: searches.status, count: sql<number>`count(*)::int` })
+    .select({ status: searches.status, mailOffAt: searches.mailOffAt })
     .from(searches)
     .where(
       and(
@@ -276,12 +311,22 @@ async function searchesAtFree(
         or(eq(searches.status, "active"), eq(searches.status, "paused")),
       ),
     )
-    .groupBy(searches.status);
-  const of = (status: string) => Number(rows.find((row) => row.status === status)?.count ?? 0);
+    .orderBy(asc(searches.createdAt), asc(searches.id));
+  const active = rows.filter((row) => row.status === "active");
+  const inLimit = active.slice(0, input.settings.SEARCHES_MAX_FREE);
+  const running =
+    alertsBy === "none"
+      ? 0
+      : alertsBy === "mail"
+        ? inLimit.filter((row) => row.mailOffAt === null).length
+        : inLimit.length;
   return {
-    active: of("active"),
-    paused: of("paused"),
-    byMail: alertsByMail ? await alertsByMail(tx, customerId) : false,
+    active: active.length,
+    paused: rows.length - active.length,
+    running,
+    alertsBy,
+    stillTexts,
+    ended: input.ended,
   };
 }
 

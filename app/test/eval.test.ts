@@ -1521,7 +1521,17 @@ describe("the eval's steps", () => {
       "the payment provider's webhook said the buyer cancelled their plan, and the route answered 200",
     );
     expect(cancelled?.texts).toEqual([
-      { by: "code", body: backToFreeText(PLAN_SETTINGS, { active: 0, paused: 0, byMail: false }) },
+      {
+        by: "code",
+        body: backToFreeText(PLAN_SETTINGS, {
+          active: 0,
+          paused: 0,
+          running: 0,
+          alertsBy: "none",
+          stillTexts: undefined,
+          ended: true,
+        }),
+      },
     ]);
     const report = readFileSync(join(outcome.outDir ?? "", "report.md"), "utf8");
     expect(report).toContain("**[The payment provider reports that the buyer paid for a plan]**");
@@ -1543,7 +1553,17 @@ describe("the eval's steps", () => {
       /^You can change your card or cancel your plan on your account page\. Sign in here: \S+\/sign-in-link\/[\w-]{43} The link works once and expires in 10 minutes\.$/,
     );
     expect(cancelled?.texts).toEqual([
-      { by: "code", body: backToFreeText(PLAN_SETTINGS, { active: 0, paused: 0, byMail: false }) },
+      {
+        by: "code",
+        body: backToFreeText(PLAN_SETTINGS, {
+          active: 0,
+          paused: 0,
+          running: 0,
+          alertsBy: "none",
+          stillTexts: undefined,
+          ended: true,
+        }),
+      },
     ]);
   }, 120_000);
 

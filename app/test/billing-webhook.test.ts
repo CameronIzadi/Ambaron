@@ -20,6 +20,7 @@ import { backToFreeText, nowPaidText } from "../src/billing/wording.js";
 import { loadConfig } from "../src/config.js";
 import type { Database } from "../src/db/client.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
+import { passes } from "../src/db/schema/pass.js";
 import { actions, billingAccounts, customers, events, webAccounts } from "../src/db/schema.js";
 import { customerScope, systemRun } from "../src/db/scope.js";
 import { STALE_CLAIM_MINUTES } from "../src/events/router.js";
@@ -30,7 +31,23 @@ import { activeSearch } from "./watch-mail-fixtures.js";
 const DEFAULTS = loadConfig({} as NodeJS.ProcessEnv);
 const NOW_PAID_TEXT = nowPaidText("owner_small");
 // These buyers keep no search, and the harness wires no email: the text is its first sentence.
-const BACK_TO_FREE_TEXT = backToFreeText(DEFAULTS, { active: 0, paused: 0, byMail: false });
+const BACK_TO_FREE_TEXT = backToFreeText(DEFAULTS, {
+  active: 0,
+  paused: 0,
+  running: 0,
+  alertsBy: "none",
+  stillTexts: undefined,
+  ended: true,
+});
+// Stripe stopped retrying a failed payment: the subscription is open, so the text says only Free.
+const FREE_NOT_ENDED_TEXT = backToFreeText(DEFAULTS, {
+  active: 0,
+  paused: 0,
+  running: 0,
+  alertsBy: "none",
+  stillTexts: undefined,
+  ended: false,
+});
 
 let database: Database;
 beforeEach(async () => {
@@ -355,7 +372,11 @@ describe("a verified delivery that changes a plan", () => {
       h.clock.advanceMinutes(1);
       await deliver(h, event);
       await deliver(h, subscriptionEvent(customerId, type, status, ids));
-      expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PAID_TEXT, BACK_TO_FREE_TEXT]);
+      expect(h.messaging.bodies(phone)).toEqual([
+        "hi",
+        NOW_PAID_TEXT,
+        status === "canceled" ? BACK_TO_FREE_TEXT : FREE_NOT_ENDED_TEXT,
+      ]);
     });
   }
 
@@ -388,6 +409,63 @@ describe("a verified delivery that changes a plan", () => {
     );
   });
 
+  it("promises no email alerts for a search whose emails the buyer stopped, and says a live pass still texts", async () => {
+    const h = harness(database, { script: replyOnce("hi"), env: { BUYER_MAIL: "stand-in" } });
+    const { phone, customerId } = await buyer(h);
+    const ids = await boundIds(h, customerId);
+    const present = fake(h).present;
+    present.set(ids.cus, paid(ids.sub));
+    await deliver(h, paidCheckout(customerId, ids));
+    // The oldest search, the one Free would run, had its emails stopped; a newer one did not.
+    await activeSearch(h.ambaron.db, customerId, {
+      createdAt: new Date(Date.now() - 86_400_000),
+      mailOffAt: new Date(),
+    });
+    await activeSearch(h.ambaron.db, customerId);
+    await systemRun(h.ambaron.db, (tx) =>
+      tx.insert(webAccounts).values({
+        provedEmail: "stopped@example.test",
+        provedEmailKey: "stopped@example.test",
+        emailProvedAt: new Date(),
+        customerId,
+      }),
+    );
+    present.set(ids.cus, free(ids.sub, "canceled"));
+    await deliver(
+      h,
+      subscriptionEvent(customerId, "customer.subscription.deleted", "canceled", ids),
+    );
+    expect(h.messaging.bodies(phone).at(-1)).toBe(
+      "Your plan has ended, so you're on Free, which doesn't include texting. Your searches are saved for when you choose a plan again on your account page.",
+    );
+
+    // Paid again, with a live Buying Pass this time: the pass still lets them text, so their
+    // alerts go by text, and the oldest search runs whatever its emails.
+    present.set(ids.cus, paid(ids.sub));
+    await deliver(h, subscriptionEvent(customerId, "customer.subscription.updated", "active", ids));
+    await systemRun(h.ambaron.db, (tx) =>
+      tx.insert(passes).values({
+        customerId,
+        provider: "stand-in",
+        providerSessionId: `cs_test_${randomUUID().replaceAll("-", "")}`,
+        offeredAt: new Date(),
+        status: "live",
+        boughtAt: sql`now()`,
+        startsAt: sql`now()`,
+        endsAt: sql`now() + interval '1 day'`,
+        amountPaidCents: 0,
+      }),
+    );
+    present.set(ids.cus, free(ids.sub, "canceled"));
+    await deliver(
+      h,
+      subscriptionEvent(customerId, "customer.subscription.deleted", "canceled", ids),
+    );
+    expect(h.messaging.bodies(phone).at(-1)).toBe(
+      "Your plan has ended, so you're on Free. Your Buying Pass still lets you text me. Your first search keeps running once a day, with alerts by text. Your other search is saved for when you choose a plan again on your account page.",
+    );
+  });
+
   it("moves a paying buyer back to free when the subscription ends or stops being paid, and texts each change once", async () => {
     const h = harness(database, { script: replyOnce("hi") });
     const { phone, customerId } = await buyer(h);
@@ -401,7 +479,7 @@ describe("a verified delivery that changes a plan", () => {
       plan: "free",
       ids: { status: "unpaid" },
     });
-    expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PAID_TEXT, BACK_TO_FREE_TEXT]);
+    expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PAID_TEXT, FREE_NOT_ENDED_TEXT]);
     present.set(ids.cus, paid(ids.sub));
     await deliver(h, subscriptionEvent(customerId, "customer.subscription.updated", "active", ids));
     present.set(ids.cus, free(ids.sub, "canceled"));
@@ -413,7 +491,7 @@ describe("a verified delivery that changes a plan", () => {
     expect(h.messaging.bodies(phone)).toEqual([
       "hi",
       NOW_PAID_TEXT,
-      BACK_TO_FREE_TEXT,
+      FREE_NOT_ENDED_TEXT,
       NOW_PAID_TEXT,
       BACK_TO_FREE_TEXT,
     ]);
@@ -489,7 +567,7 @@ describe("the plan follows what the provider says now, not the order deliveries 
     expect(h.messaging.bodies(phone)).toEqual([
       "hi",
       NOW_PAID_TEXT,
-      BACK_TO_FREE_TEXT,
+      FREE_NOT_ENDED_TEXT,
       NOW_PAID_TEXT,
     ]);
   });

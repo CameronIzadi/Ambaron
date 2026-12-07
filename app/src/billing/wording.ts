@@ -19,39 +19,74 @@ export function nowPaidText(plan: PaidPlan): string {
   return `Welcome to ${planName(plan)}. Text me anytime about your vehicles, a quote, a repair or your car search.`;
 }
 
-/** What became of the buyer's searches when their paid plan ended, read from stored rows. */
+/**
+ * What becomes of the buyer when their paid plan's subscription leaves them on Free, read from
+ * stored rows in the transaction that changes the plan (`freeTextFacts` in src/billing/store.ts).
+ */
 export interface SearchesAtFree {
-  /** Searches that are `active`, which the check runs in the order they were made. */
+  /** Searches that are `active`. */
   active: number;
   /** Searches that are `paused`, kept and not checked. */
   paused: number;
   /**
-   * Whether alerts can now reach the buyer by email (channelOf's "mail": email to customers is on
-   * and the web account proved an address). On Free nobody is texted, so without it a search finds
-   * nobody to tell and is not checked (src/alerts/channel.ts).
+   * Of the active searches inside Free's limit (the oldest first, as the check counts them), how
+   * many the check will run and tell the buyer about by `alertsBy`: none when alerts reach nobody,
+   * and by email none whose emails the buyer stopped (src/searches/check.ts holds those).
    */
-  byMail: boolean;
+  running: number;
+  /**
+   * How the alerts of those searches go now (channelOf, src/alerts/channel.ts): "text" while a
+   * live Buying Pass still lets the buyer text, "mail" to an address the web account proved, else
+   * "none". Unused while a grant is live.
+   */
+  alertsBy: "text" | "mail" | "none";
+  /**
+   * What still lets the buyer text once the paid plan is gone: their running 90 days of Plus
+   * (`grant`, under which the searches go on as Plus runs them), a live Buying Pass (`pass`), or
+   * nothing.
+   */
+  stillTexts: "grant" | "pass" | undefined;
+  /**
+   * Whether the subscription ended. False when the provider stopped retrying a failed payment
+   * (`unpaid`) or paused the subscription (`paused`): it is still open and may go on, so the text
+   * says only that the buyer is on Free, and nothing about a payment, which is Stripe's to tell
+   * (rule 12).
+   */
+  ended: boolean;
 }
 
 /**
  * After a verified delivery moved the buyer back to the free plan. It says what really happens
- * (the lead's brief of 2026-12-07): texting ends, since Free does not text (the members gate,
- * src/account/members-gate.ts); the searches Free runs go on, checked as Free checks them, with
- * alerts by email, only when there is such a search and an address to email; and the rest are
+ * (the lead's brief of 2026-12-07, and the Sol review of the same day): texting ends, since Free
+ * does not text (the members gate, src/account/members-gate.ts), unless a running 90 days of Plus
+ * or a live Buying Pass still lets the buyer text; the searches Free runs go on, checked as Free
+ * checks them, only those whose alerts reach the buyer, by the way they now go; and the rest are
  * saved, since a search past Free's limit is kept and not checked (src/searches/check.ts) and is
  * checked again once the buyer pays again. Every clause is decided from `searches`, stored rows
  * the caller read in the transaction that changes the plan. A plan is bought on the account page.
  */
 export function backToFreeText(settings: PlanSettings, searches: SearchesAtFree): string {
-  const parts = ["Your plan has ended, so you're on Free, which doesn't include texting."];
-  const running = searches.byMail ? Math.min(searches.active, settings.SEARCHES_MAX_FREE) : 0;
+  if (searches.stillTexts === "grant") {
+    const still = `Your 90 days of ${planName("owner_small")} are still on, and you'll be on Free when they end.`;
+    return searches.ended ? `Your plan has ended. ${still}` : still;
+  }
+  const lead = searches.ended ? "Your plan has ended, so you're on Free" : "You're now on Free";
+  const parts = [
+    searches.stillTexts === "pass"
+      ? `${lead}. Your Buying Pass still lets you text me.`
+      : `${lead}, which doesn't include texting.`,
+  ];
+  const running =
+    searches.alertsBy === "none"
+      ? 0
+      : Math.min(searches.running, searches.active, settings.SEARCHES_MAX_FREE);
   if (running > 0) {
     const which =
       running === 1
         ? "Your first search keeps"
         : `Your first ${counted(running, "search", "searches")} keep`;
     parts.push(
-      `${which} running ${timesADay(settings.CHECK_TIMES_FREE.length)}, with alerts by email.`,
+      `${which} running ${timesADay(settings.CHECK_TIMES_FREE.length)}, with alerts by ${searches.alertsBy === "text" ? "text" : "email"}.`,
     );
   }
   const saved = searches.active + searches.paused - running;
