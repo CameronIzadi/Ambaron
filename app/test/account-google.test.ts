@@ -38,9 +38,12 @@ import {
   isSignUpCode,
   signUpText,
 } from "../src/account/signups.js";
+import { FakePayments } from "../src/billing/payments.js";
+import { planName } from "../src/billing/plan-names.js";
 import { ManualClock } from "../src/core/clock.js";
 import { sha256Hex } from "../src/core/ids.js";
 import type { Database } from "../src/db/client.js";
+import { passCredits, passes, planGrants } from "../src/db/schema/pass.js";
 import {
   customerCards,
   customerIdentities,
@@ -1648,6 +1651,82 @@ describe("the whole way through the HTTP app", () => {
     }
   });
 
+  it("gives an account with no phone the Plan view's plan choice and its free quarter", async () => {
+    // Who may text as the app wires it, and the owner plan on sale with the stand-in payments.
+    const h = harness(database, {
+      script: replyOnce("Hi!"),
+      signUpRequired: true,
+      settings: { ...GOOGLE_SETTINGS, OWNER_SALES: "on" },
+      googleFetch: google.fetch,
+      mayTextFor: "wired",
+    });
+    const sub = newSub();
+    const browser = new Browser(h);
+    await pressGoogle(browser, "signup", { sub, email: "no.phone.plan@gmail.com" });
+    const customerId = String((await accountsOfSub(h, sub))[0]?.customerId);
+    const plan = await browser.account();
+    expect(plan.status).toBe(200);
+    expect(plan.html).toContain('<h2 class="kt-account__planname">Ambaron Free</h2>');
+    expect(plan.html).toContain('action="/account/plan/checkout"');
+    // Free does not text, so the step to connect a phone is not offered.
+    expect(plan.html).not.toContain("Connect your phone");
+    // The stand-in provider told it has this customer, with no subscription, as a browser finds it.
+    h.ambaron.fakePayments?.present.set(FakePayments.customerIdFor(customerId), {
+      plan: "free",
+      status: "none",
+      providerSubscriptionId: null,
+    });
+    const checkout = await browser.post("/account/plan/checkout", {
+      form: plan.token,
+      plan: "owner_small",
+      term: "quarter",
+    });
+    expect(checkout.status).toBe(200);
+    expect(await checkout.text()).toContain(
+      `<h1 class="kt-signin__cardh1">${planName("owner_small")}</h1>`,
+    );
+
+    // A Buying Pass's free quarter on the account's own customer, started by its button.
+    await systemRun(h.ambaron.db, async (tx) => {
+      const [pass] = await tx
+        .insert(passes)
+        .values({
+          customerId,
+          provider: "stand-in",
+          providerSessionId: `cs_no_phone_${randomUUID().replaceAll("-", "")}`,
+          offeredAt: new Date(),
+          status: "ended",
+          endReason: "checkout_expired",
+          endedAt: new Date(),
+        })
+        .returning({ id: passes.id });
+      await tx.insert(passCredits).values({
+        customerId,
+        passId: String(pass?.id),
+        grantedAt: new Date(),
+        lapsesAt: new Date(Date.now() + 182 * 86_400_000),
+      });
+    });
+    const offered = await browser.account();
+    expect(offered.html).toContain('action="/account/plan/free-quarter"');
+    const pressed = await browser.post("/account/plan/free-quarter", { form: offered.token });
+    expect(pressed.status).toBe(303);
+    expect(pressed.headers.get("location")).toBe("/account");
+    const grants = await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .select({ plan: planGrants.plan })
+        .from(planGrants)
+        .where(eq(planGrants.customerId, customerId)),
+    );
+    expect(grants).toEqual([{ plan: "owner_small" }]);
+    const granted = await browser.account();
+    expect(granted.html).toContain(
+      `<h2 class="kt-account__planname">${planName("owner_small")}</h2>`,
+    );
+    // The grant includes texting, so now the step to connect a phone is offered.
+    expect(granted.html).toContain("Connect your phone");
+  });
+
   it("makes a new code at each load of the step, none for a HEAD or a prefetch, and the earlier one still works", async () => {
     const h = site();
     const sub = newSub();
@@ -1723,8 +1802,10 @@ describe("the whole way through the HTTP app", () => {
     const browser = new Browser(h);
     const sub = newSub();
     await pressGoogle(browser, "signin", { sub, email: "web.only@gmail.com" });
-    const plan = await browser.account();
-    const token = plan.token;
+    // The Plan view of a free account with the owner plan off sale carries no form: the session's
+    // token is read from the Account view, whose Sign out carries it.
+    expect((await browser.account()).status).toBe(200);
+    const token = (await browser.account(DETAILS)).token;
     expect(token).toMatch(/^[0-9a-f]{64}$/);
     const id = String((await accountsOfSub(h, sub))[0]?.id);
     // The account's own customer is a buyer for every view.
