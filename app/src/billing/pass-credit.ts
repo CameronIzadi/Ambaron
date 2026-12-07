@@ -310,12 +310,17 @@ export function creditKey(creditId: string, attempt = 1): string {
   return attempt <= 1 ? `pass-credit-${creditId}` : `pass-credit-${creditId}-${attempt}`;
 }
 
-/** Redeems the buyer's credit, as the module's header says. The customer id is the caller's own. */
+/**
+ * Redeems the buyer's credit, as the module's header says. The customer id is the caller's own.
+ * `eventId` is given by the redeem_free_quarter tool: the credit it takes is marked with it, and a
+ * second try of the same event finds that credit and answers from it, taking no other.
+ */
 export async function redeemPassCredit(
   deps: CreditDeps,
   customerId: string,
+  eventId?: string,
 ): Promise<CreditRedeemed> {
-  const step = await systemRun(deps.db, (tx) => firstStep(tx, deps, customerId));
+  const step = await systemRun(deps.db, (tx) => firstStep(tx, deps, customerId, "redeem", eventId));
   if (step.kind === "done") {
     return step.result;
   }
@@ -449,20 +454,9 @@ async function firstStep(
   deps: CreditDeps,
   customerId: string,
   mode: "redeem" | "settle" = "redeem",
+  eventId?: string,
 ): Promise<Step> {
   await lockCustomer(tx, customerId);
-  const credit = await readBuyerCredit(tx, customerId);
-  if (credit.kind === "none" || (mode === "settle" && credit.kind !== "pending")) {
-    return { kind: "done", result: { kind: "none" } };
-  }
-  const [buyer] = await tx
-    .select({ plan: customers.plan })
-    .from(customers)
-    .where(eq(customers.id, customerId))
-    .limit(1);
-  if (!buyer) {
-    return { kind: "done", result: { kind: "none" } };
-  }
   const payments = deps.payments;
   const [binding] = payments
     ? await tx
@@ -480,25 +474,26 @@ async function firstStep(
         )
         .limit(1)
     : [];
-  if (credit.kind === "pending") {
-    const [attempt] = await tx
-      .select({
-        number: passCredits.balanceAttempts,
-        settled: sql<boolean>`${passCredits.redeemStartedAt} <= now() - make_interval(mins => ${BALANCE_SETTLE_MINUTES}::int)`,
-      })
-      .from(passCredits)
-      .where(eq(passCredits.id, credit.id))
-      .limit(1);
-    if (!binding?.providerCustomerId || !attempt) {
-      return { kind: "done", result: { kind: "not_confirmed" } };
+  if (eventId !== undefined && mode === "redeem") {
+    const taken = await takenByEvent(tx, deps, customerId, eventId, binding?.providerCustomerId);
+    if (taken) {
+      return taken;
     }
-    return {
-      kind: "settle",
-      creditId: credit.id,
-      providerCustomerId: binding.providerCustomerId,
-      attempt: attempt.number,
-      settled: attempt.settled === true,
-    };
+  }
+  const credit = await readBuyerCredit(tx, customerId);
+  if (credit.kind === "none" || (mode === "settle" && credit.kind !== "pending")) {
+    return { kind: "done", result: { kind: "none" } };
+  }
+  const [buyer] = await tx
+    .select({ plan: customers.plan })
+    .from(customers)
+    .where(eq(customers.id, customerId))
+    .limit(1);
+  if (!buyer) {
+    return { kind: "done", result: { kind: "none" } };
+  }
+  if (credit.kind === "pending") {
+    return settleStep(tx, credit.id, binding?.providerCustomerId);
   }
   // A subscription whose payment failed (Stripe retrying it, or stopped retrying and may still be
   // owed): nothing is started until the card is changed, on a free account too, since an unpaid
@@ -507,7 +502,7 @@ async function firstStep(
     return { kind: "done", result: { kind: "card_first" } };
   }
   if (buyer.plan === "free") {
-    return { kind: "done", result: await grantQuarter(tx, customerId, credit) };
+    return { kind: "done", result: await grantQuarter(tx, customerId, credit, eventId) };
   }
   if (!binding?.providerCustomerId) {
     return { kind: "done", result: { kind: "not_reached" } };
@@ -528,6 +523,8 @@ async function firstStep(
       redeemStartedAt: sql`now()`,
       balanceAttempts: sql`${passCredits.balanceAttempts} + 1`,
       balanceCheckedAt: null,
+      // A press on the page names no event and leaves the column as it is.
+      ...(eventId === undefined ? {} : { redeemEventId: eventId }),
     })
     .where(
       and(
@@ -548,6 +545,83 @@ async function firstStep(
   };
 }
 
+/** The step that settles one credit's open attempt, by reading only. */
+async function settleStep(
+  tx: Tx,
+  creditId: string,
+  providerCustomerId: string | null | undefined,
+): Promise<Step> {
+  const [attempt] = await tx
+    .select({
+      number: passCredits.balanceAttempts,
+      settled: sql<boolean>`${passCredits.redeemStartedAt} <= now() - make_interval(mins => ${BALANCE_SETTLE_MINUTES}::int)`,
+    })
+    .from(passCredits)
+    .where(eq(passCredits.id, creditId))
+    .limit(1);
+  if (!providerCustomerId || !attempt) {
+    return { kind: "done", result: { kind: "not_confirmed" } };
+  }
+  return {
+    kind: "settle",
+    creditId,
+    providerCustomerId,
+    attempt: attempt.number,
+    settled: attempt.settled === true,
+  };
+}
+
+/**
+ * The credit an earlier try of this event took (finding M4 of the review of 2026-12-07: a retry of
+ * a run whose tool had redeemed took the next credit), answered from as that try ended: its grant,
+ * its balance credit, its open attempt settled by reading, or, when its attempt was refused or
+ * closed, "not_reached" with nothing taken. Undefined when this event took none.
+ */
+async function takenByEvent(
+  tx: Tx,
+  deps: CreditDeps,
+  customerId: string,
+  eventId: string,
+  providerCustomerId: string | null | undefined,
+): Promise<Step | undefined> {
+  const [taken] = await tx
+    .select({
+      id: passCredits.id,
+      passId: passCredits.passId,
+      redeemedAs: passCredits.redeemedAs,
+      startedAt: passCredits.redeemStartedAt,
+    })
+    .from(passCredits)
+    .where(and(eq(passCredits.customerId, customerId), eq(passCredits.redeemEventId, eventId)))
+    .limit(1);
+  if (!taken) {
+    return undefined;
+  }
+  if (taken.redeemedAs === "grant") {
+    return { kind: "done", result: await earlierGrant(tx, taken.passId) };
+  }
+  if (taken.redeemedAs === "balance") {
+    return { kind: "done", result: { kind: "credited", cents: deps.cents } };
+  }
+  if (taken.startedAt) {
+    return settleStep(tx, taken.id, providerCustomerId);
+  }
+  return { kind: "done", result: { kind: "not_reached" } };
+}
+
+/** The grant a credit of this pass made, as a redeem answers it. */
+async function earlierGrant(tx: Tx, passId: string): Promise<CreditRedeemed> {
+  const [earlier] = await tx
+    .select({ startsAt: planGrants.startsAt, endsAt: planGrants.endsAt })
+    .from(planGrants)
+    .where(eq(planGrants.sourcePassId, passId))
+    .orderBy(desc(planGrants.endsAt))
+    .limit(1);
+  return earlier
+    ? { kind: "granted", startsAt: earlier.startsAt, endsAt: earlier.endsAt }
+    : { kind: "none" };
+}
+
 /**
  * Grants the quarter on a free account: from now, or from the end of the last grant still to run,
  * so a second credit adds its quarter after the first instead of overlapping it.
@@ -556,6 +630,7 @@ async function grantQuarter(
   tx: Tx,
   customerId: string,
   credit: { id: string; passId: string },
+  eventId?: string,
 ): Promise<CreditRedeemed> {
   const [from] = await tx
     .select({
@@ -579,21 +654,17 @@ async function grantQuarter(
     .returning({ startsAt: planGrants.startsAt, endsAt: planGrants.endsAt });
   await tx
     .update(passCredits)
-    .set({ redeemedAt: sql`now()`, redeemedAs: "grant" })
+    .set({
+      redeemedAt: sql`now()`,
+      redeemedAs: "grant",
+      ...(eventId === undefined ? {} : { redeemEventId: eventId }),
+    })
     .where(and(eq(passCredits.id, credit.id), isNull(passCredits.redeemedAt)));
   if (grant) {
     return { kind: "granted", startsAt: grant.startsAt, endsAt: grant.endsAt };
   }
   // A grant of this pass already exists, which only an earlier redeem of this credit writes.
-  const [earlier] = await tx
-    .select({ startsAt: planGrants.startsAt, endsAt: planGrants.endsAt })
-    .from(planGrants)
-    .where(eq(planGrants.sourcePassId, credit.passId))
-    .orderBy(desc(planGrants.endsAt))
-    .limit(1);
-  return earlier
-    ? { kind: "granted", startsAt: earlier.startsAt, endsAt: earlier.endsAt }
-    : { kind: "none" };
+  return earlierGrant(tx, credit.passId);
 }
 
 async function finish(

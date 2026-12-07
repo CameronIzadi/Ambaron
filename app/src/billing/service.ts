@@ -522,8 +522,8 @@ export class Billing implements BillingEvents, Omit<PlanLinks, "accountLink">, P
    * page's press and the redeem_free_quarter tool. The customer id is always the caller's own
    * scope's or session's, never a model's or a form's.
    */
-  redeemCredit(customerId: string): Promise<CreditRedeemed> {
-    return redeemPassCredit(this.creditDeps(), customerId);
+  redeemCredit(customerId: string, eventId?: string): Promise<CreditRedeemed> {
+    return redeemPassCredit(this.creditDeps(), customerId, eventId);
   }
 
   private creditDeps(): CreditDeps {

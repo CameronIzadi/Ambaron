@@ -1,5 +1,7 @@
 ALTER TABLE "pass_credits" ADD COLUMN "balance_attempts" integer DEFAULT 0 NOT NULL;--> statement-breakpoint
-ALTER TABLE "pass_credits" ADD COLUMN "balance_checked_at" timestamp with time zone;
+ALTER TABLE "pass_credits" ADD COLUMN "balance_checked_at" timestamp with time zone;--> statement-breakpoint
+ALTER TABLE "pass_credits" ADD COLUMN "redeem_event_id" text;--> statement-breakpoint
+CREATE UNIQUE INDEX "pass_credits_redeem_event" ON "pass_credits" USING btree ("redeem_event_id");
 --> statement-breakpoint
 -- The rest is hand-written, as 0059_plan_grants_rights.sql is: drizzle-kit does not manage these.
 --
@@ -7,7 +9,9 @@ ALTER TABLE "pass_credits" ADD COLUMN "balance_checked_at" timestamp with time z
 -- quarter with a Buying Pass"): an attempt starts by setting redeem_started_at and adding one to
 -- balance_attempts, together, and at no other time does the count change. An attempt is never
 -- started on a credit that has lapsed or whose pass was refunded or disputed, so code that forgets
--- the check still sends nothing to the provider for it. The run role writes none of this.
+-- the check still sends nothing to the provider for it. The event whose tool call took a credit
+-- (redeem_event_id) is kept while its attempt is open and once the credit is redeemed, so a retry of
+-- that event finds it. The run role writes none of this.
 CREATE OR REPLACE FUNCTION pass_credits_keep() RETURNS trigger
   LANGUAGE plpgsql
   AS $$
@@ -19,8 +23,13 @@ BEGIN
   END IF;
   IF OLD.redeemed_at IS NOT NULL AND (NEW.redeemed_at IS DISTINCT FROM OLD.redeemed_at
      OR NEW.redeemed_as IS DISTINCT FROM OLD.redeemed_as
-     OR NEW.provider_ref IS DISTINCT FROM OLD.provider_ref) THEN
+     OR NEW.provider_ref IS DISTINCT FROM OLD.provider_ref
+     OR NEW.redeem_event_id IS DISTINCT FROM OLD.redeem_event_id) THEN
     RAISE EXCEPTION 'a redeemed credit stays as it was redeemed';
+  END IF;
+  IF OLD.redeem_started_at IS NOT NULL AND NEW.redeem_started_at IS NOT NULL
+     AND NEW.redeem_event_id IS DISTINCT FROM OLD.redeem_event_id THEN
+    RAISE EXCEPTION 'an open attempt keeps the event that took it';
   END IF;
   IF OLD.redeem_started_at IS NULL AND NEW.redeem_started_at IS NOT NULL THEN
     IF NEW.balance_attempts <> OLD.balance_attempts + 1 THEN

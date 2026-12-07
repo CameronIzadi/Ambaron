@@ -669,6 +669,90 @@ describe("redeeming for a buyer who pays", () => {
   });
 });
 
+describe("a retry of the tool's event", () => {
+  /** Redeems as the tool does, keyed to one event. */
+  const byEvent = (h: Harness, who: { customerId: string }, eventId: string) =>
+    h.ambaron.billing.redeemCredit(who.customerId, eventId);
+
+  it("answers from the grant its first try made, and takes no second credit", async () => {
+    const h = harness(database, { script });
+    const who = await bought(h);
+    // A second credit, as a second pass would carry.
+    const secondPass = await endedPass(h, who.customerId);
+    await systemRun(h.ambaron.db, (tx) =>
+      recordPassCredit(tx, { customerId: who.customerId, passId: secondPass }),
+    );
+    const event = randomUUID();
+    const first = await byEvent(h, who, event);
+    expect(first.kind).toBe("granted");
+    // The run failed after the tool wrote, and the event is tried again.
+    expect(await byEvent(h, who, event)).toEqual(first);
+    expect(await grantsOf(h, who.customerId)).toHaveLength(1);
+    const credits = await creditsOf(h, who.customerId);
+    expect(credits.filter((credit) => credit.redeemedAt !== null)).toHaveLength(1);
+    expect(credits.find((credit) => credit.redeemedAt !== null)?.redeemEventId).toBe(event);
+    // Another event takes the second credit.
+    expect((await byEvent(h, who, randomUUID())).kind).toBe("granted");
+    expect(await grantsOf(h, who.customerId)).toHaveLength(2);
+  });
+
+  it("answers from its balance credit or settles its own open attempt, and never asks for another", async () => {
+    const h = harness(database, { script });
+    const who = await payingBuyer(h);
+    const secondPass = await endedPass(h, who.customerId);
+    await systemRun(h.ambaron.db, (tx) =>
+      recordPassCredit(tx, { customerId: who.customerId, passId: secondPass }),
+    );
+    // Made at the provider and recorded: the retry answers credited and asks nothing.
+    const made = randomUUID();
+    expect(await byEvent(h, who, made)).toEqual({ kind: "credited", cents: quarterCents(h) });
+    expect(await byEvent(h, who, made)).toEqual({ kind: "credited", cents: quarterCents(h) });
+    expect(fake(h).balanceAsked).toHaveLength(1);
+    // An event whose answer was lost: its retry reads for that credit and takes no other.
+    const lost = randomUUID();
+    fake(h).balanceAnswer = "lost";
+    expect(await byEvent(h, who, lost)).toEqual({ kind: "not_confirmed" });
+    fake(h).balanceAnswer = "made";
+    expect(await byEvent(h, who, lost)).toEqual({ kind: "credited", cents: quarterCents(h) });
+    expect(fake(h).balanceAsked).toHaveLength(2);
+    expect(
+      (await creditsOf(h, who.customerId)).map((credit) => [
+        credit.redeemedAs,
+        credit.redeemEventId,
+      ]),
+    ).toEqual(
+      expect.arrayContaining([
+        ["balance", made],
+        ["balance", lost],
+      ]),
+    );
+  });
+
+  it("takes nothing when its first try was refused, and a credit keeps the event that took it", async () => {
+    const h = harness(database, { script });
+    const who = await payingBuyer(h);
+    const event = randomUUID();
+    fake(h).balanceAnswer = "refused";
+    expect(await byEvent(h, who, event)).toEqual({ kind: "not_reached" });
+    fake(h).balanceAnswer = "made";
+    // The retry of the refused event takes nothing; the buyer's own press later does.
+    expect(await byEvent(h, who, event)).toEqual({ kind: "not_reached" });
+    expect(fake(h).balanceAsked).toHaveLength(1);
+    expect(await redeem(h, who)).toEqual({ kind: "credited", cents: quarterCents(h) });
+    const credit = await onlyCredit(h, who.customerId);
+    expect(credit.redeemEventId).toBe(event);
+    // Redeemed, it keeps that event, even for the owner.
+    await expect(
+      systemRun(h.ambaron.db, (tx) =>
+        tx
+          .update(passCredits)
+          .set({ redeemEventId: randomUUID() })
+          .where(eq(passCredits.id, credit.id)),
+      ),
+    ).rejects.toThrow();
+  });
+});
+
 describe("the reminder before a credit lapses", () => {
   it("finds a credit within PASS_CREDIT_REMINDER_DAYS of lapsing, once marked never again", async () => {
     const h = harness(database, { script });

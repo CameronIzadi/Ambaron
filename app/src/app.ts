@@ -891,7 +891,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     hasProviderCustomer: (customerId) => billing.hasProviderCustomer(customerId),
     refresh: (customerId) => billing.refresh(customerId),
     accountLink: (input) => account.accountLink(input),
-    redeemCredit: (customerId) => billing.redeemCredit(customerId),
+    redeemCredit: (customerId, eventId) => billing.redeemCredit(customerId, eventId),
   };
   const deletions = new Deletions({
     db,

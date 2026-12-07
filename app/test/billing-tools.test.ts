@@ -621,13 +621,22 @@ describe("redeem_free_quarter", () => {
     const h = harness(database, { script: planScript });
     const phone = newPhone();
     await h.text(phone, "hello");
-    const { customerId } = await h.scopeFor(phone);
+    const scope = await h.scopeFor(phone);
+    const { customerId } = scope;
+    const eventsOfRuns = () =>
+      scope
+        .run((tx) => tx.select({ eventId: runs.eventId }).from(runs))
+        .then((rows) => rows.map((row) => row.eventId));
+    const before = await eventsOfRuns();
     const redeem = vi.spyOn(h.ambaron.plans as Required<PlanLinks>, "redeemCredit");
     const sent = h.messaging.bodies(phone).length;
     await h.text(phone, "start my free quarter");
     // A buyer with no Buying Pass has no free quarter: the model is told so.
     expect(planOutputs(h)).toContainEqual(expect.objectContaining({ ok: false, status: "none" }));
-    expect(redeem.mock.calls).toEqual([[customerId]]);
+    // Keyed to the run's own event, so a retry of the event takes no second credit.
+    const added = (await eventsOfRuns()).filter((eventId) => !before.includes(eventId));
+    expect(new Set(added).size).toBe(1);
+    expect(redeem.mock.calls).toEqual([[customerId, added[0]]]);
     // The tool itself texts nothing: telling the buyer is the model's, in its own words.
     expect(h.messaging.bodies(phone).slice(sent)).toEqual([]);
   });

@@ -1,5 +1,5 @@
 {
-  "id": "907f6e24-46fa-4218-a3a5-47a9fd0bc1ac",
+  "id": "07c5d662-1be6-48e7-bcea-8f606a8dd512",
   "prevId": "0960d7d6-8cf7-4756-81d1-d8ed412f0e1d",
   "version": "7",
   "dialect": "postgresql",
@@ -7251,6 +7251,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "redeem_event_id": {
+          "name": "redeem_event_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "redeemed_at": {
           "name": "redeemed_at",
           "type": "timestamp with time zone",
@@ -7316,6 +7322,21 @@
             }
           ],
           "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "pass_credits_redeem_event": {
+          "name": "pass_credits_redeem_event",
+          "columns": [
+            {
+              "expression": "redeem_event_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
           "concurrently": false,
           "method": "btree",
           "with": {}

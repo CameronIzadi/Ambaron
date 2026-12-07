@@ -201,7 +201,8 @@ export function billingTools(kit: ToolKit): ToolDef<any>[] {
       if (!redeem) {
         return { ok: false, error: "the free quarter cannot be started here. Tell the buyer." };
       }
-      return reportRedeemed(await redeem(ctx.scope.customerId));
+      // Keyed to the event: a retry of a run whose earlier try redeemed answers from that credit.
+      return reportRedeemed(await redeem(ctx.scope.customerId, ctx.eventId));
     },
   };
 

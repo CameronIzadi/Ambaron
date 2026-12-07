@@ -1440,6 +1440,11 @@ export const passCredits = pgTable(
     balanceAttempts: integer("balance_attempts").notNull().default(0),
     /** When an open attempt was last read for at the provider, so housekeeping reads the least recent first. */
     balanceCheckedAt: ts("balance_checked_at"),
+    /**
+     * The event whose redeem_free_quarter call took this credit, when a tool took it: a second try
+     * of the same event finds it here and takes no other credit. Kept once set.
+     */
+    redeemEventId: text("redeem_event_id"),
     /** When it was redeemed, and as what: "grant" (a plan_grants row) or "balance". */
     redeemedAt: ts("redeemed_at"),
     redeemedAs: text("redeemed_as").$type<"grant" | "balance">(),
@@ -1452,6 +1457,7 @@ export const passCredits = pgTable(
   (t) => [
     uniqueIndex("pass_credits_pass").on(t.passId),
     index("pass_credits_customer_lapses").on(t.customerId, t.lapsesAt),
+    uniqueIndex("pass_credits_redeem_event").on(t.redeemEventId),
   ],
 );
 

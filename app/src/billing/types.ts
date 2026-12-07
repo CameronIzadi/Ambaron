@@ -97,7 +97,8 @@ export interface PlanLinks {
   }): Promise<AccountLinkAnswer>;
   /**
    * Redeems the buyer's Buying Pass free quarter (`Billing.redeemCredit`), for the
-   * redeem_free_quarter tool. Left out where no billing is wired: the tool then says it cannot.
+   * redeem_free_quarter tool, keyed to the tool's event so a retry of the event takes no second
+   * credit. Left out where no billing is wired: the tool then says it cannot.
    */
-  redeemCredit?(customerId: string): Promise<CreditRedeemed>;
+  redeemCredit?(customerId: string, eventId: string): Promise<CreditRedeemed>;
 }
