@@ -415,9 +415,9 @@ describe("the email's words", () => {
         expect(mailSubject(kind, cars)).toMatch(/^[ -~]{1,80}$/);
       }
     }
-    expect(pausedLead(28)).toContain("in 4 weeks,");
-    expect(pausedLead(7)).toContain("in 1 week,");
-    expect(pausedLead(30)).toContain("in 30 days,");
+    expect(pausedLead(28)).toContain("in 4 weeks.");
+    expect(pausedLead(7)).toContain("in 1 week.");
+    expect(pausedLead(30)).toContain("in 30 days.");
   });
 });
 

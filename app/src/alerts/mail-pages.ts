@@ -12,35 +12,34 @@ import { escapeHtml } from "../site/html.js";
 /** The fixed words of the pages. */
 export const MAIL_PAGE_WORDS = {
   goneHeading: "This car is no longer listed",
-  gone: "The dealer has taken this car down, so its page is gone. Your search keeps looking, and the next new match comes by email.",
+  gone: "The dealer took this car down, so its page is gone. Your search is still looking, and the next match will come by email.",
   stopHeading: "Stop these emails",
-  stopSearch: "Press the button and Ambaron will send no more alert emails for this search.",
+  stopSearch: "Stop alert emails for this search.",
   stopSearchButton: "Stop emails for this search",
-  stopAllLine: "Or stop every email from Ambaron. A sign-in code you ask for still comes.",
+  stopAllLine: "Or stop all email from Ambaron. Sign-in codes you ask for still come.",
   stopAllButton: "Stop all email from Ambaron",
-  stopAllOnly:
-    "Press the button and Ambaron will send you no more email. A sign-in code you ask for still comes.",
+  stopAllOnly: "Stop all email from Ambaron. Sign-in codes you ask for still come.",
   searchStoppedHeading: "Emails stopped",
   searchStopped:
-    "Ambaron will send no more alert emails for this search. To start them again, save the search on your account page.",
+    "You won't get more alert emails for this search. To start them again, save the search on your account page.",
   allStoppedHeading: "All email stopped",
   allStopped:
-    "Ambaron will send you no more email. A sign-in code you ask for still comes, and nothing else.",
+    "You won't get any more email from Ambaron. Only sign-in codes you ask for still come.",
   resumeHeading: "Resume your search",
-  resume: "Press the button and Ambaron starts checking this search again, with alerts by email.",
+  resume: "Start checking this search again, with alerts by email.",
   resumeButton: "Resume search",
   resumedHeading: "Search resumed",
-  resumed: "Ambaron is checking this search again. New matches come by email.",
-  notResumedHeading: "This search was not resumed",
+  resumed: "Ambaron is checking this search again. New matches will come by email.",
+  notResumedHeading: "This search wasn't resumed",
   notResumedLimit:
-    "Your plan keeps no more searches running. Stop one on your account page, then resume this one.",
+    "Your plan can't run another search. Stop one on your account page, then resume this one.",
   notResumedEnded:
-    "This search has ended, so it cannot be resumed. Start a new one on your account page.",
-  deadHeading: "This link does not work",
+    "This search has ended, so it can't be resumed. Start a new one on your account page.",
+  deadHeading: "This link doesn't work",
   dead: "Open the link from your email again, or sign in to see your search.",
-  refusedHeading: "Nothing was changed",
+  refusedHeading: "Nothing changed",
   refused:
-    "That form could not be checked, so nothing was changed. Open the link from your email and try again.",
+    "That didn't go through, so nothing changed. Open the link from your email and try again.",
 } as const;
 
 function notice(heading: string, inner: string): string {

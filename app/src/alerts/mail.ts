@@ -69,12 +69,12 @@ export interface WrittenMail {
 export const MAIL_WORDS = {
   firstLead: "Your search is saved. These match now.",
   firstNoneLead:
-    "Your search is saved. Nothing matches it right now, so Ambaron will email you when a car does.",
+    "Your search is saved. Nothing matches it yet, so Ambaron will email you when a car does.",
   resumeButton: "Resume search",
   viewListing: "View listing",
   searchLine: "Your search",
-  whySearch: "You get this email because you saved a car search on Ambaron.",
-  whyAccount: "You get this email because you have an Ambaron account.",
+  whySearch: "You're getting this email because you saved a car search on Ambaron.",
+  whyAccount: "You're getting this email because you have an Ambaron account.",
   stopSearch: "Stop these emails",
   stopAll: "Stop email from Ambaron",
   account: "Your account",
@@ -90,14 +90,14 @@ export function mailSubject(kind: MailKind, cars: number): string {
     case "paused":
       return "Your car search is paused";
     case "credit_reminder":
-      return asciiOnly(`Your free quarter of ${PLAN_NAMES.plans.owner_small}`);
+      return asciiOnly(`Start your 90 days of ${PLAN_NAMES.plans.owner_small}`);
   }
 }
 
 /** The paused email's lead-in, for MAIL_IDLE_PAUSE_DAYS: "4 weeks" or "30 days". */
 export function pausedLead(days: number): string {
   const span = days % 7 === 0 ? `${days / 7} ${days === 7 ? "week" : "weeks"}` : `${days} days`;
-  return `Your search is paused. You have not opened a car from its emails or visited your account in ${span}, so Ambaron stopped checking it. Press Resume and it starts again.`;
+  return `Your search is paused because you haven't opened a car from its emails or visited your account in ${span}. Resume it anytime.`;
 }
 
 /** The reminder's lead-in (docs/alerts.md, "Alerts by email"). */
@@ -108,7 +108,7 @@ export function creditReminderLead(lapsesAt: Date, accountLink: string): string 
     year: "numeric",
     timeZone: "UTC",
   }).format(lapsesAt);
-  return `Your free quarter of ${PLAN_NAMES.plans.owner_small} is yours to start until ${day}. Start it on your account page: ${accountLink}`;
+  return `You can start your 90 days of ${PLAN_NAMES.plans.owner_small} anytime until ${day}. Start them on your account page: ${accountLink}`;
 }
 
 function asciiOnly(value: string): string {
