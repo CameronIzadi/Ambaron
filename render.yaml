@@ -87,6 +87,9 @@ services:
         sync: false
       - key: BUYER_MAIL_FROM
         sync: false
+      # Printed at the foot of every email to a customer (app/docs/alerts.md, "Alerts by email").
+      - key: ALERT_MAIL_POSTAL_ADDRESS
+        sync: false
       - key: SES_REGION
         sync: false
       - key: SES_ACCESS_KEY_ID

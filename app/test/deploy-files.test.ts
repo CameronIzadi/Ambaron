@@ -213,6 +213,7 @@ const MADE_UP: Readonly<Record<string, string>> = {
   LINQ_WEBHOOK_SECRET: `whsec_${Buffer.alloc(32, 9).toString("base64")}`,
   LINQ_FROM_NUMBER: "+13055550123",
   BUYER_MAIL_FROM: "signin@mail.ambaron.example",
+  ALERT_MAIL_POSTAL_ADDRESS: "100 Example Street, Miami, FL 33101",
   SES_REGION: "us-east-1",
   SES_ACCESS_KEY_ID: "AKIAMADEUPMADEUP0000",
   SES_SECRET_ACCESS_KEY: "made-up-secret-0123456789",
@@ -295,12 +296,13 @@ describe("render.yaml against the app", () => {
     expect(config.AMBARON_ENV).toBe("production");
   });
 
-  it("asks for exactly the eleven secrets and addresses, and stores none of them in the file", () => {
+  it("asks for exactly the twelve secrets and addresses, and stores none of them in the file", () => {
     // A secret given a value here would be in the repository, and the test below, which
     // leaves each asked-for setting out in turn, would stop looking at it.
     const asked = blueprint.envVars.filter((entry) => entry.asked).map((entry) => entry.key);
     expect(asked.sort()).toEqual(
       [
+        "ALERT_MAIL_POSTAL_ADDRESS",
         "AMBARON_VAULT_KEY",
         "BUYER_MAIL_FROM",
         "DATABASE_URL",
