@@ -10,6 +10,7 @@
 import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { readAccountView } from "../src/account/account-view.js";
 import { recordPassCredit } from "../src/billing/pass-credit.js";
 import { creditCouponId, PaymentsError } from "../src/billing/payments.js";
 import { CHECKOUT_CLOCK_GRACE_MINUTES } from "../src/billing/service.js";
@@ -205,6 +206,15 @@ describe("the pass's credit on a plan's checkout", () => {
     expect(await h.ambaron.billing.planBilling(who.customerId)).toMatchObject({
       creditHeld: false,
     });
+    // The account page reads when it was used in the buyer's own scope, for its line.
+    const facts = await who.scope.run((tx) =>
+      readAccountView(tx, {
+        customerId: who.customerId,
+        now: h.clock.now(),
+        plans: h.ambaron.config,
+      }),
+    );
+    expect(facts?.plan.creditUsedAt).toBeInstanceOf(Date);
     // Nothing is left to redeem, and no quarter is granted beside the coupon.
     expect(await h.ambaron.billing.redeemCredit(who.customerId)).toEqual({ kind: "none" });
   });

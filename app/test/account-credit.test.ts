@@ -12,13 +12,17 @@ import {
   BILLING_OFF,
   CREDIT_PENDING_LINE,
   creditCardFirstLine,
+  creditCheckoutLine,
+  creditHeldLine,
   creditLine,
+  creditUsedLine,
   creditWaitsLine,
   firstPaymentLine,
   grantLine,
   planDate,
 } from "../src/account/account-page.js";
 import type { PlanFacts } from "../src/account/account-view.js";
+import { checkoutLead } from "../src/account/plan-pages.js";
 import type { PlanBilling } from "../src/billing/plan-management.js";
 import { planName } from "../src/billing/plan-names.js";
 import type { Database } from "../src/db/client.js";
@@ -118,13 +122,44 @@ function blockLine(html: string, words: string): boolean {
 describe("the free quarter's sentences", () => {
   it("says over the plans that only the plan the grant covers waits for its end", () => {
     expect(firstPaymentLine("March 1, 2027")).toBe(
-      `If you choose ${planName("owner_small")} now, your first payment is on March 1, 2027, when your 90 days from the Buying Pass end. ${planName("owner_household")} is charged when you choose it.`,
+      `If you choose ${planName("owner_small")} now, your first payment is on March 1, 2027, when your 90 days of ${planName("owner_small")} end. ${planName("owner_household")} is charged in full when you choose it, and your 90 days of ${planName("owner_small")} don't come off it.`,
+    );
+    // With a second pass's credit, which comes off the larger plan's first bill.
+    expect(firstPaymentLine("March 1, 2027", 2_900)).toBe(
+      `If you choose ${planName("owner_small")} now, your first payment is on March 1, 2027, when your 90 days of ${planName("owner_small")} end. If you choose ${planName("owner_household")}, it's charged when you choose it, and $29 from your Buying Pass comes off its first bill.`,
     );
   });
 
   it("offers a free account the quarter itself, with nothing about a payment", () => {
     expect(creditLine({ date: LAPSES_DATE, paidCents: undefined })).toBe(
-      `Your Buying Pass comes with 90 days of ${planName("owner_small")}. Start them anytime until ${LAPSES_DATE}.`,
+      `Your Buying Pass comes with 90 days of ${planName("owner_small")}. Start them anytime before ${LAPSES_DATE}.`,
+    );
+  });
+
+  it("offers the credit off a plan's first bill, says when a checkout holds it, and says when it was used", () => {
+    expect(creditCheckoutLine(3_000)).toBe(
+      `Or choose a plan and $30 from your Buying Pass comes off your first bill. That uses your 90 days of ${planName("owner_small")}.`,
+    );
+    expect(creditHeldLine(3_000)).toBe(
+      "Your $30 from the Buying Pass is set aside for the checkout you opened. If you don't finish it, you can use it here again.",
+    );
+    expect(creditUsedLine(3_000)).toBe("$30 from your Buying Pass came off your first bill.");
+  });
+
+  it("says on the checkout's panel what comes off the first bill, what is paid today and after", () => {
+    const cancel = "You can cancel anytime on your account page.";
+    expect(checkoutLead({ priceDollars: 50, term: "quarter", creditDollars: 30 })).toBe(
+      `$30 from your Buying Pass comes off your first bill. You'll pay $20 today, then $50 every 3 months. ${cancel}`,
+    );
+    expect(checkoutLead({ priceDollars: 150, term: "year", creditDollars: 30 })).toBe(
+      `$30 from your Buying Pass comes off your first bill. You'll pay $120 today, then $150 a year. ${cancel}`,
+    );
+    expect(checkoutLead({ priceDollars: 90, term: "year", creditDollars: 30 })).toBe(
+      `$30 from your Buying Pass comes off your first bill. You'll pay $60 today, then $90 a year. ${cancel}`,
+    );
+    // The first bill is all of it: no day is said.
+    expect(checkoutLead({ priceDollars: 30, term: "quarter", creditDollars: 30 })).toBe(
+      `$30 from your Buying Pass covers your first 3 months. Stripe asks for your card now. You'll pay $30 every 3 months after that. ${cancel}`,
     );
   });
 
@@ -218,6 +253,68 @@ describe("the free quarter on the Plan view", () => {
       expect(html).not.toContain('action="/account/plan/free-quarter"');
       expect(html).not.toContain(creditLine({ date: LAPSES_DATE, paidCents: undefined }));
     }
+  });
+
+  /** Stored billing of a buyer bound at the provider with no subscription. */
+  const free = (over: Partial<PlanBilling> = {}): PlanBilling =>
+    paying({ status: "none", term: null, periodEndsAt: undefined, ...over });
+
+  it("offers a free buyer the credit off a plan's first bill over the Get buttons, after the 90 days' own offer", () => {
+    const html = accountPage(
+      view({ plan: { ...FREE, credit: OPEN }, billing: free(), ownerSales: true }),
+    );
+    const offer = creditLine({ date: LAPSES_DATE, paidCents: undefined });
+    expect(blockLine(html, offer)).toBe(true);
+    expect(blockLine(html, creditCheckoutLine(2_900))).toBe(true);
+    expect(html).toContain(START_FORM);
+    const order = [
+      html.indexOf(offer),
+      html.indexOf("Or choose a plan"),
+      html.indexOf('action="/account/plan/checkout"'),
+    ];
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    // Not without the plans on sale, nor beside a credit that lapses within the half hour.
+    expect(accountPage(view({ plan: { ...FREE, credit: OPEN }, billing: free() }))).not.toContain(
+      "Or choose a plan",
+    );
+    const soon = { ...OPEN, lapsesAt: new Date(NOW.getTime() + 30 * 60_000) };
+    expect(
+      accountPage(view({ plan: { ...FREE, credit: soon }, billing: free(), ownerSales: true })),
+    ).not.toContain("Or choose a plan");
+  });
+
+  it("says the credit is set aside for an open checkout, and keeps the button that starts the 90 days", () => {
+    const html = accountPage(
+      view({
+        plan: { ...FREE, credit: OPEN },
+        billing: free({ creditHeld: true }),
+        ownerSales: true,
+      }),
+    );
+    expect(blockLine(html, creditHeldLine(2_900))).toBe(true);
+    expect(html).toContain(START_FORM);
+    expect(html).not.toContain("Or choose a plan");
+    expect(html).not.toContain(creditLine({ date: LAPSES_DATE, paidCents: undefined }));
+  });
+
+  it("says under a paid plan that the credit came off its first bill, through the first billing period only", () => {
+    const line = `<p class="kt-account__planline">${creditUsedLine(2_900)}</p>`;
+    const recent = new Date(NOW.getTime() - 86_400_000);
+    expect(
+      accountPage(view({ plan: { ...PAID, creditUsedAt: recent }, billing: paying() })),
+    ).toContain(line);
+    const old = new Date("2026-08-15T15:00:00Z");
+    expect(
+      accountPage(view({ plan: { ...PAID, creditUsedAt: old }, billing: paying() })),
+    ).not.toContain(line);
+    expect(
+      accountPage(
+        view({ plan: { ...PAID, creditUsedAt: old }, billing: paying({ term: "year" }) }),
+      ),
+    ).toContain(line);
+    expect(
+      accountPage(view({ plan: { ...FREE, creditUsedAt: recent }, billing: free() })),
+    ).not.toContain(line);
   });
 
   it("names the plan a live grant gives and the day it ends, on an account stored as Free", () => {

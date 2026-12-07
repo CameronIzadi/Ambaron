@@ -22,6 +22,7 @@
 // start of Google's flow, as the forms' "Continue with Google" is. The <details> that opens
 // "Cancel plan" needs no script.
 
+import { CHECKOUT_CREDIT_MIN_MINUTES } from "../billing/pass-credit.js";
 import type { PlanBilling } from "../billing/plan-management.js";
 import { PLAN_NAMES, planName } from "../billing/plan-names.js";
 import { OWNER_PLANS, PLAN_TERMS } from "../billing/prices.js";
@@ -181,10 +182,34 @@ export function grantLine(date: string): string {
  * itself; for a buyer who pays, what comes off the next payment.
  */
 export function creditLine(input: { date: string; paidCents: number | undefined }): string {
-  const offer = `Your Buying Pass comes with 90 days of ${planName("owner_small")}. Start them anytime until ${input.date}`;
+  const offer = `Your Buying Pass comes with 90 days of ${planName("owner_small")}.`;
   return input.paidCents === undefined
-    ? `${offer}.`
-    : `${offer}, and $${(input.paidCents / 100).toLocaleString("en-US")} comes off your next bill.`;
+    ? `${offer} Start them anytime before ${input.date}.`
+    : `${offer} Start them anytime until ${input.date}, and ${dollars(input.paidCents)} comes off your next bill.`;
+}
+
+/** Cents as the page writes dollars: "$30", "$1,250". */
+function dollars(cents: number): string {
+  return `$${(cents / 100).toLocaleString("en-US")}`;
+}
+
+/**
+ * Over the "Get" buttons of a Free buyer whose Buying Pass credit a checkout made now would carry
+ * (docs/billing.md, "The free quarter with a Buying Pass"): the credit as money off the first bill,
+ * and that it is the same 90 days.
+ */
+export function creditCheckoutLine(cents: number): string {
+  return `Or choose a plan and ${dollars(cents)} from your Buying Pass comes off your first bill. That uses your 90 days of ${planName("owner_small")}.`;
+}
+
+/** Over the redeem button while the credit is set aside for a checkout the buyer opened. */
+export function creditHeldLine(cents: number): string {
+  return `Your ${dollars(cents)} from the Buying Pass is set aside for the checkout you opened. If you don't finish it, you can use it here again.`;
+}
+
+/** Under the plan once the credit came off its first bill, through that first billing period. */
+export function creditUsedLine(cents: number): string {
+  return `${dollars(cents)} from your Buying Pass came off your first bill.`;
 }
 
 /**
@@ -209,8 +234,15 @@ export const CREDIT_PENDING_LINE = `Ambaron is adding your 90 days of ${planName
  * src/billing/service.ts): what was decided with Stripe's `trial_end`, which only the plan the grant
  * covers is given, and that the larger plan is charged at once.
  */
-export function firstPaymentLine(date: string): string {
-  return `If you choose ${planName("owner_small")} now, your first payment is on ${date}, when your 90 days from the Buying Pass end. ${planName("owner_household")} is charged when you choose it.`;
+export function firstPaymentLine(date: string, creditCents?: number): string {
+  const small = planName("owner_small");
+  const household = planName("owner_household");
+  const first = `If you choose ${small} now, your first payment is on ${date}, when your 90 days of ${small} end.`;
+  // A second pass's credit, which a checkout for the larger plan carries, and one for the smaller
+  // plan beside its trial does not.
+  return creditCents === undefined
+    ? `${first} ${household} is charged in full when you choose it, and your 90 days of ${small} don't come off it.`
+    : `${first} If you choose ${household}, it's charged when you choose it, and ${dollars(creditCents)} from your Buying Pass comes off its first bill.`;
 }
 
 /** How far off a grant's end must be for the page to say the first payment falls there, in hours. */
@@ -334,10 +366,17 @@ function getPlanForms(view: AccountView, token: string): string {
   const firstAtGrantEnd =
     grantEnd !== undefined &&
     grantEnd.getTime() - view.now.getTime() > FIRST_PAYMENT_AT_GRANT_END_HOURS * 3_600_000;
-  const sentence = firstAtGrantEnd
-    ? `<p class="kt-account__desc">${escapeHtml(firstPaymentLine(planDate(grantEnd, view.now, view.timezone)))}</p>
-`
-    : "";
+  const cents = attachableCreditCents(view);
+  const words = firstAtGrantEnd
+    ? firstPaymentLine(planDate(grantEnd, view.now, view.timezone), cents)
+    : cents === undefined
+      ? undefined
+      : creditCheckoutLine(cents);
+  const sentence =
+    words === undefined
+      ? ""
+      : `<p class="kt-account__desc">${escapeHtml(words)}</p>
+`;
   const forms = OWNER_PLANS.flatMap((owner) =>
     PLAN_TERMS.map(
       (term) => `<form class="kt-account__actform" method="post" action="/account/plan/checkout">
@@ -353,6 +392,24 @@ ${sentence}<div class="kt-account__acts">
 ${forms.join("\n")}
 </div>
 </div>`;
+}
+
+/**
+ * The Buying Pass credit's amount in cents when a checkout made now would carry its coupon, as
+ * `creditForCheckout` in src/billing/pass-credit.ts picks it: one open to redeem, set aside for no
+ * checkout, and lapsing more than CHECKOUT_CREDIT_MIN_MINUTES from now. Undefined otherwise.
+ */
+function attachableCreditCents(view: AccountView): number | undefined {
+  const credit = view.plan.credit;
+  if (
+    credit.kind !== "open" ||
+    !view.billing.connected ||
+    view.billing.creditHeld === true ||
+    credit.lapsesAt.getTime() - view.now.getTime() <= CHECKOUT_CREDIT_MIN_MINUTES * 60_000
+  ) {
+    return undefined;
+  }
+  return view.plan.prices.owner_small.quarter * 100;
 }
 
 /**
@@ -389,10 +446,14 @@ function creditBlock(view: AccountView, token: string): string {
 <p class="kt-account__desc">${escapeHtml(creditWaitsLine(date))}</p>
 </div>`;
   }
-  const line = creditLine({
-    date,
-    paidCents: paying ? view.plan.prices.owner_small.quarter * 100 : undefined,
-  });
+  // Set aside for a checkout the buyer opened: said so, and the button still starts the 90 days,
+  // expiring that checkout first (src/billing/pass-credit.ts).
+  const line = view.billing.creditHeld
+    ? creditHeldLine(view.plan.prices.owner_small.quarter * 100)
+    : creditLine({
+        date,
+        paidCents: paying ? view.plan.prices.owner_small.quarter * 100 : undefined,
+      });
   return `
 <div class="kt-account__manage">
 <p class="kt-account__desc">${escapeHtml(line)}</p>
@@ -554,6 +615,33 @@ ${changeCard}${changeCard === "" ? "" : "\n"}<details class="kt-account__cancel"
 }
 
 /**
+ * The row under the tiles and the Buying Pass's block. On Free the credit's block comes first, so
+ * the sentence over the "Get" buttons ("Or choose a plan ...") follows the one that offers the 90
+ * days; with a plan, the plan's own row comes first.
+ */
+function belowAndCredit(view: AccountView, below: string, token: string): string {
+  const credit = creditBlock(view, token);
+  return view.plan.stored === "free"
+    ? `${credit}${credit === "" || below === "" ? "" : "\n"}${below}`
+    : `${below}${credit}`;
+}
+
+/**
+ * Whether the line that the credit came off the first bill is shown: the buyer pays for a plan, and
+ * the credit was used at its checkout less than one term of the plan ago, so the line is read through
+ * the first billing period and not after it.
+ */
+function creditUsedNow(view: AccountView): boolean {
+  const usedAt = view.plan.creditUsedAt;
+  if (usedAt === undefined || view.plan.stored === "free") {
+    return false;
+  }
+  const until = new Date(usedAt);
+  until.setUTCMonth(until.getUTCMonth() + (view.billing.term === "year" ? 12 : 3));
+  return until.getTime() > view.now.getTime();
+}
+
+/**
  * The plan and the month's use of it. The block is after the plan card and usage tiles of Dub's
  * billing page (its public code and the picture on its help page, read 2026-12-03): the plan's
  * name and line with its one button at the right, then a row of tiles, each a label, a large
@@ -566,18 +654,21 @@ function planGroup(view: AccountView, token: string): string {
   const plan = view.plan;
   const controls = planControls(view, token);
   // While an ask of the provider is owed, what is stored may be behind, and the page says so.
+  const used = creditUsedNow(view)
+    ? [creditUsedLine(view.plan.prices.owner_small.quarter * 100)]
+    : [];
   const lines =
     view.billing.connected && view.billing.checking
-      ? [...controls.lines, CHECKING_LINE]
-      : controls.lines;
-  const used = plan.textsUsed;
+      ? [...controls.lines, ...used, CHECKING_LINE]
+      : [...controls.lines, ...used];
+  const textsUsed = plan.textsUsed;
   const allowed = plan.textsAllowed;
   // The texts' tile is for a buyer who may text: the free plan is on the website and by email.
   const texts = plan.texting
     ? `<div class="kt-account__tile">
 <p class="kt-account__tlabel">Texts this month</p>
-<p class="kt-account__fig">${figure(used, allowed)}</p>
-<div class="kt-account__bar" role="img" aria-label="${used.toLocaleString("en-US")} of ${allowed.toLocaleString("en-US")} texts used this month"><span class="kt-account__w${barStep(used, allowed)}"></span></div>
+<p class="kt-account__fig">${figure(textsUsed, allowed)}</p>
+<div class="kt-account__bar" role="img" aria-label="${textsUsed.toLocaleString("en-US")} of ${allowed.toLocaleString("en-US")} texts used this month"><span class="kt-account__w${barStep(textsUsed, allowed)}"></span></div>
 </div>
 `
     : "";
@@ -618,7 +709,7 @@ ${texts}<div class="kt-account__tile">
 <p class="kt-account__fig kt-account__fig--plain"><b>${checksADay(plan.checksPerDay)}</b></p>
 </div>
 </div>
-${plan.texting ? `<p class="kt-account__note">Alerts don't count, and reaching the limit doesn't stop them.</p>\n` : ""}${controls.below}${creditBlock(view, token)}
+${plan.texting ? `<p class="kt-account__note">Alerts don't count, and reaching the limit doesn't stop them.</p>\n` : ""}${belowAndCredit(view, controls.below, token)}
 </div>
 <p class="kt-account__under">${
     plan.texting
