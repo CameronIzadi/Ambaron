@@ -262,10 +262,10 @@ describe("the Plan view of a buyer on Free", () => {
     const small = PLAN_NAMES.plans.owner_small;
     const household = PLAN_NAMES.plans.owner_household;
     expect(forms).toEqual([
-      ["owner_small", "quarter", `Get ${small}, $29 every 3 months`],
-      ["owner_small", "year", `Get ${small}, $89 a year`],
-      ["owner_household", "quarter", `Get ${household}, $49 every 3 months`],
-      ["owner_household", "year", `Get ${household}, $149 a year`],
+      ["owner_small", "quarter", `Get ${small}, $30 every 3 months`],
+      ["owner_small", "year", `Get ${small}, $90 a year`],
+      ["owner_household", "quarter", `Get ${household}, $50 every 3 months`],
+      ["owner_household", "year", `Get ${household}, $150 a year`],
     ]);
     // No sentence of a first payment's day: no plan came with a Buying Pass.
     expect(html).not.toContain("your first payment is on");

@@ -908,7 +908,19 @@ describe("the settings of listings, searches and plans", () => {
       config.STRIPE_PRICE_OWNER_HOUSEHOLD_QUARTER,
       config.STRIPE_PRICE_OWNER_HOUSEHOLD_YEAR,
     ]).toEqual([undefined, undefined, undefined, undefined]);
-    expect([config.FLEET_PRICE_DOLLARS, config.FLEET_VEHICLES_MAX]).toEqual([299, 40]);
+    // The prices of 7 December.
+    expect([
+      config.OWNER_SMALL_QUARTER_DOLLARS,
+      config.OWNER_SMALL_YEAR_DOLLARS,
+      config.OWNER_HOUSEHOLD_QUARTER_DOLLARS,
+      config.OWNER_HOUSEHOLD_YEAR_DOLLARS,
+      config.PASS_PRICE_DOLLARS,
+    ]).toEqual([30, 90, 50, 150, 100]);
+    expect([
+      config.FLEET_VEHICLE_MONTH_DOLLARS,
+      config.FLEET_VEHICLES_MIN,
+      config.FLEET_VEHICLES_MAX,
+    ]).toEqual([20, 5, 40]);
     expect([
       config.CARS_MAX_FREE,
       config.CARS_MAX_OWNER_SMALL,
@@ -1029,7 +1041,8 @@ describe("the settings of listings, searches and plans", () => {
       ["CARS_MAX_OWNER_SMALL", ["0", "101"]],
       ["CARS_MAX_OWNER_HOUSEHOLD", ["0", "101"]],
       ["FLEET_VEHICLES_MAX", ["0", "1001"]],
-      ["FLEET_PRICE_DOLLARS", ["0", "100001"]],
+      ["FLEET_VEHICLE_MONTH_DOLLARS", ["0", "10001"]],
+      ["FLEET_VEHICLES_MIN", ["0", "1001"]],
       ["PASS_CREDIT_DAYS", ["0", "366"]],
       ["PASS_CREDIT_MONTHS", ["0", "25"]],
       ["PASS_CREDIT_REMINDER_DAYS", ["0", "61"]],
@@ -1201,6 +1214,15 @@ describe("the settings of listings, searches and plans", () => {
           { ...stripe, ...prices, OWNER_SALES: "on", FLEET_SALES: "on" },
           "FLEET_SALES=on needs the fleet plan's price, which is not built yet",
         ],
+        // A smallest fleet larger than the largest would price a fleet the plan cannot hold.
+        [
+          { FLEET_VEHICLES_MIN: "41" },
+          "FLEET_VEHICLES_MIN must not be more than FLEET_VEHICLES_MAX",
+        ],
+        [
+          { FLEET_VEHICLES_MIN: "10", FLEET_VEHICLES_MAX: "9" },
+          "FLEET_VEHICLES_MIN must not be more than FLEET_VEHICLES_MAX",
+        ],
       ];
       for (const [values, words] of cases) {
         const said = whatItSays(() => loadConfig(env(values)));
@@ -1350,7 +1372,8 @@ describe("the settings of listings, searches and plans", () => {
       "OWNER_SMALL_YEAR_DOLLARS",
       "OWNER_HOUSEHOLD_QUARTER_DOLLARS",
       "OWNER_HOUSEHOLD_YEAR_DOLLARS",
-      "FLEET_PRICE_DOLLARS",
+      "FLEET_VEHICLE_MONTH_DOLLARS",
+      "FLEET_VEHICLES_MIN",
       "FLEET_VEHICLES_MAX",
       "CARS_MAX_FREE",
       "CARS_MAX_OWNER_SMALL",
@@ -1423,11 +1446,11 @@ describe("the settings of the Buying Pass", () => {
     STRIPE_PUBLISHABLE_KEY: PUBLISHABLE,
   };
 
-  it("has the pass off, at $99 for 90 days, unless set", () => {
+  it("has the pass off, at $100 for 90 days, unless set", () => {
     const config = loadConfig(env({}));
     expect([config.PASS_SALES, config.PASS_PRICE_DOLLARS, config.PASS_DAYS]).toEqual([
       "off",
-      99,
+      100,
       90,
     ]);
     expect(config.STRIPE_PRICE_PASS).toBeUndefined();

@@ -107,6 +107,10 @@ describe("the figures a setting decides", () => {
     for (const stale of [
       "$20",
       "$29",
+      "$30",
+      "$90",
+      "$100",
+      "$150",
       "$49",
       "$89",
       "$99",
@@ -126,7 +130,7 @@ describe("the figures a setting decides", () => {
     // The home page's one price is the pass's, from the same setting.
     const home = await read("/");
     expect(home).toContain("$129 once.");
-    expect(home).not.toMatch(/\$99\b|\$199\b/);
+    expect(home).not.toMatch(/\$99\b|\$100\b|\$199\b/);
 
     const terms = await read("/terms");
     for (const figure of [
@@ -145,7 +149,7 @@ describe("the figures a setting decides", () => {
       expect(terms, figure).toContain(figure);
     }
     expect(terms).not.toMatch(
-      /\$20\b|\$29\b|\$49\b|\$89\b|\$99\b|\$149\b|\$199\b|90 days|about 30\b|about 150\b|9 p\.m\.|Garage|Individual/,
+      /\$20\b|\$29\b|\$30\b|\$49\b|\$50\b|\$89\b|\$90\b|\$99\b|\$100\b|\$149\b|\$150\b|\$199\b|90 days|about 30\b|about 150\b|9 p\.m\.|Garage|Individual/,
     );
   });
 

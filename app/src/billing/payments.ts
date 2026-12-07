@@ -573,7 +573,7 @@ export class FakePayments implements PaymentsAdapter {
    * What the stand-in says a new pass checkout costs, in cents, and in which currency. A test
    * changes them to stand for a Stripe price that is not the one the texts state.
    */
-  passPriceCents = 9_900;
+  passPriceCents = 10_000;
   passCurrency = "usd";
   /**
    * The customers the stand-in has deleted. A test adds one to stand for a customer deleted

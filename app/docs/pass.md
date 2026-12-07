@@ -8,7 +8,7 @@ Three pieces of the pass are built: its purchase (rules 1 to 6), its end with it
 
 Cameron's decisions of 2026-11-29 (the root `CLAUDE.md`), which this code follows:
 
-- $99 once (`PASS_PRICE_DOLLARS`; $199 until the restructure of 2026-12-06), paid through Stripe Checkout when the buyer asks Ambaron to contact dealers. Any buyer may buy one, on any plan. It is not a fee on a car bought.
+- $100 once (`PASS_PRICE_DOLLARS`; $199 until the restructure of 2026-12-06, $99 until 2026-12-07), paid through Stripe Checkout when the buyer asks Ambaron to contact dealers. Any buyer may buy one, on any plan. It is not a fee on a car bought.
 - Every pass carries a free quarter of the owner plan for fewer cars, recorded when the pass goes live and the buyer's to start within `PASS_CREDIT_MONTHS` (6) months, whether or not a car is bought (`docs/billing.md`, "The free quarter with a Buying Pass"). A refunded or disputed pass voids it while it is unredeemed. The texts that end a pass offer it while it is open: on a purchase "for your new car", otherwise "for the car you drive". (The grant of a plan when a pass ended on a purchase, `PASS_EXPIRED_GRANTS_OWNER`, built earlier the same day, was replaced by it before it was merged.)
 - Valid 90 days from when it becomes live, or until the buyer buys a car, whichever is first.
 - Sold only to a buyer whose stored ZIP code is in Florida, decided by code from stored data.

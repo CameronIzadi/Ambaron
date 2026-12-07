@@ -190,7 +190,7 @@ describe("what a plan allows", () => {
       defaults.OWNER_SMALL_YEAR_DOLLARS,
       defaults.OWNER_HOUSEHOLD_QUARTER_DOLLARS,
       defaults.OWNER_HOUSEHOLD_YEAR_DOLLARS,
-    ]).toEqual([29, 89, 49, 149]);
+    ]).toEqual([30, 90, 50, 150]);
     for (const name of [
       "OWNER_SMALL_QUARTER_DOLLARS",
       "OWNER_SMALL_YEAR_DOLLARS",

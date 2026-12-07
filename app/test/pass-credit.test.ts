@@ -373,7 +373,7 @@ describe("redeeming for a buyer who pays", () => {
         providerCustomerId: FakePayments.customerIdFor(who.customerId),
         idempotencyKey: creditKey(credit.id),
         creditId: credit.id,
-        amountCents: 2_900,
+        amountCents: 3_000,
       },
     ]);
     expect(creditKey(credit.id)).toBe(`pass-credit-${credit.id}`);

@@ -913,12 +913,12 @@ describe("the pricing page", () => {
     const { html } = await page("/pricing");
     expect(html).toContain('<span class="kt-pricing__fig">$0</span>');
     expect(html).toContain(
-      '<span class="kt-pricing__fig">$29</span> <span class="kt-pricing__unit">every 3 months</span> <span class="kt-pricing__alt">or $89 a year</span>',
+      '<span class="kt-pricing__fig">$30</span> <span class="kt-pricing__unit">every 3 months</span> <span class="kt-pricing__alt">or $90 a year</span>',
     );
     expect(html).toContain(
-      '<span class="kt-pricing__fig">$49</span> <span class="kt-pricing__unit">every 3 months</span> <span class="kt-pricing__alt">or $149 a year</span>',
+      '<span class="kt-pricing__fig">$50</span> <span class="kt-pricing__unit">every 3 months</span> <span class="kt-pricing__alt">or $150 a year</span>',
     );
-    expect(html).toContain('<span class="kt-pricing__fig">$99</span>');
+    expect(html).toContain('<span class="kt-pricing__fig">$100</span>');
     // The $20-a-month Plus of November is retired, and the placeholder names of 6 December are gone.
     expect(html).not.toMatch(/\$20 a month|\$199\b|Garage|Individual/);
     // The owner, 2 December 2026: the pricing page too is written for the product as designed.

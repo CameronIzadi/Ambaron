@@ -733,7 +733,7 @@ const Env = z.object({
    * a Stripe price whose amount is not this one (docs/pass.md, rule 6): the two are changed
    * together (docs/deploy.md).
    */
-  PASS_PRICE_DOLLARS: wholeNumber(1, 10_000, 99),
+  PASS_PRICE_DOLLARS: wholeNumber(1, 10_000, 100),
   /** How many days a Buying Pass lasts from the moment it becomes live. */
   PASS_DAYS: wholeNumber(1, 365, 90),
   // The reach shown before paying (docs/pass.md, "The reach shown before paying").
@@ -990,13 +990,18 @@ const Env = z.object({
    * The four prices in whole dollars, as the pages and texts state them. What is really charged
    * is Stripe's price object: the two are kept the same by hand (docs/deploy.md).
    */
-  OWNER_SMALL_QUARTER_DOLLARS: wholeNumber(1, 10_000, 29),
-  OWNER_SMALL_YEAR_DOLLARS: wholeNumber(1, 10_000, 89),
-  OWNER_HOUSEHOLD_QUARTER_DOLLARS: wholeNumber(1, 10_000, 49),
-  OWNER_HOUSEHOLD_YEAR_DOLLARS: wholeNumber(1, 10_000, 149),
-  /** The fleet plan's price a month, in whole dollars. Nothing charges it yet. */
-  FLEET_PRICE_DOLLARS: wholeNumber(1, 100_000, 299),
-  /** The most vehicles the fleet plan keeps and covers. */
+  OWNER_SMALL_QUARTER_DOLLARS: wholeNumber(1, 10_000, 30),
+  OWNER_SMALL_YEAR_DOLLARS: wholeNumber(1, 10_000, 90),
+  OWNER_HOUSEHOLD_QUARTER_DOLLARS: wholeNumber(1, 10_000, 50),
+  OWNER_HOUSEHOLD_YEAR_DOLLARS: wholeNumber(1, 10_000, 150),
+  /**
+   * The fleet plan's price for each vehicle a month, in whole dollars (Cameron, 2026-12-07: $20 a
+   * vehicle a month with a 5-vehicle minimum). Nothing charges it yet.
+   */
+  FLEET_VEHICLE_MONTH_DOLLARS: wholeNumber(1, 10_000, 20),
+  /** The fewest vehicles the fleet plan is priced for: a smaller fleet pays for this many. */
+  FLEET_VEHICLES_MIN: wholeNumber(1, 1000, 5),
+  /** The most vehicles the fleet plan keeps and covers. At least FLEET_VEHICLES_MIN. */
   FLEET_VEHICLES_MAX: wholeNumber(1, 1000, 40),
   /** The most cars a free account keeps (`carsMax` in src/billing/entitlements.ts). */
   CARS_MAX_FREE: wholeNumber(0, 100, 5),
@@ -1787,6 +1792,9 @@ function checkPlanSettings(config: Config): void {
     if (config.PAYMENTS === "stripe" && missing.length > 0) {
       throw new SettingsError(`OWNER_SALES=on with PAYMENTS=stripe needs: ${missing.join(", ")}`);
     }
+  }
+  if (config.FLEET_VEHICLES_MIN > config.FLEET_VEHICLES_MAX) {
+    throw new SettingsError("FLEET_VEHICLES_MIN must not be more than FLEET_VEHICLES_MAX");
   }
   if (config.FLEET_SALES === "on") {
     // The fleet plan has no price to charge yet (a later step prices it), so nothing can sell it.

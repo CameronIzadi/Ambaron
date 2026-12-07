@@ -459,9 +459,9 @@ describe("a plan's checkout", () => {
     const { cookie, token, customerId } = await buyer(app);
     for (const [plan, term, words] of [
       ["owner_small", "quarter", "$31 every 3 months."],
-      ["owner_small", "year", "$89 a year."],
-      ["owner_household", "quarter", "$49 every 3 months."],
-      ["owner_household", "year", "$149 a year."],
+      ["owner_small", "year", "$90 a year."],
+      ["owner_household", "quarter", "$50 every 3 months."],
+      ["owner_household", "year", "$150 a year."],
     ] as const) {
       plans.calls = [];
       const response = await app.request(
@@ -564,7 +564,7 @@ describe("a plan's checkout", () => {
     );
     expect(response.status).toBe(200);
     expect(lead(await response.text())).toBe(
-      `$89 a year. Your first payment is on ${date}, when your free quarter from the Buying Pass ends. You pay on Stripe&#39;s page, and you can cancel on your account page.`,
+      `$90 a year. Your first payment is on ${date}, when your free quarter from the Buying Pass ends. You pay on Stripe&#39;s page, and you can cancel on your account page.`,
     );
   });
 
@@ -1119,9 +1119,9 @@ describe("the account page with the plan's stored billing", () => {
     const household = PLAN_NAMES.plans.owner_household;
     expect(gets).toEqual([
       [token, "owner_small", "quarter", `Get ${small}, $31 every 3 months`],
-      [token, "owner_small", "year", `Get ${small}, $89 a year`],
-      [token, "owner_household", "quarter", `Get ${household}, $49 every 3 months`],
-      [token, "owner_household", "year", `Get ${household}, $149 a year`],
+      [token, "owner_small", "year", `Get ${small}, $90 a year`],
+      [token, "owner_household", "quarter", `Get ${household}, $50 every 3 months`],
+      [token, "owner_household", "year", `Get ${household}, $150 a year`],
     ]);
     expect(free).toContain('<div class="kt-account__card kt-account__plan" id="plan">');
     expect(free).not.toMatch(/<script/);
