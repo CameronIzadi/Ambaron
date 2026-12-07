@@ -16,13 +16,13 @@ import {
 const TABLE: Record<
   BillingStatus,
   {
-    plan: "free" | "plus";
+    paid: boolean;
     block: string;
     blocksCheckout: boolean;
     cardChange: boolean;
     periodEndChange: boolean;
     cancelAtOnce: boolean;
-    owedWithoutPlus: boolean;
+    owedWithoutPlan: boolean;
   }
 > = {
   active: paid(),
@@ -38,51 +38,51 @@ const TABLE: Record<
 
 function paid() {
   return {
-    plan: "plus" as const,
+    paid: true,
     block: "by_plan",
     blocksCheckout: true,
     cardChange: true,
     periodEndChange: true,
     cancelAtOnce: false,
-    owedWithoutPlus: false,
+    owedWithoutPlan: false,
   };
 }
 
-/** A payment failed and Stripe is retrying it: Plus stays on, and its period does not renew. */
+/** A payment failed and Stripe is retrying it: the plan stays on, and its period does not renew. */
 function retrying() {
   return {
-    plan: "plus" as const,
+    paid: true,
     block: "retrying",
     blocksCheckout: true,
     cardChange: true,
     periodEndChange: false,
     cancelAtOnce: true,
-    owedWithoutPlus: false,
+    owedWithoutPlan: false,
   };
 }
 
 /** Stripe stopped retrying and the invoice stays open: Free, and the payment may still be owed. */
 function stoppedRetrying() {
   return {
-    plan: "free" as const,
+    paid: false,
     block: "stopped_retrying",
     blocksCheckout: true,
     cardChange: true,
     periodEndChange: false,
     cancelAtOnce: true,
-    owedWithoutPlus: true,
+    owedWithoutPlan: true,
   };
 }
 
 function free() {
   return {
-    plan: "free" as const,
+    paid: false,
     block: "by_plan",
     blocksCheckout: false,
     cardChange: false,
     periodEndChange: false,
     cancelAtOnce: false,
-    owedWithoutPlus: false,
+    owedWithoutPlan: false,
   };
 }
 
@@ -139,7 +139,7 @@ describe("what each subscription state means", () => {
       cardChange: false,
       periodEndChange: false,
       cancelAtOnce: false,
-      owedWithoutPlus: false,
+      owedWithoutPlan: false,
     });
     expect(storedStatusMeaning("past_due")).toMatchObject(TABLE.past_due);
   });
@@ -157,15 +157,17 @@ describe("the stand-in, held to the same list", () => {
     ).rejects.toThrow("Stripe's subscription answer named a state this code does not know");
   });
 
-  it("answers Plus for a subscription Stripe is retrying, and Free for one it stopped retrying", async () => {
+  it("answers the paid plan for a subscription Stripe is retrying, and Free for one it stopped retrying", async () => {
     const fake = new FakePayments();
     fake.present.set("cus_1", {
-      plan: "plus",
+      plan: "owner_small",
       providerSubscriptionId: "sub_1",
       status: "past_due",
     });
     expect(await fake.presentState({ providerCustomerId: "cus_1" })).toMatchObject({
-      plan: "plus",
+      plan: "owner_small",
+      // Billed every three months unless the test says otherwise.
+      term: "quarter",
       status: "past_due",
     });
     fake.present.set("cus_1", {
@@ -179,6 +181,7 @@ describe("the stand-in, held to the same list", () => {
     fake.present.set("cus_1", { plan: "free", providerSubscriptionId: "sub_1", status: "unpaid" });
     expect(await fake.presentState({ providerCustomerId: "cus_1" })).toMatchObject({
       plan: "free",
+      term: null,
       status: "unpaid",
     });
   });
@@ -189,9 +192,15 @@ describe("the stand-in, held to the same list", () => {
     await expect(fake.presentState({ providerCustomerId: "cus_1" })).rejects.toThrow(
       "the stand-in was told plan free for a active subscription",
     );
-    fake.present.set("cus_1", { plan: "plus", providerSubscriptionId: "sub_1", status: "active" });
+    fake.present.set("cus_1", {
+      plan: "owner_household",
+      term: "year",
+      providerSubscriptionId: "sub_1",
+      status: "active",
+    });
     expect(await fake.presentState({ providerCustomerId: "cus_1" })).toMatchObject({
-      plan: "plus",
+      plan: "owner_household",
+      term: "year",
       status: "active",
     });
   });

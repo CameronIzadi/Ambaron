@@ -15,13 +15,12 @@ import { Alerts } from "../src/alerts/runner.js";
 import { ALERTS_OFF_TEXT } from "../src/alerts/wording.js";
 import { allowanceGate, WholeMessageCommands } from "../src/billing/allowance.js";
 import { Billing } from "../src/billing/service.js";
-import { allowanceNoticeFree, nowPlusText } from "../src/billing/wording.js";
+import { nowPaidText, PAST_GRACE_FREE } from "../src/billing/wording.js";
 import { loadConfig } from "../src/config.js";
 import type { Database } from "../src/db/client.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
 import { customerIdentities, customers, events, messages, runs } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
-import { secretPlaceholder } from "../src/secrets/vault.js";
 import {
   freshDatabase,
   type Harness,
@@ -247,10 +246,10 @@ describe("a billing.changed event", () => {
     const { phone, customerId } = await buyer(h);
     const asked = h.model.requests.length;
     const texts = h.messaging.sent.length;
-    // Bound as before a checkout link, and Plus by the provider's present word.
+    // Bound as before a checkout link, and a paid plan by the provider's present word.
     const providerCustomerId = await h.ambaron.billing.providerCustomerFor(customerId);
     h.ambaron.fakePayments?.present.set(providerCustomerId, {
-      plan: "plus",
+      plan: "owner_small",
       providerSubscriptionId: null,
       status: "active",
     });
@@ -275,11 +274,11 @@ describe("a billing.changed event", () => {
     expect(applied).toHaveBeenCalledTimes(1);
     expect(h.model.requests).toHaveLength(asked);
     expect(h.messaging.sent).toHaveLength(texts + 1);
-    expect(h.messaging.bodies(phone).at(-1)).toBe(nowPlusText(h.ambaron.config));
+    expect(h.messaging.bodies(phone).at(-1)).toBe(nowPaidText("owner_small", h.ambaron.config));
     const [row] = await systemRun(h.ambaron.db, (tx) =>
       tx.select({ plan: customers.plan }).from(customers).where(eq(customers.id, customerId)),
     );
-    expect(row?.plan).toBe("plus");
+    expect(row?.plan).toBe("owner_small");
     expect(handled).not.toHaveBeenCalled();
   });
 
@@ -510,12 +509,16 @@ describe("the gates before a buyer's text starts a model run", () => {
     expect(welcomed.messaging.bodies(stopped)).toEqual([ALERTS_OFF_TEXT]);
   });
 
-  it("asks the welcome gate before the allowance gate: a first text at the allowance gets the welcome, then the notice with its link", async () => {
-    const h = harness(database, { script: replyOnce("hi"), welcome: true });
+  it("asks the welcome gate before the allowance gate: a first text past the grace gets the welcome, then the past-the-grace line", async () => {
+    const h = harness(database, {
+      script: replyOnce("hi"),
+      welcome: true,
+      settings: { TEXTS_PER_MONTH_PAID: "2", TEXTS_GRACE_PAID: "0" },
+    });
     const phone = newPhone();
-    const allowed = h.ambaron.config.TEXTS_PER_MONTH_FREE;
-    // A buyer with one text short of the month's allowance on record, and no message stored:
-    // their first text is the one that reaches it. Written as the owner, as the eval does.
+    const allowed = h.ambaron.config.TEXTS_PER_MONTH_PAID + h.ambaron.config.TEXTS_GRACE_PAID;
+    // A buyer with the month's allowance and grace used up on record, and no message stored:
+    // their first text is past the grace. Written as the owner, as the eval does.
     await systemRun(h.ambaron.db, async (tx) => {
       const [customer] = await tx.insert(customers).values({}).returning({ id: customers.id });
       if (!customer) {
@@ -524,7 +527,7 @@ describe("the gates before a buyer's text starts a model run", () => {
       await tx
         .insert(customerIdentities)
         .values({ customerId: customer.id, kind: "phone", value: phone, verifiedAt: new Date() });
-      for (let at = 0; at < allowed - 1; at += 1) {
+      for (let at = 0; at < allowed; at += 1) {
         const when = new Date(h.clock.now().getTime() - (at + 1) * 60_000);
         const [earlier] = await tx
           .insert(events)
@@ -553,15 +556,8 @@ describe("the gates before a buyer's text starts a model run", () => {
       }
     });
     await h.text(phone, "hello");
-    const [welcome, notice, reply] = h.messaging.bodies(phone);
-    expect(welcome).toBe(WELCOME_TEXT);
-    // Asked after the welcome, the allowance finds a text of ours in the thread, so its notice
-    // can carry the Plus link. Asked before it, it would find none and send no notice.
-    const [opening = ""] = allowanceNoticeFree(h.ambaron.config).split(
-      secretPlaceholder("plan_link"),
-    );
-    expect(notice?.startsWith(opening)).toBe(true);
-    expect(notice).toContain(h.ambaron.fakePayments?.host ?? "no stand-in payments");
-    expect(reply).toBe("hi");
+    // Asked after the welcome, the allowance answers alone past the grace and no model is asked.
+    // Asked before it, the line would be the thread's first text and no welcome would go out.
+    expect(h.messaging.bodies(phone)).toEqual([WELCOME_TEXT, PAST_GRACE_FREE]);
   });
 });

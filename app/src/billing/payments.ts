@@ -1,5 +1,5 @@
-// The seam to the payment provider that charges a buyer for Plus (docs/billing.md, "The
-// provider interface"). This is Ambaron being paid. It has nothing to do with PAY_ON_BEHALF
+// The seam to the payment provider that charges a buyer for a plan or a Buying Pass
+// (docs/billing.md, "The provider interface"). This is Ambaron being paid. It has nothing to do with PAY_ON_BEHALF
 // and propose_payment, where the agent would pay someone else for the buyer.
 //
 // The buyer pays on the provider's own page, and changes a card in the provider's own fields
@@ -7,6 +7,7 @@
 
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import type { Plan } from "../db/schema.js";
+import type { OwnerPlan, PlanTerm } from "./prices.js";
 import {
   type BillingStatus,
   readSubscriptionStatus,
@@ -25,15 +26,26 @@ export interface PaymentsAdapter {
    */
   ensureCustomer(input: { customerRef: string }): Promise<{ providerCustomerId: string }>;
   /**
-   * A checkout page for Plus, always for the provider customer the buyer is bound to, so a
-   * payment lands on the one provider customer a buyer has. `customerRef` is our own id for
-   * the buyer, carried as the provider's client reference for a person reading the provider's
-   * dashboard: nothing of ours reads it back.
+   * The provider's id of the price of one plan and term (`PlanTerm` in src/billing/prices.ts), or
+   * undefined when there is none: then no checkout for it can be made.
+   */
+  planPriceId(plan: OwnerPlan, term: PlanTerm): string | undefined;
+  /**
+   * A checkout page for a plan and a term, always for the provider customer the buyer is bound
+   * to, so a payment lands on the one provider customer a buyer has. `customerRef` is our own id
+   * for the buyer, carried as the provider's client reference for a person reading the provider's
+   * dashboard: nothing of ours reads it back. With `trialEnd`, the subscription's first charge
+   * is at that moment (a buyer whose plan was granted by a purchase pays from the grant's end,
+   * docs/billing.md, "The grant after a purchase"); the provider still takes the card at the
+   * checkout. Refused in fixed words, before any request, when the plan and term have no price.
    */
   createCheckout(input: {
     customerRef: string;
     idempotencyKey: string;
     providerCustomerId: string;
+    plan: OwnerPlan;
+    term: PlanTerm;
+    trialEnd?: Date | undefined;
     /**
      * Where the provider sends the buyer back to, as paths on our own site joined to the
      * adapter's return address (`checkReturnPath`). Left out, both are that address itself.
@@ -41,11 +53,19 @@ export interface PaymentsAdapter {
     returnTo?: CheckoutReturn | undefined;
   }): Promise<MadeCheckout>;
   /**
-   * What the provider says of one checkout for Plus now (docs/billing.md, "Managing Plus on the
-   * account page"): open with its page, complete, or expired. Refused in fixed words, never
+   * What the provider says of one checkout for a plan now (docs/billing.md, "Managing the plan on
+   * the account page"): open with its page, complete, or expired. Refused in fixed words, never
    * answered, when it is not this customer's or not a subscription's.
    */
   readCheckout(input: { providerCustomerId: string; sessionId: string }): Promise<CheckoutPresent>;
+  /**
+   * Expires one open checkout for a plan of this customer's, so it can no longer be paid: done
+   * before a checkout for another plan or term is made, so a buyer never holds two payable ones.
+   * Resolves only when the provider says it is expired. Throws when the provider refuses (one
+   * already paid or expired cannot be expired) or cannot be asked, and when the checkout is not
+   * this customer's or not a subscription's.
+   */
+  expirePlanCheckout(input: { providerCustomerId: string; sessionId: string }): Promise<void>;
   /**
    * What the provider says of this customer now: which subscription is named, and the plan it
    * gives, are what its state means (`statusMeaning` in src/billing/status.ts), so a subscription
@@ -57,7 +77,7 @@ export interface PaymentsAdapter {
   presentState(input: { providerCustomerId: string }): Promise<PresentState>;
   /**
    * Sets whether one subscription of this customer's ends at the end of its paid period
-   * (docs/billing.md, "Managing Plus on the account page"). One request, with no idempotency
+   * (docs/billing.md, "Managing the plan on the account page"). One request, with no idempotency
    * key: it sets one flag to one value, so a second does nothing more, and a key would answer a
    * later, different press with the first one's answer. Refused in fixed words when the
    * provider's answer names another subscription or another customer.
@@ -68,8 +88,8 @@ export interface PaymentsAdapter {
     end: boolean;
   }): Promise<{ endsAtPeriodEnd: boolean }>;
   /**
-   * Cancels one subscription of this customer's at once (docs/billing.md, "Managing Plus on the
-   * account page"): used only for one whose payment failed (past_due or unpaid), so the provider
+   * Cancels one subscription of this customer's at once (docs/billing.md, "Managing the plan on
+   * the account page"): used only for one whose payment failed (past_due or unpaid), so the provider
    * stops trying to collect it. One request, with no idempotency key: cancelling a cancelled subscription is
    * refused and changes nothing. Refused in fixed words when the answer does not name that
    * subscription and that customer, or does not say it is cancelled.
@@ -87,7 +107,7 @@ export interface PaymentsAdapter {
   }): Promise<{ paymentMethodId: string | null; status: SubscriptionStatus | null }>;
   /**
    * Starts a set-up of a card, by card only, for this customer at the provider, tagged as ours
-   * for Plus's card (`readCardSetup`'s `ours`). The client secret is what the provider's own
+   * for the plan's card (`readCardSetup`'s `ours`). The client secret is what the provider's own
    * fields need on the card page: it is never logged and never in an error.
    */
   createCardSetup(input: {
@@ -163,6 +183,27 @@ export interface PaymentsAdapter {
   }): Promise<ProviderRefundRecord>;
   /** Every refund the provider holds of one payment, newest first. */
   listRefunds(input: { providerPaymentId: string }): Promise<ProviderRefundRecord[]>;
+  /**
+   * Puts a credit of `amountCents` on this customer's balance, which the provider takes off the
+   * next invoice it finalises for them (the Buying Pass's free quarter for a buyer who already
+   * pays, src/billing/pass-credit.ts). One request under the caller's key, with our credit's id
+   * in its metadata. Throws PaymentsRefused when the provider clearly refused and credited
+   * nothing; any other error means the outcome is not known, and `findBalanceCredit` finds it out.
+   */
+  creditBalance(input: {
+    providerCustomerId: string;
+    idempotencyKey: string;
+    creditId: string;
+    amountCents: number;
+  }): Promise<{ id: string }>;
+  /**
+   * The balance credit of this customer's that names our credit in its metadata, or null when
+   * the provider holds none. Throws PaymentsError when it could not be read.
+   */
+  findBalanceCredit(input: {
+    providerCustomerId: string;
+    creditId: string;
+  }): Promise<{ id: string } | null>;
 }
 
 /** What the provider says of one of its customers: see `customerPresence`. */
@@ -230,16 +271,18 @@ export type PassPresent =
       capturedCents: number;
     };
 
-/** A checkout for Plus as the provider made it. */
+/** A checkout for a plan as the provider made it. */
 export interface MadeCheckout {
   url: string;
   sessionId: string;
   /** When the provider says it stops being payable (Stripe's `expires_at`). */
   expiresAt: Date;
+  /** The provider's id of the price it is for (`planPriceId`). */
+  priceId: string;
 }
 
 /**
- * A checkout for Plus as the provider gives it now.
+ * A checkout for a plan as the provider gives it now.
  * - "open": it can still be paid, at `url`.
  * - "complete": the buyer finished it, so a subscription was made (its payment may still be
  *   settling). It cannot be paid again.
@@ -252,7 +295,13 @@ export type CheckoutPresent =
 
 /** A provider customer's plan as the provider gives it now. */
 export interface PresentState {
+  /**
+   * The plan the named subscription's price is for, when its state gives it (`statusMeaning`'s
+   * `paid`); free otherwise. Read from the subscription item's price, never from the state alone.
+   */
   plan: Plan;
+  /** How often that subscription is billed, from the same price; null when the plan is free. */
+  term: PlanTerm | null;
   /**
    * The newest paid one (active or trialing); or else the newest past_due; or else the newest
    * unpaid; or else the newest of the rest; null when they have none (`rank` in
@@ -280,8 +329,11 @@ export type LosableCall = "setEndAtPeriodEnd" | "setSubscriptionCard" | "cancelN
  * (`statusMeaning`), or the stand-in refuses too: a test cannot make it answer what Stripe never
  * would be read as.
  */
-export type StandInPresent = Omit<PresentState, "endsAtPeriodEnd" | "periodEndsAt" | "status"> &
-  Partial<Pick<PresentState, "endsAtPeriodEnd" | "periodEndsAt">> & { status: string };
+export type StandInPresent = Omit<
+  PresentState,
+  "endsAtPeriodEnd" | "periodEndsAt" | "status" | "term"
+> &
+  Partial<Pick<PresentState, "endsAtPeriodEnd" | "periodEndsAt" | "term">> & { status: string };
 
 /**
  * The state a test told the stand-in, held to the list the Stripe adapter keeps: a word that is
@@ -293,7 +345,7 @@ function knownState(state: StandInPresent): BillingStatus {
   if (!status) {
     throw new PaymentsError("Stripe's list of subscriptions named a state this code does not know");
   }
-  if (statusMeaning(status).plan !== state.plan) {
+  if (statusMeaning(status).paid !== (state.plan !== "free")) {
     throw new Error(`the stand-in was told plan ${state.plan} for a ${status} subscription`);
   }
   return status;
@@ -332,14 +384,14 @@ export interface CardSetupState {
   status: string;
   /** The card it took, or null before it has one. */
   paymentMethodId: string | null;
-  /** True only when it carries our own tag for Plus's card: one this code made. */
+  /** True only when it carries our own tag for the plan's card: one this code made. */
   ours: boolean;
   /** Our own id for the buyer it was made for, as its metadata says, or null when it says none. */
   customerRef: string | null;
 }
 
 /** What the tag on a card set-up of ours says, under `ambaron_use`. */
-export const CARD_SETUP_USE = "plus_card";
+export const CARD_SETUP_USE = "plan_card";
 
 /**
  * What an adapter throws. Its message is fixed wording set in the adapter, and it carries the
@@ -406,6 +458,11 @@ export class FakePayments implements PaymentsAdapter {
     customerRef: string;
     idempotencyKey: string;
     providerCustomerId: string;
+    plan: OwnerPlan;
+    term: PlanTerm;
+    priceId: string;
+    /** The first charge's moment, when one was asked for. */
+    trialEnd?: Date | undefined;
     url: string;
     sessionId: string;
     expiresAt: Date;
@@ -413,13 +470,25 @@ export class FakePayments implements PaymentsAdapter {
     returnTo?: CheckoutReturn | undefined;
   }[] = [];
   /**
-   * What the stand-in says of each checkout for Plus now, by its session id: open when made, and
+   * What the stand-in says of each checkout for a plan now, by its session id: open when made, and
    * changed by a test to stand for one paid ("complete") or run out ("expired").
    */
   readonly checkoutStates = new Map<string, "open" | "complete" | "expired">();
-  /** Every checkout for Plus asked about, oldest first, by its session id. */
+  /** Every checkout for a plan asked about, oldest first, by its session id. */
   readonly checkoutsAsked: string[] = [];
-  /** How long a new checkout for Plus can be paid: Stripe's default of a day. */
+  /** Every checkout for a plan asked to be expired, oldest first, by its session id. */
+  readonly planCheckoutsExpired: string[] = [];
+  /**
+   * The plans and terms the stand-in has a price for. All four by default; a test takes some away
+   * to stand for prices not set.
+   */
+  readonly pricedPlans = new Set<string>([
+    "owner_small/quarter",
+    "owner_small/year",
+    "owner_household/quarter",
+    "owner_household/year",
+  ]);
+  /** How long a new checkout for a plan can be paid: Stripe's default of a day. */
   checkoutLifeMinutes = 24 * 60;
   /**
    * The stand-in's clock, from which a new checkout's end is worked out. A test sets it to its
@@ -504,7 +573,7 @@ export class FakePayments implements PaymentsAdapter {
    * What the stand-in says a new pass checkout costs, in cents, and in which currency. A test
    * changes them to stand for a Stripe price that is not the one the texts state.
    */
-  passPriceCents = 19_900;
+  passPriceCents = 9_900;
   passCurrency = "usd";
   /**
    * The customers the stand-in has deleted. A test adds one to stand for a customer deleted
@@ -554,6 +623,30 @@ export class FakePayments implements PaymentsAdapter {
   listFailing = false;
   /** Stripe's code the next refusal carries, when `refundAnswer` is "refused". */
   refusalCode: string | undefined;
+  /** Every balance credit the stand-in made, oldest first. */
+  readonly balanceCredits: {
+    providerCustomerId: string;
+    idempotencyKey: string;
+    creditId: string;
+    amountCents: number;
+    id: string;
+  }[] = [];
+  /** Every balance credit asked for, oldest first, a repeat of a key included. */
+  readonly balanceAsked: {
+    providerCustomerId: string;
+    idempotencyKey: string;
+    creditId: string;
+    amountCents: number;
+  }[] = [];
+  /** Every credit looked for on a balance, oldest first, by our credit's id. */
+  readonly balanceFound: string[] = [];
+  /**
+   * What the next balance credit does: "made" makes it; "refused" refuses it and makes nothing;
+   * "lost" makes it and then fails to answer; "down" fails to answer having made nothing.
+   */
+  balanceAnswer: "made" | "refused" | "lost" | "down" = "made";
+  /** Set by a test to make a look for a balance credit unreadable. */
+  balanceListFailing = false;
 
   constructor(options: { host?: string; webhookSecret?: string } = {}) {
     this.host = options.host ?? "payments.stand-in.test";
@@ -578,22 +671,46 @@ export class FakePayments implements PaymentsAdapter {
     return `cus_standin_${createHash("sha256").update(customerRef, "utf8").digest("hex").slice(0, 24)}`;
   }
 
+  /** The stand-in's made-up id of a plan's price, when it has one (`pricedPlans`). */
+  planPriceId(plan: OwnerPlan, term: PlanTerm): string | undefined {
+    return this.pricedPlans.has(`${plan}/${term}`) ? `price_standin_${plan}_${term}` : undefined;
+  }
+
   async createCheckout(input: {
     customerRef: string;
     idempotencyKey: string;
     providerCustomerId: string;
+    plan: OwnerPlan;
+    term: PlanTerm;
+    trialEnd?: Date | undefined;
     returnTo?: CheckoutReturn | undefined;
   }): Promise<MadeCheckout> {
     if (input.returnTo) {
       checkReturnPath(input.returnTo.successPath);
       checkReturnPath(input.returnTo.cancelPath);
     }
+    const priceId = this.planPriceId(input.plan, input.term);
+    if (!priceId) {
+      throw new PaymentsError("the plan has no price");
+    }
     if (this.failing) {
       throw new PaymentsError("the stand-in payment provider is set to fail", { status: 503 });
     }
     const earlier = this.checkouts.find((entry) => entry.idempotencyKey === input.idempotencyKey);
     if (earlier) {
-      return { url: earlier.url, sessionId: earlier.sessionId, expiresAt: earlier.expiresAt };
+      // As Stripe: one key sent with other parameters is refused, not answered with the first.
+      if (
+        earlier.priceId !== priceId ||
+        earlier.trialEnd?.getTime() !== input.trialEnd?.getTime()
+      ) {
+        throw new PaymentsError("Stripe refused the request", { status: 400, code: 4 });
+      }
+      return {
+        url: earlier.url,
+        sessionId: earlier.sessionId,
+        expiresAt: earlier.expiresAt,
+        priceId,
+      };
     }
     const sessionId = `cs_test_${randomBytes(16).toString("hex")}`;
     const url = `https://${this.host}/checkout/${sessionId}`;
@@ -601,9 +718,28 @@ export class FakePayments implements PaymentsAdapter {
     const expiresAt = new Date(
       Math.floor((this.now().getTime() + this.checkoutLifeMinutes * 60_000) / 1000) * 1000,
     );
-    this.checkouts.push({ ...input, url, sessionId, expiresAt });
+    this.checkouts.push({ ...input, priceId, url, sessionId, expiresAt });
     this.checkoutStates.set(sessionId, "open");
-    return { url, sessionId, expiresAt };
+    return { url, sessionId, expiresAt, priceId };
+  }
+
+  async expirePlanCheckout(input: {
+    providerCustomerId: string;
+    sessionId: string;
+  }): Promise<void> {
+    this.planCheckoutsExpired.push(input.sessionId);
+    const made = this.checkouts.find((entry) => entry.sessionId === input.sessionId);
+    if (this.failing || !made) {
+      throw new PaymentsError("the stand-in payment provider cannot say", { status: 503 });
+    }
+    if (made.providerCustomerId !== input.providerCustomerId) {
+      throw new PaymentsError("the checkout is not for the buyer's provider customer");
+    }
+    // As Stripe: only an open checkout can be expired.
+    if (this.checkoutStates.get(input.sessionId) !== "open") {
+      throw new PaymentsError("Stripe refused the request", { status: 400, code: 4 });
+    }
+    this.checkoutStates.set(input.sessionId, "expired");
   }
 
   async readCheckout(input: {
@@ -639,6 +775,7 @@ export class FakePayments implements PaymentsAdapter {
       const subscription = state?.providerSubscriptionId ?? null;
       return {
         plan: "free",
+        term: null,
         providerSubscriptionId: subscription,
         status: subscription === null ? "none" : "canceled",
         endsAtPeriodEnd: false,
@@ -648,7 +785,15 @@ export class FakePayments implements PaymentsAdapter {
     if (!state) {
       throw new PaymentsError("the stand-in payment provider cannot say", { status: 503 });
     }
-    return { endsAtPeriodEnd: false, periodEndsAt: null, ...state, status: knownState(state) };
+    const status = knownState(state);
+    return {
+      endsAtPeriodEnd: false,
+      periodEndsAt: null,
+      ...state,
+      // A paid plan is billed every three months unless a test says otherwise; free has no term.
+      term: state.plan === "free" ? null : (state.term ?? "quarter"),
+      status,
+    };
   }
 
   async setEndAtPeriodEnd(input: {
@@ -701,6 +846,7 @@ export class FakePayments implements PaymentsAdapter {
     this.present.set(input.providerCustomerId, {
       ...state,
       plan: "free",
+      term: null,
       status: "canceled",
       endsAtPeriodEnd: false,
     });
@@ -1012,6 +1158,57 @@ export class FakePayments implements PaymentsAdapter {
     return (this.refundRecords.get(input.providerPaymentId) ?? []).map((record) => ({
       ...record,
     }));
+  }
+
+  async creditBalance(input: {
+    providerCustomerId: string;
+    idempotencyKey: string;
+    creditId: string;
+    amountCents: number;
+  }): Promise<{ id: string }> {
+    this.balanceAsked.push({ ...input });
+    const earlier = this.balanceCredits.find(
+      (credit) => credit.idempotencyKey === input.idempotencyKey,
+    );
+    if (earlier) {
+      // As Stripe: the same key answers with the same transaction.
+      return { id: earlier.id };
+    }
+    if (this.balanceAnswer === "refused") {
+      throw new PaymentsRefused("Stripe refused the request", {
+        status: 400,
+        code: 4,
+        readable: true,
+      });
+    }
+    if (this.failing || this.balanceAnswer === "down") {
+      throw new PaymentsError("the stand-in payment provider did not answer");
+    }
+    const made = {
+      ...input,
+      id: `cbtxn_standin_${randomBytes(12).toString("hex")}`,
+    };
+    this.balanceCredits.push(made);
+    if (this.balanceAnswer === "lost") {
+      throw new PaymentsError("the stand-in payment provider did not answer");
+    }
+    return { id: made.id };
+  }
+
+  async findBalanceCredit(input: {
+    providerCustomerId: string;
+    creditId: string;
+  }): Promise<{ id: string } | null> {
+    this.balanceFound.push(input.creditId);
+    if (this.failing || this.balanceListFailing) {
+      throw new PaymentsError("the stand-in payment provider cannot say", { status: 503 });
+    }
+    const made = this.balanceCredits.find(
+      (credit) =>
+        credit.creditId === input.creditId &&
+        credit.providerCustomerId === input.providerCustomerId,
+    );
+    return made ? { id: made.id } : null;
   }
 
   /**

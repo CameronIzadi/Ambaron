@@ -1,45 +1,77 @@
 // What each plan allows: one function, read by the tools, the check and the allowance
-// (docs/billing.md, rule 2).
+// (docs/billing.md, "What each plan allows"), over the plan a buyer has: the higher of the stored
+// plan and a live grant (src/billing/standing.ts).
 
-import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
-import { type BuyerPass, entitlementsFor, NO_PASS } from "../src/billing/entitlements.js";
+import { randomUUID } from "node:crypto";
+import { sql } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
-  allowanceNoticeFree,
-  backToFreeText,
-  nowPlusText,
-  PLAN_LINK,
-  upgradeText,
-} from "../src/billing/wording.js";
+  type BuyerGrant,
+  type BuyerPass,
+  effectivePlan,
+  entitlementsFor,
+  NO_GRANT,
+  NO_PASS,
+  planRank,
+} from "../src/billing/entitlements.js";
+import { PLAN_NAMES, planName } from "../src/billing/plan-names.js";
+import { carsMaxFor, readStanding, textingIn } from "../src/billing/standing.js";
+import { backToFreeText, nowPaidText } from "../src/billing/wording.js";
 import { loadConfig, SETTING_NAMES } from "../src/config.js";
-import type { Plan } from "../src/db/schema.js";
-import { secretPlaceholder } from "../src/secrets/vault.js";
+import type { Database } from "../src/db/client.js";
+import { passes, planGrants } from "../src/db/schema/pass.js";
+import { customers, type PaidPlan, PLANS, type Plan } from "../src/db/schema.js";
+import { systemRun } from "../src/db/scope.js";
+import { freshDatabase } from "./helpers.js";
 
 const env = (values: Record<string, string>) => values as NodeJS.ProcessEnv;
 
+const FREE = {
+  searchesMax: 1,
+  checkTimes: [{ hour: 9, minute: 0 }],
+  texting: false,
+  textsPerMonth: 150,
+  textsGrace: 20,
+  comparisons: false,
+  redFlags: false,
+  carsMax: 5,
+  carsCovered: 0,
+  outreach: "none",
+};
+
+const PAYING = {
+  searchesMax: 5,
+  checkTimes: [
+    { hour: 9, minute: 0 },
+    { hour: 18, minute: 0 },
+  ],
+  texting: true,
+  textsPerMonth: 150,
+  textsGrace: 20,
+  comparisons: true,
+  redFlags: true,
+  outreach: "none",
+};
+
 describe("what a plan allows", () => {
-  it("gives the free plan and Plus the limits the contract's table gives, by default", () => {
+  it("gives each of the four plans the limits the contract's table gives, by default", () => {
     const settings = loadConfig(env({}));
-    expect(entitlementsFor("free", settings)).toEqual({
-      searchesMax: 1,
-      checkTimes: [{ hour: 9, minute: 0 }],
-      textsPerMonth: 30,
-      textsGrace: 5,
-      comparisons: false,
-      redFlags: false,
-      outreach: "none",
+    expect(entitlementsFor("free", settings)).toEqual(FREE);
+    expect(entitlementsFor("owner_small", settings)).toEqual({
+      ...PAYING,
+      // A free account keeps five cars: the plan for fewer cars covers two and keeps the five.
+      carsMax: 5,
+      carsCovered: 2,
     });
-    expect(entitlementsFor("plus", settings)).toEqual({
-      searchesMax: 5,
-      checkTimes: [
-        { hour: 9, minute: 0 },
-        { hour: 18, minute: 0 },
-      ],
-      textsPerMonth: 150,
-      textsGrace: 20,
-      comparisons: true,
-      redFlags: true,
-      outreach: "none",
+    expect(entitlementsFor("owner_household", settings)).toEqual({
+      ...PAYING,
+      carsMax: 5,
+      carsCovered: 5,
+    });
+    expect(entitlementsFor("fleet", settings)).toEqual({
+      ...PAYING,
+      carsMax: 40,
+      carsCovered: 40,
     });
   });
 
@@ -47,42 +79,59 @@ describe("what a plan allows", () => {
     const settings = loadConfig(
       env({
         SEARCHES_MAX_FREE: "2",
-        SEARCHES_MAX_PLUS: "9",
+        SEARCHES_MAX_PAID: "9",
         CHECK_TIMES_FREE: "07:30",
-        CHECK_TIMES_PLUS: "20:00,07:30,12:15",
-        TEXTS_PER_MONTH_FREE: "10",
-        TEXTS_PER_MONTH_PLUS: "500",
-        TEXTS_GRACE_FREE: "0",
-        TEXTS_GRACE_PLUS: "40",
+        CHECK_TIMES_PAID: "20:00,07:30,12:15",
+        TEXTS_PER_MONTH_PAID: "500",
+        TEXTS_GRACE_PAID: "40",
+        CARS_MAX_FREE: "1",
+        CARS_MAX_OWNER_SMALL: "3",
+        CARS_MAX_OWNER_HOUSEHOLD: "8",
+        FLEET_VEHICLES_MAX: "25",
       }),
     );
     expect(entitlementsFor("free", settings)).toEqual({
       searchesMax: 2,
       checkTimes: [{ hour: 7, minute: 30 }],
-      textsPerMonth: 10,
-      textsGrace: 0,
+      texting: false,
+      textsPerMonth: 500,
+      textsGrace: 40,
       comparisons: false,
       redFlags: false,
+      carsMax: 1,
+      carsCovered: 0,
       outreach: "none",
     });
-    expect(entitlementsFor("plus", settings)).toEqual({
+    const paid = {
       searchesMax: 9,
       checkTimes: [
         { hour: 7, minute: 30 },
         { hour: 12, minute: 15 },
         { hour: 20, minute: 0 },
       ],
+      texting: true,
       textsPerMonth: 500,
       textsGrace: 40,
       comparisons: true,
       redFlags: true,
       outreach: "none",
+    };
+    expect(entitlementsFor("owner_small", settings)).toEqual({
+      ...paid,
+      carsMax: 3,
+      carsCovered: 3,
     });
+    expect(entitlementsFor("owner_household", settings)).toEqual({
+      ...paid,
+      carsMax: 8,
+      carsCovered: 8,
+    });
+    expect(entitlementsFor("fleet", settings)).toEqual({ ...paid, carsMax: 25, carsCovered: 25 });
   });
 
-  it("gives anything that is not plus the free plan's limits", () => {
+  it("gives anything that is not one of the paid plans the free plan's limits", () => {
     const settings = loadConfig(env({}));
-    for (const plan of ["", "PLUS", "premium", "__proto__"]) {
+    for (const plan of ["", "plus", "PLUS", "OWNER_SMALL", "premium", "__proto__", "toString"]) {
       expect(entitlementsFor(plan as Plan, settings), plan).toEqual(
         entitlementsFor("free", settings),
       );
@@ -90,83 +139,75 @@ describe("what a plan allows", () => {
   });
 
   it("states the plans in their texts from the same settings, so a changed setting cannot make a text false", () => {
-    const link = secretPlaceholder(PLAN_LINK);
     const defaults = loadConfig(env({}));
-    expect(defaults.PLUS_PRICE_DOLLARS).toBe(20);
-    expect(upgradeText(defaults)).toBe(
-      `With Plus you get two checks a day instead of one, up to five searches at once, and five times the messages. It's $20 a month, and you can cancel anytime by texting "manage plan". Start here: ${link}`,
+    expect(nowPaidText("owner_small", defaults)).toBe(
+      "Welcome to Garage Individual! I now check more often.",
     );
-    expect(allowanceNoticeFree(defaults)).toBe(
-      `That's this month's 30 free messages. I'll keep watching and texting you matches. For more messages and a second daily check, Plus is $20 a month: ${link}`,
+    expect(nowPaidText("owner_household", defaults)).toBe(
+      "Welcome to Garage Family! I now check more often.",
     );
-    expect(nowPlusText(defaults)).toBe("Welcome to Plus! I now check more often.");
+    expect(nowPaidText("fleet", defaults)).toBe("Welcome to Fleet! I now check more often.");
     expect(backToFreeText(defaults)).toBe(
-      "Your Plus plan has ended, so you're back on the free plan. I'm still watching your first search once a day. Any other searches are saved, and I'll pick them back up if you return to Plus: just text \"plus\".",
+      "Your plan has ended, so you're on the free plan. I'm still watching your first search once a day. Any other searches are saved, and I'll pick them back up if you choose a plan again on your account page.",
     );
 
     const changed = loadConfig(
-      env({
-        PLUS_PRICE_DOLLARS: "25",
-        SEARCHES_MAX_FREE: "2",
-        SEARCHES_MAX_PLUS: "8",
-        CHECK_TIMES_PLUS: "07:00,12:00,18:00",
-        TEXTS_PER_MONTH_FREE: "40",
-      }),
-    );
-    // 150 messages against 40 is no whole multiple, so the offer says "more".
-    expect(upgradeText(changed)).toBe(
-      `With Plus you get three checks a day instead of one, up to eight searches at once, and more messages. It's $25 a month, and you can cancel anytime by texting "manage plan". Start here: ${link}`,
-    );
-    expect(allowanceNoticeFree(changed)).toBe(
-      `That's this month's 40 free messages. I'll keep watching and texting you matches. For more messages and checks three times a day, Plus is $25 a month: ${link}`,
+      env({ SEARCHES_MAX_FREE: "2", CHECK_TIMES_PAID: "07:00,12:00,18:00" }),
     );
     // No count in the welcome, so three checks a day read the same as two.
-    expect(nowPlusText(changed)).toBe("Welcome to Plus! I now check more often.");
+    expect(nowPaidText("owner_small", changed)).toBe(
+      "Welcome to Garage Individual! I now check more often.",
+    );
     expect(backToFreeText(changed)).toBe(
-      "Your Plus plan has ended, so you're back on the free plan. I'm still watching your first two searches once a day. Any other searches are saved, and I'll pick them back up if you return to Plus: just text \"plus\".",
+      "Your plan has ended, so you're on the free plan. I'm still watching your first two searches once a day. Any other searches are saved, and I'll pick them back up if you choose a plan again on your account page.",
     );
 
-    // Nothing is offered that Plus does not add.
-    const same = loadConfig(
-      env({
-        SEARCHES_MAX_PLUS: "1",
-        CHECK_TIMES_PLUS: "09:00",
-        TEXTS_PER_MONTH_PLUS: "30",
-        TEXTS_PER_MONTH_FREE: "1",
-      }),
-    );
-    expect(upgradeText(same)).toBe(
-      `With Plus you get 30 times the messages. It's $20 a month, and you can cancel anytime by texting "manage plan". Start here: ${link}`,
-    );
-    expect(allowanceNoticeFree(same)).toBe(
-      `That's this month's 1 free message. I'll keep watching and texting you matches. For more messages, Plus is $20 a month: ${link}`,
-    );
-    // Plus checks no more often here, so the welcome does not say it does.
-    expect(nowPlusText(same)).toBe("Welcome to Plus!");
-    const nothing = loadConfig(
-      env({ SEARCHES_MAX_PLUS: "1", CHECK_TIMES_PLUS: "09:00", TEXTS_PER_MONTH_PLUS: "30" }),
-    );
-    expect(upgradeText(nothing)).toBe(
-      `Plus is $20 a month, and you can cancel anytime by texting "manage plan". Start here: ${link}`,
-    );
-    expect(allowanceNoticeFree(nothing)).toMatch(/ Plus is \$20 a month: /);
+    // A paid plan that checks no more often than the free one: the welcome does not say it does.
+    const same = loadConfig(env({ CHECK_TIMES_PAID: "09:00" }));
+    expect(nowPaidText("owner_household", same)).toBe("Welcome to Garage Family!");
+    // And no text of these says Plus.
+    for (const text of [
+      nowPaidText("owner_small", defaults),
+      nowPaidText("fleet", same),
+      backToFreeText(changed),
+    ]) {
+      expect(text).not.toMatch(/plus/i);
+    }
   });
 
-  it("takes the price of Plus as a whole number of dollars, by name", () => {
-    expect(loadConfig(env({ PLUS_PRICE_DOLLARS: "199" })).PLUS_PRICE_DOLLARS).toBe(199);
-    for (const value of ["0", "19.99", "-5", "twenty", "10001"]) {
-      expect(() => loadConfig(env({ PLUS_PRICE_DOLLARS: value })), value).toThrow(
-        "these settings are not valid: PLUS_PRICE_DOLLARS",
-      );
+  it("names each plan from one place", () => {
+    expect(PLANS.map(planName)).toEqual(["Free", "Garage Individual", "Garage Family", "Fleet"]);
+    expect(PLAN_NAMES.owner).toBe("Garage");
+  });
+
+  it("takes the four owner prices as whole numbers of dollars, by name, with the plan's defaults", () => {
+    const defaults = loadConfig(env({}));
+    expect([
+      defaults.OWNER_SMALL_QUARTER_DOLLARS,
+      defaults.OWNER_SMALL_YEAR_DOLLARS,
+      defaults.OWNER_HOUSEHOLD_QUARTER_DOLLARS,
+      defaults.OWNER_HOUSEHOLD_YEAR_DOLLARS,
+    ]).toEqual([29, 89, 49, 149]);
+    for (const name of [
+      "OWNER_SMALL_QUARTER_DOLLARS",
+      "OWNER_SMALL_YEAR_DOLLARS",
+      "OWNER_HOUSEHOLD_QUARTER_DOLLARS",
+      "OWNER_HOUSEHOLD_YEAR_DOLLARS",
+    ] as const) {
+      expect(loadConfig(env({ [name]: "199" }))[name]).toBe(199);
+      for (const value of ["0", "19.99", "-5", "twenty", "10001"]) {
+        expect(() => loadConfig(env({ [name]: value })), `${name}=${value}`).toThrow(
+          `these settings are not valid: ${name}`,
+        );
+      }
+      expect(SETTING_NAMES).toContain(name);
     }
-    expect(SETTING_NAMES).toContain("PLUS_PRICE_DOLLARS");
-    const example = readFileSync(new URL("../.env.example", import.meta.url), "utf8");
-    expect(example).toMatch(/^PLUS_PRICE_DOLLARS=20$/m);
+    expect(SETTING_NAMES).not.toContain("PLUS_PRICE_DOLLARS");
   });
 
   it("hands out check times that cannot change the settings", () => {
     const settings = loadConfig(env({}));
-    const times = entitlementsFor("plus", settings).checkTimes;
+    const times = entitlementsFor("owner_small", settings).checkTimes;
     expect(Object.isFrozen(times)).toBe(true);
     expect(() => {
       (times as { hour: number; minute: number }[]).push({ hour: 1, minute: 0 });
@@ -174,11 +215,54 @@ describe("what a plan allows", () => {
     expect(() => {
       (times[0] as { hour: number }).hour = 3;
     }).toThrow();
-    expect(settings.CHECK_TIMES_PLUS).toEqual([
+    expect(settings.CHECK_TIMES_PAID).toEqual([
       { hour: 9, minute: 0 },
       { hour: 18, minute: 0 },
     ]);
-    expect(entitlementsFor("plus", settings).checkTimes).toHaveLength(2);
+    expect(entitlementsFor("owner_small", settings).checkTimes).toHaveLength(2);
+  });
+});
+
+describe("the plan a buyer has, with a grant", () => {
+  const settings = loadConfig(env({}));
+  const endsAt = new Date("2027-03-01T00:00:00Z");
+  const live = (plan: PaidPlan): BuyerGrant => ({ kind: "live", plan, endsAt });
+
+  it("ranks the four plans from free to fleet, and anything else as free", () => {
+    expect(PLANS.map(planRank)).toEqual([0, 1, 2, 3]);
+    for (const word of ["plus", "", "__proto__", "hasOwnProperty"]) {
+      expect(planRank(word as Plan), word).toBe(0);
+    }
+  });
+
+  it("is the higher of the stored plan and a live grant's", () => {
+    expect(effectivePlan("free")).toBe("free");
+    expect(effectivePlan("free", NO_GRANT)).toBe("free");
+    expect(effectivePlan("owner_household")).toBe("owner_household");
+    expect(effectivePlan("free", live("owner_small"))).toBe("owner_small");
+    expect(effectivePlan("owner_small", live("owner_household"))).toBe("owner_household");
+    // A grant lower than the stored plan takes nothing away.
+    expect(effectivePlan("owner_household", live("owner_small"))).toBe("owner_household");
+    expect(effectivePlan("fleet", live("owner_household"))).toBe("fleet");
+    expect(effectivePlan("owner_small", live("owner_small"))).toBe("owner_small");
+  });
+
+  it("reads a stored word that is no plan as free, and a grant of no plan as none", () => {
+    expect(effectivePlan("plus" as Plan)).toBe("free");
+    expect(effectivePlan("__proto__" as Plan, live("owner_small"))).toBe("owner_small");
+    expect(effectivePlan("free", live("plus" as PaidPlan))).toBe("free");
+    expect(effectivePlan("owner_small", live("__proto__" as PaidPlan))).toBe("owner_small");
+    expect(effectivePlan("free", { kind: "ended" } as never)).toBe("free");
+  });
+
+  it("gives a free buyer with a live grant the granted plan's texting and cars", () => {
+    const granted = entitlementsFor(effectivePlan("free", live("owner_small")), settings);
+    expect(granted.texting).toBe(true);
+    expect(granted.carsCovered).toBe(2);
+    expect(granted.carsMax).toBe(5);
+    expect(granted).toEqual(entitlementsFor("owner_small", settings));
+    const household = entitlementsFor(effectivePlan("free", live("owner_household")), settings);
+    expect([household.texting, household.carsCovered]).toEqual([true, 5]);
   });
 });
 
@@ -213,8 +297,8 @@ describe("what a plan and a Buying Pass allow together", () => {
     ["of a kind it does not know", { kind: "refunded" } as never, "none"],
   ];
 
-  it("lets Ambaron contact dealers only while a pass is live, on either plan", () => {
-    for (const plan of ["free", "plus"] as const) {
+  it("lets Ambaron contact dealers only while a pass is live, on any plan", () => {
+    for (const plan of PLANS) {
       for (const [what, pass, outreach] of passes) {
         const allowed =
           pass === undefined
@@ -237,7 +321,7 @@ describe("what a plan and a Buying Pass allow together", () => {
         return 0;
       }
     }
-    for (const plan of ["free", "plus"] as const) {
+    for (const plan of ["free", "owner_small"] as const) {
       const ended = new Date(now.getTime() - 1);
       expect(
         entitlementsFor(plan, settings, {
@@ -273,35 +357,190 @@ describe("what a plan and a Buying Pass allow together", () => {
     }
   });
 
-  it("keeps comparisons and red flags to Plus, whatever the pass", () => {
-    for (const [what, pass] of passes) {
-      const free = entitlementsFor("free", settings, pass);
-      const plus = entitlementsFor("plus", settings, pass);
-      expect([free.comparisons, free.redFlags], `free, pass ${what}`).toEqual([false, false]);
-      expect([plus.comparisons, plus.redFlags], `plus, pass ${what}`).toEqual([true, true]);
+  it("gives a free buyer with a live pass what a paying buyer has, and covers no car", () => {
+    for (const [what, pass, outreach] of passes) {
+      const allowed = entitlementsFor("free", settings, pass);
+      if (outreach === "pass") {
+        expect(allowed, `free, pass ${what}`).toEqual({
+          ...PAYING,
+          carsMax: 5,
+          carsCovered: 0,
+          outreach: "pass",
+        });
+      } else {
+        expect(allowed, `free, pass ${what}`).toEqual(FREE);
+      }
     }
-    for (const plan of ["", "PLUS", "__proto__"]) {
+    for (const plan of ["", "plus", "__proto__"]) {
       const allowed = entitlementsFor(plan as Plan, settings, {
         kind: "live",
         endsAt: later,
         asOf: now,
       });
-      expect([allowed.comparisons, allowed.redFlags, allowed.outreach], plan).toEqual([
-        false,
-        false,
-        "pass",
-      ]);
+      expect(
+        [
+          allowed.texting,
+          allowed.comparisons,
+          allowed.redFlags,
+          allowed.outreach,
+          allowed.carsCovered,
+        ],
+        plan,
+      ).toEqual([true, true, true, "pass", 0]);
     }
   });
 
-  it("changes none of the plan's limits with a pass", () => {
-    for (const plan of ["free", "plus"] as const) {
-      const without = entitlementsFor(plan, settings);
+  it("changes nothing but outreach for a buyer on a paid plan", () => {
+    for (const plan of ["owner_small", "owner_household", "fleet"] as const) {
+      const { outreach: _none, ...without } = entitlementsFor(plan, settings);
       for (const [what, pass] of passes) {
         const { outreach: _outreach, ...rest } = entitlementsFor(plan, settings, pass);
-        const { outreach: _none, ...plain } = without;
-        expect(rest, `${plan}, pass ${what}`).toEqual(plain);
+        expect(rest, `${plan}, pass ${what}`).toEqual(without);
       }
     }
+  });
+});
+
+describe("what a buyer has, read from the database", () => {
+  let database: Database;
+  const settings = loadConfig(env({}));
+
+  beforeAll(async () => {
+    database = await freshDatabase();
+  });
+
+  afterAll(async () => {
+    await database.close();
+  });
+
+  /** A customer on this stored plan, with a pass row a grant can name. */
+  async function buyer(plan: Plan): Promise<{ customerId: string; passId: string }> {
+    return systemRun(database.db, async (tx) => {
+      const [customer] = await tx
+        .insert(customers)
+        .values({ plan })
+        .returning({ id: customers.id });
+      if (!customer) {
+        throw new Error("no customer");
+      }
+      const [pass] = await tx
+        .insert(passes)
+        .values({
+          customerId: customer.id,
+          provider: "stand-in",
+          providerSessionId: `cs_grant_${randomUUID().replaceAll("-", "")}`,
+          offeredAt: new Date(),
+        })
+        .returning({ id: passes.id });
+      if (!pass) {
+        throw new Error("no pass");
+      }
+      return { customerId: customer.id, passId: pass.id };
+    });
+  }
+
+  async function grant(
+    who: { customerId: string; passId: string },
+    plan: PaidPlan,
+    when: "live" | "ended" | "later",
+  ): Promise<void> {
+    const [startsAt, endsAt] =
+      when === "live"
+        ? [sql`now() - interval '1 hour'`, sql`now() + interval '89 days'`]
+        : when === "ended"
+          ? [sql`now() - interval '100 days'`, sql`now() - interval '10 days'`]
+          : [sql`now() + interval '10 days'`, sql`now() + interval '100 days'`];
+    await systemRun(database.db, (tx) =>
+      tx.insert(planGrants).values({
+        customerId: who.customerId,
+        plan,
+        sourcePassId: who.passId,
+        startsAt,
+        endsAt,
+      }),
+    );
+  }
+
+  const ask = (customerId: string) =>
+    systemRun(database.db, async (tx) => ({
+      texting: await textingIn(tx, customerId, settings),
+      carsMax: await carsMaxFor(tx, customerId, settings),
+      standing: await readStanding(tx, customerId),
+    }));
+
+  it("lets a free buyer neither text nor keep more than the free plan's cars", async () => {
+    const who = await buyer("free");
+    const { texting, carsMax, standing } = await ask(who.customerId);
+    expect([texting, carsMax]).toEqual([false, 5]);
+    expect(standing).toMatchObject({ stored: "free", plan: "free", grant: NO_GRANT });
+  });
+
+  it("lets a buyer on each paid plan text, with the plan's cars", async () => {
+    for (const [plan, cars] of [
+      ["owner_small", 5],
+      ["owner_household", 5],
+      ["fleet", 40],
+    ] as const) {
+      const who = await buyer(plan);
+      const { texting, carsMax } = await ask(who.customerId);
+      expect([texting, carsMax], plan).toEqual([true, cars]);
+    }
+  });
+
+  it("gives a free buyer the plan of a live grant, and nothing for a grant ended or not begun", async () => {
+    const granted = await buyer("free");
+    await grant(granted, "owner_small", "live");
+    const now = await ask(granted.customerId);
+    expect(now.texting).toBe(true);
+    expect(now.carsMax).toBe(5);
+    expect(now.standing).toMatchObject({
+      stored: "free",
+      plan: "owner_small",
+      grant: { kind: "live", plan: "owner_small" },
+    });
+
+    const ended = await buyer("free");
+    await grant(ended, "owner_household", "ended");
+    expect(await ask(ended.customerId)).toMatchObject({
+      texting: false,
+      carsMax: 5,
+      standing: { plan: "free", grant: NO_GRANT },
+    });
+
+    const later = await buyer("free");
+    await grant(later, "owner_household", "later");
+    expect(await ask(later.customerId)).toMatchObject({
+      texting: false,
+      standing: { plan: "free", grant: NO_GRANT },
+    });
+  });
+
+  it("takes the higher of the stored plan and a live grant for the cars", async () => {
+    const settingsMore = loadConfig(env({ CARS_MAX_FREE: "1" }));
+    const small = await buyer("owner_small");
+    await systemRun(database.db, async (tx) => {
+      expect(await carsMaxFor(tx, small.customerId, settingsMore)).toBe(2);
+    });
+    // A household grant over a stored plan for fewer cars: the grant's five.
+    const lifted = await buyer("owner_small");
+    await grant(lifted, "owner_household", "live");
+    await systemRun(database.db, async (tx) => {
+      expect(await carsMaxFor(tx, lifted.customerId, settingsMore)).toBe(5);
+    });
+    // A grant for fewer cars over a stored household plan takes nothing away.
+    const kept = await buyer("owner_household");
+    await grant(kept, "owner_small", "live");
+    await systemRun(database.db, async (tx) => {
+      expect(await carsMaxFor(tx, kept.customerId, settingsMore)).toBe(5);
+      expect((await readStanding(tx, kept.customerId))?.plan).toBe("owner_household");
+    });
+  });
+
+  it("answers the free plan for a customer that is not there", async () => {
+    await systemRun(database.db, async (tx) => {
+      expect(await textingIn(tx, randomUUID(), settings)).toBe(false);
+      expect(await carsMaxFor(tx, randomUUID(), settings)).toBe(5);
+      expect(await readStanding(tx, randomUUID())).toBeUndefined();
+    });
   });
 });

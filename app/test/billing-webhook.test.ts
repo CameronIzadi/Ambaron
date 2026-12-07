@@ -13,9 +13,10 @@ import {
   RECONCILE_BATCH,
   RECONCILE_FIRST_MINUTES,
 } from "../src/billing/service.js";
+import { storedStatusMeaning } from "../src/billing/status.js";
 import { applyPlanChange, planTextKey, startLookup } from "../src/billing/store.js";
 import { CUSTOMER_METADATA_KEY } from "../src/billing/stripe.js";
-import { backToFreeText, nowPlusText } from "../src/billing/wording.js";
+import { backToFreeText, nowPaidText } from "../src/billing/wording.js";
 import { loadConfig } from "../src/config.js";
 import type { Database } from "../src/db/client.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
@@ -26,7 +27,7 @@ import { freshDatabase, type Harness, harness, newPhone, replyOnce } from "./hel
 
 /** The fixed texts about a change of plan, under the default settings every harness here has. */
 const DEFAULTS = loadConfig({} as NodeJS.ProcessEnv);
-const NOW_PLUS_TEXT = nowPlusText(DEFAULTS);
+const NOW_PAID_TEXT = nowPaidText("owner_small", DEFAULTS);
 const BACK_TO_FREE_TEXT = backToFreeText(DEFAULTS);
 
 let database: Database;
@@ -154,14 +155,14 @@ async function eventCount(h: Harness): Promise<number> {
   return rows.length;
 }
 
-const plus = (sub: string) => ({
-  plan: "plus" as const,
+const paid = (sub: string) => ({
+  plan: "owner_small" as const,
   providerSubscriptionId: sub,
   status: "active" as const,
 });
-/** A renewal whose payment failed while Stripe retries it: Plus stays on. */
+/** A renewal whose payment failed while Stripe retries it: the plan stays on. */
 const retrying = (sub: string) => ({
-  plan: "plus" as const,
+  plan: "owner_small" as const,
   providerSubscriptionId: sub,
   status: "past_due" as const,
 });
@@ -174,18 +175,18 @@ const free = (sub: string, status: string) => ({
 // Each delivery is only a prompt: the plan applied is what the stand-in says when asked, so
 // each test tells it first, as Stripe would answer by then.
 describe("a verified delivery that changes a plan", () => {
-  it("moves the buyer to Plus as the owner, keeps the provider's ids and texts the fixed words, with no model run", async () => {
+  it("moves the buyer to the paid plan as the owner, keeps the provider's ids and texts the fixed words, with no model run", async () => {
     const h = harness(database, { script: replyOnce("hi") });
     const { phone, customerId } = await buyer(h);
     const ids = await boundIds(h, customerId);
-    fake(h).present.set(ids.cus, plus(ids.sub));
+    fake(h).present.set(ids.cus, paid(ids.sub));
     const asked = h.model.requests.length;
 
     const answer = await deliver(h, paidCheckout(customerId, ids));
     expect(answer.status).toBe(200);
     expect(await answer.json()).toEqual({ status: "received" });
     expect(await account(h, customerId)).toMatchObject({
-      plan: "plus",
+      plan: "owner_small",
       planChangedAt: h.clock.now(),
       ids: {
         // The adapter in use: the stand-in, which signs its deliveries as Stripe does.
@@ -196,35 +197,49 @@ describe("a verified delivery that changes a plan", () => {
         reconcileDueAt: null,
       },
     });
-    expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PLUS_TEXT]);
+    expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PAID_TEXT]);
     expect(h.model.requests).toHaveLength(asked);
+  });
+
+  it("moves the buyer to the plan the subscription's price is for, and welcomes them by its name", async () => {
+    const h = harness(database, { script: replyOnce("hi") });
+    const { phone, customerId } = await buyer(h);
+    const ids = await boundIds(h, customerId);
+    fake(h).present.set(ids.cus, { ...paid(ids.sub), plan: "owner_household", term: "year" });
+    await deliver(h, paidCheckout(customerId, ids));
+    expect((await account(h, customerId)).plan).toBe("owner_household");
+    expect(h.messaging.bodies(phone)).toEqual(["hi", nowPaidText("owner_household", DEFAULTS)]);
+    expect(nowPaidText("owner_household", DEFAULTS)).not.toBe(NOW_PAID_TEXT);
   });
 
   it("changes the plan once and texts once when the same delivery comes again", async () => {
     const h = harness(database, { script: replyOnce("hi") });
     const { phone, customerId } = await buyer(h);
     const ids = await boundIds(h, customerId);
-    fake(h).present.set(ids.cus, plus(ids.sub));
+    fake(h).present.set(ids.cus, paid(ids.sub));
     const event = paidCheckout(customerId, ids);
     expect((await deliver(h, event)).status).toBe(200);
     const changedAt = (await account(h, customerId)).planChangedAt;
     h.clock.advanceMinutes(1);
     const again = await deliver(h, event);
     expect(await again.json()).toEqual({ status: "received" });
-    expect(await account(h, customerId)).toMatchObject({ plan: "plus", planChangedAt: changedAt });
-    expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PLUS_TEXT]);
+    expect(await account(h, customerId)).toMatchObject({
+      plan: "owner_small",
+      planChangedAt: changedAt,
+    });
+    expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PAID_TEXT]);
   });
 
   it("sends nothing for a second event when the plan is the one it already has", async () => {
     const h = harness(database, { script: replyOnce("hi") });
     const { phone, customerId } = await buyer(h);
     const ids = await boundIds(h, customerId);
-    fake(h).present.set(ids.cus, plus(ids.sub));
+    fake(h).present.set(ids.cus, paid(ids.sub));
     await deliver(h, paidCheckout(customerId, ids));
     // Stripe sends both on a new subscription.
     await deliver(h, subscriptionEvent(customerId, "customer.subscription.updated", "active", ids));
-    expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PLUS_TEXT]);
-    expect((await account(h, customerId)).plan).toBe("plus");
+    expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PAID_TEXT]);
+    expect((await account(h, customerId)).plan).toBe("owner_small");
   });
 
   it("asks for a checkout not yet paid and for a delayed payment that settles later, so a buyer who paid is not left on free", async () => {
@@ -240,16 +255,16 @@ describe("a verified delivery that changes a plan", () => {
     expect(fake(h).presentAsked).toEqual([ids.cus]);
     expect((await account(h, customerId)).plan).toBe("free");
     // It settles.
-    present.set(ids.cus, plus(ids.sub));
+    present.set(ids.cus, paid(ids.sub));
     const settled = {
       id: eventId(),
       type: "checkout.session.async_payment_succeeded",
       data: { object: { ...unpaid.data.object, payment_status: "paid" } },
     };
     expect(await (await deliver(h, settled)).json()).toEqual({ status: "received" });
-    expect((await account(h, customerId)).plan).toBe("plus");
+    expect((await account(h, customerId)).plan).toBe("owner_small");
     // An invoice paid, and one that failed, are prompts as well; the provider's answer decides.
-    // A renewal that failed while Stripe retries it keeps Plus, and texts nothing.
+    // A renewal that failed while Stripe retries it keeps the plan, and texts nothing.
     present.set(ids.cus, retrying(ids.sub));
     const invoice = (type: string) => ({
       id: eventId(),
@@ -258,47 +273,52 @@ describe("a verified delivery that changes a plan", () => {
     });
     await deliver(h, invoice("invoice.payment_failed"));
     expect(await account(h, customerId)).toMatchObject({
-      plan: "plus",
+      plan: "owner_small",
       ids: { status: "past_due" },
     });
-    present.set(ids.cus, plus(ids.sub));
+    present.set(ids.cus, paid(ids.sub));
     await deliver(h, invoice("invoice.paid"));
-    expect(await account(h, customerId)).toMatchObject({ plan: "plus", ids: { status: "active" } });
-    expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PLUS_TEXT]);
+    expect(await account(h, customerId)).toMatchObject({
+      plan: "owner_small",
+      ids: { status: "active" },
+    });
+    expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PAID_TEXT]);
   });
 
-  it("keeps Plus with no text while Stripe retries a failed payment, and texts nothing when it goes through", async () => {
+  it("keeps the plan with no text while Stripe retries a failed payment, and texts nothing when it goes through", async () => {
     const h = harness(database, { script: replyOnce("hi") });
     const { phone, customerId } = await buyer(h);
     const ids = await boundIds(h, customerId);
     const present = fake(h).present;
-    present.set(ids.cus, plus(ids.sub));
+    present.set(ids.cus, paid(ids.sub));
     await deliver(h, paidCheckout(customerId, ids));
     const changedAt = (await account(h, customerId)).planChangedAt;
     h.clock.advanceMinutes(1);
-    // active to past_due: still Plus, the stored state says the payment is being retried.
+    // active to past_due: still paid, the stored state says the payment is being retried.
     present.set(ids.cus, retrying(ids.sub));
     await deliver(
       h,
       subscriptionEvent(customerId, "customer.subscription.updated", "past_due", ids),
     );
     expect(await account(h, customerId)).toMatchObject({
-      plan: "plus",
+      plan: "owner_small",
       planChangedAt: changedAt,
       ids: { status: "past_due" },
     });
     expect((await h.ambaron.billing.planBilling(customerId)).status).toBe("past_due");
-    expect(await h.ambaron.billing.overdue(customerId)).toBe(false);
+    expect(
+      storedStatusMeaning((await h.ambaron.billing.planBilling(customerId)).status).owedWithoutPlan,
+    ).toBe(false);
     // past_due to active (a retry or a new card went through): nothing changes, and no second
     // welcome.
-    present.set(ids.cus, plus(ids.sub));
+    present.set(ids.cus, paid(ids.sub));
     await deliver(h, subscriptionEvent(customerId, "customer.subscription.updated", "active", ids));
     expect(await account(h, customerId)).toMatchObject({
-      plan: "plus",
+      plan: "owner_small",
       planChangedAt: changedAt,
       ids: { status: "active" },
     });
-    expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PLUS_TEXT]);
+    expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PAID_TEXT]);
   });
 
   for (const [status, type] of [
@@ -312,34 +332,37 @@ describe("a verified delivery that changes a plan", () => {
       const { phone, customerId } = await buyer(h);
       const ids = await boundIds(h, customerId);
       const present = fake(h).present;
-      present.set(ids.cus, plus(ids.sub));
+      present.set(ids.cus, paid(ids.sub));
       await deliver(h, paidCheckout(customerId, ids));
       present.set(ids.cus, retrying(ids.sub));
       await deliver(
         h,
         subscriptionEvent(customerId, "customer.subscription.updated", "past_due", ids),
       );
-      expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PLUS_TEXT]);
+      expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PAID_TEXT]);
       // Stripe gave up, by the dashboard's setting.
       present.set(ids.cus, free(ids.sub, status));
       const event = subscriptionEvent(customerId, type, status, ids);
       await deliver(h, event);
       expect(await account(h, customerId)).toMatchObject({ plan: "free", ids: { status } });
-      expect(await h.ambaron.billing.overdue(customerId)).toBe(status === "unpaid");
+      expect(
+        storedStatusMeaning((await h.ambaron.billing.planBilling(customerId)).status)
+          .owedWithoutPlan,
+      ).toBe(status === "unpaid");
       // Once, however often it is said.
       h.clock.advanceMinutes(1);
       await deliver(h, event);
       await deliver(h, subscriptionEvent(customerId, type, status, ids));
-      expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PLUS_TEXT, BACK_TO_FREE_TEXT]);
+      expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PAID_TEXT, BACK_TO_FREE_TEXT]);
     });
   }
 
-  it("moves a Plus buyer back to free when the subscription ends or stops being paid, and texts each change once", async () => {
+  it("moves a paying buyer back to free when the subscription ends or stops being paid, and texts each change once", async () => {
     const h = harness(database, { script: replyOnce("hi") });
     const { phone, customerId } = await buyer(h);
     const ids = await boundIds(h, customerId);
     const present = fake(h).present;
-    present.set(ids.cus, plus(ids.sub));
+    present.set(ids.cus, paid(ids.sub));
     await deliver(h, paidCheckout(customerId, ids));
     present.set(ids.cus, free(ids.sub, "unpaid"));
     await deliver(h, subscriptionEvent(customerId, "customer.subscription.updated", "unpaid", ids));
@@ -347,8 +370,8 @@ describe("a verified delivery that changes a plan", () => {
       plan: "free",
       ids: { status: "unpaid" },
     });
-    expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PLUS_TEXT, BACK_TO_FREE_TEXT]);
-    present.set(ids.cus, plus(ids.sub));
+    expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PAID_TEXT, BACK_TO_FREE_TEXT]);
+    present.set(ids.cus, paid(ids.sub));
     await deliver(h, subscriptionEvent(customerId, "customer.subscription.updated", "active", ids));
     present.set(ids.cus, free(ids.sub, "canceled"));
     await deliver(
@@ -358,9 +381,9 @@ describe("a verified delivery that changes a plan", () => {
     expect((await account(h, customerId)).plan).toBe("free");
     expect(h.messaging.bodies(phone)).toEqual([
       "hi",
-      NOW_PLUS_TEXT,
+      NOW_PAID_TEXT,
       BACK_TO_FREE_TEXT,
-      NOW_PLUS_TEXT,
+      NOW_PAID_TEXT,
       BACK_TO_FREE_TEXT,
     ]);
   });
@@ -373,12 +396,12 @@ describe("the plan follows what the provider says now, not the order deliveries 
     const ids = await boundIds(h, customerId);
     const [subA, subB] = [ids.oldSub, ids.sub];
     const present = fake(h).present;
-    present.set(ids.cus, plus(subA));
+    present.set(ids.cus, paid(subA));
     await deliver(h, paidCheckout(customerId, { cus: ids.cus, sub: subA }));
-    expect((await account(h, customerId)).plan).toBe("plus");
+    expect((await account(h, customerId)).plan).toBe("owner_small");
 
     // A ends and B takes its place.
-    present.set(ids.cus, plus(subB));
+    present.set(ids.cus, paid(subB));
     await deliver(
       h,
       subscriptionEvent(customerId, "customer.subscription.deleted", "canceled", ids, subA),
@@ -388,7 +411,7 @@ describe("the plan follows what the provider says now, not the order deliveries 
       subscriptionEvent(customerId, "customer.subscription.updated", "active", ids, subB),
     );
     expect(await account(h, customerId)).toMatchObject({
-      plan: "plus",
+      plan: "owner_small",
       ids: { providerSubscriptionId: subB, status: "active" },
     });
     // A retry from days ago, saying A is active.
@@ -407,7 +430,7 @@ describe("the plan follows what the provider says now, not the order deliveries 
       plan: "free",
       ids: { providerSubscriptionId: subB, status: "canceled" },
     });
-    expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PLUS_TEXT, BACK_TO_FREE_TEXT]);
+    expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PAID_TEXT, BACK_TO_FREE_TEXT]);
     expect(fake(h).presentAsked.every((asked) => asked === ids.cus)).toBe(true);
     expect(fake(h).presentAsked).toHaveLength(5);
   });
@@ -417,7 +440,7 @@ describe("the plan follows what the provider says now, not the order deliveries 
     const { phone, customerId } = await buyer(h);
     const ids = await boundIds(h, customerId);
     const present = fake(h).present;
-    present.set(ids.cus, plus(ids.sub));
+    present.set(ids.cus, paid(ids.sub));
     await deliver(h, paidCheckout(customerId, ids));
     present.set(ids.cus, free(ids.sub, "unpaid"));
     await deliver(h, subscriptionEvent(customerId, "customer.subscription.updated", "unpaid", ids));
@@ -429,14 +452,14 @@ describe("the plan follows what the provider says now, not the order deliveries 
       ids: { status: "unpaid" },
     });
     // The card is fixed: whichever event comes next, the provider's answer is what counts.
-    present.set(ids.cus, plus(ids.sub));
+    present.set(ids.cus, paid(ids.sub));
     await deliver(h, subscriptionEvent(customerId, "customer.subscription.updated", "unpaid", ids));
-    expect((await account(h, customerId)).plan).toBe("plus");
+    expect((await account(h, customerId)).plan).toBe("owner_small");
     expect(h.messaging.bodies(phone)).toEqual([
       "hi",
-      NOW_PLUS_TEXT,
+      NOW_PAID_TEXT,
       BACK_TO_FREE_TEXT,
-      NOW_PLUS_TEXT,
+      NOW_PAID_TEXT,
     ]);
   });
 });
@@ -455,11 +478,11 @@ describe("when the provider cannot be asked", () => {
     );
   }
 
-  it("leaves the plan as it was for a 'plus' event, marks the buyer to be asked again, and finishes the event", async () => {
+  it("leaves the plan as it was for an event that would give a plan, marks the buyer to be asked again, and finishes the event", async () => {
     const h = harness(database, { script: replyOnce("hi") });
     const { phone, customerId } = await buyer(h);
     const ids = await boundIds(h, customerId);
-    fake(h).present.set(ids.cus, plus(ids.sub));
+    fake(h).present.set(ids.cus, paid(ids.sub));
     fake(h).failing = true;
     const warned = vi.spyOn(console, "warn");
     const answer = await deliver(h, paidCheckout(customerId, ids));
@@ -487,7 +510,7 @@ describe("when the provider cannot be asked", () => {
     const h = harness(database, { script: replyOnce("hi") });
     const { phone, customerId } = await buyer(h);
     const ids = await boundIds(h, customerId);
-    fake(h).present.set(ids.cus, plus(ids.sub));
+    fake(h).present.set(ids.cus, paid(ids.sub));
     fake(h).failing = true;
     await deliver(h, paidCheckout(customerId, ids));
     fake(h).failing = false;
@@ -500,10 +523,10 @@ describe("when the provider cannot be asked", () => {
     const said = vi.spyOn(console, "info");
     expect((await h.ambaron.housekeeping()).plans).toEqual({ asked: 1, applied: 1, postponed: 0 });
     expect(await account(h, customerId)).toMatchObject({
-      plan: "plus",
+      plan: "owner_small",
       ids: { providerSubscriptionId: ids.sub, status: "active", reconcileDueAt: null },
     });
-    expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PLUS_TEXT]);
+    expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PAID_TEXT]);
     expect(said).toHaveBeenCalledWith(
       `billing: a buyer's plan was asked for again and the provider's answer applied (customer ${customerId})`,
     );
@@ -517,7 +540,7 @@ describe("when the provider cannot be asked", () => {
     h.clock.advanceMinutes(RECONCILE_AGAIN_MINUTES);
     expect(await h.ambaron.billing.reconcile()).toEqual({ asked: 0, applied: 0, postponed: 0 });
     await deliver(h, subscriptionEvent(customerId, "customer.subscription.updated", "active", ids));
-    expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PLUS_TEXT]);
+    expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PAID_TEXT]);
   });
 
   it("tells onProgress once for each buyer it asks about, answered or not, and a sign that throws changes nothing", async () => {
@@ -540,7 +563,7 @@ describe("when the provider cannot be asked", () => {
     const bound = [];
     for (const { customerId } of buyers) {
       const ids = await boundIds(h, customerId);
-      fake(h).present.set(ids.cus, plus(ids.sub));
+      fake(h).present.set(ids.cus, paid(ids.sub));
       bound.push({ customerId, ids });
     }
     fake(h).failing = true;
@@ -557,8 +580,8 @@ describe("when the provider cannot be asked", () => {
     expect(await billing.reconcile()).toEqual({ asked: 2, applied: 2, postponed: 0 });
     expect(onProgress).toHaveBeenCalledTimes(4);
     for (const { phone, customerId } of buyers) {
-      expect((await account(h, customerId)).plan).toBe("plus");
-      expect(h.messaging.bodies(phone).at(-1)).toBe(NOW_PLUS_TEXT);
+      expect((await account(h, customerId)).plan).toBe("owner_small");
+      expect(h.messaging.bodies(phone).at(-1)).toBe(NOW_PAID_TEXT);
     }
   });
 
@@ -566,7 +589,7 @@ describe("when the provider cannot be asked", () => {
     const h = harness(database, { script: replyOnce("hi") });
     const { phone, customerId } = await buyer(h);
     const ids = await boundIds(h, customerId);
-    fake(h).present.set(ids.cus, plus(ids.sub));
+    fake(h).present.set(ids.cus, paid(ids.sub));
     fake(h).failing = true;
     await deliver(h, paidCheckout(customerId, ids));
     h.clock.advanceMinutes(RECONCILE_FIRST_MINUTES);
@@ -589,15 +612,15 @@ describe("when the provider cannot be asked", () => {
     h.clock.advanceMinutes(RECONCILE_AGAIN_MINUTES);
     fake(h).failing = false;
     expect(await h.ambaron.billing.reconcile()).toEqual({ asked: 1, applied: 1, postponed: 0 });
-    expect((await account(h, customerId)).plan).toBe("plus");
-    expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PLUS_TEXT]);
+    expect((await account(h, customerId)).plan).toBe("owner_small");
+    expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PAID_TEXT]);
   });
 
   it("ends the ask when an event's own ask succeeds first", async () => {
     const h = harness(database, { script: replyOnce("hi") });
     const { phone, customerId } = await buyer(h);
     const ids = await boundIds(h, customerId);
-    fake(h).present.set(ids.cus, plus(ids.sub));
+    fake(h).present.set(ids.cus, paid(ids.sub));
     fake(h).failing = true;
     await deliver(h, paidCheckout(customerId, ids));
     fake(h).failing = false;
@@ -605,7 +628,7 @@ describe("when the provider cannot be asked", () => {
     expect((await account(h, customerId)).ids?.reconcileDueAt).toBeNull();
     h.clock.advanceMinutes(RECONCILE_FIRST_MINUTES);
     expect(await h.ambaron.billing.reconcile()).toEqual({ asked: 0, applied: 0, postponed: 0 });
-    expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PLUS_TEXT]);
+    expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PAID_TEXT]);
   });
 
   it("does not let a late 'active' for subscription A replace the current B, and ends on the provider's answer", async () => {
@@ -614,7 +637,7 @@ describe("when the provider cannot be asked", () => {
     const ids = await boundIds(h, customerId);
     const [subA, subB] = [ids.oldSub, ids.sub];
     const present = fake(h).present;
-    present.set(ids.cus, plus(subB));
+    present.set(ids.cus, paid(subB));
     await deliver(h, paidCheckout(customerId, { cus: ids.cus, sub: subB }));
     expect((await account(h, customerId)).ids).toMatchObject({ providerSubscriptionId: subB });
 
@@ -629,7 +652,7 @@ describe("when the provider cannot be asked", () => {
       subscriptionEvent(customerId, "customer.subscription.deleted", "canceled", ids, subB),
     );
     expect(await account(h, customerId)).toMatchObject({
-      plan: "plus",
+      plan: "owner_small",
       ids: { providerSubscriptionId: subB, status: "active" },
     });
     // Back, and saying B was cancelled.
@@ -641,7 +664,7 @@ describe("when the provider cannot be asked", () => {
       plan: "free",
       ids: { providerSubscriptionId: subB, status: "canceled", reconcileDueAt: null },
     });
-    expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PLUS_TEXT, BACK_TO_FREE_TEXT]);
+    expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PAID_TEXT, BACK_TO_FREE_TEXT]);
   });
 
   it("runs last in housekeeping, at most five buyers a pass, and a pass that fails is run again by the next", async () => {
@@ -650,7 +673,7 @@ describe("when the provider cannot be asked", () => {
     for (let at = 0; at < RECONCILE_BATCH + 1; at += 1) {
       const { customerId } = await buyer(h);
       const ids = await boundIds(h, customerId);
-      fake(h).present.set(ids.cus, plus(ids.sub));
+      fake(h).present.set(ids.cus, paid(ids.sub));
       fake(h).failing = true;
       await deliver(h, paidCheckout(customerId, ids));
       fake(h).failing = false;
@@ -684,7 +707,7 @@ describe("when the provider cannot be asked", () => {
     });
     expect((await h.ambaron.housekeeping()).plans).toEqual({ asked: 1, applied: 1, postponed: 0 });
     for (const customerId of owed) {
-      expect((await account(h, customerId)).plan).toBe("plus");
+      expect((await account(h, customerId)).plan).toBe("owner_small");
     }
   });
 
@@ -692,7 +715,7 @@ describe("when the provider cannot be asked", () => {
     const h = harness(database, { script: replyOnce("hi") });
     const { phone, customerId } = await buyer(h);
     const ids = await boundIds(h, customerId);
-    fake(h).present.set(ids.cus, plus(ids.sub));
+    fake(h).present.set(ids.cus, paid(ids.sub));
     await deliver(h, paidCheckout(customerId, ids));
     fake(h).failing = true;
     await deliver(
@@ -700,17 +723,17 @@ describe("when the provider cannot be asked", () => {
       subscriptionEvent(customerId, "customer.subscription.updated", "past_due", ids),
     );
     expect(await account(h, customerId)).toMatchObject({
-      plan: "plus",
+      plan: "owner_small",
       ids: { status: "active" },
     });
     fake(h).failing = false;
     h.clock.advanceMinutes(RECONCILE_FIRST_MINUTES);
     expect(await h.ambaron.billing.reconcile()).toEqual({ asked: 1, applied: 1, postponed: 0 });
     expect(await account(h, customerId)).toMatchObject({
-      plan: "plus",
+      plan: "owner_small",
       ids: { status: "active", reconcileDueAt: null },
     });
-    expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PLUS_TEXT]);
+    expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PAID_TEXT]);
   });
 });
 
@@ -776,12 +799,12 @@ describe("one rule for every ask: the latest ask wins, and an ask that did not f
     const { customerId } = await h.scopeFor(phone);
     const ids = await boundIds(h, customerId);
     const present = fake(h).present;
-    present.set(ids.cus, plus(ids.sub));
+    present.set(ids.cus, paid(ids.sub));
     await deliver(h, paidCheckout(customerId, ids));
     await h.ambaron.inlineQueue?.drain();
-    expect((await account(h, customerId)).plan).toBe("plus");
+    expect((await account(h, customerId)).plan).toBe("owner_small");
 
-    // The cancellation's first worker reads "plus" just before the provider changes, and stalls.
+    // The cancellation's first worker reads the paid plan just before the provider changes, and stalls.
     const cancel = subscriptionEvent(customerId, "customer.subscription.deleted", "canceled", ids);
     await deliver(h, cancel);
     const id = await eventIdOf(h, cancel.id);
@@ -793,7 +816,7 @@ describe("one rule for every ask: the latest ask wins, and an ask that did not f
     present.set(ids.cus, free(ids.sub, "canceled"));
     await h.ambaron.runner.processEvent(id);
     expect((await account(h, customerId)).plan).toBe("free");
-    // The first resumes with its older "plus": dropped, and the event stays the second's.
+    // The first resumes with its older paid plan: dropped, and the event stays the second's.
     held.release();
     await first;
     expect(await account(h, customerId)).toMatchObject({
@@ -801,7 +824,7 @@ describe("one rule for every ask: the latest ask wins, and an ask that did not f
       ids: { status: "canceled", reconcileDueAt: null },
     });
     expect(await eventStatus(h, id)).toBe("done");
-    expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PLUS_TEXT, BACK_TO_FREE_TEXT]);
+    expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PAID_TEXT, BACK_TO_FREE_TEXT]);
   });
 
   it("drops a webhook's older answer when housekeeping asked later, and leaves nothing it should not", async () => {
@@ -809,10 +832,10 @@ describe("one rule for every ask: the latest ask wins, and an ask that did not f
     const { phone, customerId } = await buyer(h);
     const ids = await boundIds(h, customerId);
     const present = fake(h).present;
-    present.set(ids.cus, plus(ids.sub));
+    present.set(ids.cus, paid(ids.sub));
     await deliver(h, paidCheckout(customerId, ids));
 
-    // The webhook's ask reads "plus" and pauses; meanwhile the pass reads the cancellation.
+    // The webhook's ask reads the paid plan and pauses; meanwhile the pass reads the cancellation.
     const held = holdNextAsk(h);
     const delivered = deliver(
       h,
@@ -829,7 +852,7 @@ describe("one rule for every ask: the latest ask wins, and an ask that did not f
       plan: "free",
       ids: { status: "canceled", reconcileDueAt: null },
     });
-    expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PLUS_TEXT, BACK_TO_FREE_TEXT]);
+    expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PAID_TEXT, BACK_TO_FREE_TEXT]);
     h.clock.advanceMinutes(RECONCILE_AGAIN_MINUTES);
     expect(await h.ambaron.billing.reconcile()).toEqual({ asked: 0, applied: 0, postponed: 0 });
   });
@@ -849,17 +872,17 @@ describe("one rule for every ask: the latest ask wins, and an ask that did not f
     const held = holdNextAsk(h);
     const pass = h.ambaron.billing.reconcile();
     await held.inside;
-    present.set(ids.cus, plus(ids.sub));
+    present.set(ids.cus, paid(ids.sub));
     await deliver(h, subscriptionEvent(customerId, "customer.subscription.updated", "active", ids));
-    expect((await account(h, customerId)).plan).toBe("plus");
+    expect((await account(h, customerId)).plan).toBe("owner_small");
     held.release();
     expect(await pass).toEqual({ asked: 1, applied: 0, postponed: 0 });
 
     expect(await account(h, customerId)).toMatchObject({
-      plan: "plus",
+      plan: "owner_small",
       ids: { status: "active", reconcileDueAt: null },
     });
-    expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PLUS_TEXT]);
+    expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PAID_TEXT]);
   });
 
   it("applies nothing and clears nothing for an answer whose ask has been passed by a later one", async () => {
@@ -878,7 +901,7 @@ describe("one rule for every ask: the latest ask wins, and an ask that did not f
     const answer = (lookupSeq: number) =>
       applyPlanChange(h.ambaron.db, h.ambaron.outbox, {
         ...target,
-        present: { ...plus(ids.sub), endsAtPeriodEnd: false, periodEndsAt: null },
+        present: { ...paid(ids.sub), term: "quarter", endsAtPeriodEnd: false, periodEndsAt: null },
         lookupSeq,
         conversationId,
         settings: DEFAULTS,
@@ -892,7 +915,7 @@ describe("one rule for every ask: the latest ask wins, and an ask that did not f
     });
     expect((await answer(later ?? 0)).applied).toBe(true);
     expect(await account(h, customerId)).toMatchObject({
-      plan: "plus",
+      plan: "owner_small",
       ids: { providerSubscriptionId: ids.sub, reconcileDueAt: null },
     });
     // An ask for a provider customer the buyer is not bound to is never started.
@@ -905,7 +928,7 @@ describe("one rule for every ask: the latest ask wins, and an ask that did not f
     const h = harness(database, { script: replyOnce("hi") });
     const { phone, customerId } = await buyer(h);
     const ids = await boundIds(h, customerId);
-    fake(h).present.set(ids.cus, plus(ids.sub));
+    fake(h).present.set(ids.cus, paid(ids.sub));
     // The plan-and-notice transaction fails on every try.
     const record = vi
       .spyOn(h.ambaron.outbox, "record")
@@ -920,17 +943,17 @@ describe("one rule for every ask: the latest ask wins, and an ask that did not f
     h.clock.advanceMinutes(RECONCILE_FIRST_MINUTES);
     expect(await h.ambaron.billing.reconcile()).toEqual({ asked: 1, applied: 1, postponed: 0 });
     expect(await account(h, customerId)).toMatchObject({
-      plan: "plus",
+      plan: "owner_small",
       ids: { status: "active", reconcileDueAt: null },
     });
-    expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PLUS_TEXT]);
+    expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PAID_TEXT]);
   });
 
   it("puts right a delivery whose event failed before it could ask, from the mark the webhook left", async () => {
     const h = harness(database, { script: replyOnce("hi") });
     const { phone, customerId } = await buyer(h);
     const ids = await boundIds(h, customerId);
-    fake(h).present.set(ids.cus, plus(ids.sub));
+    fake(h).present.set(ids.cus, paid(ids.sub));
     const apply = vi
       .spyOn(h.ambaron.billing, "apply")
       .mockRejectedValue(new Error("the conversation could not be prepared"));
@@ -945,14 +968,14 @@ describe("one rule for every ask: the latest ask wins, and an ask that did not f
 
     h.clock.advanceMinutes(RECONCILE_FIRST_MINUTES);
     expect(await h.ambaron.billing.reconcile()).toEqual({ asked: 1, applied: 1, postponed: 0 });
-    expect((await account(h, customerId)).plan).toBe("plus");
-    expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PLUS_TEXT]);
+    expect((await account(h, customerId)).plan).toBe("owner_small");
+    expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PAID_TEXT]);
   });
 });
 
 describe("which buyer a delivery is about", () => {
-  const plusNow = (sub: string) => ({
-    plan: "plus" as const,
+  const paidNow = (sub: string) => ({
+    plan: "owner_small" as const,
     providerSubscriptionId: sub,
     status: "active",
   });
@@ -963,7 +986,7 @@ describe("which buyer a delivery is about", () => {
     const b = await buyer(h);
     const ids = await boundIds(h, a.customerId);
     const present = fake(h).present;
-    present.set(ids.cus, plusNow(ids.sub));
+    present.set(ids.cus, paidNow(ids.sub));
 
     // Signed, and naming buyer B, but for buyer A's customer at the provider: about A.
     for (const event of [
@@ -974,8 +997,8 @@ describe("which buyer a delivery is about", () => {
       const answer = await deliver(h, event);
       expect(await answer.json()).toEqual({ status: "received" });
     }
-    expect((await account(h, a.customerId)).plan).toBe("plus");
-    // A cancellation whose metadata names another buyer still ends the bound buyer's Plus.
+    expect((await account(h, a.customerId)).plan).toBe("owner_small");
+    // A cancellation whose metadata names another buyer still ends the bound buyer's plan.
     present.set(ids.cus, { plan: "free", providerSubscriptionId: ids.sub, status: "canceled" });
     await deliver(
       h,
@@ -985,7 +1008,7 @@ describe("which buyer a delivery is about", () => {
       plan: "free",
       ids: { providerCustomerId: ids.cus, status: "canceled" },
     });
-    expect(h.messaging.bodies(a.phone)).toEqual(["hi", NOW_PLUS_TEXT, BACK_TO_FREE_TEXT]);
+    expect(h.messaging.bodies(a.phone)).toEqual(["hi", NOW_PAID_TEXT, BACK_TO_FREE_TEXT]);
     expect(await account(h, b.customerId)).toMatchObject({ plan: "free", ids: undefined });
     expect(h.messaging.bodies(b.phone)).toEqual(["hi"]);
   });
@@ -994,7 +1017,7 @@ describe("which buyer a delivery is about", () => {
     const h = harness(database, { script: replyOnce("hi") });
     const a = await buyer(h);
     const unbound = stripeIds();
-    fake(h).present.set(unbound.cus, plusNow(unbound.sub));
+    fake(h).present.set(unbound.cus, paidNow(unbound.sub));
     const stored = await eventCount(h);
     const said = vi.spyOn(console, "info");
 
@@ -1027,28 +1050,36 @@ describe("which buyer a delivery is about", () => {
     said.mockRestore();
   });
 
-  it("makes every checkout link for one buyer for one provider customer, asked for once", async () => {
+  it("makes every checkout for one buyer for one provider customer, asked for once", async () => {
     const h = harness(database, { script: replyOnce("hi") });
     const a = await buyer(h);
-    const first = await h.ambaron.billing.sealedCheckout(a.customerId, "first");
-    const again = await h.ambaron.billing.sealedCheckout(a.customerId, "again");
+    // The stand-in's customer for this buyer has no subscription, as the account page asks first.
+    fake(h).present.set(FakePayments.customerIdFor(a.customerId), {
+      plan: "free",
+      providerSubscriptionId: null,
+      status: "none",
+    });
+    const first = await h.ambaron.billing.planCheckout(a.customerId, "owner_small", "quarter");
+    const again = await h.ambaron.billing.planCheckout(a.customerId, "owner_small", "quarter");
     const bound = (await account(h, a.customerId)).ids?.providerCustomerId;
     expect(bound).toBe(FakePayments.customerIdFor(a.customerId));
-    // The second link is the first's checkout, still payable: one payable checkout a buyer.
+    // The second press is answered with the first's checkout, still payable: one payable
+    // checkout a buyer.
     expect(fake(h).checkouts.map((made) => made.providerCustomerId)).toEqual([bound]);
-    expect(h.ambaron.vault.open(again)).toBe(h.ambaron.vault.open(first));
+    expect(first.kind).toBe("page");
+    expect(again).toEqual(first);
     expect(fake(h).customersAsked).toHaveLength(1);
-    // A payment on either lands on the buyer.
-    fake(h).present.set(bound ?? "", plusNow("sub_paid1"));
+    // A payment on it lands on the buyer.
+    fake(h).present.set(bound ?? "", paidNow("sub_paid1"));
     await deliver(h, paidCheckout(null, { cus: bound ?? "", sub: "sub_paid1" }));
-    expect((await account(h, a.customerId)).plan).toBe("plus");
+    expect((await account(h, a.customerId)).plan).toBe("owner_small");
   });
 
-  it("keeps the first binding stored when two links are made at once, and leaves the spare unused", async () => {
+  it("keeps the first binding stored when two bindings are asked for at once, and leaves the spare unused", async () => {
     const h = harness(database, { script: replyOnce("hi") });
     const a = await buyer(h);
     // A provider that makes a new customer for each ask, and answers only once both asked:
-    // both links read that the buyer has none before either is stored.
+    // both read that the buyer has none before either is stored.
     let made = 0;
     let bothAsked: () => void = () => {};
     const barrier = new Promise<void>((resolve) => {
@@ -1063,14 +1094,23 @@ describe("which buyer a delivery is about", () => {
       await barrier;
       return { providerCustomerId: id };
     });
-    await Promise.all([
-      h.ambaron.billing.sealedCheckout(a.customerId, "one"),
-      h.ambaron.billing.sealedCheckout(a.customerId, "two"),
+    const both = await Promise.all([
+      h.ambaron.billing.providerCustomerFor(a.customerId),
+      h.ambaron.billing.providerCustomerFor(a.customerId),
     ]);
     expect(made).toBe(2);
     const bound = (await account(h, a.customerId)).ids?.providerCustomerId;
     expect(bound).toMatch(/^cus_spare[12]$/);
-    // Both asked the provider with the same key, so both carry the one checkout it made.
+    // Both are answered with the one stored, so a checkout made after either is for it.
+    expect(both).toEqual([bound, bound]);
+    fake(h).present.set(bound ?? "", {
+      plan: "free",
+      providerSubscriptionId: null,
+      status: "none",
+    });
+    expect(
+      (await h.ambaron.billing.planCheckout(a.customerId, "owner_small", "quarter")).kind,
+    ).toBe("page");
     expect(fake(h).checkouts.map((checkout) => checkout.providerCustomerId)).toEqual([bound]);
   });
 
@@ -1085,9 +1125,12 @@ describe("which buyer a delivery is about", () => {
     const c = await buyer(h);
     vi.spyOn(fake(h), "ensureCustomer").mockResolvedValue({ providerCustomerId: forA });
     const checkouts = fake(h).checkouts.length;
-    await expect(h.ambaron.billing.sealedCheckout(c.customerId, "k")).rejects.toThrow(
+    await expect(h.ambaron.billing.providerCustomerFor(c.customerId)).rejects.toThrow(
       "the provider's customer is on record for another buyer",
     );
+    expect(await h.ambaron.billing.planCheckout(c.customerId, "owner_small", "quarter")).toEqual({
+      kind: "failed",
+    });
     expect(fake(h).checkouts).toHaveLength(checkouts);
     expect((await account(h, c.customerId)).ids).toBeUndefined();
     expect((await account(h, a.customerId)).ids).toMatchObject({ providerCustomerId: forA });
@@ -1098,7 +1141,7 @@ describe("which buyer a delivery is about", () => {
     const a = await buyer(h);
     const b = await buyer(h);
     const ids = await boundIds(h, a.customerId);
-    fake(h).present.set(ids.cus, plusNow(ids.sub));
+    fake(h).present.set(ids.cus, paidNow(ids.sub));
     const warned = vi.spyOn(console, "warn");
     // Raised for B with A's provider customer, as no route of ours raises one.
     await h.ambaron.router.ingest({
@@ -1129,7 +1172,7 @@ describe("which buyer a delivery is about", () => {
     const h = harness(database, { script: replyOnce("hi") });
     const { customerId } = await buyer(h);
     const ids = await boundIds(h, customerId);
-    fake(h).present.set(ids.cus, plusNow(ids.sub));
+    fake(h).present.set(ids.cus, paidNow(ids.sub));
     await deliver(h, paidCheckout(customerId, ids));
     expect((await account(h, customerId)).ids).toMatchObject({
       provider: fake(h).name,
