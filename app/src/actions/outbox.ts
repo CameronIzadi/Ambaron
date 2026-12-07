@@ -11,7 +11,7 @@ import {
 } from "../agent/policy.js";
 import { type MailCard, writeMail } from "../alerts/mail.js";
 import { carLink, resumeLink, stopLink } from "../alerts/mail-links.js";
-import { mailSentSince, mailStopOf } from "../alerts/mail-store.js";
+import { lastMailStop, mailSentSince, mailStopOf } from "../alerts/mail-store.js";
 import type { PlanSettings } from "../billing/entitlements.js";
 import { passNoticeStillTrue } from "../billing/pass-notice-truth.js";
 import type { PassRefunds } from "../billing/pass-refunds.js";
@@ -2567,6 +2567,15 @@ export class Outbox {
         };
       });
     });
+    // Asked again at the last moment, after the address, the cards and the links were read and
+    // written, and immediately before the provider is called: the claim checked the switches, and
+    // a stop link pressed, or a STOP texted, since then would otherwise be overtaken by this email.
+    const stopped = await systemRun(this.deps.db, (tx) =>
+      lastMailStop(tx, action.customerId, payload),
+    );
+    if (stopped) {
+      throw new DefiniteFailure(`the email was not sent: ${stopped}`);
+    }
     // The address is kept out of any error the outbox stores.
     const outcome = await atProvider([outgoing.message.to], () =>
       settings.mail.send(outgoing.message),

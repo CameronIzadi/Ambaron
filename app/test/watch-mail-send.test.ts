@@ -10,9 +10,9 @@ import { hasMailAddress, mailAddressOf } from "../src/account/service.js";
 import { allowAlert, allowMessageToCustomer } from "../src/agent/policy.js";
 import { MAIL_WORDS, mailSubject, pausedLead, writeMail } from "../src/alerts/mail.js";
 import { stopAllMail, stopSearchMail } from "../src/alerts/mail-store.js";
-import type { Database } from "../src/db/client.js";
+import type { Database, Tx } from "../src/db/client.js";
 import { ownerFaults } from "../src/db/schema/live.js";
-import { actions, customers, listings, webAccounts } from "../src/db/schema.js";
+import { actions, customers, listings, searches, webAccounts } from "../src/db/schema.js";
 import { customerScope, systemRun } from "../src/db/scope.js";
 import { unaskedTextsToday } from "../src/timers/unasked.js";
 import { freshDatabase, type Harness, harness } from "./helpers.js";
@@ -220,6 +220,60 @@ describe("an alert email through the outbox", () => {
       error: "the email was not sent: all email stopped",
     });
     expect(fakeMail(h).asked).toEqual([]);
+  });
+
+  it("is ended unsent when a stop is pressed, or STOP texted, after the claim and before the provider is called", async () => {
+    // The press lands while the email is being written: the outbox reads the address after its
+    // claim checked the switches, and the press is made in that same moment's transaction.
+    const between = (h: Harness, press: (tx: Tx, customerId: string) => Promise<unknown>) => {
+      const settings = (
+        h.ambaron.outbox as unknown as {
+          deps: {
+            customerMail: { addressOf: (tx: Tx, id: string) => Promise<string | undefined> };
+          };
+        }
+      ).deps.customerMail;
+      const read = settings.addressOf;
+      settings.addressOf = async (tx, customerId) => {
+        await press(tx, customerId);
+        return read(tx, customerId);
+      };
+    };
+    const now = new Date();
+    const cases: [string, (tx: Tx, customerId: string) => Promise<unknown>, string][] = [
+      [
+        "all",
+        (tx, customerId) =>
+          tx.update(customers).set({ mailOffAt: now }).where(eq(customers.id, customerId)),
+        "the email was not sent: all email stopped",
+      ],
+      [
+        "search",
+        (tx, customerId) =>
+          tx.update(searches).set({ mailOffAt: now }).where(eq(searches.customerId, customerId)),
+        "the email was not sent: this search's email stopped",
+      ],
+      [
+        "text",
+        (tx, customerId) =>
+          tx.update(customers).set({ unaskedOffAt: now }).where(eq(customers.id, customerId)),
+        "the email was not sent: the customer texted STOP",
+      ],
+    ];
+    for (const [name, press, error] of cases) {
+      const h = mailHarness();
+      const one = await customerWithCars(h);
+      between(h, press);
+      const { result } = await recordAndSend(h, one.customerId, {
+        kind: "alert",
+        searchId: one.searchId,
+        lead: "A new match.",
+        cars: [one.cars[0]?.id],
+        unasked: true,
+      });
+      expect(result, name).toMatchObject({ status: "failed", error });
+      expect(fakeMail(h).asked, name).toEqual([]);
+    }
   });
 
   it("sends nothing with no postal address, no proved address, or a car no longer listed", async () => {
