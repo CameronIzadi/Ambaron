@@ -288,6 +288,16 @@ Settled with Cameron before the parallel build started. His words are quoted whe
   - Retell needs its written approval before any outbound call, so the application goes in now.
   - Texts to dealers need a second texting provider and a carrier registration (A2P 10DLC).
 
+- **Step 2, the free check, is merged** (Cameron, on pictures of the real pages: "Yes, merge"). It is pull request 49, a merge commit that keeps the piece's commits; `main` and `agent-build` are `8ed008c` on GitHub.
+  - **What it is:** a photo or link of a dealer quote or a repair estimate goes in at `/check` with no sign-up. The model only reads it, and code checks the arithmetic, the tax and the fees against sourced tables. A marked result comes out, with a share page and a card the server draws. No picture is kept, and the business is never named on a share.
+  - **Two examples** sit under the form at `/check/example/quote` and `/check/example/repair`. They are made-up documents, checked by code on each visit, never stored, counted or shared. The examples were the lead's addition at stop 2, after Photoroom's "No image? Try one of these". Cameron approved them with the look, together with keeping the document in view while the findings scroll and a repair error a shop really makes.
+  - **The look** was approved at stop 2: the form after Photoroom, the result after Grammarly, the share page after Suno, the card after Hugging Face.
+  - **The lead changed one line at the merge.** The example's subtitle now reads "An example, checked the same way as yours." in place of "A made-up document, ...".
+  - **Checks:** both suites passed (the check on `8e734c75`: 4,717 passed, 47 skipped; real PostgreSQL on `6ad68dd5`: 4,706 passed, 1 skipped). One Sol pass and one fix round; what was left is in `app/docs/check.md`.
+  - **Migrations** are 0065 to 0072. Step 1's 0057 to 0064 go before them in the journal at its merge (board #13).
+  - **Not built or not run:** reading a PDF, any real link-preview reader, and any live service.
+  - **Wording:** Cameron has not read `output/wording/restructure-step-2-wording-list.md` yet. Nothing is live.
+
 ## Long distance: in phase 1 since 2026-11-28
 
 - **Decided the same evening it was recorded as an idea.** Cameron, 2026-11-28, on being shown what was left of phase 1: "Add to the phase 1 the pdf we have in the folder of LongDistance savings plan too for implementation". So long-distance sourcing and independent shipping are part of phase 1, to be built, and no longer an idea for later. Answered on 2026-11-29: dealers inside Florida only in phase 1, where the two documents describe a nationwide search ("search nationwide inventory"). What follows is the record from when it was an idea, and still holds as background.
