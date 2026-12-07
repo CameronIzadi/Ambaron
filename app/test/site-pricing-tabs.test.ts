@@ -248,7 +248,7 @@ describe("the page's words", () => {
   it("name the plans Free, Plus, Family, Business and Enterprise, and list Plus's features", () => {
     const text = words(mainOf(pricingPage()));
     for (const line of [
-      "Free For checking a quote and keeping your vehicles $0",
+      "Free For checking a quote and saving your vehicles $0",
       "Plus For one or two vehicles $30 / 3 months $90 / year",
       "Family For three to five vehicles $50 / 3 months $150 / year",
       "Text Ambaron from any phone, 150 texts a month",

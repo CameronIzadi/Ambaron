@@ -324,7 +324,7 @@ describe("the limit on the Cars view", () => {
     const html = await view(buyer);
     expect(carNames(html)).toEqual(["2020 Tesla Model 3"]);
     expect(html).toContain(escapeHtml(atLimitLine(1, false)));
-    expect(html).toContain("You can keep up to 1 vehicle. Remove one to add another.");
+    expect(html).toContain("You can add up to 1 vehicle. Remove one to add another.");
     // No bigger plan is named while none is on sale.
     expect(html).not.toContain("See plans");
     expect(html).not.toContain('id="car-vin"');
@@ -339,9 +339,9 @@ describe("the limit on the Cars view", () => {
   });
 
   it("names the plans that hold more only when they are on sale", () => {
-    expect(atLimitLine(5, false)).toBe("You can keep up to 5 vehicles. Remove one to add another.");
+    expect(atLimitLine(5, false)).toBe("You can add up to 5 vehicles. Remove one to add another.");
     expect(atLimitLine(5, true)).toBe(
-      "You can keep up to 5 vehicles. Remove one to add another, or see the plans that keep more.",
+      "You can add up to 5 vehicles. Remove one to add another, or see the plans that let you add more.",
     );
   });
 });

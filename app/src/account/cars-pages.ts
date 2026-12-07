@@ -55,16 +55,19 @@ export function carLine(car: Car): string {
   return `VIN ${car.vin}`;
 }
 
-/** How many cars the household keeps against its plan's number. */
-export function countLine(kept: number, max: number): string {
-  return `${kept} of ${max} ${max === 1 ? "vehicle" : "vehicles"} on your plan.`;
+/**
+ * How many cars the customer has added, of the most they may add. A person reads vehicles as
+ * "added" or "saved", never "kept" (Cameron, 2026-12-07); "covers" is only for a paid plan's work.
+ */
+export function countLine(added: number, max: number): string {
+  return `${added} of ${max} ${max === 1 ? "vehicle" : "vehicles"} added.`;
 }
 
 /** Said at the limit, in place of the two ways to add. */
 export function atLimitLine(max: number, sales: boolean): string {
-  const held = `You can keep up to ${max} ${max === 1 ? "vehicle" : "vehicles"}.`;
+  const held = `You can add up to ${max} ${max === 1 ? "vehicle" : "vehicles"}.`;
   return sales
-    ? `${held} Remove one to add another, or see the plans that keep more.`
+    ? `${held} Remove one to add another, or see the plans that let you add more.`
     : `${held} Remove one to add another.`;
 }
 
