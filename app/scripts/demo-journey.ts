@@ -193,6 +193,7 @@ async function journey(
       from: DEMO_BUYER,
       body,
       chatId: DEMO_CHAT,
+      sentAt: clock.now().toISOString(),
     });
     await ambaron.inlineQueue?.drain();
     if (taken.status === "accepted" && !scope) {

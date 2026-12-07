@@ -1789,8 +1789,25 @@ function read(raw: unknown, options: { ourNumber: string; now: Date }): LinqEven
     // iMessage can come from an email address, and a customer is known by their phone number.
     return ignored("the sender is not a phone number");
   }
+  // When the buyer sent the text, by Linq's own `sent_at`, kept on every event whose time can be
+  // believed. Linq's published API contract (linq-api-v3.yaml, the webhook's message schema, read
+  // 2026-12-07) says of the timestamps that on "`message.received`: sent_at set", and of the field
+  // itself "When the message was sent. Null if not yet sent." It is nullable and not in the
+  // schema's required list, so a delivery without it is still the buyer's text, with no time.
+  // A gate that must know a reply was sent after its question reads this time and never the
+  // arrival: a text recovered inside LINQ_RECONCILED_MAX_AGE_MINUTES arrives as a live one, up to
+  // fifteen minutes after it was sent (the Google account's YES, src/account/google-connect.ts).
+  const sentAtRead = readSentAt(data.sent_at);
+  const nowMs = options.now.getTime();
+  const believed =
+    sentAtRead !== undefined &&
+    sentAtRead <= nowMs + LINQ_TIMESTAMP_TOLERANCE_SECONDS * 1000 &&
+    sentAtRead >= nowMs - LINQ_RECONCILED_OLDEST_DAYS * 86_400_000
+      ? new Date(sentAtRead).toISOString()
+      : undefined;
   // Whether the text came late, and when it was sent: marked on the event, never a reason to drop it.
-  let late: { late: true; sentAt?: string } | undefined;
+  let late: { late: true; sentAt?: string } | { sentAt: string } | undefined =
+    believed === undefined ? undefined : { sentAt: believed };
   if (data.reconciled_at !== undefined && data.reconciled_at !== null) {
     // Linq's published API contract (linq-api-v3.yaml, linked from docs.linqapp.com/llms.txt),
     // in its description of `reconciled_at` on the received-message webhook, read 2026-12-01 and
@@ -1808,16 +1825,10 @@ function read(raw: unknown, options: { ourNumber: string; now: Date }): LinqEven
     // tolerance) and not more than LINQ_RECONCILED_OLDEST_DAYS ago. Anything else (no time, a
     // number, a date that does not exist, a time in the future or absurdly long ago) is a late
     // text with no sending time: it is never live, and its time reaches no row and no model.
-    const sentAt = readSentAt(data.sent_at);
-    const now = options.now.getTime();
-    const usable =
-      sentAt !== undefined &&
-      sentAt <= now + LINQ_TIMESTAMP_TOLERANCE_SECONDS * 1000 &&
-      sentAt >= now - LINQ_RECONCILED_OLDEST_DAYS * 86_400_000;
-    if (!usable) {
+    if (believed === undefined || sentAtRead === undefined) {
       late = { late: true };
-    } else if (sentAt < now - LINQ_RECONCILED_MAX_AGE_MINUTES * 60_000) {
-      late = { late: true, sentAt: new Date(sentAt).toISOString() };
+    } else if (sentAtRead < nowMs - LINQ_RECONCILED_MAX_AGE_MINUTES * 60_000) {
+      late = { late: true, sentAt: believed };
     }
   }
 

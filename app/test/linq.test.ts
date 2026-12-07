@@ -1464,6 +1464,8 @@ describe("the Linq webhook", () => {
       body: "Hello!",
       // Linq's id for the chat, kept for sharing the contact card into it.
       chatId: "8f392755-6865-4b18-880a-227f9d8b458f",
+      // When Linq says the buyer sent it (`sent_at`), kept on a live text too.
+      sentAt: String(payload.data.sent_at),
     });
 
     // Linq's own retry: the same body under new headers.
@@ -1642,7 +1644,9 @@ describe("the Linq webhook", () => {
     expect(await (await deliver(app, payload)).json()).toEqual({ status: "accepted" });
     const [row] = await stored(app.ambaron, messageId(payload));
     expect(row?.payload).not.toHaveProperty("late");
-    expect(row?.payload).not.toHaveProperty("sentAt");
+    // Live, and still carrying the time Linq says it was sent, which a gate reads in place of the
+    // arrival (src/account/google-connect.ts).
+    expect(row?.payload).toMatchObject({ sentAt: recent });
   });
 
   it("keeps a message recovered late, of any age, and marks it late with the time it was sent", async () => {
@@ -1726,10 +1730,20 @@ describe("the Linq webhook", () => {
       options,
     );
     const live = readLinqEvent(received(clock, { sent_at: anHourAgo.toISOString() }), options);
-    for (const read of [fresh, live]) {
+    for (const [read, at] of [
+      [fresh, minutesAgo(5)],
+      [live, anHourAgo],
+    ] as const) {
       expect(read.kind).toBe("message");
       expect(read.kind === "message" && read.event).not.toHaveProperty("late");
-      expect(read.kind === "message" && read.event).not.toHaveProperty("sentAt");
+      // A live text keeps the time Linq says it was sent, as a late one does.
+      expect(read.kind === "message" && read.event).toMatchObject({ sentAt: at.toISOString() });
+    }
+    // A live text whose time cannot be read or believed is live, with no time.
+    for (const sentAt of [null, "yesterday", minutesAgo(-10).toISOString()]) {
+      const read = readLinqEvent(received(clock, { sent_at: sentAt }), options);
+      expect(read.kind === "message" && read.event, String(sentAt)).not.toHaveProperty("late");
+      expect(read.kind === "message" && read.event, String(sentAt)).not.toHaveProperty("sentAt");
     }
 
     // Through the route, from a buyer who has texted before: stored, with the mark, and answered

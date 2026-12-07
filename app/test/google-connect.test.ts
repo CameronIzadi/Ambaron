@@ -628,6 +628,51 @@ describe("which YES ties the account (the pass's own tests for its question)", (
     expect(h.messaging.bodies(phone)).not.toContain(GOOGLE_CONNECTED_TEXT);
   });
 
+  it("ties nothing to a YES that arrives after the question but was sent before it, by the provider's time, and asks again", async () => {
+    const h = wired();
+    const accountId = await googleAccount(h, "sent.early@gmail.com");
+    const phone = newPhone();
+    await h.text(phone, signUpText(await googleCode(h, accountId)), { chatId: CHAT });
+    const scope = await h.scopeFor(phone);
+    const askedAt = h.clock.now();
+    h.clock.advanceMinutes(3);
+    // Recovered by the provider inside its fifteen minutes, so delivered as a live text: it was
+    // sent a minute before the question went out.
+    const lateYes = eventOf(
+      await h.text(phone, "yes", { chatId: CHAT, sentAt: new Date(askedAt.getTime() - 60_000) }),
+    );
+    expect((await accountRow(h, accountId)).customerId).not.toBe(await customerOf(h, phone));
+    expect(h.messaging.bodies(phone)).not.toContain(GOOGLE_CONNECTED_TEXT);
+    const question = googleQuestionText("sent.early@gmail.com");
+    expect(h.messaging.bodies(phone).filter((body) => body === question)).toHaveLength(2);
+    expect((await accountRow(h, accountId)).askedEventId).toBe(lateYes);
+    // A second try of that YES asks nothing more and is still settled by the gate.
+    const before = h.messaging.bodies(phone).length;
+    const yesMessage = await latestIn(scope);
+    expect(await gateOf(h).check({ scope, eventId: lateYes, message: yesMessage })).toBe("handled");
+    expect(h.messaging.bodies(phone)).toHaveLength(before);
+    expect(h.model.requests).toHaveLength(0);
+
+    // The YES sent after the question asked again ties the account.
+    h.clock.advanceMinutes(1);
+    await h.text(phone, "yes", { chatId: CHAT });
+    expect((await accountRow(h, accountId)).customerId).toBe(await customerOf(h, phone));
+    expect(h.messaging.bodies(phone).slice(-1)).toEqual([GOOGLE_CONNECTED_TEXT]);
+  });
+
+  it("ties nothing to a YES whose sending time the provider did not give, and asks again", async () => {
+    const h = wired();
+    const accountId = await googleAccount(h, "no.time@gmail.com");
+    const phone = newPhone();
+    await h.text(phone, signUpText(await googleCode(h, accountId)), { chatId: CHAT });
+    h.clock.advanceMinutes(2);
+    await h.text(phone, "yes", { chatId: CHAT, sentAt: null });
+    expect((await accountRow(h, accountId)).customerId).not.toBe(await customerOf(h, phone));
+    expect(h.messaging.bodies(phone)).not.toContain(GOOGLE_CONNECTED_TEXT);
+    const question = googleQuestionText("no.time@gmail.com");
+    expect(h.messaging.bodies(phone).filter((body) => body === question)).toHaveLength(2);
+  });
+
   it("ties nothing to a YES to the first of two questions once the second is the current one", async () => {
     const h = byHand();
     const { phone } = await knownBuyer(h);

@@ -1943,6 +1943,7 @@ export async function runScenario(input: {
         channel: "imessage",
         from: file.buyer_number,
         body,
+        sentAt: clock.now().toISOString(),
       });
       return taken.status;
     };

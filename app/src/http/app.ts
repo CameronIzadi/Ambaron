@@ -645,6 +645,8 @@ export function createHttpApp(deps: HttpDeps): Hono {
         channel: input.data.channel ?? "imessage",
         from: input.data.from,
         body: input.data.body,
+        // The stand-in plays the provider, which says when every text was sent (`sent_at`).
+        sentAt: (deps.now ?? (() => new Date()))().toISOString(),
       });
       // The stand-in plays the provider, which lifts its own opt-out block on any text that is
       // not an opt-out keyword. Once for each message: only after the router took it as a new
