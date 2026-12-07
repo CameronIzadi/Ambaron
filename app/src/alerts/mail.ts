@@ -190,7 +190,7 @@ function cardHtml(card: MailCard): string {
   const name = carName(card.car);
   const photo = shownPhoto(card.car);
   const picture = photo
-    ? `<tr><td style="padding:0"><a href="${escapeHtml(card.link)}"><img src="${escapeHtml(photo)}" alt="${escapeHtml(name)}" width="536" style="display:block;width:100%;max-width:536px;height:auto;border:0;border-radius:12px 12px 0 0;background:${LINE}"></a></td></tr>`
+    ? `<tr><td style="padding:0"><a href="${escapeHtml(card.link)}"><img src="${escapeHtml(photo)}" alt="${escapeHtml(name)}" width="574" style="display:block;width:100%;max-width:574px;height:auto;border:0;border-radius:12px 12px 0 0;background:${LINE}"></a></td></tr>`
     : "";
   const lines = cardLines(card)
     .map(
