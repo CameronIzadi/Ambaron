@@ -184,10 +184,18 @@ const redeem = (h: Harness, who: { customerId: string }) =>
   h.ambaron.billing.redeemCredit(who.customerId);
 
 /** A buyer with a live pass who pays for the owner plan, bound to the stand-in's customer. */
-async function payingBuyer(h: Harness) {
+async function payingBuyer(h: Harness, status = "active") {
   const who = await bought(h);
   await setPlan(h, who.scope, "owner_small");
+  await setStatus(h, who.customerId, status);
   return who;
+}
+
+/** Stores the buyer's subscription state, as an applied answer of the provider would. */
+async function setStatus(h: Harness, customerId: string, status: string): Promise<void> {
+  await systemRun(h.ambaron.db, (tx) =>
+    tx.update(billingAccounts).set({ status }).where(eq(billingAccounts.customerId, customerId)),
+  );
 }
 
 /** The value of a balance credit: the smaller plan's quarterly price. */
@@ -612,6 +620,34 @@ describe("redeeming for a buyer who pays", () => {
       redeemedAt: null,
     });
     expect(await grantsOf(h, who.customerId)).toEqual([]);
+  });
+
+  it("makes a balance credit only on an active or trialing subscription, and sends a buyer whose payment failed to change their card first", async () => {
+    const h = harness(database, { script });
+    // Stripe retrying a failed payment: nothing asked, the credit stays open.
+    const retrying = await payingBuyer(h, "past_due");
+    expect(await redeem(h, retrying)).toEqual({ kind: "card_first" });
+    expect(await onlyCredit(h, retrying.customerId)).toMatchObject({
+      redeemStartedAt: null,
+      redeemedAt: null,
+      balanceAttempts: 0,
+    });
+    // Stripe stopped retrying: the buyer is read as Free, and is not given a quarter either.
+    const unpaid = await bought(h);
+    await setStatus(h, unpaid.customerId, "unpaid");
+    expect(await redeem(h, unpaid)).toEqual({ kind: "card_first" });
+    expect(await grantsOf(h, unpaid.customerId)).toEqual([]);
+    // A paid plan in any other state than the two: nothing asked.
+    const odd = await payingBuyer(h, "incomplete");
+    expect(await redeem(h, odd)).toEqual({ kind: "not_reached" });
+    expect(fake(h).balanceAsked).toEqual([]);
+    // Once the card is changed and the subscription is active again, it is made.
+    await setStatus(h, retrying.customerId, "active");
+    expect(await redeem(h, retrying)).toEqual({ kind: "credited", cents: quarterCents(h) });
+    // Trialing is in good standing too.
+    const trialing = await payingBuyer(h, "trialing");
+    expect(await redeem(h, trialing)).toEqual({ kind: "credited", cents: quarterCents(h) });
+    expect(fake(h).balanceAsked).toHaveLength(2);
   });
 
   it("reaches nothing with payments off, and answers none with no credit", async () => {

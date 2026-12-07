@@ -872,6 +872,7 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
         case "credited":
         case "none":
         case "plan_ending":
+        case "card_first":
           return c.redirect(PLAN_DONE, 303);
         case "not_reached":
           return c.html(notReachedPage(), 502);

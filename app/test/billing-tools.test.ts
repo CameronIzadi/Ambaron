@@ -566,7 +566,7 @@ describe("redeem_free_quarter", () => {
         {
           ok: true,
           status: "credited",
-          note: "The buyer already pays for a plan, so the free quarter was put on their account as $29 off their next payment. Tell them so.",
+          note: "The buyer already pays for a plan, so the free quarter was put on their account as $29 that comes off their next bill. Tell them so.",
         },
       ],
       [
@@ -594,6 +594,14 @@ describe("redeem_free_quarter", () => {
         },
       ],
       [
+        { kind: "card_first" },
+        {
+          ok: false,
+          status: "card_first",
+          note: "The buyer's last payment for their plan did not go through, so the free quarter was not used. Tell them to change their card on their account page first, and then start it.",
+        },
+      ],
+      [
         { kind: "not_confirmed" },
         {
           ok: false,
@@ -606,7 +614,7 @@ describe("redeem_free_quarter", () => {
       expect(reportRedeemed(result), result.kind).toEqual(told);
     }
     // A balance credit is said in whole dollars, from the cents code was given.
-    expect(reportRedeemed({ kind: "credited", cents: 4_900 }).note).toContain("$49 off");
+    expect(reportRedeemed({ kind: "credited", cents: 4_900 }).note).toContain("$49 that comes off");
   });
 
   it("redeems for the buyer of the run and no one else, and texts nothing itself", async () => {

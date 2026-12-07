@@ -222,7 +222,7 @@ export function reportRedeemed(result: CreditRedeemed): ToolOutput {
       return {
         ok: true,
         status: "credited",
-        note: `The buyer already pays for a plan, so the free quarter was put on their account as $${(result.cents / 100).toFixed(0)} off their next payment. Tell them so.`,
+        note: `The buyer already pays for a plan, so the free quarter was put on their account as $${(result.cents / 100).toFixed(0)} that comes off their next bill. Tell them so.`,
       };
     case "none":
       return {
@@ -235,6 +235,12 @@ export function reportRedeemed(result: CreditRedeemed): ToolOutput {
         ok: false,
         status: "plan_ending",
         note: "The buyer's paid plan is set to end, so the free quarter was not used. It can be started once the plan has ended, or after they keep their plan on the account page. Tell them so.",
+      };
+    case "card_first":
+      return {
+        ok: false,
+        status: "card_first",
+        note: "The buyer's last payment for their plan did not go through, so the free quarter was not used. Tell them to change their card on their account page first, and then start it.",
       };
     case "not_reached":
       return {

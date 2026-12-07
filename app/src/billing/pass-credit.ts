@@ -10,15 +10,19 @@
 // What redeeming does depends on what the buyer pays now, read from customers.plan:
 // - Free: a plan_grants row of the owner plan for fewer cars, PASS_CREDIT_DAYS long, from now or
 //   from the end of a grant already running. Nothing is asked of the payment provider.
-// - Any paid plan: a credit of the smaller plan's quarterly price on the provider's customer
-//   balance, which Stripe takes off the next invoice it finalises for the customer
+// - Any paid plan on a subscription that is `active` or `trialing`: a credit of the smaller plan's
+//   quarterly price on the provider's customer balance, which Stripe takes off the next invoice it
+//   finalises for the customer, the buyer's next bill
 //   ("Customer invoice balance" on docs.stripe.com, read 2026-12-06: "The invoice balance
 //   automatically applies to the next invoice finalized for the customer"). On the quarterly price
 //   of the smaller plan that is the next quarter free; on any other it is that much off. Chosen
 //   over moving the subscription's next charge with a trial end: one request that changes nothing
 //   about the subscription (its status, its cycle, what the account page reads) and serves every
 //   paid plan alike, the larger one included. A buyer whose plan is set to end is refused, since
-//   the credit would wait for a payment that is not coming.
+//   the credit would wait for a payment that is not coming. A buyer whose payment failed
+//   (`past_due` or `unpaid`) is refused, free or paying, and told to change their card first: on
+//   an invoice Stripe is already retrying, a new balance would miss the bill they were told it
+//   comes off.
 //
 // A balance credit is one request, recorded as an attempt before it is sent (`balance_attempts`,
 // `redeem_started_at`) and sent under that attempt's own key. Its outcome, when not known, is found
@@ -242,6 +246,8 @@ export async function markCreditReminded(tx: Tx, creditId: string): Promise<bool
  * - "none": there is no credit to redeem;
  * - "plan_ending": the buyer pays and their plan is set to end, so a balance credit would wait for
  *   a payment that is not coming: nothing was done;
+ * - "card_first": the buyer's subscription is `past_due` or `unpaid`, so a payment failed: nothing
+ *   was done, and the buyer changes their card first;
  * - "not_reached": the buyer pays and the provider is not connected, holds no customer for them,
  *   or refused the credit, or a read showed that an earlier attempt made nothing: nothing was
  *   done, and the credit is open again while it is still usable;
@@ -254,6 +260,7 @@ export type CreditRedeemed =
   | { kind: "credited"; cents: number }
   | { kind: "none" }
   | { kind: "plan_ending" }
+  | { kind: "card_first" }
   | { kind: "not_reached" }
   | { kind: "not_confirmed" };
 
@@ -271,6 +278,15 @@ export interface CreditDeps {
  * src/billing/stripe.ts, ten seconds), so no request of the attempt can still be on its way.
  */
 export const BALANCE_SETTLE_MINUTES = 10;
+
+/**
+ * The stored states of a subscription whose payment failed: Stripe is retrying it (`past_due`) or
+ * has stopped and may still be owed (`unpaid`). The buyer changes their card first.
+ */
+const CARD_FIRST: ReadonlySet<string> = new Set(["past_due", "unpaid"]);
+
+/** The stored states on which a balance credit is made: a subscription in good standing. */
+const BALANCE_STATES: ReadonlySet<string> = new Set(["active", "trialing"]);
 
 /** What the first step decided, under the buyer's lock. */
 type Step =
@@ -453,6 +469,7 @@ async function firstStep(
         .select({
           providerCustomerId: billingAccounts.providerCustomerId,
           endsAtPeriodEnd: billingAccounts.endsAtPeriodEnd,
+          status: billingAccounts.status,
         })
         .from(billingAccounts)
         .where(
@@ -483,6 +500,12 @@ async function firstStep(
       settled: attempt.settled === true,
     };
   }
+  // A subscription whose payment failed (Stripe retrying it, or stopped retrying and may still be
+  // owed): nothing is started until the card is changed, on a free account too, since an unpaid
+  // subscription is read as Free (docs/billing.md, "What each subscription state means").
+  if (binding && CARD_FIRST.has(binding.status)) {
+    return { kind: "done", result: { kind: "card_first" } };
+  }
   if (buyer.plan === "free") {
     return { kind: "done", result: await grantQuarter(tx, customerId, credit) };
   }
@@ -491,6 +514,12 @@ async function firstStep(
   }
   if (binding.endsAtPeriodEnd) {
     return { kind: "done", result: { kind: "plan_ending" } };
+  }
+  // A balance credit only on a subscription in good standing: Stripe takes the balance off the
+  // next invoice it finalises, so on any other state it would wait or miss the bill the buyer was
+  // told it comes off.
+  if (!BALANCE_STATES.has(binding.status)) {
+    return { kind: "done", result: { kind: "not_reached" } };
   }
   // The attempt is recorded before its request is sent, and its number names its key.
   const [started] = await tx

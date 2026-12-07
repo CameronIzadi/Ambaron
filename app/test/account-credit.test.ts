@@ -11,6 +11,7 @@ import {
   accountPage,
   BILLING_OFF,
   CREDIT_PENDING_LINE,
+  creditCardFirstLine,
   creditLine,
   creditWaitsLine,
   grantLine,
@@ -117,18 +118,18 @@ describe("the free quarter's sentences", () => {
     );
   });
 
-  it("tells a buyer who pays what comes off their next payment, at the smaller plan's quarterly price", () => {
+  it("tells a buyer who pays what comes off their next bill, at the smaller plan's quarterly price", () => {
     expect(creditLine({ date: LAPSES_DATE, paidCents: 2_900 })).toBe(
-      `Your Buying Pass comes with a free quarter of ${planName("owner_small")}. Start it any time until ${LAPSES_DATE}, and $29 comes off your next payment.`,
+      `Your Buying Pass comes with a free quarter of ${planName("owner_small")}. Start it any time until ${LAPSES_DATE}, and $29 comes off your next bill.`,
     );
     expect(creditLine({ date: LAPSES_DATE, paidCents: 3_100 })).toContain(
-      ", and $31 comes off your next payment.",
+      ", and $31 comes off your next bill.",
     );
   });
 
   it("tells a buyer whose plan is set to end that the quarter waits, and how it is taken", () => {
     expect(creditWaitsLine(LAPSES_DATE)).toBe(
-      `Your Buying Pass comes with a free quarter of ${planName("owner_small")}, yours to start until ${LAPSES_DATE}. Keep your plan to take it off your next payment, or start it here once your plan has ended.`,
+      `Your Buying Pass comes with a free quarter of ${planName("owner_small")}, yours to start until ${LAPSES_DATE}. Keep your plan to take it off your next bill, or start it here once your plan has ended.`,
     );
     expect(CREDIT_PENDING_LINE).toBe(
       "Your free quarter from the Buying Pass is being checked. Once it is confirmed, it comes off your next bill.",
@@ -149,15 +150,15 @@ describe("the free quarter on the Plan view", () => {
     for (const billing of [BILLING_OFF, paying({ hasProviderCustomer: false })]) {
       const html = accountPage(view({ plan: { ...FREE, credit: OPEN }, billing }));
       expect(blockLine(html, creditLine({ date: LAPSES_DATE, paidCents: undefined }))).toBe(true);
-      expect(html).not.toContain("comes off your next payment");
+      expect(html).not.toContain("comes off your next bill");
       expect(html).toContain(START_FORM);
     }
   });
 
-  it("offers a buyer who pays the $29 off their next payment, with the same button", () => {
+  it("offers a buyer who pays the $29 off their next bill, with the same button", () => {
     const html = accountPage(view({ plan: { ...PAID, credit: OPEN }, billing: paying() }));
     expect(blockLine(html, creditLine({ date: LAPSES_DATE, paidCents: 2_900 }))).toBe(true);
-    expect(html).toContain(", and $29 comes off your next payment.");
+    expect(html).toContain(", and $29 comes off your next bill.");
     expect(html).toContain(START_FORM);
     // The figure is the smaller plan's quarterly price as the settings give it.
     const dearer = accountPage(
@@ -170,7 +171,7 @@ describe("the free quarter on the Plan view", () => {
         billing: paying(),
       }),
     );
-    expect(dearer).toContain(", and $31 comes off your next payment.");
+    expect(dearer).toContain(", and $31 comes off your next bill.");
   });
 
   it("tells a buyer whose paid plan is set to end that the quarter waits, with no button", () => {
@@ -181,7 +182,23 @@ describe("the free quarter on the Plan view", () => {
     expect(html).not.toContain('action="/account/plan/free-quarter"');
   });
 
-  it("says the quarter is being taken off the next payment while that is pending, with no button", () => {
+  it("tells a buyer whose last payment failed to change their card first, with no button, free or paying", () => {
+    expect(creditCardFirstLine(LAPSES_DATE)).toBe(
+      `Your Buying Pass comes with a free quarter of ${planName("owner_small")}, yours to start until ${LAPSES_DATE}. Your last payment did not go through, so change your card first, then start it here.`,
+    );
+    for (const [plan, status] of [
+      [PAID, "past_due"],
+      [FREE, "unpaid"],
+    ] as const) {
+      const html = accountPage(
+        view({ plan: { ...plan, credit: OPEN }, billing: paying({ status }) }),
+      );
+      expect(blockLine(html, creditCardFirstLine(LAPSES_DATE)), status).toBe(true);
+      expect(html, status).not.toContain('action="/account/plan/free-quarter"');
+    }
+  });
+
+  it("says the quarter is being checked while that is pending, with no button", () => {
     for (const plan of [
       { ...PAID, credit: PENDING },
       { ...FREE, credit: PENDING },
