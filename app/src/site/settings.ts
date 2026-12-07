@@ -98,6 +98,13 @@ export function counted(count: number, one: string, many: string): string {
   return `${inWords(count)} ${count === 1 ? one : many}`;
 }
 
+/** "one saved search", "up to five saved searches": the pricing page's words and the terms'. */
+export function savedSearches(count: number): string {
+  return count === 1
+    ? "one saved search"
+    : `up to ${counted(count, "saved search", "saved searches")}`;
+}
+
 /** "once a day", "twice a day", "3 times a day". */
 export function timesADay(count: number): string {
   if (count === 1) {

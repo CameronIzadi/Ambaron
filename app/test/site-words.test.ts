@@ -145,8 +145,8 @@ describe("the figures a setting decides", () => {
 
     const terms = await read("/terms");
     for (const figure of [
-      "Free: checks of dealer quotes and repair estimates on the web; up to four vehicles, with recall and renewal alerts by email; two saved searches, two checks a day, with alerts by email",
-      `${planName("owner_small")}, $31 every 3 months or $95 a year, for one to three vehicles: everything in Free, plus texting Ambaron from any phone, 90 texts a month`,
+      "Free: checks of dealer quotes and repair estimates on the web; up to four vehicles, with recall and renewal alerts by email; up to two saved searches, checked twice a day, with alerts by email",
+      `${planName("owner_small")}, $31 every 3 months or $95 a year, for one to three vehicles: everything in Free, plus texting Ambaron from any phone, 90 texts a month; calls to repair shops for competing quotes; recall parts checks and booking; loan and insurance checks; up to four saved searches, checked 3 times a day;`,
       `${planName("owner_household")}, $55 every 3 months or $160 a year, for four to seven vehicles:`,
       "The Buying Pass, $129 once:",
       "The Buying Pass is one payment of $129",
