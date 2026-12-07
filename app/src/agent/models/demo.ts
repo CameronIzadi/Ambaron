@@ -178,7 +178,8 @@ export class DemoModel implements ModelClient {
     }
 
     // "Compare the 2023 CR-V and the 2019 CR-V side by side": code texts the two cars side by
-    // side on Plus, and the Plus offer on the free plan. The stand-in types no figure of either.
+    // side on a paid plan, and tells the model it is a paid plan's on the free plan. The stand-in
+    // types no figure of either.
     const compared = /\bcompare the (\d{4}) ([\w-]+) and the (\d{4}) ([\w-]+)\b/i.exec(text);
     if (offered.has("compare_cars") && compared) {
       const shown = listOf(known.cars_shown_recently);
@@ -218,9 +219,9 @@ export class DemoModel implements ModelClient {
       }
     }
 
-    // "Can I get Plus?": code texts the price and the link.
-    if (offered.has("upgrade_to_plus") && /\b(?:plus|upgrade)\b/i.test(text)) {
-      return { toolCalls: [toolCall("upgrade_to_plus", {})] };
+    // "Start my free quarter": the Buying Pass's free quarter, which code checks and starts.
+    if (offered.has("redeem_free_quarter") && /\bfree quarter\b/i.test(text)) {
+      return { toolCalls: [toolCall("redeem_free_quarter", {})] };
     }
 
     // "Any news on my search?": code texts the news itself, so there is nothing to add here.

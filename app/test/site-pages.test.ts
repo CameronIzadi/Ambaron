@@ -61,9 +61,12 @@ PRIVATE_GETS.push(`/dealer-stop/${"x".repeat(43)}`);
 PRIVATE_GETS.push("/waitlist", "/waitlist/leave");
 // The plan's two GETs. Without a session the card page is an ordinary private answer (a redirect
 // to sign in): only the card page itself, behind a session, carries the card class's header.
-PRIVATE_GETS.push("/account/plus/done", "/account/card");
+PRIVATE_GETS.push("/account/plan/done", "/account/card");
 // "Delete my data": without a session, a redirect to sign in, with the private class's headers.
 PRIVATE_GETS.push("/account/delete");
+// The Cars view (docs/vehicles.md, "The page") and its model step: without a session, a redirect to
+// sign in, with the private class's headers.
+PRIVATE_GETS.push("/account/vehicles", "/account/vehicles/add");
 // The free check's result and share page (docs/check.md): a check that is not there is the site's
 // not-found page, with the private class's headers.
 PRIVATE_GETS.push("/check/r/00000000-0000-4000-8000-000000000000", `/c/${"x".repeat(43)}`);
@@ -89,7 +92,8 @@ const PRIVATE_POSTS = [
   "/account/plan/cancel",
   "/account/plan/cancel-now",
   "/account/plan/resume",
-  "/account/plus",
+  "/account/plan/checkout",
+  "/account/plan/free-quarter",
   "/account/card/done",
   // Google sign-in's one form of the account page, Disconnect: with Google off (as here), the
   // ordinary 404. Connect Google is a link to the start route, a GET.
@@ -99,6 +103,11 @@ const PRIVATE_POSTS = [
   "/account/delete/sign-in",
   "/waitlist",
   "/waitlist/leave",
+  // The Cars view's forms: look a VIN up, keep its car, keep a typed car, remove one.
+  "/account/vehicles/vin",
+  "/account/vehicles/vin/confirm",
+  "/account/vehicles/add",
+  "/account/vehicles/remove",
 ];
 
 /** What each form on a fixed path answers an empty form with no session with; any other, 404. */
@@ -112,10 +121,15 @@ const NO_SESSION_STATUS: Record<string, number> = {
   "/account/plan/cancel": 303,
   "/account/plan/cancel-now": 303,
   "/account/plan/resume": 303,
-  "/account/plus": 303,
+  "/account/plan/checkout": 303,
+  "/account/plan/free-quarter": 303,
   "/account/card/done": 303,
   "/account/delete": 303,
   "/account/delete/sign-in": 303,
+  "/account/vehicles/vin": 303,
+  "/account/vehicles/vin/confirm": 303,
+  "/account/vehicles/add": 303,
+  "/account/vehicles/remove": 303,
   "/waitlist": 400,
   "/waitlist/leave": 400,
 };
@@ -126,10 +140,15 @@ const NO_SESSION_GOES: Record<string, string> = {
   "/account/plan/cancel": "/signin",
   "/account/plan/cancel-now": "/signin",
   "/account/plan/resume": "/signin",
-  "/account/plus": "/signin",
+  "/account/plan/checkout": "/signin",
+  "/account/plan/free-quarter": "/signin",
   "/account/card/done": "/signin",
   "/account/delete": "/signin",
   "/account/delete/sign-in": "/signin",
+  "/account/vehicles/vin": "/signin",
+  "/account/vehicles/vin/confirm": "/signin",
+  "/account/vehicles/add": "/signin",
+  "/account/vehicles/remove": "/signin",
 };
 
 function form(fields: Record<string, string>): RequestInit {
@@ -612,7 +631,7 @@ describe("a private page as served", () => {
 // names itself; nothing in the request chooses it. A form of the account goes back to the view it is
 // on: the switch to Privacy, Sign out and Disconnect to Account, and the plan's forms to Plan.
 describe("a form refused as from another site", () => {
-  const ACCOUNT_VIEWS = ["/account", "/account/details", "/account/privacy"];
+  const ACCOUNT_VIEWS = ["/account", "/account/vehicles", "/account/details", "/account/privacy"];
   const BACK: Record<string, string> = {
     "/signup": "/signup",
     "/signin": "/signin",
@@ -622,11 +641,16 @@ describe("a form refused as from another site", () => {
     "/account/plan/cancel": "/account",
     "/account/plan/cancel-now": "/account",
     "/account/plan/resume": "/account",
-    "/account/plus": "/account",
+    "/account/plan/checkout": "/account",
+    "/account/plan/free-quarter": "/account",
     "/account/card/done": "/account",
     "/account/google/disconnect": "/account/details",
     "/account/delete": "/account/details",
     "/account/delete/sign-in": "/account/details",
+    "/account/vehicles/vin": "/account/vehicles",
+    "/account/vehicles/vin/confirm": "/account/vehicles",
+    "/account/vehicles/add": "/account/vehicles",
+    "/account/vehicles/remove": "/account/vehicles",
     "/pilot/state": "/",
     [`/join/${"x".repeat(43)}`]: "/",
     "/calculator": "/calculator",
@@ -863,6 +887,7 @@ describe("the home page's words", () => {
       "average saved",
       'method="dialog"',
       "With Plus, at $20 a month",
+      "Ambaron Plus",
     ]) {
       expect(html, word).not.toContain(word);
     }
@@ -884,11 +909,23 @@ describe("the home page's words", () => {
 });
 
 describe("the pricing page", () => {
-  it("states the three prices and the pass as a product, with no not-on-sale line", async () => {
+  it("states the plans' prices and the pass as a product, with no not-on-sale line", async () => {
     const { html } = await page("/pricing");
     expect(html).toContain('<span class="kt-pricing__fig">$0</span>');
-    expect(html).toContain('<span class="kt-pricing__fig">$20</span>');
-    expect(html).toContain('<span class="kt-pricing__fig">$199</span>');
+    // The month leads on both paid cards alike, with what is billed under it (the lead's decision of
+    // 7 December, from the study of five companies' pricing pages).
+    expect(html).toContain(
+      '<span class="kt-pricing__fig">$10</span> <span class="kt-pricing__unit">/month</span> <span class="kt-pricing__alt">billed $30 every 3 months, or $90 a year (save 25%)</span>',
+    );
+    expect(html).toContain(
+      '<span class="kt-pricing__fig">$17</span> <span class="kt-pricing__unit">/month</span> <span class="kt-pricing__alt">billed $50 every 3 months, or $150 a year (save 25%)</span>',
+    );
+    expect(html).toContain('<span class="kt-pricing__fig">$100</span>');
+    expect(html).toContain(
+      '<span class="kt-pricing__fig">$20</span> <span class="kt-pricing__unit">/vehicle/month</span> <span class="kt-pricing__alt">5-vehicle minimum</span>',
+    );
+    // The $20-a-month Plus of November is retired, and the placeholder names of 6 December are gone.
+    expect(html).not.toMatch(/\$20 a month|\$199\b|Garage|Individual/);
     // The owner, 2 December 2026: the pricing page too is written for the product as designed.
     expect(html).not.toMatch(
       /not on sale|opens first|as planned|is planned for|would then|It would be/i,
@@ -916,8 +953,10 @@ describe("the pricing page", () => {
       '<a class="kt-nav__top" href="/pricing" aria-current="page">Pricing</a>',
     );
     expect(html).toContain('<a class="btn btn--sm" href="/signup">Get started</a>');
+    // The bar's, Free's, the Buying Pass's and the closing's: the owner plan's cards draw none while
+    // it is not on sale (OWNER_SALES, off here), and say nothing of why.
     const buttons = html.match(/<a class="btn [^"]*" href="[^"]*">/g) ?? [];
-    expect(buttons.length).toBeGreaterThanOrEqual(5);
+    expect(buttons.length).toBeGreaterThanOrEqual(4);
     for (const button of buttons) {
       expect(button).toMatch(/href="\/signup">$/);
     }
@@ -1138,6 +1177,7 @@ describe("the card page", () => {
       status: "active",
       endsAtPeriodEnd: false,
       periodEndsAt: new Date("2026-12-28T15:00:00Z"),
+      term: "quarter",
       cardForm: true,
       checking: false,
     }),
@@ -1145,7 +1185,8 @@ describe("the card page", () => {
     cancelNow: async () => "refused",
     resume: async () => "not_confirmed",
     refresh: async () => true,
-    plusCheckout: async () => ({ kind: "failed" }),
+    planCheckout: async () => ({ kind: "failed" }),
+    redeemCredit: async () => ({ kind: "none" }),
     cardSetup: async () => ({
       kind: "ready",
       setupId: SETUP,
@@ -1199,14 +1240,20 @@ describe("the card page", () => {
       views[path] = html;
     }
     // The plan says in one line how a search is changed, since the buyer has one.
-    expect(views["/account"]).toContain("To change or stop a search, text Ambaron.");
-    const token = String(/name="form" value="([0-9a-f]{64})"/.exec(String(views["/account"]))?.[1]);
+    expect(views["/account"]).toContain("To change, pause or stop a search, open your searches.");
+    // The Plan view of a buyer on Free draws no form while the owner plan is not on sale: the
+    // session's form token is read from the Privacy view's switch.
+    const token = String(
+      /name="form" value="([0-9a-f]{64})"/.exec(String(views["/account/privacy"]))?.[1],
+    );
+    expect(token).toMatch(/^[0-9a-f]{64}$/);
 
     // Every answer of the plan's forms, signed in, is a private page with no script.
     for (const [path, fields] of [
       ["/account/plan/cancel", {}],
       ["/account/plan/resume", {}],
-      ["/account/plus", {}],
+      ["/account/plan/checkout", { plan: "owner_small", term: "quarter" }],
+      ["/account/plan/free-quarter", {}],
       ["/account/card/done", { setup: SETUP }],
     ] as const) {
       const response = await app.request(path, {
@@ -1241,7 +1288,7 @@ describe("the card page", () => {
     // Nothing of the buyer's: no phone digits, no email, no search, no plan line.
     expect(html).not.toContain(phone.slice(-4));
     expect(html).not.toMatch(
-      /card-page@example\.com|Honda|CR-V|33101|saved search|Ambaron Free|Ambaron Plus/,
+      /card-page@example\.com|Honda|CR-V|33101|saved search|Ambaron Free|Ambaron Plus|Garage/,
     );
     // The only values written into it are the session's form token and the set-up's id, secret
     // and the publishable key.
@@ -1275,6 +1322,7 @@ describe("the Google sign-in pages", () => {
       status: "none",
       endsAtPeriodEnd: false,
       periodEndsAt: undefined,
+      term: null,
       cardForm: false,
       checking: false,
     }),
@@ -1282,7 +1330,8 @@ describe("the Google sign-in pages", () => {
     cancelNow: async () => "off",
     resume: async () => "off",
     refresh: async () => true,
-    plusCheckout: async () => ({ kind: "off" }),
+    planCheckout: async () => ({ kind: "off" }),
+    redeemCredit: async () => ({ kind: "none" }),
     cardSetup: async () => ({ kind: "off" }),
     applyCard: async () => "off",
   };
@@ -1311,6 +1360,8 @@ describe("the Google sign-in pages", () => {
       baseUrl: "https://ambaron.test",
       plans,
       google,
+      // Every buyer here may text, so a Google account with no phone is offered "One step left".
+      mayTextFor: async () => true,
     });
     return site;
   }
@@ -1332,7 +1383,7 @@ describe("the Google sign-in pages", () => {
     const sessionId = String((await h.ambaron.account.session(cookie.split("=")[1]))?.id);
     const accountOf = vi.spyOn(h.ambaron.account, "googleAccountOf");
     // A Google account that has not texted yet, signed in by the account's own service: its
-    // session opens "One step left" at /account.
+    // session opens "One step left" at /account/phone.
     const fresh = await h.ambaron.account.googleSignIn({
       sub: "2098765",
       email: "lin.maya@gmail.com",
@@ -1372,7 +1423,7 @@ describe("the Google sign-in pages", () => {
       {
         label: "one step left",
         google: door({}),
-        path: "/account",
+        path: "/account/phone",
         status: 200,
         cookie: googleCookie,
       },

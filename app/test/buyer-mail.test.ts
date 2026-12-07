@@ -4,6 +4,7 @@
 
 import { describe, expect, it } from "vitest";
 import {
+  mailHeaderFault,
   SIGN_IN_MAIL_IGNORE_LINE,
   SIGN_IN_MAIL_LIFE_LINE,
   SIGN_IN_MAIL_SUBJECT,
@@ -202,5 +203,70 @@ describe("the stand-in", () => {
     expect(fake.asked).toHaveLength(4);
     expect(fake.sent).toEqual([MAIL]);
     expect(fake.lastCode("someone@example.org")).toBeUndefined();
+  });
+});
+
+describe("an alert email through SES: an HTML part and headers", () => {
+  const ALERT = {
+    to: TO,
+    subject: "New cars for your search",
+    text: "Two new cars match.",
+    html: "<p>Two new cars match.</p>",
+    headers: [
+      { name: "List-Unsubscribe", value: "<https://ambaron.ai/mail-stop/abc>" },
+      { name: "List-Unsubscribe-Post", value: "List-Unsubscribe=One-Click" },
+    ],
+  };
+
+  it("sends the text and the HTML as the two bodies, and the headers in Simple.Headers", async () => {
+    const { calls, fetch } = stubFetch({
+      status: 200,
+      body: JSON.stringify({ MessageId: SES_ID }),
+    });
+    expect(await sender(fetch).send(ALERT)).toEqual({ status: "sent", ref: SES_ID });
+    expect(calls).toHaveLength(1);
+    expect(JSON.parse(calls[0]?.body ?? "").Content).toEqual({
+      Simple: {
+        Subject: { Data: "New cars for your search", Charset: "UTF-8" },
+        Body: {
+          Text: { Data: "Two new cars match.", Charset: "UTF-8" },
+          Html: { Data: "<p>Two new cars match.</p>", Charset: "UTF-8" },
+        },
+        Headers: [
+          { Name: "List-Unsubscribe", Value: "<https://ambaron.ai/mail-stop/abc>" },
+          { Name: "List-Unsubscribe-Post", Value: "List-Unsubscribe=One-Click" },
+        ],
+      },
+    });
+  });
+
+  it("offers SES nothing when a header breaks its rules, and says failed with code 0", async () => {
+    const wrong = [
+      [{ name: "List:Unsubscribe", value: "x" }],
+      [{ name: "", value: "x" }],
+      [{ name: "X-One", value: "" }],
+      [{ name: "X-One", value: "line\nbreak" }],
+      [{ name: "X-One", value: "café" }],
+      [{ name: "X-One", value: "a".repeat(996) }],
+      [{ name: "X".repeat(127), value: "a" }],
+      [{ name: "X".repeat(100), value: "a".repeat(897) }],
+      Array.from({ length: 16 }, (_, at) => ({ name: `X-${at}`, value: "a" })),
+    ];
+    for (const headers of wrong) {
+      const { calls, fetch } = stubFetch({
+        status: 200,
+        body: JSON.stringify({ MessageId: SES_ID }),
+      });
+      expect(await sender(fetch).send({ ...ALERT, headers })).toEqual({
+        status: "failed",
+        httpStatus: 0,
+        code: 0,
+        account: false,
+      });
+      expect(calls).toHaveLength(0);
+    }
+    const fifteen = Array.from({ length: 15 }, (_, at) => ({ name: `X-${at}`, value: "a" }));
+    expect(mailHeaderFault(fifteen)).toBeUndefined();
+    expect(mailHeaderFault([{ name: "X".repeat(100), value: "a".repeat(896) }])).toBeUndefined();
   });
 });

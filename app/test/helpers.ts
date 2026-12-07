@@ -178,6 +178,11 @@ export interface Harness {
       health?: ChatHealth;
       /** Marks the text as recovered late by the provider, sent at `sentAt` when given. */
       late?: { sentAt?: Date };
+      /**
+       * When the provider says a live text was sent: the clock's time unless given, and none at
+       * all when null, as a delivery whose `sent_at` cannot be read.
+       */
+      sentAt?: Date | null;
     },
   ): Promise<IngestResult>;
   /** The scope of the customer who owns this phone number. */
@@ -225,6 +230,12 @@ export function harness(
      * first, and the provider's Retry-After gets a tenth on top.
      */
     retrySpread?: () => number;
+    /**
+     * Whether a customer may text Ambaron (src/account/members-gate.ts). Left out, everyone may, so
+     * the many tests of a buyer's conversation run as they did before texting was for members.
+     * "wired" leaves the app's own answer from the plans (src/billing/standing.ts, textingIn).
+     */
+    mayTextFor?: ((customerId: string) => Promise<boolean>) | "wired";
   } = {},
 ): Harness {
   const clock = new ManualClock();
@@ -261,6 +272,9 @@ export function harness(
     ...(options.dealerOutreach ? { dealerOutreach: options.dealerOutreach } : {}),
     ...(options.googleFetch ? { googleFetch: options.googleFetch } : {}),
     retrySpread: options.retrySpread ?? (() => 0.5),
+    ...(options.mayTextFor === "wired"
+      ? {}
+      : { mayTextFor: options.mayTextFor ?? (async () => true) }),
   });
   if (!ambaron.fakes) {
     throw new Error("the test harness expects the stand-in providers");
@@ -291,7 +305,9 @@ export function harness(
               late: true,
               ...(textOptions.late.sentAt ? { sentAt: textOptions.late.sentAt.toISOString() } : {}),
             }
-          : {}),
+          : textOptions.sentAt === null
+            ? {}
+            : { sentAt: (textOptions.sentAt ?? clock.now()).toISOString() }),
       });
       if (textOptions.health && textOptions.chatId) {
         await ambaron.recordChatHealth({ chatId: textOptions.chatId, ...textOptions.health });

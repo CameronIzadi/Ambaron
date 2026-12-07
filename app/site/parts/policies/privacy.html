@@ -80,7 +80,7 @@
           <li><strong>Visor</strong>, the listings provider: the details of your search, with its ZIP code and distance, and a car's VIN when Ambaron checks that car again. Nothing that names you: not your number, not your email address, and not the wishes you wrote in your own words.</li>
           <li><strong>Stripe</strong>, the payment provider: an internal id that is not your name, number or email address, Stripe's own reference to you, and the plan you chose. You type your card details on Stripe's own page, or into Stripe's own fields on your account's card page. That one page loads Stripe's script, so Stripe sees your browser's request for it, as any site you open does.</li>
           <li><strong>Google</strong>, if you use "Continue with Google" or "Connect Google": your browser goes to Google to sign in. If you finish there, Google tells Ambaron your email address, whether it vouches for the address, and its own reference number for your Google account. Ambaron keeps those three from then on, before you have texted it, and nothing else of your Google account: no name, no picture, no contacts and no token. If you never text Ambaron, they are deleted after every sign-in with that Google account has ended; a sign-in ends when you sign out, <span data-period="session-life">30 days</span> after it began, or after <span data-period="session-idle">14 days</span> unused. No page of Ambaron's loads anything from Google.</li>
-          <li><strong>The National Highway Traffic Safety Administration</strong>, for recall flags on Plus when they are switched on: a car's make, model and model year, and nothing about you.</li>
+          <li><strong>The National Highway Traffic Safety Administration</strong>, for recall flags on {{owner-names}} when they are switched on: a car's make, model and model year, and nothing about you.</li>
           <li><strong>Render and Neon</strong>, which will host Ambaron's server and its database.</li>
           <li><strong>Amazon Web Services</strong>, to send and receive email with dealers for a buyer with a Buying Pass.</li>
         </ul>
@@ -137,14 +137,14 @@
           <li><strong>HELP.</strong> Text HELP for a short note on who Ambaron is and how to stop.</li>
           <li><strong>Your searches.</strong> Ask in a text to pause, resume or end a search.</li>
           <li><strong>The switch</strong> on your <a class="kt-link" href="{{switch-page}}">account page</a>, described above.</li>
-          <li><strong>Plus.</strong> Cancel it on your account page. Texting "manage plan" gets you a sign-in link to it.</li>
+          <li><strong>Your plan.</strong> Cancel it on your account page. Texting "manage plan" gets you a sign-in link to it.</li>
           <li><strong>Signing out</strong>, from your account page, ends the session in that browser.</li>
         </ul>
       </section>
 
       <section class="kt-legal__sec" id="delete" aria-labelledby="delete-h">
         <h2 class="kt-legal__h" id="delete-h">Deleting your account</h2>
-        <p>You can delete your account from your account page: choose Delete my data and type DELETE to confirm. If you last signed in more than <span data-period="delete-fresh">15 minutes</span> before, you are first asked to sign in again, with a new sign-in link texted to your phone. Texting "delete my data" to Ambaron also gets you a sign-in link to that page. Your data is deleted at once from the running system, and is gone from backups and logs within 30 days. If the payment provider cannot be reached at that moment, your account is closed at once and the deletion finishes as soon as the provider answers. It cannot be undone. A Plus plan ends with the account, and the rest of its month is not refunded.</p>
+        <p>You can delete your account from your account page: choose Delete my data and type DELETE to confirm. If you last signed in more than <span data-period="delete-fresh">15 minutes</span> before, you are first asked to sign in again, with a new sign-in link texted to your phone. Texting "delete my data" to Ambaron also gets you a sign-in link to that page. Your data is deleted at once from the running system, and is gone from backups and logs within 30 days. If the payment provider cannot be reached at that moment, your account is closed at once and the deletion finishes as soon as the provider answers. It cannot be undone. A paid plan ends with the account, and the rest of its 3 months or its year is not refunded.</p>
         <p>Some things stay after a deletion:</p>
         <ul class="kt-legal__list">
           <li>a one-way hash of your phone number, made with a secret key, for 30 days, as the record that the deletion happened;</li>

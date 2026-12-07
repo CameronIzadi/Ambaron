@@ -210,9 +210,14 @@ describe("asking for a code and signing in with it", () => {
     expect(answer.kind).toBe("session");
     const secret = answer.kind === "session" ? answer.secret : "";
     const visitor = await h.ambaron.account.visitor(secret);
-    expect(visitor).toMatchObject({ kind: "account", email: clean, via: "email" });
+    expect(visitor).toMatchObject({ kind: "buyer", session: { via: "email" } });
     const account = await accountWithProved(h, email);
-    expect(account).toMatchObject({ customerId: null, provedEmail: clean });
+    // The account's own customer, made with it, is the buyer the session opens; no phone yet.
+    expect(account).toMatchObject({
+      customerId: visitor?.session.customerId,
+      connectedAt: null,
+      provedEmail: clean,
+    });
 
     // Once: the same code again opens nothing, and the page has no request to show.
     expect(await h.ambaron.email.redeem({ cookie, code })).toEqual({ kind: "over" });
@@ -230,7 +235,7 @@ describe("asking for a code and signing in with it", () => {
     const answer = await h.ambaron.email.redeem({ cookie: second, code: codeFor(h, email) });
     expect(answer.kind).toBe("session");
     const visitor = await h.ambaron.account.visitor(answer.kind === "session" ? answer.secret : "");
-    expect(visitor?.kind === "account" ? visitor.accountId : undefined).toBe(made?.id);
+    expect(visitor?.accountId ?? undefined).toBe(made?.id);
   });
 
   it("mails a code asked for with capitals to the folded address, and it opens that address's account", async () => {
@@ -256,7 +261,7 @@ describe("asking for a code and signing in with it", () => {
     const answer = await h.ambaron.email.redeem({ cookie, code: codeFor(h, folded) });
     expect(answer.kind).toBe("session");
     const visitor = await h.ambaron.account.visitor(answer.kind === "session" ? answer.secret : "");
-    expect(visitor?.kind === "account" ? visitor.accountId : undefined).toBe(made?.id);
+    expect(visitor?.accountId ?? undefined).toBe(made?.id);
   });
 
   it("answers an address that is not one with not_an_address, mailing and storing nothing", async () => {
@@ -560,9 +565,7 @@ describe("one account for both ways in", () => {
     const cookie = cookieOf(await askSignIn(h, email));
     const answer = await h.ambaron.email.redeem({ cookie, code: codeFor(h, email) });
     const visitor = await h.ambaron.account.visitor(answer.kind === "session" ? answer.secret : "");
-    expect(visitor?.kind === "account" ? visitor.accountId : "none").toBe(
-      googleVisitor?.kind === "account" ? googleVisitor.accountId : "other",
-    );
+    expect(visitor?.accountId ?? "none").toBe(googleVisitor?.accountId ?? "other");
   });
 
   it("makes a second account for an address Google is not authoritative for", async () => {
@@ -580,10 +583,10 @@ describe("one account for both ways in", () => {
     const cookie = cookieOf(await askSignIn(h, email));
     const answer = await h.ambaron.email.redeem({ cookie, code: codeFor(h, email) });
     const visitor = await h.ambaron.account.visitor(answer.kind === "session" ? answer.secret : "");
-    expect(visitor?.kind).toBe("account");
-    expect(visitor?.kind === "account" ? visitor.accountId : undefined).not.toBe(
-      googleVisitor?.kind === "account" ? googleVisitor.accountId : undefined,
-    );
+    expect(visitor?.kind).toBe("buyer");
+    expect(visitor?.accountId).toBeDefined();
+    expect(visitor?.accountId).not.toBe(googleVisitor?.accountId);
+    expect(visitor?.session.customerId).not.toBe(googleVisitor?.session.customerId);
   });
 
   it("answers closed for an account whose buyer's deletion has closed the door", async () => {

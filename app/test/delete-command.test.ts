@@ -57,7 +57,7 @@ function lastLink(t: Harness, phone: string): string {
 
 describe("delete my data, texted", () => {
   /** Three texts a month and two of grace, so that a test does not need thirty-five texts. */
-  const SMALL = { TEXTS_PER_MONTH_FREE: "3", TEXTS_GRACE_FREE: "2" };
+  const SMALL = { TEXTS_PER_MONTH_PAID: "3", TEXTS_GRACE_PAID: "2" };
 
   async function texts(t: Harness, phone: string, bodies: string[]): Promise<void> {
     for (const body of bodies) {

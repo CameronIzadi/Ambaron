@@ -10,7 +10,7 @@ import {
   DELETE_FAILED_SENTENCE,
   DELETE_HAPPENS_CLOSED,
   DELETE_HAPPENS_FREE,
-  DELETE_HAPPENS_PLUS,
+  DELETE_HAPPENS_PAID,
   DELETE_HAPPENS_ROWS,
   DELETE_LEAD,
   DELETE_PATH,
@@ -95,7 +95,7 @@ function everyPage(): { name: string; html: string }[] {
       name: "delete page",
       html: deletePage({
         formToken: NASTY,
-        plan: "plus",
+        plan: "owner_small",
         wrongWord: true,
         who: { email: `${NASTY}@example.com`, maskedPhone: NASTY },
       }),
@@ -152,7 +152,7 @@ describe("every page of Delete my data", () => {
     }
     const page = deletePage({
       formToken: NASTY,
-      plan: "plus",
+      plan: "owner_household",
       who: { email: `${NASTY}@example.com`, maskedPhone: NASTY },
     });
     expect(page).toContain(`<input type="hidden" name="form" value="${ESCAPED}">`);
@@ -202,18 +202,22 @@ describe("the page before the button", () => {
   });
 
   it("says what happens with the line about the buyer's own plan, and what is not deleted", () => {
-    const plus = deletePage({ formToken: TOKEN, plan: "plus" });
+    const paid = (["owner_small", "owner_household", "fleet"] as const).map((plan) =>
+      deletePage({ formToken: TOKEN, plan }),
+    );
     const free = deletePage({ formToken: TOKEN, plan: "free" });
-    for (const html of [plus, free]) {
+    for (const html of [...paid, free]) {
       expect(html).toContain(`<p class="kt-account__lead">${DELETE_LEAD}</p>`);
       expect(html).toContain(`<li>${escapeHtml(DELETE_HAPPENS_CLOSED)}</li>`);
       expect(html).toContain(`<li>${escapeHtml(DELETE_HAPPENS_ROWS)}</li>`);
       expect(html).toContain('<a class="kt-link" href="/privacy#delete">');
     }
-    expect(plus).toContain(`<li>${escapeHtml(DELETE_HAPPENS_PLUS)}</li>`);
-    expect(plus).not.toContain(escapeHtml(DELETE_HAPPENS_FREE));
+    for (const html of paid) {
+      expect(html).toContain(`<li>${escapeHtml(DELETE_HAPPENS_PAID)}</li>`);
+      expect(html).not.toContain(escapeHtml(DELETE_HAPPENS_FREE));
+    }
     expect(free).toContain(`<li>${escapeHtml(DELETE_HAPPENS_FREE)}</li>`);
-    expect(free).not.toContain(escapeHtml(DELETE_HAPPENS_PLUS));
+    expect(free).not.toContain(escapeHtml(DELETE_HAPPENS_PAID));
   });
 
   it("posts the typed word with the form token to its own path, and says nothing was deleted only after a wrong word", () => {

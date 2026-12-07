@@ -14,9 +14,10 @@ import { systemRun } from "../db/scope.js";
 import { isClosing, notClosing } from "../deletion/closing.js";
 import type { PlanSettings } from "./entitlements.js";
 import { PaymentsError, type PresentState } from "./payments.js";
+import { type PlanTerm, readPlanTerm } from "./prices.js";
 import { readStoredStatus, type StoredStatus } from "./status.js";
 import type { BillingBuyer, ProviderChange } from "./types.js";
-import { backToFreeText, nowPlusText } from "./wording.js";
+import { backToFreeText, nowPaidText } from "./wording.js";
 
 /**
  * The key of the text that tells the buyer of one change of plan: the plan they were on and
@@ -114,7 +115,7 @@ export async function claimLookup(
  * text that tells the buyer, all or none. Only the answer of the latest ask started is
  * applied: when `lookup_seq` has moved on since this ask started, the answer is dropped and
  * nothing is cleared, since the later ask applies its own or leaves its own obligation. A
- * text is written only when the plan really changed, so two answers that both say "plus"
+ * text is written only when the plan really changed, so two answers that both name one plan
  * send one, and an event and a later pass that apply the same change send one between them
  * (`planTextKey`).
  */
@@ -198,6 +199,8 @@ export async function applyPlanChange(
       // never shows the end of one subscription beside the state of another.
       endsAtPeriodEnd: present.endsAtPeriodEnd,
       periodEndsAt: present.periodEndsAt,
+      // The term of the plan's price, from the same answer: null while it gives no plan.
+      planTerm: present.plan === "free" ? null : (present.term ?? null),
       reconcileDueAt: null,
       updatedAt: now,
     };
@@ -234,7 +237,9 @@ export async function applyPlanChange(
       payload: {
         conversationId: input.conversationId,
         body:
-          present.plan === "plus" ? nowPlusText(input.settings) : backToFreeText(input.settings),
+          present.plan === "free"
+            ? backToFreeText(input.settings)
+            : nowPaidText(present.plan, input.settings),
         notice: true,
       },
       status: "approved",
@@ -429,8 +434,10 @@ export async function bindProviderCustomer(
       // none of its checkouts or card set-ups: their ids mean nothing to the new provider.
       endsAtPeriodEnd: false,
       periodEndsAt: null,
-      plusCheckoutId: null,
-      plusCheckoutExpiresAt: null,
+      planTerm: null,
+      planCheckoutId: null,
+      planCheckoutExpiresAt: null,
+      planCheckoutPrice: null,
       cardSetupId: null,
       cardSetupAppliedAt: null,
       changePendingUntil: null,
@@ -468,6 +475,8 @@ export interface StoredPlanBilling {
   status: StoredStatus;
   endsAtPeriodEnd: boolean;
   periodEndsAt: Date | undefined;
+  /** The term of the plan's price when last asked: null when none gives a plan. */
+  term: PlanTerm | null;
   /** An ask of the provider is owed (`reconcile_due_at` is set), so what is stored may be behind. */
   checking: boolean;
 }
@@ -489,6 +498,7 @@ export async function storedPlanBilling(
         status: billingAccounts.status,
         endsAtPeriodEnd: billingAccounts.endsAtPeriodEnd,
         periodEndsAt: billingAccounts.periodEndsAt,
+        planTerm: billingAccounts.planTerm,
         reconcileDueAt: billingAccounts.reconcileDueAt,
       })
       .from(billingAccounts)
@@ -501,6 +511,7 @@ export async function storedPlanBilling(
       status: "none",
       endsAtPeriodEnd: false,
       periodEndsAt: undefined,
+      term: null,
       checking: false,
     };
   }
@@ -518,6 +529,8 @@ export async function storedPlanBilling(
     status,
     endsAtPeriodEnd: row.endsAtPeriodEnd,
     periodEndsAt: row.periodEndsAt ?? undefined,
+    // The column's CHECK holds it to the two words or null.
+    term: readPlanTerm(row.planTerm) ?? null,
     checking: row.reconcileDueAt !== null,
   };
 }
@@ -539,7 +552,7 @@ export async function markAskOwed(db: Db, input: LookupTarget & { due: Date }): 
 }
 
 /**
- * Claims the right to send one change of Plus to the provider for this buyer (a cancel or a
+ * Claims the right to send one change of a plan to the provider for this buyer (a cancel or a
  * keep), under the buyer's lock: only while no other claim stands (`change_pending_until` is
  * null or has passed) and the binding is the one asked about. True when this claim was taken;
  * it holds until `until`, or until `releasePlanChange`. So two changes never cross.
@@ -587,19 +600,21 @@ export async function releasePlanChange(
 }
 
 /**
- * The checkout for Plus last made for this buyer, as stored, read under the buyer's lock; or
- * undefined when the buyer is not bound to this provider customer.
+ * The checkout for a plan last made for this buyer, as stored, with the provider's price it was
+ * made for, read under the buyer's lock; or undefined when the buyer is not bound to this provider
+ * customer.
  */
-export async function storedPlusCheckout(
+export async function storedPlanCheckout(
   db: Db,
   target: LookupTarget,
-): Promise<{ id: string | null; expiresAt: Date | null } | undefined> {
+): Promise<{ id: string | null; expiresAt: Date | null; priceId: string | null } | undefined> {
   return systemRun(db, async (tx) => {
     await lockCustomer(tx, target.customerId);
     const [row] = await tx
       .select({
-        id: billingAccounts.plusCheckoutId,
-        expiresAt: billingAccounts.plusCheckoutExpiresAt,
+        id: billingAccounts.planCheckoutId,
+        expiresAt: billingAccounts.planCheckoutExpiresAt,
+        priceId: billingAccounts.planCheckoutPrice,
       })
       .from(billingAccounts)
       .where(boundRow(target))
@@ -609,35 +624,39 @@ export async function storedPlusCheckout(
 }
 
 /**
- * Stores a new checkout for Plus as the buyer's one payable checkout, under the buyer's lock,
+ * Stores a new checkout for a plan as the buyer's one payable checkout, under the buyer's lock,
  * only while the stored one is still `replaced` (null for none): a compare-and-set, so a press
  * that read an older state never overwrites a newer checkout. True when this checkout is the one
  * stored afterwards: stored here, or stored already by a press that asked the provider with the
  * same key and was given the same checkout.
  */
-export async function storePlusCheckout(
+export async function storePlanCheckout(
   db: Db,
-  input: LookupTarget & { replaced: string | null; id: string; expiresAt: Date },
+  input: LookupTarget & { replaced: string | null; id: string; expiresAt: Date; priceId: string },
 ): Promise<boolean> {
   return systemRun(db, async (tx) => {
     await lockCustomer(tx, input.customerId);
     const [row] = await tx
       .update(billingAccounts)
-      .set({ plusCheckoutId: input.id, plusCheckoutExpiresAt: input.expiresAt })
+      .set({
+        planCheckoutId: input.id,
+        planCheckoutExpiresAt: input.expiresAt,
+        planCheckoutPrice: input.priceId,
+      })
       .where(
         and(
           boundRow(input),
           input.replaced === null
-            ? isNull(billingAccounts.plusCheckoutId)
-            : eq(billingAccounts.plusCheckoutId, input.replaced),
+            ? isNull(billingAccounts.planCheckoutId)
+            : eq(billingAccounts.planCheckoutId, input.replaced),
         ),
       )
-      .returning({ id: billingAccounts.plusCheckoutId });
+      .returning({ id: billingAccounts.planCheckoutId });
     if (row) {
       return true;
     }
     const [stored] = await tx
-      .select({ id: billingAccounts.plusCheckoutId })
+      .select({ id: billingAccounts.planCheckoutId })
       .from(billingAccounts)
       .where(boundRow(input))
       .limit(1);

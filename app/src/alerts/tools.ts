@@ -15,7 +15,7 @@ import { customers } from "../db/schema.js";
 import { loadListings } from "../listings/store.js";
 import { loadSearch } from "../searches/store.js";
 import { alertTextKey } from "../timers/unasked.js";
-import { heldNow, settleLeftOut, standingItems } from "./rows.js";
+import { heldNow, mailHeldNow, settleLeftOut, standingItems } from "./rows.js";
 import { ALERT_MESSAGE_MAX, alertMessage, NOTHING_REASON_MAX } from "./wording.js";
 
 /** The most cars one alert carries. */
@@ -93,11 +93,24 @@ export function alertTools(kit: ToolKit): ToolDef<any>[] {
         if (!buyer || buyer.unaskedOffAt) {
           return { kind: "held" as const, why: "the buyer has turned alerts off" };
         }
-        const held = await heldNow(
-          tx,
-          { customerId: ctx.scope.customerId, timezone: buyer.timezone, now },
-          facts.limits,
-        );
+        // By email, the email's own limits: quiet hours and pacing are a text's.
+        const byEmail = facts.channel === "mail";
+        const held = byEmail
+          ? await mailHeldNow(
+              tx,
+              {
+                customerId: ctx.scope.customerId,
+                searchId: facts.searchId,
+                timezone: buyer.timezone,
+                now,
+              },
+              facts.limits,
+            )
+          : await heldNow(
+              tx,
+              { customerId: ctx.scope.customerId, timezone: buyer.timezone, now },
+              facts.limits,
+            );
         if (held) {
           return {
             kind: "held" as const,
@@ -106,7 +119,9 @@ export function alertTools(kit: ToolKit): ToolDef<any>[] {
                 ? "it is the buyer's quiet hours"
                 : held === "daily cap"
                   ? "the buyer has had today's alerts"
-                  : "the buyer has not answered recent texts, so alerts are paced",
+                  : held === "mail stopped"
+                    ? "the buyer has stopped these emails"
+                    : "the buyer has not answered recent texts, so alerts are paced",
           };
         }
         const search = await loadSearch(tx, facts.searchId);
@@ -128,32 +143,51 @@ export function alertTools(kit: ToolKit): ToolDef<any>[] {
           args.message,
           picked.map((item) => item.kind),
         );
-        const { action } = await ctx.outbox.record(tx, {
-          customerId: ctx.scope.customerId,
-          runId: ctx.runId,
-          kind: "message.send",
-          idempotencyKey: alertTextKey(ctx.eventId),
-          payload: {
-            // The buyer's thread, as the alert runner found it for this run.
-            conversationId: ctx.conversationId,
-            body: message.body,
-            notice: true,
-            // The buyer did not ask for it: the outbox checks the limits again when it sends,
-            // and the day's cap counts it.
-            unasked: true,
-            // The cars by their stored rows, in the model's order. Code writes their cards
-            // when the text is sent, and settles them in the step that records it as sent.
-            cars: {
-              items: picked.map((item) => ({
-                listing: item.listingId,
-                ...(item.kind === "gone" ? { gone: true } : {}),
-                ...(item.kind === "price_drop" ? { drop: true } : {}),
-              })),
-            },
-          },
-          status: "approved",
-          grant,
-        });
+        // An email alert (docs/alerts.md, "Alerts by email"): the message is its opening line, and
+        // the outbox writes the email and its cards from the stored rows when it is sent, under
+        // the same key a text alert has, so an event records one alert whichever way it goes.
+        const { action } = byEmail
+          ? await ctx.outbox.record(tx, {
+              customerId: ctx.scope.customerId,
+              runId: ctx.runId,
+              kind: "mail.send",
+              idempotencyKey: alertTextKey(ctx.eventId),
+              payload: {
+                kind: "alert",
+                searchId: facts.searchId,
+                lead: message.body,
+                cars: picked.map((item) => item.listingId),
+                unasked: true,
+              },
+              status: "approved",
+              grant,
+            })
+          : await ctx.outbox.record(tx, {
+              customerId: ctx.scope.customerId,
+              runId: ctx.runId,
+              kind: "message.send",
+              idempotencyKey: alertTextKey(ctx.eventId),
+              payload: {
+                // The buyer's thread, as the alert runner found it for this run.
+                conversationId: ctx.conversationId,
+                body: message.body,
+                notice: true,
+                // The buyer did not ask for it: the outbox checks the limits again when it sends,
+                // and the day's cap counts it.
+                unasked: true,
+                // The cars by their stored rows, in the model's order. Code writes their cards
+                // when the text is sent, and settles them in the step that records it as sent.
+                cars: {
+                  items: picked.map((item) => ({
+                    listing: item.listingId,
+                    ...(item.kind === "gone" ? { gone: true } : {}),
+                    ...(item.kind === "price_drop" ? { drop: true } : {}),
+                  })),
+                },
+              },
+              status: "approved",
+              grant,
+            });
         // What the model left out is settled now, so it is not offered again for this news.
         await settleLeftOut(
           tx,
@@ -183,10 +217,14 @@ export function alertTools(kit: ToolKit): ToolDef<any>[] {
               ]
             : []),
           ...(status === "failed"
-            ? ["The text did not go out. Its cars are offered again by a later check."]
+            ? [
+                `The ${facts.channel === "mail" ? "email" : "text"} did not go out. Its cars are offered again by a later check.`,
+              ]
             : []),
           ...(status === "unknown"
-            ? ["The text could not be confirmed. Do not send it again."]
+            ? [
+                `The ${facts.channel === "mail" ? "email" : "text"} could not be confirmed. Do not send it again.`,
+              ]
             : []),
           "The run is over.",
         ].join(" "),

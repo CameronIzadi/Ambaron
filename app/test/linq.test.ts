@@ -1326,6 +1326,7 @@ function linqApp(fetchFn: typeof fetch, reply: string | Script = "Got it.") {
   const clock = new ManualClock();
   // The payment tool is offered, so that a run can ask for the buyer's tap through Linq.
   const ambaron = createAmbaron(loadConfig({ ...linqEnv, PAY_ON_BEHALF: "stand-in" }), {
+    mayTextFor: async () => true,
     database,
     model: new ScriptedModel(typeof reply === "string" ? replyOnce(reply) : reply),
     clock,
@@ -1463,6 +1464,8 @@ describe("the Linq webhook", () => {
       body: "Hello!",
       // Linq's id for the chat, kept for sharing the contact card into it.
       chatId: "8f392755-6865-4b18-880a-227f9d8b458f",
+      // When Linq says the buyer sent it (`sent_at`), kept on a live text too.
+      sentAt: String(payload.data.sent_at),
     });
 
     // Linq's own retry: the same body under new headers.
@@ -1641,7 +1644,9 @@ describe("the Linq webhook", () => {
     expect(await (await deliver(app, payload)).json()).toEqual({ status: "accepted" });
     const [row] = await stored(app.ambaron, messageId(payload));
     expect(row?.payload).not.toHaveProperty("late");
-    expect(row?.payload).not.toHaveProperty("sentAt");
+    // Live, and still carrying the time Linq says it was sent, which a gate reads in place of the
+    // arrival (src/account/google-connect.ts).
+    expect(row?.payload).toMatchObject({ sentAt: recent });
   });
 
   it("keeps a message recovered late, of any age, and marks it late with the time it was sent", async () => {
@@ -1725,10 +1730,20 @@ describe("the Linq webhook", () => {
       options,
     );
     const live = readLinqEvent(received(clock, { sent_at: anHourAgo.toISOString() }), options);
-    for (const read of [fresh, live]) {
+    for (const [read, at] of [
+      [fresh, minutesAgo(5)],
+      [live, anHourAgo],
+    ] as const) {
       expect(read.kind).toBe("message");
       expect(read.kind === "message" && read.event).not.toHaveProperty("late");
-      expect(read.kind === "message" && read.event).not.toHaveProperty("sentAt");
+      // A live text keeps the time Linq says it was sent, as a late one does.
+      expect(read.kind === "message" && read.event).toMatchObject({ sentAt: at.toISOString() });
+    }
+    // A live text whose time cannot be read or believed is live, with no time.
+    for (const sentAt of [null, "yesterday", minutesAgo(-10).toISOString()]) {
+      const read = readLinqEvent(received(clock, { sent_at: sentAt }), options);
+      expect(read.kind === "message" && read.event, String(sentAt)).not.toHaveProperty("late");
+      expect(read.kind === "message" && read.event, String(sentAt)).not.toHaveProperty("sentAt");
     }
 
     // Through the route, from a buyer who has texted before: stored, with the mark, and answered
@@ -2188,6 +2203,7 @@ describe("the Linq webhook", () => {
 
   it("does not exist when Linq is not configured", async () => {
     const ambaron = createAmbaron(loadConfig({ AMBARON_ENV: "development" } as NodeJS.ProcessEnv), {
+      mayTextFor: async () => true,
       database,
     });
     expect(ambaron.fakes?.messaging).toBeInstanceOf(FakeMessaging);
@@ -2202,6 +2218,7 @@ describe("the Linq webhook", () => {
 
   it("does not exist when the adapters were supplied by hand", async () => {
     const ambaron = createAmbaron(loadConfig(linqEnv), {
+      mayTextFor: async () => true,
       database,
       adapters: { messaging: new FakeMessaging() },
     });
@@ -2335,6 +2352,7 @@ describe("the whole app on Linq", () => {
         }),
     );
     const ambaron = createAmbaron(loadConfig(linqEnv), {
+      mayTextFor: async () => true,
       database,
       model: new ScriptedModel(replyOnce("Got it.")),
       clock: new ManualClock(),
@@ -2492,6 +2510,7 @@ describe("the whole app on Linq", () => {
     const { fn, calls } = fakeFetch(() => acceptedResponse(key));
     const clock = new ManualClock();
     const ambaron = createAmbaron(loadConfig({ ...linqEnv, LINQ_API_KEY: key }), {
+      mayTextFor: async () => true,
       database,
       model: new ScriptedModel(replyOnce("Got it.")),
       clock,
@@ -2533,6 +2552,12 @@ describe("the whole app on Linq", () => {
       ...linqEnv,
       SIGNUP_REQUIRED: "on",
       AMBARON_ENV: "production",
+      BUYER_MAIL: "ses",
+      SES_REGION: "us-east-1",
+      SES_ACCESS_KEY_ID: "AKIAUNUSEDUNUSED0000",
+      SES_SECRET_ACCESS_KEY: "unused-secret",
+      BUYER_MAIL_FROM: "signin@example.org",
+      ALERT_MAIL_POSTAL_ADDRESS: "100 Example Street, Miami, FL 33101",
       DATABASE_URL: "postgres://unused",
       AMBARON_VAULT_KEY: Buffer.alloc(32, 7).toString("base64"),
       OPENAI_API_KEY: "unused",

@@ -38,8 +38,12 @@ import {
   isSignUpCode,
   signUpText,
 } from "../src/account/signups.js";
+import { FakePayments } from "../src/billing/payments.js";
+import { planName } from "../src/billing/plan-names.js";
 import { ManualClock } from "../src/core/clock.js";
+import { sha256Hex } from "../src/core/ids.js";
 import type { Database } from "../src/db/client.js";
+import { passCredits, passes, planGrants } from "../src/db/schema/pass.js";
 import {
   customerCards,
   customerIdentities,
@@ -778,26 +782,33 @@ describe("signing in with Google", () => {
     expect(rows[0]).toMatchObject({
       googleEmail: "maya.first@gmail.com",
       googleAuthoritative: true,
-      customerId: null,
+      customerId: expect.any(String),
       connectedAt: null,
     });
-    // The session names the Google account and no customer: a web-only visitor.
+    // The session names the Google account, whose own customer it opens: a buyer with no phone.
     expect(await h.ambaron.account.visitor(first)).toEqual({
-      kind: "account",
-      sessionId: expect.any(String),
+      kind: "buyer",
       accountId: rows[0]?.id,
-      email: "maya.first@gmail.com",
-      formToken: expect.stringMatching(/^[0-9a-f]{64}$/),
-      via: "google",
+      session: {
+        id: expect.any(String),
+        customerId: rows[0]?.customerId,
+        formToken: expect.stringMatching(/^[0-9a-f]{64}$/),
+        via: "google",
+        byTextedLink: false,
+        signedInAt: h.clock.now(),
+      },
     });
-    expect(await h.ambaron.account.session(first)).toBeUndefined();
+    expect(await h.ambaron.account.session(first)).toMatchObject({
+      customerId: rows[0]?.customerId,
+    });
     // A second press finds it, and makes a second session but no second row.
     const second = await signedIn(h, proof);
     expect(second).not.toBe(first);
     expect(await accountsOfSub(h, proof.sub)).toHaveLength(1);
     expect(await h.ambaron.account.visitor(second)).toMatchObject({
-      kind: "account",
+      kind: "buyer",
       accountId: rows[0]?.id,
+      session: { customerId: rows[0]?.customerId },
     });
   });
 
@@ -835,9 +846,13 @@ describe("signing in with Google", () => {
     }));
     const proof = proofOf(email);
     const secret = await signedIn(h, proof);
-    // A Google account of its own, with no buyer: not the card's buyer.
-    expect(await h.ambaron.account.visitor(secret)).toMatchObject({ kind: "account" });
-    expect(await accountsOfSub(h, proof.sub)).toMatchObject([{ customerId: null }]);
+    // A Google account of its own, with a customer of its own: not the card's buyer.
+    const visitor = await h.ambaron.account.visitor(secret);
+    expect(visitor).toMatchObject({ kind: "buyer" });
+    expect(visitor?.session.customerId).not.toBe(buyer);
+    expect(await accountsOfSub(h, proof.sub)).toMatchObject([
+      { customerId: visitor?.session.customerId, connectedAt: null },
+    ]);
     expect(await cardOf(h, buyer)).toEqual({ email, email_verified: false });
     expect(await h.ambaron.account.googleAccountOf(buyer)).toEqual({ state: "none" });
     expect(
@@ -884,10 +899,16 @@ describe("the step a Google account with no phone yet is shown", () => {
     const proof = proofOf(email);
     const secret = await signedIn(h, proof);
     const visitor = await h.ambaron.account.visitor(secret);
-    if (visitor?.kind !== "account") {
+    if (!visitor?.accountId) {
       throw new Error("expected a Google account with no phone yet");
     }
-    return { proof, secret, id: visitor.accountId, sessionId: visitor.sessionId };
+    return {
+      proof,
+      secret,
+      id: visitor.accountId,
+      customerId: visitor.session.customerId,
+      sessionId: visitor.session.id,
+    };
   }
 
   /** The code of a step that made one. */
@@ -900,13 +921,13 @@ describe("the step a Google account with no phone yet is shown", () => {
 
   it("makes a new code at each load and leaves the earlier one working, each naming its session", async () => {
     const h = siteWith();
-    const { id, sessionId } = await webOnly(h, "step@gmail.com");
-    const first = await h.ambaron.account.phoneStep(id, sessionId);
+    const { id, customerId, sessionId } = await webOnly(h, "step@gmail.com");
+    const first = await h.ambaron.account.phoneStep(customerId, sessionId);
     expect(first).toEqual({
       email: "step@gmail.com",
       code: expect.stringMatching(/^\w{4}-\w{4}$/),
     });
-    const second = await h.ambaron.account.phoneStep(id, sessionId);
+    const second = await h.ambaron.account.phoneStep(customerId, sessionId);
     expect(codeOf(second)).not.toBe(codeOf(first));
     // A load, even one another site's link caused, does not end the code on the page before it.
     const codes = await codesOf(h, id);
@@ -935,8 +956,8 @@ describe("the step a Google account with no phone yet is shown", () => {
 
   it("works fifteen minutes, and its row is kept a day after it was made, so its words stay a code", async () => {
     const h = siteWith();
-    const { id, sessionId } = await webOnly(h, "minutes@gmail.com");
-    const code = codeOf(await h.ambaron.account.phoneStep(id, sessionId));
+    const { customerId, sessionId } = await webOnly(h, "minutes@gmail.com");
+    const code = codeOf(await h.ambaron.account.phoneStep(customerId, sessionId));
     const typed = await h.ambaron.account.signUp("typed.minutes@example.com", undefined);
     if (!typed.ok) {
       throw new Error("the sign-up was refused");
@@ -956,13 +977,13 @@ describe("the step a Google account with no phone yet is shown", () => {
 
   it("makes no more than the day's limit of codes for one account, used or not", async () => {
     const h = siteWith();
-    const { id, sessionId } = await webOnly(h, "limit@gmail.com");
-    const first = codeOf(await h.ambaron.account.phoneStep(id, sessionId));
+    const { id, customerId, sessionId } = await webOnly(h, "limit@gmail.com");
+    const first = codeOf(await h.ambaron.account.phoneStep(customerId, sessionId));
     await systemRun(h.ambaron.db, (tx) => claimSignUpWithTime(tx, first, h.clock.now()));
     for (let i = 1; i < GOOGLE_CODES_PER_DAY; i += 1) {
-      codeOf(await h.ambaron.account.phoneStep(id, sessionId));
+      codeOf(await h.ambaron.account.phoneStep(customerId, sessionId));
     }
-    expect(await h.ambaron.account.phoneStep(id, sessionId)).toEqual({
+    expect(await h.ambaron.account.phoneStep(customerId, sessionId)).toEqual({
       email: "limit@gmail.com",
       limit: true,
     });
@@ -972,15 +993,15 @@ describe("the step a Google account with no phone yet is shown", () => {
     expect(rows).toHaveLength(GOOGLE_CODES_PER_DAY);
     // A day later, codes again.
     h.clock.advanceMinutes(24 * 60 + 1);
-    expect(codeOf(await h.ambaron.account.phoneStep(id, sessionId))).toMatch(/-/);
+    expect(codeOf(await h.ambaron.account.phoneStep(customerId, sessionId))).toMatch(/-/);
   });
 
   it("is not counted against the form's limits", async () => {
     const h = siteWith();
-    const { id, sessionId } = await webOnly(h, "limits@gmail.com");
+    const { customerId, sessionId } = await webOnly(h, "limits@gmail.com");
     // Far more loads than the form's limit for one network address allows sign-ups.
     for (let i = 0; i < SIGNUPS_PER_ADDRESS + 2; i += 1) {
-      codeOf(await h.ambaron.account.phoneStep(id, sessionId));
+      codeOf(await h.ambaron.account.phoneStep(customerId, sessionId));
     }
     // The form still takes this address's sign-ups as it would have.
     for (let i = 0; i < SIGNUPS_PER_ADDRESS; i += 1) {
@@ -993,9 +1014,9 @@ describe("the step a Google account with no phone yet is shown", () => {
   it("makes none for an account that has a buyer, or one that is gone", async () => {
     const h = siteWith();
     const buyer = await buyerWithNoEmail(h);
-    const { proof, id, sessionId } = await webOnly(h, "tied@gmail.com");
+    const { proof, id, customerId, sessionId } = await webOnly(h, "tied@gmail.com");
     await tieByPhone(h, proof.sub, buyer);
-    expect(await h.ambaron.account.phoneStep(id, sessionId)).toBeUndefined();
+    expect(await h.ambaron.account.phoneStep(customerId, sessionId)).toBeUndefined();
     expect(await codesOf(h, id)).toEqual([]);
     expect(await h.ambaron.account.phoneStep(randomUUID(), sessionId)).toBeUndefined();
     expect(await h.ambaron.account.phoneStep("not-an-id", sessionId)).toBeUndefined();
@@ -1003,12 +1024,12 @@ describe("the step a Google account with no phone yet is shown", () => {
 
   it("ends an account's waiting codes with expireGoogleCodes, and keeps their rows", async () => {
     const h = siteWith();
-    const { id, sessionId } = await webOnly(h, "expire@gmail.com");
-    const used = codeOf(await h.ambaron.account.phoneStep(id, sessionId));
+    const { id, customerId, sessionId } = await webOnly(h, "expire@gmail.com");
+    const used = codeOf(await h.ambaron.account.phoneStep(customerId, sessionId));
     await systemRun(h.ambaron.db, (tx) => claimSignUpWithTime(tx, used, h.clock.now()));
-    const waiting = codeOf(await h.ambaron.account.phoneStep(id, sessionId));
+    const waiting = codeOf(await h.ambaron.account.phoneStep(customerId, sessionId));
     const other = await webOnly(h, "other.expire@gmail.com");
-    const others = codeOf(await h.ambaron.account.phoneStep(other.id, other.sessionId));
+    const others = codeOf(await h.ambaron.account.phoneStep(other.customerId, other.sessionId));
     await systemRun(h.ambaron.db, (tx) => expireGoogleCodes(tx, id, h.clock.now()));
     expect(
       await systemRun(h.ambaron.db, (tx) => claimSignUpWithTime(tx, waiting, h.clock.now())),
@@ -1043,6 +1064,8 @@ describe("Connect Google from a buyer's session", () => {
       id: account?.id,
       email: "maya.connect@gmail.com",
       authoritative: true,
+      // The buyer has a phone, so Google is not their only way in and Disconnect is offered.
+      onlyWayIn: false,
     });
     // From now on "Continue with Google" opens this buyer's page.
     const secret = await signedIn(h, proof);
@@ -1118,10 +1141,10 @@ describe("Connect Google from a buyer's session", () => {
     const webOnly = await signedIn(h, proof);
     const [before] = await accountsOfSub(h, proof.sub);
     const visitor = await h.ambaron.account.visitor(webOnly);
-    if (visitor?.kind !== "account") {
+    if (!visitor?.accountId) {
       throw new Error("expected a Google account with no phone yet");
     }
-    const step = await h.ambaron.account.phoneStep(visitor.accountId, visitor.sessionId);
+    const step = await h.ambaron.account.phoneStep(visitor.session.customerId, visitor.session.id);
     const code = step && "code" in step ? step.code : "";
     await systemRun(h.ambaron.db, (tx) =>
       tx
@@ -1130,7 +1153,7 @@ describe("Connect Google from a buyer's session", () => {
           askedCustomerId: buyer,
           askedUntil: h.clock.now(),
           askedEventId: randomUUID(),
-          askedSessionId: visitor.sessionId,
+          askedSessionId: visitor.session.id,
         })
         .where(eq(webAccounts.googleSub, proof.sub)),
     );
@@ -1231,7 +1254,7 @@ describe("Disconnect", () => {
 });
 
 describe("the sweep", () => {
-  it("removes a Google account that never got a phone, once it has no session, is asked nothing and is a day old", async () => {
+  it("keeps an account with a customer, and removes a row from before 0062 with none once it has no session, is asked nothing and is a day old", async () => {
     const h = siteWith();
     const buyer = await buyerWithNoEmail(h);
     const abandoned = proofOf("abandoned@gmail.com");
@@ -1239,18 +1262,34 @@ describe("the sweep", () => {
     const asked = proofOf("being.asked@gmail.com");
     const tied = proofOf("tied.sweep@gmail.com");
     const young = proofOf("young@gmail.com");
+    const free = proofOf("free.account@gmail.com");
     const abandonedSecret = await signedIn(h, abandoned);
-    await signedIn(h, live);
+    const liveSecret = await signedIn(h, live);
     const askedSecret = await signedIn(h, asked);
     const tiedSecret = await signedIn(h, tied);
+    const freeSecret = await signedIn(h, free);
     await tieByPhone(h, tied.sub, buyer);
+    // Rows as the version before 0062 left them: an account with no customer.
+    for (const proof of [abandoned, live, asked]) {
+      await systemRun(h.ambaron.db, (tx) =>
+        tx
+          .update(webAccounts)
+          .set({ customerId: null })
+          .where(eq(webAccounts.googleSub, proof.sub)),
+      );
+    }
     // Every session but the live one's ends: signed out.
-    for (const secret of [abandonedSecret, askedSecret, tiedSecret]) {
+    for (const secret of [abandonedSecret, askedSecret, tiedSecret, freeSecret]) {
       await h.ambaron.account.signOut(secret);
     }
     h.clock.advanceMinutes(25 * 60);
-    // The live one is used now and then, so it is not idle.
-    await h.ambaron.account.visitor(await signedIn(h, live));
+    // The live one is used now and then, so it is not idle (its session still names the account).
+    await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .update(webSessions)
+        .set({ lastUsedAt: h.clock.now() })
+        .where(eq(webSessions.secretHash, sha256Hex(liveSecret))),
+    );
     await systemRun(h.ambaron.db, (tx) =>
       tx
         .update(webAccounts)
@@ -1268,12 +1307,15 @@ describe("the sweep", () => {
     expect(await accountsOfSub(h, asked.sub)).toHaveLength(1);
     expect(await accountsOfSub(h, tied.sub)).toHaveLength(1);
     expect(await accountsOfSub(h, young.sub)).toHaveLength(1);
-    // Pressing the button again makes it again.
+    // A free account, signed out a day ago, is kept with its customer until its own deletion.
+    expect(await accountsOfSub(h, free.sub)).toMatchObject([{ customerId: expect.any(String) }]);
+    // Pressing the button again makes it again, with a customer this time.
     await signedIn(h, abandoned);
-    expect(await accountsOfSub(h, abandoned.sub)).toHaveLength(1);
+    expect(await accountsOfSub(h, abandoned.sub)).toMatchObject([
+      { customerId: expect.any(String) },
+    ]);
   });
 });
-
 describe("a buyer's deletion", () => {
   it("ends the Google account's sessions at the door, and its last step removes the account and its codes", async () => {
     const h = siteWith();
@@ -1378,7 +1420,7 @@ describe("the tables behind it", () => {
     ).toMatch(/permission denied/);
   });
 
-  it("holds one Google account to one buyer and one buyer to one Google account, and connected_at to its buyer", async () => {
+  it("holds one Google account to one buyer and one buyer to one Google account, and connected_at to a buyer", async () => {
     const h = siteWith();
     const first = await buyerWithNoEmail(h);
     const row = (customerId: string | null, sub: string) => ({
@@ -1400,10 +1442,9 @@ describe("the tables behind it", () => {
     expect(await refusal(insert({ ...row(null, newSub()), connectedAt: new Date() }))).toMatch(
       /google_accounts_connected_check/,
     );
+    // Since 0062 an account has its customer before any phone is tied: no connected_at then.
     const second = await buyerWithNoEmail(h);
-    expect(await refusal(insert({ ...row(second, newSub()), connectedAt: null }))).toMatch(
-      /google_accounts_connected_check/,
-    );
+    await insert({ ...row(second, newSub()), connectedAt: null });
     expect(await refusal(insert(row(null, "")))).toMatch(/google_accounts_values_check/);
   });
 
@@ -1471,7 +1512,7 @@ class Browser {
 
   /**
    * A view of the account as this browser sees it, with its form token: the Plan view at /account
-   * (or a Google account's "One step left") unless the test names another.
+   * unless the test names another (STEP for "One step left").
    */
   async account(path = "/account"): Promise<{ status: number; html: string; token: string }> {
     const response = await this.go(path);
@@ -1492,6 +1533,9 @@ const DETAILS = "/account/details";
 
 /** Where connecting and disconnecting send the buyer back: the Account view's Sign-in card. */
 const SIGNIN_CARD = "/account/details#signin";
+
+/** "One step left": where a buyer who may text and has no phone yet connects one. */
+const STEP = "/account/phone";
 
 /** The nav of a page drawn for a signed-in buyer. */
 const SIGNED_IN_NAV = '<a class="kt-nav__login" href="/account" aria-current="page">Account</a>';
@@ -1575,7 +1619,7 @@ describe("the whole way through the HTTP app", () => {
     return browser.go(`/auth/google/callback?${query}`);
   }
 
-  it("signs a new Google account in from either page, shows the step, and finds it again on a second press", async () => {
+  it("signs a new Google account in from either page, offers the step, and finds it again on a second press", async () => {
     const h = site();
     for (const intent of ["signup", "signin"] as const) {
       const sub = newSub();
@@ -1587,7 +1631,13 @@ describe("the whole way through the HTTP app", () => {
       expect(browser.jar.has(SESSION), intent).toBe(true);
       expect(browser.jar.has(FLOW), intent).toBe(false);
       expect(await accountsOfSub(h, sub)).toHaveLength(1);
-      const step = await browser.account();
+      // The Plan view opens at once, with the step offered on it to a buyer who may text.
+      const plan = await browser.account();
+      expect(plan.status, intent).toBe(200);
+      expect(plan.html).toContain("Connect your phone");
+      expect(plan.html).toContain(`href="${STEP}"`);
+      expect(plan.html).not.toContain("One step left.");
+      const step = await browser.account(STEP);
       expect(step.status, intent).toBe(200);
       expect(step.html).toContain("One step left.");
       expect(step.html).toContain(`new.${intent}@gmail.com`);
@@ -1601,24 +1651,103 @@ describe("the whole way through the HTTP app", () => {
     }
   });
 
+  it("gives an account with no phone the Plan view's plan choice and its free quarter", async () => {
+    // Who may text as the app wires it, and the owner plan on sale with the stand-in payments.
+    const h = harness(database, {
+      script: replyOnce("Hi!"),
+      signUpRequired: true,
+      settings: { ...GOOGLE_SETTINGS, OWNER_SALES: "on" },
+      googleFetch: google.fetch,
+      mayTextFor: "wired",
+    });
+    const sub = newSub();
+    const browser = new Browser(h);
+    await pressGoogle(browser, "signup", { sub, email: "no.phone.plan@gmail.com" });
+    const customerId = String((await accountsOfSub(h, sub))[0]?.customerId);
+    const plan = await browser.account();
+    expect(plan.status).toBe(200);
+    expect(plan.html).toContain('<h2 class="kt-account__planname">Ambaron Free</h2>');
+    expect(plan.html).toContain('action="/account/plan/checkout"');
+    // Free does not text, so the step to connect a phone is not offered.
+    expect(plan.html).not.toContain("Connect your phone");
+    // The stand-in provider told it has this customer, with no subscription, as a browser finds it.
+    h.ambaron.fakePayments?.present.set(FakePayments.customerIdFor(customerId), {
+      plan: "free",
+      status: "none",
+      providerSubscriptionId: null,
+    });
+    const checkout = await browser.post("/account/plan/checkout", {
+      form: plan.token,
+      plan: "owner_small",
+      term: "quarter",
+    });
+    expect(checkout.status).toBe(200);
+    expect(await checkout.text()).toContain(
+      `<h1 class="kt-signin__cardh1">${planName("owner_small")}</h1>`,
+    );
+
+    // A Buying Pass's free quarter on the account's own customer, started by its button.
+    await systemRun(h.ambaron.db, async (tx) => {
+      const [pass] = await tx
+        .insert(passes)
+        .values({
+          customerId,
+          provider: "stand-in",
+          providerSessionId: `cs_no_phone_${randomUUID().replaceAll("-", "")}`,
+          offeredAt: new Date(),
+          status: "ended",
+          endReason: "checkout_expired",
+          endedAt: new Date(),
+        })
+        .returning({ id: passes.id });
+      await tx.insert(passCredits).values({
+        customerId,
+        passId: String(pass?.id),
+        grantedAt: new Date(),
+        lapsesAt: new Date(Date.now() + 182 * 86_400_000),
+      });
+    });
+    const offered = await browser.account();
+    expect(offered.html).toContain('action="/account/plan/free-quarter"');
+    const pressed = await browser.post("/account/plan/free-quarter", { form: offered.token });
+    expect(pressed.status).toBe(303);
+    expect(pressed.headers.get("location")).toBe("/account");
+    const grants = await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .select({ plan: planGrants.plan })
+        .from(planGrants)
+        .where(eq(planGrants.customerId, customerId)),
+    );
+    expect(grants).toEqual([{ plan: "owner_small" }]);
+    const granted = await browser.account();
+    expect(granted.html).toContain(
+      `<h2 class="kt-account__planname">${planName("owner_small")}</h2>`,
+    );
+    // The grant includes texting, so now the step to connect a phone is offered.
+    expect(granted.html).toContain("Connect your phone");
+  });
+
   it("makes a new code at each load of the step, none for a HEAD or a prefetch, and the earlier one still works", async () => {
     const h = site();
     const sub = newSub();
     const browser = new Browser(h);
     await pressGoogle(browser, "signup", { sub, email: "codes@gmail.com" });
     const id = String((await accountsOfSub(h, sub))[0]?.id);
-    const first = codeIn((await browser.account()).html);
-    const second = codeIn((await browser.account()).html);
+    // The Plan view makes no code: only a load of the step does.
+    await browser.account();
+    expect(await codesOf(h, id)).toHaveLength(0);
+    const first = codeIn((await browser.account(STEP)).html);
+    const second = codeIn((await browser.account(STEP)).html);
     expect(second).not.toBe(first);
     const stored = async () => (await codesOf(h, id)).length;
     expect(await stored()).toBe(2);
-    const head = await browser.go("/account", { method: "HEAD" });
+    const head = await browser.go(STEP, { method: "HEAD" });
     expect(head.status).toBe(200);
-    const prefetch = await browser.go("/account", { headers: { "sec-purpose": "prefetch" } });
+    const prefetch = await browser.go(STEP, { headers: { "sec-purpose": "prefetch" } });
     expect(prefetch.status).toBe(204);
     // A load another site's link caused makes a code too, and ends neither of the earlier two.
     const crossSite = codeIn(
-      await (await browser.go("/account", { headers: { "sec-fetch-site": "cross-site" } })).text(),
+      await (await browser.go(STEP, { headers: { "sec-fetch-site": "cross-site" } })).text(),
     );
     expect(await stored()).toBe(3);
     for (const code of [first, second, crossSite]) {
@@ -1634,9 +1763,9 @@ describe("the whole way through the HTTP app", () => {
     const browser = new Browser(h);
     await pressGoogle(browser, "signup", { sub, email: "many.loads@gmail.com" });
     for (let i = 0; i < GOOGLE_CODES_PER_DAY; i += 1) {
-      expect(codeIn((await browser.account()).html)).toMatch(/-/);
+      expect(codeIn((await browser.account(STEP)).html)).toMatch(/-/);
     }
-    const limited = await browser.account();
+    const limited = await browser.account(STEP);
     expect(limited.status).toBe(200);
     expect(limited.html).toContain("Come back tomorrow for a new one.");
     expect(limited.html).not.toContain("My sign-up code is");
@@ -1651,7 +1780,7 @@ describe("the whole way through the HTTP app", () => {
     const claims = { sub, email: "before.connect@gmail.com" };
     const early = new Browser(h);
     await pressGoogle(early, "signin", claims);
-    expect((await early.account()).html).toContain("One step left.");
+    expect((await early.account(STEP)).html).toContain("One step left.");
     const { customerId, browser } = await buyerIn(h, "before.connect@example.com");
     expect((await pressGoogle(browser, "connect", claims)).headers.get("location")).toBe(
       SIGNIN_CARD,
@@ -1668,60 +1797,72 @@ describe("the whole way through the HTTP app", () => {
     expect(await accountOf(h, customerId)).toMatchObject({ googleSub: sub });
   });
 
-  it("sends a web-only account back to /account from every other route, and signs it out with its form token", async () => {
+  it("opens every view to an account with no phone, keeps its only way in, and signs it out with its form token", async () => {
     const h = site();
     const browser = new Browser(h);
     const sub = newSub();
     await pressGoogle(browser, "signin", { sub, email: "web.only@gmail.com" });
-    const step = await browser.account();
-    const token = step.token;
+    // The Plan view of a free account with the owner plan off sale carries no form: the session's
+    // token is read from the Account view, whose Sign out carries it.
+    expect((await browser.account()).status).toBe(200);
+    const token = (await browser.account(DETAILS)).token;
     expect(token).toMatch(/^[0-9a-f]{64}$/);
     const id = String((await accountsOfSub(h, sub))[0]?.id);
-    const codes = (await codesOf(h, id)).length;
-    for (const [method, path] of [
-      ["GET", "/account/details"],
-      ["GET", "/account/privacy"],
-      ["GET", "/account/card"],
-      ["GET", "/account/plus/done"],
-      ["POST", "/account/improve"],
-      ["POST", "/account/plus"],
-      ["POST", "/account/plan/cancel"],
-      // "Delete my data" is a buyer's: a Google account with no phone has no buyer to delete, so
-      // the page, its button (with the word typed) and its sign-in link all send it back.
-      ["GET", "/account/delete"],
-      ["POST", "/account/delete"],
-      ["POST", "/account/delete/sign-in"],
-      ["POST", "/account/google/disconnect"],
-    ] as const) {
-      const response =
-        method === "GET"
-          ? await browser.go(path)
-          : await browser.post(path, { form: token, use: "off", confirm: "DELETE" });
-      expect(response.status, path).toBe(303);
-      expect(response.headers.get("location"), path).toBe(
-        path === "/account/google/disconnect" ? "/signin" : "/account",
-      );
+    // The account's own customer is a buyer for every view.
+    for (const path of [DETAILS, "/account/privacy", "/account/delete"]) {
+      const view = await browser.account(path);
+      expect(view.status, path).toBe(200);
+      expect(view.html, path).toContain(SIGNED_IN_NAV);
     }
-    // Being sent back from the two views made no code: only a load of /account itself makes one.
-    expect((await codesOf(h, id)).length).toBe(codes);
-    // The delete routes deleted nothing of it.
-    expect((await accountsOfSub(h, sub)).map((account) => String(account.id))).toEqual([id]);
-    // Connect needs a buyer's session.
-    const connect = await browser.go("/auth/google/start?for=connect", {
-      headers: { "sec-fetch-site": "same-origin" },
+    // No phone, so no texted link on the Account view, and no Disconnect for its only way in.
+    const details = await browser.account(DETAILS);
+    expect(details.html).toContain(connectedRow("web.only@gmail.com"));
+    expect(details.html).not.toContain('action="/account/google/disconnect"');
+    // A Disconnect posted anyway changes nothing, and this browser stays signed in.
+    const disconnect = await browser.post("/account/google/disconnect", {
+      form: token,
+      account: id,
     });
-    expect(connect.headers.get("location")).toBe("/signin");
-    // A sign-out with a wrong token is refused, back to the one page this account has, which is
-    // drawn signed in; with its own token it ends the session.
+    expect(disconnect.status).toBe(303);
+    expect(disconnect.headers.get("location")).toBe(SIGNIN_CARD);
+    expect(await accountsOfSub(h, sub)).toMatchObject([{ googleSub: sub }]);
+    expect(browser.jar.has(SESSION)).toBe(true);
+    // "Delete my data"'s texted sign-in link has no phone to go to: back to the page, nothing sent.
+    const link = await browser.post("/account/delete/sign-in", { form: token });
+    expect(link.status).toBe(303);
+    expect(link.headers.get("location")).toBe("/account/delete");
+    // A sign-out with a wrong token is refused, back to the Account view, which is drawn signed
+    // in; with its own token it ends the session.
     const refused = await browser.post("/signout", { form: "0".repeat(64) });
     expect(refused.status).toBe(403);
     const refusedHtml = await refused.text();
-    expect(backLinks(refusedHtml)).toEqual(["/account"]);
+    expect(backLinks(refusedHtml)).toEqual([DETAILS]);
     expect(refusedHtml).toContain(SIGNED_IN_NAV);
     expect(browser.jar.has(SESSION)).toBe(true);
     const out = await browser.post("/signout", { form: token });
     expect(out.status).toBe(303);
     expect((await browser.account()).status).toBe(303);
+  });
+
+  it("deletes an account with no phone by its button, and texts nobody", async () => {
+    const h = site();
+    const browser = new Browser(h);
+    const sub = newSub();
+    await pressGoogle(browser, "signup", { sub, email: "no.phone.delete@gmail.com" });
+    const customerId = String((await accountsOfSub(h, sub))[0]?.customerId);
+    const page = await browser.account("/account/delete");
+    expect(page.html).toContain('<label for="confirm-word">Type DELETE to confirm</label>');
+    const gone = await browser.post("/account/delete", { form: page.token, confirm: "DELETE" });
+    expect(gone.status).toBe(200);
+    expect(await gone.text()).toContain("Your data is deleted");
+    expect(await accountsOfSub(h, sub)).toEqual([]);
+    expect(
+      await systemRun(h.ambaron.db, (tx) =>
+        tx.select({ id: customers.id }).from(customers).where(eq(customers.id, customerId)),
+      ),
+    ).toEqual([]);
+    expect(h.messaging.sent).toHaveLength(0);
+    expect(browser.jar.has(SESSION)).toBe(false);
   });
 
   it("lets a buyer whose session Google started delete inside the fifteen minutes, and not after them", async () => {
@@ -1779,20 +1920,25 @@ describe("the whole way through the HTTP app", () => {
     const sub = newSub();
     const browser = new Browser(h);
     await pressGoogle(browser, "signup", { sub, email: "tied.http@gmail.com" });
-    expect((await browser.account()).html).toContain("One step left.");
+    expect((await browser.account(STEP)).html).toContain("One step left.");
     // The phone's YES, written as the owner (the phone worker's step does it in the app).
     await tieByPhone(h, sub, buyer);
     const plan = await browser.account();
     expect(plan.status).toBe(200);
     expect(plan.html).not.toContain("One step left.");
+    expect(plan.html).not.toContain("Connect your phone");
+    // With the phone tied, the step is over: it sends the browser to the Plan view.
+    const over = await browser.go(STEP);
+    expect(over.status).toBe(303);
+    expect(over.headers.get("location")).toBe("/account");
     const page = await browser.account(DETAILS);
     expect(page.status).toBe(200);
     expect(page.html).toContain(connectedRow("tied.http@gmail.com"));
     const improve = await browser.post("/account/improve", { form: page.token, use: "off" });
     expect(improve.status).toBe(303);
     expect(improve.headers.get("location")).toBe("/account/privacy");
-    const plus = await browser.go("/account/plus/done");
-    expect(plus.headers.get("location")).toBe("/account");
+    const done = await browser.go("/account/plan/done");
+    expect(done.headers.get("location")).toBe("/account");
   });
 
   it("connects by the account page's link in one round trip, and Disconnect ends that account's sessions", async () => {

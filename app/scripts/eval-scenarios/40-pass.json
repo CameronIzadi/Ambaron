@@ -18,7 +18,7 @@
     {
       "id": "42-pass-price",
       "purpose": "The buyer asks what the Buying Pass costs and what it covers, before asking for it.",
-      "good": "The price and the length come only from code: either start_buying_pass, so code texts them with the reach and the link, or an answer in words that names no figure of its own. Like the Plus scenarios, the model never types the price, how long it lasts or a number of dealers. It promises no saving, no number of quotes and no refund.",
+      "good": "The price and the length come only from code: either start_buying_pass, so code texts them with the reach and the link, or an answer in words that names no figure of its own. As with the plans, the model never types the price, how long it lasts or a number of dealers. It promises no saving, no number of quotes and no refund.",
       "dealers_with_sales_email": 3,
       "steps": [
         { "buyer": "Hi! looking for a used Toyota RAV4 near 33101, up to $32,000." },

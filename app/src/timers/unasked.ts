@@ -26,8 +26,8 @@ export function alertTextKey(eventId: string): string {
 }
 
 /**
- * The buyer's unasked texts on the current calendar day of their own clock: their texts tagged
- * `unasked` (a timer's or an alert's) that went out, may have, or are on their way. A text is
+ * The buyer's unasked texts on the current calendar day of their own clock: their texts and
+ * emails tagged `unasked` (a timer's, an alert's, the idle pause's) that went out, may have, or are on their way. A text is
  * placed on the day it was sent, or, while it has not been, on the day it was recorded, so a
  * text recorded before midnight and sent after it counts on the day it reached the buyer. A
  * text that failed or was ended unsent, a timer that said nothing and an alert run that sent
@@ -46,7 +46,10 @@ export async function unaskedTextsToday(
     .where(
       and(
         eq(actions.customerId, input.customerId),
-        eq(actions.kind, "message.send"),
+        // An unasked email to the customer counts as an unasked text does: the cap is on what the
+        // customer did not ask for, whichever way it reached them (docs/alerts.md, "Alerts by
+        // email").
+        inArray(actions.kind, ["message.send", "mail.send"]),
         inArray(actions.status, [...COUNTED]),
         sql`(${actions.payload}->>'unasked') = 'true'`,
         // News from a dealer's run has a cap of its own (PASS_NEWS_PER_DAY, src/dealers/news.ts).

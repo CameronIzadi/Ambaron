@@ -1,6 +1,6 @@
 // What a model is given of the red flags (docs/listings.md, "Red flags"): car_details hands a
-// Plus buyer's run each car's flags as code's words, and the alert run's note lists them for a
-// Plus buyer's offered cars; any other buyer's run gets no key for them at all, no run gets the
+// paying buyer's run each car's flags as code's words, and the alert run's note lists them for a
+// paying buyer's offered cars; any other buyer's run gets no key for them at all, no run gets the
 // raw recall columns, and no new tool is offered to any kind of run. The check looks across
 // customers, so each test has a database of its own.
 
@@ -103,8 +103,8 @@ function detailsShown(h: Harness): Record<string, unknown> {
 }
 
 describe("car_details", () => {
-  it.each(["plus", "free"] as const)(
-    "gives a %s buyer's run the car's flags in words only on Plus",
+  it.each(["owner_small", "free"] as const)(
+    "gives a %s buyer's run the car's flags in words only on a paid plan",
     async (plan) => {
       const h = harness(database, {
         script: searchScript({
@@ -117,7 +117,7 @@ describe("car_details", () => {
       await says(h, phone, "find me a cr-v");
       const [search] = await searchesOf(h, scope);
       const shown = (await carsOf(h, search?.id ?? "")).filter((row) => row.status === "shown");
-      // The newest of the stand-in's CR-Vs, a 2019, looked up at the save on Plus.
+      // The newest of the stand-in's CR-Vs, a 2019, looked up at the save on a paid plan.
       const car = shown.find((row) => row.year === 2019);
       CAR.value = car?.id ?? "";
       await says(h, phone, "tell me about it");
@@ -151,10 +151,10 @@ describe("car_details", () => {
     },
   );
 
-  it("gives a Plus run the recalls listed whether or not the card flags them, and null for none known", async () => {
+  it("gives a paying buyer's run the recalls listed whether or not the card flags them, and null for none known", async () => {
     const h = harness(database, { script: searchScript({}) });
     const { scope } = await greetedBuyer(h);
-    await setPlan(h, scope, "plus");
+    await setPlan(h, scope, "owner_small");
     const searchId = await runningSearch(h, scope);
     const cases = [
       [3, true, { count: 3, park_warning_among_them: true }, true],
@@ -223,10 +223,10 @@ describe("car_details", () => {
     expectNoRecallWords(free.note);
   });
 
-  it("gives a Plus run the count from the plan alone, when its context has no flag thresholds", async () => {
+  it("gives a paying buyer's run the count from the plan alone, when its context has no flag thresholds", async () => {
     const h = harness(database, { script: searchScript({}) });
     const { scope } = await greetedBuyer(h);
-    await setPlan(h, scope, "plus");
+    await setPlan(h, scope, "owner_small");
     const searchId = await runningSearch(h, scope);
     const [row] = await systemRun(h.ambaron.db, (tx) =>
       tx
@@ -296,7 +296,7 @@ describe("the alert run's note", () => {
   }
 
   async function checked(
-    plan: "free" | "plus",
+    plan: "free" | "owner_small",
     year = 2021,
     settings: Record<string, string> = {},
   ) {
@@ -352,8 +352,8 @@ describe("the alert run's note", () => {
     return { h, searchId };
   }
 
-  it("lists a Plus buyer's offered cars' flags as words, and none on a car no longer listed", async () => {
-    const { h } = await checked("plus");
+  it("lists a paying buyer's offered cars' flags as words, and none on a car no longer listed", async () => {
+    const { h } = await checked("owner_small");
     const cars = noteCars(h);
     const gone = cars.find((car) => car.kind === "gone");
     const fresh = cars.find((car) => car.kind === "new");
@@ -393,7 +393,7 @@ describe("the alert run's note", () => {
     "lists a 2022's recalls with no warning as a flag only under FLAG_RECALLS=%s's rule",
     async (setting, expected) => {
       // The stand-in lists three campaigns for a 2022 CR-V and no warning among them.
-      const { h } = await checked("plus", 2022, { FLAG_RECALLS: setting });
+      const { h } = await checked("owner_small", 2022, { FLAG_RECALLS: setting });
       const fresh = noteCars(h).find((car) => car.kind === "new");
       expect(fresh?.flags).toEqual([...expected]);
       expect(fresh).not.toHaveProperty("recalls_listed_for_model_year");

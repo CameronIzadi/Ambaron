@@ -1,4 +1,4 @@
-// The seam between billing and the account page (docs/billing.md, "Managing Plus on the account
+// The seam between billing and the account page (docs/billing.md, "Managing a plan on the account
 // page"; docs/account.md, "The account page"). The page's routes reach the payment provider only
 // through PlanManagement, and Billing (src/billing/service.ts) is the one thing that implements it.
 //
@@ -12,6 +12,8 @@
 //   form except a card set-up's, and that one is checked against the buyer's bound provider
 //   customer by asking the provider before anything is done with it.
 
+import type { CreditRedeemed } from "./pass-credit.js";
+import type { OwnerPlan, PlanTerm } from "./prices.js";
 import type { StoredStatus } from "./status.js";
 
 /**
@@ -34,6 +36,8 @@ export interface PlanBilling {
   endsAtPeriodEnd: boolean;
   /** When the paid period ends, as the provider said when last asked, or undefined. */
   periodEndsAt: Date | undefined;
+  /** The term of the plan's price as the provider said when last asked: null when none gives a plan. */
+  term: PlanTerm | null;
   /** Whether the card page can be offered: payments connected and a key for the provider's fields set. */
   cardForm: boolean;
   /**
@@ -68,19 +72,23 @@ export type PlanChangeOutcome =
   | "not_confirmed"
   | "off";
 
-/** A checkout for Plus, asked for from the account page by a buyer on Free. */
-export type PlusCheckout =
-  /** The provider's own checkout page, the same kind the texted link opens. */
-  | { kind: "page"; url: string }
+/** A checkout for a plan, asked for from the account page by a buyer with no paid plan. */
+export type PlanCheckout =
   /**
-   * The provider says this buyer already has a subscription for Plus: one that gives it (a paid
+   * The provider's own checkout page, and when its first charge is taken when that is not at once,
+   * as the provider holds it for this very checkout (never worked out from the buyer's grant).
+   */
+  | { kind: "page"; url: string; firstPaymentAt?: Date }
+  /**
+   * The provider says this buyer already has a subscription for a plan: one that gives it (a paid
    * one, or one whose payment Stripe is retrying), or one Stripe stopped retrying that may still
-   * be collected. Its present state was applied, and no
-   * checkout was made, so a second subscription is never sold beside it.
+   * be collected. Its present state was applied, and no checkout was made, so a second
+   * subscription is never sold beside it.
    */
   | { kind: "has_subscription" }
   /** The provider could not be reached or refused, and no checkout was made. */
   | { kind: "failed" }
+  /** Payments are off, or the plan is not on sale (OWNER_SALES), or the plan and term have no price. */
   | { kind: "off" };
 
 /** What the card page needs to show the provider's own fields. */
@@ -133,7 +141,7 @@ export type CardApplied = "changed" | "not_finished" | "refused" | "not_confirme
 export interface PlanManagement {
   planBilling(customerId: string): Promise<PlanBilling>;
   /**
-   * Cancels Plus at the end of the paid period, for a paid subscription (active or trialing). One
+   * Cancels the plan at the end of the paid period, for a paid subscription (active or trialing). One
    * request to the provider, then its present state. When the provider's fresh answer is not a paid
    * one (its payment has since failed, say), nothing is sent: "nothing_to_change", and the page the
    * buyer goes back to shows the state now and its own button.
@@ -158,11 +166,13 @@ export interface PlanManagement {
    */
   refresh(customerId: string): Promise<boolean>;
   /**
-   * A checkout for Plus for the buyer's bound provider customer: the one the texted link opens.
-   * While an earlier checkout of this buyer's can still be paid, that one is answered again, so
-   * there is never a second payable one.
+   * A checkout for one plan and term for the buyer's bound provider customer. While an earlier
+   * checkout of this buyer's for the same price can still be paid, that one is answered again;
+   * one for another price is expired at the provider first, so there is never a second payable
+   * one. A buyer with a live plan granted by a purchase is charged first when the grant ends
+   * (`subscription_data[trial_end]`), when that is far enough off (CHECKOUT_TRIAL_MIN_HOURS).
    */
-  plusCheckout(customerId: string): Promise<PlusCheckout>;
+  planCheckout(customerId: string, plan: OwnerPlan, term: PlanTerm): Promise<PlanCheckout>;
   /**
    * Starts a card set-up at the provider for the buyer's bound provider customer. While the one
    * last made is not applied it is read first, so a reload never throws away a card Stripe took:
@@ -176,4 +186,10 @@ export interface PlanManagement {
    * set-up: the two do the same thing, and doing it twice changes nothing more.
    */
   applyCard(customerId: string, setupId: string): Promise<CardApplied>;
+  /**
+   * Redeems the buyer's Buying Pass free quarter (src/billing/pass-credit.ts): a granted quarter on
+   * a free account, a credit off the next payment for a buyer who pays. Works with payments off
+   * for a free account.
+   */
+  redeemCredit(customerId: string): Promise<CreditRedeemed>;
 }

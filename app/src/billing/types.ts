@@ -6,6 +6,7 @@
 import type { ActionRow } from "../actions/outbox.js";
 import type { Claim, Scope } from "../db/scope.js";
 import type { BillingChanged } from "../events/types.js";
+import type { CreditRedeemed } from "./pass-credit.js";
 
 export interface BillingEventInput {
   /** The buyer's scope, holding the event's claim: every transaction renews it. */
@@ -47,22 +48,15 @@ export interface BillingEvents {
 export type AccountLinkAnswer = { kind: "recorded"; action: ActionRow } | { kind: "limit" };
 
 /**
- * Plan links, made by code and handed back sealed or inside a recorded text. Neither the tools
- * nor the gate ever hold an address in the clear, so none can reach a tool's output, the trace
- * or the model. Billing makes the checkout and asks the provider; the account service makes the
- * sign-in link to the account page, where Plus is managed. src/app.ts puts the two together.
+ * Plan links, made by code and handed back inside a recorded text. Neither the tools nor the gate
+ * ever hold an address in the clear, so none can reach a tool's output, the trace or the model.
+ * Billing asks the provider; the account service makes the sign-in link to the account page,
+ * where a plan is bought and managed. No text links to a checkout (since 2026-12-06). src/app.ts
+ * puts the two together.
  */
 export interface PlanLinks {
   /** False when payments are off: no link can be made, and nothing here reaches a provider. */
   readonly connected: boolean;
-  /**
-   * A sealed checkout address for this buyer: the buyer's one payable checkout for Plus, the same
-   * one the account page answers while it can still be paid (`plusCheckoutFor` in
-   * src/billing/service.ts), whatever the key. Throws when the provider fails, when payments are
-   * off, when the buyer's last checkout was completed, and when the stored subscription's payment
-   * is overdue.
-   */
-  sealedCheckout(customerId: string, key: string): Promise<string>;
   /**
    * Whether a provider customer of the connected provider is on record for this buyer, so
    * there is a paid plan the account page can manage. Asked in place of the stored plan, which
@@ -70,15 +64,6 @@ export interface PlanLinks {
    * provider. False when payments are off.
    */
   hasProviderCustomer(customerId: string): Promise<boolean>;
-  /**
-   * Whether the buyer's stored subscription, of the connected provider, is one whose payment is
-   * overdue and gives no Plus (`owedWithoutPlus` in src/billing/status.ts: unpaid only). Such a
-   * buyer is stored Free while the payment may still be collected, so the chat makes no checkout
-   * for them: a second subscription would be sold beside the first. A buyer whose payment Stripe
-   * is retrying (past_due) is stored Plus and answers false: the chat treats them as any Plus
-   * buyer. Reaches no provider. False when payments are off.
-   */
-  overdue(customerId: string): Promise<boolean>;
   /**
    * Asks the provider for the buyer's plan now and applies the answer under the latest-ask rule
    * (`Billing.refresh`, src/billing/plan-management.ts). Asked before the account page's link
@@ -110,4 +95,10 @@ export interface PlanLinks {
      */
     text?: "plan" | "delete" | undefined;
   }): Promise<AccountLinkAnswer>;
+  /**
+   * Redeems the buyer's Buying Pass free quarter (`Billing.redeemCredit`), for the
+   * redeem_free_quarter tool, keyed to the tool's event so a retry of the event takes no second
+   * credit. Left out where no billing is wired: the tool then says it cannot.
+   */
+  redeemCredit?(customerId: string, eventId: string): Promise<CreditRedeemed>;
 }

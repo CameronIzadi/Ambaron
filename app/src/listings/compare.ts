@@ -56,7 +56,7 @@ export interface ComparedCar {
   similarLine: string | null;
   dealerName: string | null;
   distanceMiles: number | null;
-  /** The card's line of red flags (flagsLine), or null: the caller gives one only on Plus. */
+  /** The card's line of red flags (flagsLine), or null: the caller gives one only to a buyer who pays. */
   flagsLine: string | null;
 }
 

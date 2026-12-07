@@ -126,9 +126,12 @@ describe("boundaries in the code", () => {
       "src/actions/outbox.ts", // the sweeps, which look across customers for stuck work
       "src/agent/runner.ts", // claiming an event, before its customer's scope is opened
       "src/agent/trace-sweep.ts", // deleting steps of runs past TRACE_KEPT_DAYS, across customers: the run role may not delete a step
+      "src/alerts/mail-housekeeping.ts", // the idle pause by email and the credit reminder: what is due is found across customers, and the pause is the owner's write
+      "src/alerts/mail-store.ts", // email to customers: the switches for it and the last sign of reading it, which the run role may not write, and a car link's email and car found by a checked token before any customer is known
       "src/alerts/store.ts", // turning the buyer's unasked texts off and on: the run role cannot write unasked_off_at
       "src/approvals/service.ts", // finding an approval by its token
       "src/billing/pass-asks.ts", // the record of who asked for the pass: the run role may read its buyer's row and write none
+      "src/billing/pass-credit.ts", // the Buying Pass's free quarter: the run role may write neither the credit nor the grant it starts, and the reminder's query looks across buyers
       "src/billing/pass-decide.ts", // the event's one decision about the pass: the ask, which no run may write, with its text, in one transaction with the claim renewed
       "src/billing/pass-plan.ts", // the plan of first emails and its approval: the plan, its rows and its outreach.start action, which only the owner writes, and housekeeping's plans owed across buyers
       "src/billing/pass-reach.ts", // the reach shown before paying: it puts dealers on the shared list, stores a site's reading once for every buyer and claims a reading, which no run may write
@@ -152,6 +155,7 @@ describe("boundaries in the code", () => {
       "src/owner/send.ts", // claiming and settling the owner's faults across all of them, in housekeeping: the run role has no right on the table
       "src/owner/tell.ts", // storing an owner's fault that has no transaction of its own to join, and reading the stored list and the one event a fault names for the command: the run role has no right on the table, and the command knows no customer
       "src/searches/check.ts", // the scheduled check of searches, which finds what is due across customers and writes what only the owner role may
+      "src/searches/web.ts", // the search page: a search the customer's own form makes is active at once, which the run role may write only after a texted read-back
       "src/timers/sweep.ts", // finding timers that are due, across customers
     ]);
   });
@@ -474,6 +478,16 @@ describe("boundaries in the code", () => {
       "GRANT SELECT, INSERT ON listings TO ambaron_app;",
       "GRANT UPDATE (status, shown_at, shown_seq, shown_price) ON listings TO ambaron_app;",
     ]);
+  });
+
+  it("lets the run role read, add and remove a household's cars, and never change one", () => {
+    // A car's facts come from the decoder or the customer's own words (docs/vehicles.md), and a
+    // change is a remove and an add. A later migration that granted an update fails here.
+    const security = migrationsAsOneText();
+    const grants = [...security.matchAll(/GRANT[^;]* ON "?household_cars"?(?!\w)[^;]*;/g)].map(
+      (match) => match[0],
+    );
+    expect(grants).toEqual(["GRANT SELECT, INSERT, DELETE ON household_cars TO ambaron_app;"]);
   });
 
   it("marks every tool that can propose an outside action as one that acts", () => {

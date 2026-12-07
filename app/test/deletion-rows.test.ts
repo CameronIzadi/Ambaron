@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { recordPassAsk } from "../src/billing/pass-asks.js";
 import { joinPassWaitlist } from "../src/billing/pass-waitlist.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
+import { householdCars } from "../src/db/schema/vehicles.js";
 import {
   actions,
   approvals,
@@ -154,7 +155,7 @@ async function everyKindOfRow(h: Harness, phone: string, email: string): Promise
       .update(billingAccounts)
       .set({ providerSubscriptionId: `sub_${randomUUID().slice(0, 12)}`, status: "active" })
       .where(eq(billingAccounts.customerId, customerId));
-    await tx.update(customers).set({ plan: "plus" }).where(eq(customers.id, customerId));
+    await tx.update(customers).set({ plan: "owner_small" }).where(eq(customers.id, customerId));
     const action = (status: "approved" | "failed" | "awaiting_approval") =>
       tx
         .insert(actions)
@@ -223,6 +224,20 @@ async function everyKindOfRow(h: Harness, phone: string, email: string): Promise
         expiresAt: new Date(now.getTime() + 7 * 86_400_000),
       });
     }
+    // A car the household keeps, by its VIN, and one typed in.
+    await tx.insert(householdCars).values([
+      {
+        customerId,
+        vin: "1HGCM82653A004353",
+        modelYear: 2003,
+        make: "HONDA",
+        model: "Accord",
+        entered: "vin",
+        decodeCodes: "0",
+        decodedAt: now,
+      },
+      { customerId, modelYear: 1972, make: "Ford", model: "Mustang", entered: "typed" },
+    ]);
     await tx.insert(listingCalls).values([
       { customerId, searchId: current?.id, kind: "search", costMicros: 1_200 },
       { customerId, searchId: old?.id, kind: "price_stats", costMicros: 800 },
@@ -328,6 +343,7 @@ describe("a buyer with every kind of row", () => {
       "customer_identities",
       "events",
       "google_accounts",
+      "household_cars",
       "listing_calls",
       "listings",
       "messages",

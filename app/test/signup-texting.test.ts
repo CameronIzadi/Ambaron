@@ -266,6 +266,12 @@ describe("a number that has not signed up (rules 20 and 21)", () => {
     expect(() => loadConfig({ SIGNUP_REQUIRED: "no" } as NodeJS.ProcessEnv)).toThrow(SettingsError);
     const production = {
       AMBARON_ENV: "production",
+      BUYER_MAIL: "ses",
+      SES_REGION: "us-east-1",
+      SES_ACCESS_KEY_ID: "AKIAUNUSEDUNUSED0000",
+      SES_SECRET_ACCESS_KEY: "unused-secret",
+      BUYER_MAIL_FROM: "signin@example.org",
+      ALERT_MAIL_POSTAL_ADDRESS: "100 Example Street, Miami, FL 33101",
       DATABASE_URL: "postgres://unused",
       AMBARON_VAULT_KEY: Buffer.alloc(32, 7).toString("base64"),
       OPENAI_API_KEY: "unused",

@@ -1,5 +1,6 @@
-// The tools for the buyer's plan, upgrade_to_plus and manage_plan (docs/billing.md, rule 5 and
-// "The tools"), and how payments are wired at start (rule 10).
+// The tools for the buyer's plan, manage_plan and redeem_free_quarter (docs/billing.md, rule 5
+// and "The tools"), and how payments are wired at start (rule 10). upgrade_to_plus went with Plus
+// on 2026-12-06: no tool sells a plan, and a plan is bought on the account page only.
 
 import { randomUUID } from "node:crypto";
 import { and, desc, eq } from "drizzle-orm";
@@ -14,13 +15,15 @@ import {
   toolsFor,
 } from "../src/agent/tools.js";
 import { createAmbaron } from "../src/app.js";
-import { type FakePayments, PaymentsError } from "../src/billing/payments.js";
-import { LINK_REPLY_FIRST } from "../src/billing/tools.js";
+import type { CreditRedeemed } from "../src/billing/pass-credit.js";
+import type { FakePayments } from "../src/billing/payments.js";
+import { TRIAL_METADATA_KEY } from "../src/billing/stripe.js";
+import { LINK_REPLY_FIRST, reportRedeemed } from "../src/billing/tools.js";
+import type { PlanLinks } from "../src/billing/types.js";
 import {
   MANAGE_PLAN_LIMIT_TEXT,
   MANAGE_PLAN_TEXT,
   NO_PLAN_TO_MANAGE_TEXT,
-  upgradeText,
 } from "../src/billing/wording.js";
 import { FakeMessaging } from "../src/channels/fake.js";
 import { loadConfig } from "../src/config.js";
@@ -31,6 +34,7 @@ import {
   customers,
   events,
   messages,
+  type Plan,
   runSteps,
   runs,
   signinLinks,
@@ -57,8 +61,6 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const LINK = secretPlaceholder("plan_link");
-
 function fake(h: Harness): FakePayments {
   if (!h.ambaron.fakePayments) {
     throw new Error("the harness should have the stand-in payment provider");
@@ -69,10 +71,10 @@ function fake(h: Harness): FakePayments {
 /** A model that greets, calls one plan tool when asked, and stops once the tool has answered. */
 const planScript = byBuyerText(
   {
-    "I want Plus": (_request, outputs) =>
-      outputs.length === 0 ? [call("upgrade_to_plus", {})] : undefined,
+    "start my free quarter": (_request, outputs) =>
+      outputs.length === 0 ? [call("redeem_free_quarter", {})] : undefined,
     // Not one of the whole messages code acts on alone (rule 11), so the model is asked.
-    "please cancel Plus for me": (_request, outputs) =>
+    "please cancel my plan for me": (_request, outputs) =>
       outputs.length === 0 ? [call("manage_plan", {})] : undefined,
   },
   (_request, outputs) =>
@@ -88,206 +90,12 @@ function planOutputs(h: Harness): Record<string, unknown>[] {
   );
 }
 
-async function setPlan(h: Harness, phone: string, plan: "free" | "plus"): Promise<void> {
+async function setPlan(h: Harness, phone: string, plan: Plan): Promise<void> {
   const { customerId } = await h.scopeFor(phone);
   await systemRun(h.ambaron.db, (tx) =>
     tx.update(customers).set({ plan }).where(eq(customers.id, customerId)),
   );
 }
-
-describe("upgrade_to_plus", () => {
-  it("texts the fixed words with a checkout made for the buyer, and the address reaches no stored text, step or model", async () => {
-    const h = harness(database, { script: planScript });
-    const phone = newPhone();
-    await h.text(phone, "hello");
-    await h.text(phone, "I want Plus");
-    const { customerId } = await h.scopeFor(phone);
-    expect(fake(h).checkouts).toHaveLength(1);
-    const checkout = fake(h).checkouts[0];
-    expect(checkout?.customerRef).toBe(customerId);
-    expect(h.messaging.bodies(phone)).toEqual([
-      "hi",
-      upgradeText(h.ambaron.config).replace(LINK, checkout?.url ?? ""),
-    ]);
-    expect(planOutputs(h)).toContainEqual(expect.objectContaining({ ok: true, status: "sent" }));
-
-    const host = fake(h).host;
-    const scope = await h.scopeFor(phone);
-    const out = await scope.run((tx) =>
-      tx.select({ body: messages.body }).from(messages).where(eq(messages.direction, "out")),
-    );
-    expect(out.map((row) => row.body)).toEqual(["hi", upgradeText(h.ambaron.config)]);
-    const steps = await scope.run((tx) => tx.select().from(runSteps));
-    expect(steps.some((step) => step.toolName === "upgrade_to_plus")).toBe(true);
-    for (const seen of [JSON.stringify(steps), everythingTheModelSaw(h.model)]) {
-      expect(seen).not.toContain(host);
-      expect(seen).not.toContain(checkout?.sessionId);
-    }
-  });
-
-  it("refuses a buyer already on Plus, and a link as the first text of the thread", async () => {
-    const h = harness(database, { script: planScript });
-    const first = newPhone();
-    await h.text(first, "I want Plus");
-    expect(planOutputs(h)).toContainEqual(LINK_REPLY_FIRST);
-    expect(h.messaging.bodies(first)).toEqual([]);
-
-    const plus = newPhone();
-    await h.text(plus, "hello");
-    await setPlan(h, plus, "plus");
-    await h.text(plus, "I want Plus");
-    expect(planOutputs(h)).toContainEqual({
-      ok: false,
-      error: "the buyer is already on Plus. To change the card or cancel, use manage_plan.",
-    });
-    expect(h.messaging.bodies(plus)).toEqual(["hi"]);
-    expect(fake(h).checkouts).toEqual([]);
-  });
-
-  it("sells no Plus to a buyer whose payment Stripe is retrying: they are on Plus, and no checkout is made", async () => {
-    const h = harness(database, { script: planScript });
-    const phone = newPhone();
-    await h.text(phone, "hello");
-    const { customerId } = await h.scopeFor(phone);
-    const cus = await h.ambaron.billing.providerCustomerFor(customerId);
-    fake(h).present.set(cus, {
-      plan: "plus",
-      providerSubscriptionId: "sub_retry1",
-      status: "active",
-    });
-    expect(await h.ambaron.billing.refresh(customerId)).toBe(true);
-    fake(h).present.set(cus, {
-      plan: "plus",
-      providerSubscriptionId: "sub_retry1",
-      status: "past_due",
-    });
-    expect(await h.ambaron.billing.refresh(customerId)).toBe(true);
-    const texts = h.messaging.bodies(phone).length;
-    const sealed = vi.spyOn(h.ambaron.plans, "sealedCheckout");
-
-    await h.text(phone, "I want Plus");
-    expect(planOutputs(h)).toContainEqual({
-      ok: false,
-      error: "the buyer is already on Plus. To change the card or cancel, use manage_plan.",
-    });
-    expect(sealed).not.toHaveBeenCalled();
-    expect(fake(h).checkouts).toEqual([]);
-    expect(h.messaging.bodies(phone)).toHaveLength(texts);
-  });
-
-  it("sells no Plus beside a subscription Stripe stopped retrying, makes no checkout, and points the model to manage_plan, which still texts the page", async () => {
-    const h = harness(database, { script: planScript });
-    const phone = newPhone();
-    await h.text(phone, "hello");
-    const { customerId } = await h.scopeFor(phone);
-    const cus = await h.ambaron.billing.providerCustomerFor(customerId);
-    fake(h).present.set(cus, {
-      plan: "free",
-      providerSubscriptionId: "sub_due1",
-      status: "unpaid",
-    });
-    expect(await h.ambaron.billing.refresh(customerId)).toBe(true);
-    const sealed = vi.spyOn(h.ambaron.plans, "sealedCheckout");
-
-    await h.text(phone, "I want Plus");
-    expect(planOutputs(h)).toContainEqual({
-      ok: false,
-      error:
-        "the buyer has a Plus subscription whose payment is overdue, so no new one is sold. Use manage_plan: on their account page they can change the card or cancel it.",
-    });
-    expect(sealed).not.toHaveBeenCalled();
-    expect(fake(h).checkouts).toEqual([]);
-    expect(h.messaging.bodies(phone)).toEqual(["hi"]);
-
-    // The page that changes the card or cancels is still reached.
-    await h.text(phone, "please cancel Plus for me");
-    expect(h.messaging.bodies(phone).at(-1)).toContain("https://ambaron.test/sign-in-link/");
-    expect(fake(h).checkouts).toEqual([]);
-  });
-
-  it("makes one checkout and one text when the event is run again", async () => {
-    const h = harness(database, { script: planScript });
-    const phone = newPhone();
-    await h.text(phone, "hello");
-    const scope = await h.scopeFor(phone);
-    const [run] = await scope.run((tx) => tx.select().from(runs));
-    if (!run) {
-      throw new Error("no run was kept");
-    }
-    const conversationId = await scope.run(async (tx) => {
-      const [row] = await tx.select({ id: messages.conversationId }).from(messages).limit(1);
-      return row?.id ?? "";
-    });
-    // Two runs of one event: each starts its keys again from the event's id.
-    const context = (): ToolContext => ({
-      scope,
-      trust: "customer",
-      runId: run.id,
-      eventId: run.eventId,
-      conversationId,
-      clock: h.clock,
-      outbox: h.ambaron.outbox,
-      approvals: h.ambaron.approvals,
-      plans: h.ambaron.plans,
-      planSettings: h.ambaron.config,
-      buyerWords: [],
-      nextKey: keyMaker(run.eventId),
-      replied: false,
-      textsTried: 0,
-      textUnconfirmed: false,
-      approvalsAsked: 0,
-      toolErrors: [],
-    });
-    expect(await executeTool(context(), "upgrade_to_plus", "{}")).toMatchObject({
-      ok: true,
-      status: "sent",
-    });
-    expect(await executeTool(context(), "upgrade_to_plus", "{}")).toMatchObject({
-      ok: true,
-      status: "sent",
-    });
-    expect(fake(h).checkouts).toHaveLength(1);
-    expect(h.messaging.bodies(phone).filter((body) => body.includes(fake(h).host))).toHaveLength(1);
-  });
-
-  it("says the tool failed, in its own words, when the provider is down", async () => {
-    const h = harness(database, { script: planScript });
-    const phone = newPhone();
-    await h.text(phone, "hello");
-    fake(h).failing = true;
-    await h.text(phone, "I want Plus");
-    expect(planOutputs(h)).toContainEqual({
-      ok: false,
-      error: "the tool failed. Do not try it again in this run.",
-    });
-    expect(h.messaging.bodies(phone)).toEqual(["hi"]);
-  });
-
-  it("keeps a refusal's status and code on the run's record, and tells the model only that it failed", async () => {
-    const h = harness(database, { script: planScript });
-    const phone = newPhone();
-    await h.text(phone, "hello");
-    fake(h).createCheckout = async () => {
-      throw new PaymentsError("Stripe refused the request", { status: 404, code: 4 });
-    };
-    await h.text(phone, "I want Plus");
-    const failed = { ok: false, error: "the tool failed. Do not try it again in this run." };
-    expect(planOutputs(h)).toContainEqual(failed);
-    const scope = await h.scopeFor(phone);
-    const outcomes = (await scope.run((tx) => tx.select({ outcome: runs.outcome }).from(runs))).map(
-      (row) => row.outcome ?? "",
-    );
-    expect(outcomes).toContainEqual(
-      expect.stringContaining(
-        "error in upgrade_to_plus: Stripe refused the request (HTTP 404, code 4)",
-      ),
-    );
-    const told = everythingTheModelSaw(h.model);
-    expect(told).not.toContain("HTTP 404");
-    expect(told).not.toContain("Stripe refused");
-    expect(h.messaging.bodies(phone)).toEqual(["hi"]);
-  });
-});
 
 describe("manage_plan", () => {
   const SIGNIN_LINK = secretPlaceholder("signin_link");
@@ -322,13 +130,13 @@ describe("manage_plan", () => {
     );
   }
 
-  /** A Plus buyer with a provider customer on record, as a verified delivery leaves them. */
-  async function plusOnRecord(h: Harness, phone: string): Promise<void> {
+  /** A paying buyer with a provider customer on record, as a verified delivery leaves them. */
+  async function paidOnRecord(h: Harness, phone: string): Promise<void> {
     const { customerId } = await h.scopeFor(phone);
-    // Bound as before a checkout link, and Plus by the provider's present word.
+    // Bound as before a checkout, and on the plan by the provider's present word.
     const providerCustomerId = await h.ambaron.billing.providerCustomerFor(customerId);
     fake(h).present.set(providerCustomerId, {
-      plan: "plus",
+      plan: "owner_small",
       providerSubscriptionId: "sub_Fake1",
       status: "active",
     });
@@ -382,15 +190,15 @@ describe("manage_plan", () => {
     };
   }
 
-  it("texts a Plus buyer a sign-in link to their account page, once the provider has been asked for the plan, and the link reaches no output, step or model", async () => {
+  it("texts a paying buyer a sign-in link to their account page, once the provider has been asked for the plan, and the link reaches no output, step or model", async () => {
     const h = harness(database, { script: planScript });
     const phone = newPhone();
     await h.text(phone, "hello");
-    await plusOnRecord(h, phone);
+    await paidOnRecord(h, phone);
     const { customerId } = await h.scopeFor(phone);
     const refresh = vi.spyOn(h.ambaron.plans, "refresh");
     const accountLink = vi.spyOn(h.ambaron.plans, "accountLink");
-    await h.text(phone, "please cancel Plus for me");
+    await h.text(phone, "please cancel my plan for me");
 
     expect(h.messaging.bodies(phone).at(-1)).toBe(withSignInLink(h, phone));
     expect(planOutputs(h)).toContainEqual(LINK_SENT);
@@ -431,7 +239,7 @@ describe("manage_plan", () => {
     // As when the stored plan is wrongly free while the provider still charges.
     await h.ambaron.billing.providerCustomerFor(customerId);
     const refresh = vi.spyOn(h.ambaron.plans, "refresh");
-    await h.text(phone, "please cancel Plus for me");
+    await h.text(phone, "please cancel my plan for me");
     expect(refresh.mock.calls).toEqual([[customerId]]);
     expect(h.messaging.bodies(phone).at(-1)).toBe(withSignInLink(h, phone));
     expect(await linksMadeFor(h, customerId)).toBe(1);
@@ -445,7 +253,7 @@ describe("manage_plan", () => {
     await h.ambaron.billing.providerCustomerFor(customerId);
     vi.spyOn(console, "warn").mockImplementation(() => {});
     vi.spyOn(h.ambaron.plans, "refresh").mockRejectedValue(new Error("the provider is down"));
-    await h.text(phone, "please cancel Plus for me");
+    await h.text(phone, "please cancel my plan for me");
     expect(h.messaging.bodies(phone).at(-1)).toBe(withSignInLink(h, phone));
     expect(planOutputs(h)).toContainEqual(LINK_SENT);
   });
@@ -656,19 +464,19 @@ describe("manage_plan", () => {
     expect(h.messaging.bodies(phone)).toEqual(["hi"]);
   });
 
-  it("tells a buyer with no payment account on record, free or Plus, in fixed words that there is no paid plan to manage", async () => {
+  it("tells a buyer with no payment account on record, free or paid, in fixed words that there is no paid plan to manage", async () => {
     const h = harness(database, { script: planScript });
     const phone = newPhone();
     await h.text(phone, "hello");
-    await h.text(phone, "please cancel Plus for me");
+    await h.text(phone, "please cancel my plan for me");
     const told = {
       ok: true,
       status: "sent",
       note: "Code has texted the buyer that there is no paid plan on their account to change or cancel. Do not repeat it.",
     };
     expect(planOutputs(h)).toContainEqual(told);
-    await setPlan(h, phone, "plus");
-    await h.text(phone, "please cancel Plus for me");
+    await setPlan(h, phone, "owner_small");
+    await h.text(phone, "please cancel my plan for me");
     expect(planOutputs(h).filter((output) => output.note === told.note)).toHaveLength(2);
     expect(await linksMadeFor(h, (await h.scopeFor(phone)).customerId)).toBe(0);
     expect(h.messaging.bodies(phone)).toEqual([
@@ -697,7 +505,8 @@ describe("a payment link the buyer pastes back", () => {
 
 describe("who is offered the plan tools", () => {
   it("offers them only to a run the buyer's own text started, and marks neither as acting", async () => {
-    for (const name of ["upgrade_to_plus", "manage_plan"]) {
+    expect(toolsFor("customer").map((tool) => tool.name)).not.toContain("upgrade_to_plus");
+    for (const name of ["manage_plan", "redeem_free_quarter"]) {
       expect(toolsFor("customer").map((tool) => tool.name)).toContain(name);
       for (const trust of ["third_party", "system", "alert"] as const) {
         expect(toolsFor(trust, { payOnBehalf: true }).map((tool) => tool.name)).not.toContain(name);
@@ -709,7 +518,7 @@ describe("who is offered the plan tools", () => {
     }
   });
 
-  it("refuses both when payments are not connected, before anything is asked of a provider", async () => {
+  it("refuses each when payments are not connected, before anything is asked of a provider", async () => {
     const ctx = {
       trust: "customer",
       toolErrors: [],
@@ -721,13 +530,140 @@ describe("who is offered the plan tools", () => {
         },
       },
     } as unknown as ToolContext;
-    for (const name of ["upgrade_to_plus", "manage_plan"]) {
-      expect(await executeTool(ctx, name, "{}")).toEqual({
-        ok: false,
-        error:
-          "payments are not connected, so Plus cannot be bought or changed yet. Tell the buyer.",
-      });
+    expect(await executeTool(ctx, "manage_plan", "{}")).toEqual({
+      ok: false,
+      error: "payments are not connected, so a plan cannot be changed yet. Tell the buyer.",
+    });
+    expect(await executeTool(ctx, "redeem_free_quarter", "{}")).toEqual({
+      ok: false,
+      error: "the free quarter cannot be started here. Tell the buyer.",
+    });
+  });
+});
+
+describe("redeem_free_quarter", () => {
+  it("is offered only to a run the buyer's own text started, acts for nobody else, and names the plan from one place", () => {
+    const tool = toolsFor("customer").find((entry) => entry.name === "redeem_free_quarter");
+    expect(toolsFor("third_party").map((entry) => entry.name)).not.toContain("redeem_free_quarter");
+    expect(tool?.description).toContain("free quarter of Plus");
+    expect(tool?.description).not.toMatch(/Garage|Individual/);
+    expect(toolMarks().find((mark) => mark.name === "redeem_free_quarter")?.acts).toBe(false);
+  });
+
+  it("tells the model in a note of its own how the redeem ended, for each kind", () => {
+    const endsAt = new Date("2027-03-06T15:00:00.000Z");
+    const cases: [CreditRedeemed, Record<string, unknown>][] = [
+      [
+        { kind: "granted", startsAt: new Date("2026-12-06T15:00:00.000Z"), endsAt },
+        {
+          ok: true,
+          status: "started",
+          until: "2027-03-06T15:00:00.000Z",
+          note: "The buyer's free quarter of Plus is on until the time given. Tell them it is started and until when, as a day.",
+        },
+      ],
+      [
+        { kind: "credited", cents: 2_900 },
+        {
+          ok: true,
+          status: "credited",
+          note: "The buyer already pays for a plan, so the free quarter was put on their account as $29 that comes off their next bill. Tell them so.",
+        },
+      ],
+      [
+        { kind: "none" },
+        {
+          ok: false,
+          status: "none",
+          note: "The buyer has no free quarter to start: it was already used, it lapsed, or their Buying Pass was refunded. Tell them so, without guessing which.",
+        },
+      ],
+      [
+        { kind: "plan_ending" },
+        {
+          ok: false,
+          status: "plan_ending",
+          note: "The buyer's paid plan is set to end, so the free quarter was not used. It can be started once the plan has ended, or after they keep their plan on the account page. Tell them so.",
+        },
+      ],
+      [
+        { kind: "not_reached" },
+        {
+          ok: false,
+          status: "not_reached",
+          note: "The free quarter could not be started just now, and nothing was changed. Tell the buyer to try again from their account page later.",
+        },
+      ],
+      [
+        { kind: "card_first" },
+        {
+          ok: false,
+          status: "card_first",
+          note: "The buyer's last payment for their plan did not go through, so the free quarter was not used. Tell them to change their card on their account page first, and then start it.",
+        },
+      ],
+      [
+        { kind: "not_confirmed" },
+        {
+          ok: false,
+          status: "not_confirmed",
+          note: "Starting the free quarter could not be confirmed. Do not call this again in this run. Tell the buyer it will show on their account page once it is confirmed.",
+        },
+      ],
+    ];
+    for (const [result, told] of cases) {
+      expect(reportRedeemed(result), result.kind).toEqual(told);
     }
+    // A balance credit is said in whole dollars, from the cents code was given.
+    expect(reportRedeemed({ kind: "credited", cents: 4_900 }).note).toContain("$49 that comes off");
+  });
+
+  it("redeems for the buyer of the run and no one else, and texts nothing itself", async () => {
+    const h = harness(database, { script: planScript });
+    const phone = newPhone();
+    await h.text(phone, "hello");
+    const scope = await h.scopeFor(phone);
+    const { customerId } = scope;
+    const eventsOfRuns = () =>
+      scope
+        .run((tx) => tx.select({ eventId: runs.eventId }).from(runs))
+        .then((rows) => rows.map((row) => row.eventId));
+    const before = await eventsOfRuns();
+    const redeem = vi.spyOn(h.ambaron.plans as Required<PlanLinks>, "redeemCredit");
+    const sent = h.messaging.bodies(phone).length;
+    await h.text(phone, "start my free quarter");
+    // A buyer with no Buying Pass has no free quarter: the model is told so.
+    expect(planOutputs(h)).toContainEqual(expect.objectContaining({ ok: false, status: "none" }));
+    // Keyed to the run's own event, so a retry of the event takes no second credit.
+    const added = (await eventsOfRuns()).filter((eventId) => !before.includes(eventId));
+    expect(new Set(added).size).toBe(1);
+    expect(redeem.mock.calls).toEqual([[customerId, added[0]]]);
+    // The tool itself texts nothing: telling the buyer is the model's, in its own words.
+    expect(h.messaging.bodies(phone).slice(sent)).toEqual([]);
+  });
+
+  it("says it cannot start the quarter where no billing is wired", async () => {
+    const h = harness(database, { script: planScript });
+    const phone = newPhone();
+    await h.text(phone, "hello");
+    const scope = await h.scopeFor(phone);
+    const [run] = await scope.run((tx) => tx.select().from(runs).limit(1));
+    if (!run) {
+      throw new Error("no run was kept");
+    }
+    const ctx = {
+      scope,
+      trust: "customer",
+      runId: run.id,
+      eventId: run.eventId,
+      toolErrors: [],
+      nextKey: keyMaker(run.eventId),
+      plans: { ...h.ambaron.plans, redeemCredit: undefined },
+    } as unknown as ToolContext;
+    expect(await executeTool(ctx, "redeem_free_quarter", "{}")).toEqual({
+      ok: false,
+      error: "the free quarter cannot be started here. Tell the buyer.",
+    });
   });
 });
 
@@ -758,24 +694,32 @@ describe("payments at start", () => {
     ).toBe(404);
   });
 
-  it("wires Stripe with the settings, and checks its route against Stripe's secret", async () => {
+  it("wires Stripe with the settings and the owner plan's four prices, and checks its route against Stripe's secret", async () => {
     const sent: string[] = [];
     const stripe = createAmbaron(
       testEnv({
         PAYMENTS: "stripe",
         STRIPE_SECRET_KEY: "sk_test_abcdefghijklmnop",
         STRIPE_WEBHOOK_SECRET: "whsec_abcdefghijklmnop",
-        STRIPE_PRICE_PLUS: "price_Plus1",
         STRIPE_PUBLISHABLE_KEY: "pk_test_abcdefghijklmnop",
+        STRIPE_PRICE_OWNER_SMALL_QUARTER: "price_SmallQ",
+        STRIPE_PRICE_OWNER_SMALL_YEAR: "price_SmallY",
+        STRIPE_PRICE_OWNER_HOUSEHOLD_QUARTER: "price_HouseQ",
+        STRIPE_PRICE_OWNER_HOUSEHOLD_YEAR: "price_HouseY",
       }),
       {
         database,
         fetch: (async (url: unknown, init?: RequestInit) => {
-          sent.push(String(url));
-          if (String(url).endsWith("/v1/customers")) {
+          const address = String(url);
+          sent.push(`${init?.method ?? "GET"} ${new URL(address).pathname}`);
+          if (address.endsWith("/v1/customers")) {
             return new Response(JSON.stringify({ id: "cus_Made1", object: "customer" }));
           }
-          if (String(url).endsWith("/v1/checkout/sessions/cs_test_x")) {
+          if (new URL(address).pathname === "/v1/subscriptions") {
+            // No subscription yet: the buyer may be sold one.
+            return new Response(JSON.stringify({ object: "list", data: [], has_more: false }));
+          }
+          if (address.endsWith("/v1/checkout/sessions/cs_test_x")) {
             // The earlier checkout, asked about: still open, so it is the one answered again.
             return new Response(
               JSON.stringify({
@@ -785,16 +729,21 @@ describe("payments at start", () => {
                 status: "open",
                 customer: "cus_Made1",
                 url: "https://checkout.stripe.com/c/pay/cs_test_x",
+                // Made with no deferred first charge, as the create below asked.
+                metadata: { [TRIAL_METADATA_KEY]: "none" },
               }),
             );
           }
-          sent.push(`customer=${new URLSearchParams(String(init?.body)).get("customer")}`);
+          const form = new URLSearchParams(String(init?.body));
+          sent.push(`customer=${form.get("customer")} price=${form.get("line_items[0][price]")}`);
           return new Response(
             JSON.stringify({
               id: "cs_test_x",
               url: "https://checkout.stripe.com/c/pay/cs_test_x",
               // A day from the real clock, which this app runs on.
               expires_at: Math.floor(Date.now() / 1000) + 24 * 60 * 60,
+              // Stripe answers a create with the metadata it was given.
+              metadata: { [TRIAL_METADATA_KEY]: form.get(`metadata[${TRIAL_METADATA_KEY}]`) },
             }),
           );
         }) as typeof fetch,
@@ -807,15 +756,19 @@ describe("payments at start", () => {
     const phone = newPhone();
     await h.text(phone, "hello");
     const { customerId } = await h.scopeFor(phone);
-    await stripe.billing.sealedCheckout(customerId, "key");
-    await stripe.billing.sealedCheckout(customerId, "again");
-    // The buyer's Stripe customer is made once and stored, the checkout is for it, and while that
-    // checkout is open the second ask reads it and makes no new one.
+    const page = { kind: "page", url: "https://checkout.stripe.com/c/pay/cs_test_x" };
+    expect(await stripe.billing.planCheckout(customerId, "owner_household", "year")).toEqual(page);
+    expect(await stripe.billing.planCheckout(customerId, "owner_household", "year")).toEqual(page);
+    // The buyer's Stripe customer is made once and stored, the provider is asked for the plan
+    // before each checkout, the checkout is for that customer at the price of the plan and term
+    // asked for, and while it is open the second ask reads it and makes no new one.
     expect(sent).toEqual([
-      "https://api.stripe.com/v1/customers",
-      "https://api.stripe.com/v1/checkout/sessions",
-      "customer=cus_Made1",
-      "https://api.stripe.com/v1/checkout/sessions/cs_test_x",
+      "POST /v1/customers",
+      "GET /v1/subscriptions",
+      "POST /v1/checkout/sessions",
+      "customer=cus_Made1 price=price_HouseY",
+      "GET /v1/subscriptions",
+      "GET /v1/checkout/sessions/cs_test_x",
     ]);
     const unsigned = await stripe.http.request("/webhooks/stripe", { method: "POST", body: "{}" });
     expect(unsigned.status).toBe(400);

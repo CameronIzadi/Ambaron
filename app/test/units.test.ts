@@ -1377,6 +1377,7 @@ describe("tools offered by kind of run", () => {
         .sort();
     expect(names("customer")).toEqual([
       "accept_quote",
+      "add_car",
       "answer_dealer",
       "ask_dealer",
       "car_details",
@@ -1387,10 +1388,13 @@ describe("tools offered by kind of run", () => {
       "end_buying_pass",
       "end_search",
       "explain_pass_refund",
+      "list_cars",
       "manage_plan",
       "out_the_door",
       "pause_search",
+      "redeem_free_quarter",
       "remember_observation",
+      "remove_car",
       "reply_to_customer",
       "resume_search",
       "save_search",
@@ -1400,7 +1404,6 @@ describe("tools offered by kind of run", () => {
       "start_buying_pass",
       "turn_off_texts",
       "update_card",
-      "upgrade_to_plus",
     ]);
     // The payment tool is offered only while PAY_ON_BEHALF is "stand-in", and then only to a
     // run the buyer's own message started.
@@ -1410,6 +1413,7 @@ describe("tools offered by kind of run", () => {
         .sort();
     expect(withPayments("customer")).toEqual([
       "accept_quote",
+      "add_car",
       "answer_dealer",
       "ask_dealer",
       "car_details",
@@ -1420,11 +1424,14 @@ describe("tools offered by kind of run", () => {
       "end_buying_pass",
       "end_search",
       "explain_pass_refund",
+      "list_cars",
       "manage_plan",
       "out_the_door",
       "pause_search",
       "propose_payment",
+      "redeem_free_quarter",
       "remember_observation",
+      "remove_car",
       "reply_to_customer",
       "resume_search",
       "save_search",
@@ -1434,7 +1441,6 @@ describe("tools offered by kind of run", () => {
       "start_buying_pass",
       "turn_off_texts",
       "update_card",
-      "upgrade_to_plus",
     ]);
     expect(withPayments("third_party")).toEqual(names("third_party"));
     expect(withPayments("system")).toEqual(names("system"));

@@ -47,6 +47,39 @@ export interface ListingProvider {
   findDealers?(query: DealerQuery): Promise<ProviderAnswer<{ dealers: unknown[] }>>;
   /** One dealer by the provider's own id; `dealer` is null when the provider knows none by it. */
   dealer?(ref: string): Promise<ProviderAnswer<{ dealer: unknown }>>;
+  /**
+   * A sentence a person typed, read by the provider's own parser into listing filters (Visor's
+   * `GET /v1/search/understand`, which uses no language model), for the website's search form to
+   * fill itself from (docs/listings.md, "Reading a sentence"). Optional: without it the form
+   * has no "Or describe it" box. Returned as it came; the desk reads the named fields.
+   */
+  understand?(query: UnderstandQuery): Promise<ProviderAnswer<{ understood: unknown }>>;
+}
+
+/** A sentence to read into filters. */
+export interface UnderstandQuery {
+  /** The words, 1 to 200 characters, as Visor's `q`. */
+  q: string;
+  /** A five-digit ZIP code to read place words against, or null. */
+  postalCode: string | null;
+}
+
+/**
+ * What the desk took from a read sentence: only the website form's fields, each held to what the
+ * form takes, and null for anything the sentence did not say or the provider did not read. The
+ * person checks every field and presses Save; nothing here is saved by itself.
+ */
+export interface UnderstoodSearch {
+  make: string | null;
+  model: string | null;
+  yearMin: number | null;
+  yearMax: number | null;
+  priceMax: number | null;
+  milesMax: number | null;
+  /** "new", "used", or null for either. */
+  inventory: "new" | "used" | null;
+  postalCode: string | null;
+  radiusMiles: number | null;
 }
 
 /** A search of the provider's dealers. */

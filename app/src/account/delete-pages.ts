@@ -12,9 +12,10 @@
 //
 // What the page says the deletion does rests on docs/deletion.md, and says nothing that file does
 // not support: the account closed at once with one last text unless the buyer said STOP (rules 3
-// and 7), the rows deleted once the payment provider has answered, a Plus subscription cancelled
+// and 7), the rows deleted once the payment provider has answered, a plan's subscription cancelled
 // with no refund (rule 6), and what is not deleted because code cannot.
 
+import type { Plan } from "../db/schema.js";
 import { escapeHtml } from "../site/html.js";
 import { sitePage } from "../site/layout.js";
 import { PAGE_PATHS } from "../site/parts.js";
@@ -70,16 +71,16 @@ export const DELETE_LEAD =
  * one thing sent after it, never to a buyer who said STOP (rules 3 and 7); the rows go once the
  * payment provider's customer is gone, which waits for the provider when it cannot be reached
  * (rule 5, "The job, in order"); and deleting that customer cancels every subscription it has,
- * so a Plus still open with the provider is cancelled for a buyer stored on Free too (rule 6).
+ * so a plan still open with the provider is cancelled for a buyer stored on Free too (rule 6).
  */
 export const DELETE_HAPPENS_CLOSED =
   "Your account is closed at once, and Ambaron stops answering and texting you. It sends one last text to confirm, unless you have texted STOP.";
 export const DELETE_HAPPENS_ROWS =
   "Your texts with Ambaron, your searches, the cars it showed you and what it remembered about you are deleted. This usually takes moments. If the payment provider cannot be reached, it finishes as soon as the provider answers, and your account stays closed meanwhile.";
-export const DELETE_HAPPENS_PLUS =
-  "Your Plus plan is cancelled with your account. Nothing is refunded for the rest of the month you have paid for.";
+export const DELETE_HAPPENS_PAID =
+  "Your plan is cancelled with your account. Nothing is refunded for the rest of the period you have paid for.";
 export const DELETE_HAPPENS_FREE =
-  "You are on Free. If a Plus subscription is still open with the payment provider, it is cancelled too.";
+  "You are on Free. If a subscription is still open with the payment provider, it is cancelled too.";
 
 /**
  * What is not deleted, from docs/deletion.md ("What is not deleted, because code cannot", and
@@ -105,7 +106,7 @@ export interface DeletePageInput {
   /** The session's form token, which the form carries back. */
   formToken: string;
   /** The buyer's plan as `check` read it, for the line about the plan. */
-  plan: "free" | "plus";
+  plan: Plan;
   /** Whether the last form came back without the word, so the page says nothing was deleted. */
   wrongWord?: boolean | undefined;
   /**
@@ -121,7 +122,7 @@ export function deletePage(input: DeletePageInput): string {
   const happens = [
     DELETE_HAPPENS_CLOSED,
     DELETE_HAPPENS_ROWS,
-    input.plan === "plus" ? DELETE_HAPPENS_PLUS : DELETE_HAPPENS_FREE,
+    input.plan === "free" ? DELETE_HAPPENS_FREE : DELETE_HAPPENS_PAID,
   ];
   const problem = input.wrongWord
     ? `<p class="kt-account__error" id="confirm-problem" role="alert">${DELETE_WRONG_WORD}</p>\n`
@@ -199,13 +200,35 @@ export const FRESH_SIGN_IN_SENTENCE = `Deleting your data needs a sign-in from t
  * The session is older than the minutes: one button that asks for a new sign-in link, a POST with
  * the form token, and the way back.
  */
-export function freshSignInPage(formToken: string): string {
+export function freshSignInPage(formToken: string, byPhone = true): string {
+  if (!byPhone) {
+    return freshWebSignInPage(formToken);
+  }
   return signedInPanel(
     "Sign in again to do this",
     `<p class="kt-signin__lead">${FRESH_SIGN_IN_SENTENCE}</p>
 <form class="kt-signin__acts" method="post" action="${DELETE_SIGN_IN_PATH}">
 <input type="hidden" name="form" value="${escapeHtml(formToken)}">
 <button class="btn btn--lg btn--block" type="submit">Text me a sign-in link</button>
+<a class="btn btn--line btn--lg btn--block" href="${ACCOUNT_VIEW}">Back to your account</a>
+</form>`,
+  );
+}
+
+/**
+ * Said on the panel for a session made too long ago, to a buyer with no phone: an account opened on
+ * the website alone, which is never texted (docs/account.md, "Every account has a customer").
+ */
+export const FRESH_WEB_SIGN_IN_SENTENCE = `Deleting your data needs a sign-in from the last ${DELETE_FRESH_MINUTES} minutes. Sign out, then sign in again the way you usually do.`;
+
+/** The panel for a session made too long ago, for a buyer with no phone: Sign out, and the way back. */
+function freshWebSignInPage(formToken: string): string {
+  return signedInPanel(
+    "Sign in again to do this",
+    `<p class="kt-signin__lead">${FRESH_WEB_SIGN_IN_SENTENCE}</p>
+<form class="kt-signin__acts" method="post" action="/signout">
+<input type="hidden" name="form" value="${escapeHtml(formToken)}">
+<button class="btn btn--lg btn--block" type="submit">Sign out</button>
 <a class="btn btn--line btn--lg btn--block" href="${ACCOUNT_VIEW}">Back to your account</a>
 </form>`,
   );

@@ -325,3 +325,42 @@ export const OutreachStartPayload = z.strictObject({
     .max(OUTREACH_PLAN_DEALERS_MAX),
 });
 export type OutreachStartPayload = z.infer<typeof OutreachStartPayload>;
+
+/** The most cars one email to a customer shows (docs/alerts.md, "Alerts by email"). */
+export const MAIL_CARS_MAX = 5;
+
+/**
+ * An email to a customer's own proved address (docs/alerts.md, "Alerts by email"): a search's
+ * alert, a new search's first cars, the note that the idle pause paused a search, or the reminder
+ * of a free quarter of the owner plan. Recorded once, before it is sent, like a text. The address
+ * is never in it: the outbox reads the customer's proved address when it sends. The cars are named
+ * by their stored rows, and the email's cards, links and footer are written from them at send
+ * time; nothing of a link is stored.
+ */
+export const MailPayload = z.strictObject({
+  kind: z.enum(["alert", "first", "paused", "credit_reminder"]),
+  /** The search the email is about; none for the credit reminder. */
+  searchId: z.uuid().optional(),
+  /**
+   * The email's lead-in: the alert run's own words, held by the alert rules' guard, or code's fixed
+   * words for the other kinds. Plain text; the outbox escapes it into the HTML part.
+   */
+  lead: z.string().min(1).max(600),
+  /** The cars shown, in this order, each by its stored row in the customer's search. */
+  cars: z
+    .array(z.uuid())
+    .min(1)
+    .max(MAIL_CARS_MAX)
+    .refine((items) => new Set(items).size === items.length, {
+      message: "a car is named once in an email",
+    })
+    .optional(),
+  /**
+   * True for an email the customer did not ask for at that moment: an alert, the paused note and
+   * the reminder. The day's cap on unasked messages counts it beside unasked texts.
+   */
+  unasked: z.boolean().optional(),
+  /** For the reminder: the credit it is about and the day the credit lapses. */
+  credit: z.strictObject({ id: z.uuid(), lapsesAt: z.iso.datetime() }).optional(),
+});
+export type MailPayload = z.infer<typeof MailPayload>;

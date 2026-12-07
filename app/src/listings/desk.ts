@@ -17,6 +17,7 @@ import {
   type ListingQuery,
   ListingSearchError,
   type ProviderAnswer,
+  type UnderstoodSearch,
 } from "./types.js";
 
 const NAME_MAX = 60;
@@ -85,6 +86,9 @@ export const STOCK_MARKERS: readonly string[] = [
 
 const NOT_CONNECTED = "no listings provider is connected";
 const NO_DEALER_LOOKUP = "the listings provider has no dealer lookup";
+const NO_UNDERSTAND = "the listings provider cannot read a sentence";
+/** The most of a typed sentence the provider is given: Visor's limit for `q`. */
+export const UNDERSTAND_MAX = 200;
 /** How many dealers one lookup asks for, and how many of the matches are shown. */
 const DEALERS_ASKED = 50;
 const DEALERS_SHOWN = 20;
@@ -258,6 +262,94 @@ function whole(value: unknown, max: number): number | null {
   return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= max
     ? value
     : null;
+}
+
+const NOTHING_UNDERSTOOD: UnderstoodSearch = {
+  make: null,
+  model: null,
+  yearMin: null,
+  yearMax: null,
+  priceMax: null,
+  milesMax: null,
+  inventory: null,
+  postalCode: null,
+  radiusMiles: null,
+};
+
+/** A listing parameter's values as a list: Visor gives a string, a number or a list of either. */
+function values(value: unknown): (string | number)[] {
+  const list = Array.isArray(value) ? value : [value];
+  const out: (string | number)[] = [];
+  for (const item of list.slice(0, 20)) {
+    if (typeof item === "number" && Number.isFinite(item)) {
+      out.push(item);
+    } else if (typeof item === "string") {
+      for (const part of item.split(",").slice(0, 20)) {
+        const trimmed = part.trim();
+        if (trimmed !== "") {
+          out.push(/^\d{1,9}$/.test(trimmed) ? Number(trimmed) : trimmed);
+        }
+      }
+    }
+  }
+  return out;
+}
+
+/** One whole number from 1 to max, or null. */
+function oneWhole(value: unknown, max: number): number | null {
+  const [first] = values(value);
+  return typeof first === "number" && Number.isInteger(first) && first >= 1 && first <= max
+    ? first
+    : null;
+}
+
+/** The first word of a list, cleaned as a name, or null. */
+function firstName(value: unknown): string | null {
+  const first = values(value).find((item): item is string => typeof item === "string");
+  return first === undefined ? null : name(first, NAME_MAX);
+}
+
+/**
+ * The search form's fields from what the provider read: the first interpretation's
+ * `listings_query` (Visor orders them "the one explaining the most words first"), or the answer's
+ * `filters` when there is none. Only the listing parameters the form has are read, each held to
+ * what the form takes; one make and one model, the first given; the years as the oldest and newest
+ * of the years listed. Anything else is left out, and an answer that cannot be read is no fields.
+ */
+export function readUnderstood(raw: unknown, now: Date): UnderstoodSearch {
+  if (!isRecord(raw)) {
+    return { ...NOTHING_UNDERSTOOD };
+  }
+  const interpretations = Array.isArray(raw.interpretations) ? raw.interpretations : [];
+  const first = interpretations.find(
+    (item): item is Record<string, unknown> => isRecord(item) && isRecord(item.listings_query),
+  );
+  const query = first ? first.listings_query : raw.filters;
+  if (!isRecord(query)) {
+    return { ...NOTHING_UNDERSTOOD };
+  }
+  const nextYear = now.getUTCFullYear() + 1;
+  const years = values(query.year).filter(
+    (year): year is number =>
+      typeof year === "number" && Number.isInteger(year) && year >= 1981 && year <= nextYear,
+  );
+  const kinds = values(query.inventory_type).map((kind) => String(kind).toLowerCase());
+  const used = kinds.some((kind) => kind === "used" || kind === "certified");
+  const fresh = kinds.includes("new");
+  const zip = values(query.postal_code)
+    .map(String)
+    .find((value) => /^\d{5}$/.test(value));
+  return {
+    make: firstName(query.make),
+    model: firstName(query.model),
+    yearMin: years.length > 0 ? Math.min(...years) : null,
+    yearMax: years.length > 0 ? Math.max(...years) : null,
+    priceMax: oneWhole(query.max_price, WHOLE_MAX),
+    milesMax: oneWhole(query.max_mileage, WHOLE_MAX),
+    inventory: used && !fresh ? "used" : fresh && !used ? "new" : null,
+    postalCode: zip ?? null,
+    radiusMiles: oneWhole(query.radius, 500),
+  };
 }
 
 /**
@@ -527,6 +619,43 @@ export class ListingDesk {
     const dealer = isRecord(data) ? cleanDealer(data.dealer, providerName) : undefined;
     // An answer about another dealer than the one asked for is no answer.
     return dealer && dealer.ref === asked ? dealer : null;
+  }
+
+  /**
+   * A sentence a person typed on the website, read by the provider into the search form's
+   * fields (docs/listings.md, "Reading a sentence"). One call, of its own kind, counted against
+   * the day's cap. Nothing is stored; the person checks the form and presses Save.
+   */
+  async understand(
+    words: string,
+    postalCode: string | null,
+    now: Date,
+    caller: ListingCaller = {},
+  ): Promise<UnderstoodSearch> {
+    const { provider } = this.provider();
+    const read = provider.understand?.bind(provider);
+    if (!read) {
+      throw new ListingSearchError(NO_UNDERSTAND);
+    }
+    // The person's own words, going out: line breaks, control and invisible characters become
+    // spaces, and the rest is sent as typed (a "$" or a "k" is part of a price), cut to Visor's
+    // limit.
+    const q = Array.from(
+      words
+        .replace(/[\p{Cc}\p{Cf}\p{Z}\p{Default_Ignorable_Code_Point}]/gu, " ")
+        .replace(/ +/g, " ")
+        .trim(),
+    )
+      .slice(0, UNDERSTAND_MAX)
+      .join("")
+      .trim();
+    if (q.length < 2) {
+      throw new ListingSearchError("a sentence to read has at least two letters");
+    }
+    const zip = postalCode !== null && /^\d{5}$/.test(postalCode) ? postalCode : null;
+    const answer = await this.call("understand", caller, () => read({ q, postalCode: zip }));
+    const data: unknown = answer.data;
+    return readUnderstood(isRecord(data) ? data.understood : undefined, now);
   }
 
   private provider(): { provider: ListingProvider; providerName: string } {

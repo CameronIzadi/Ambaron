@@ -12,7 +12,15 @@ import { createDatabase, type Database } from "../src/db/client.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
 import { RunRoleRefused } from "../src/db/run-role.js";
 import { deletions, ownerFaults, pictureUploads } from "../src/db/schema/live.js";
-import { dealerEmails, dealerThreads, passes, passNotices } from "../src/db/schema/pass.js";
+import {
+  dealerEmails,
+  dealerThreads,
+  passCredits,
+  passes,
+  passNotices,
+  planGrants,
+} from "../src/db/schema/pass.js";
+import { householdCars } from "../src/db/schema/vehicles.js";
 import {
   type ActionKind,
   type ActionStatus,
@@ -24,6 +32,8 @@ import {
   listingCalls,
   listings,
   observations,
+  type PaidPlan,
+  type Plan,
   runs,
   searches,
   type Trust,
@@ -112,6 +122,7 @@ describe("the kinds of action a migrated database accepts", () => {
       "signin.link",
       "contact.share",
       "email.send",
+      "mail.send",
     ] as const) {
       const actionId = await addAction(scope, kind);
       const [kept] = await scope.run((tx) =>
@@ -203,17 +214,20 @@ const SCOPED_TABLES = [
   "dealer_threads",
   "events",
   "google_accounts",
+  "household_cars",
   "listing_calls",
   "listings",
   "messages",
   "observations",
   "pass_acceptances",
   "pass_asks",
+  "pass_credits",
   "pass_dealers",
   "pass_notices",
   "pass_plan_dealers",
   "pass_plans",
   "passes",
+  "plan_grants",
   "run_steps",
   "runs",
   "searches",
@@ -1052,7 +1066,7 @@ describe("the run role's rights on what listings, searches and plans need", () =
       tx.update(customers).set({ timezone: "America/Chicago" }).where(theirs),
     );
     for (const change of [
-      { plan: "plus" as const },
+      { plan: "owner_small" as const },
       { planChangedAt: new Date() },
       { unaskedOffAt: new Date() },
     ]) {
@@ -1068,18 +1082,23 @@ describe("the run role's rights on what listings, searches and plans need", () =
       planChangedAt: null,
       unaskedOffAt: null,
     });
-    // The owner role changes the plan, and only to one of the two words.
-    await systemRun(database.db, (tx) => tx.update(customers).set({ plan: "plus" }).where(theirs));
-    expect(
-      await refusal(
-        systemRun(database.db, (tx) =>
-          tx
-            .update(customers)
-            .set({ plan: "gold" as "plus" })
-            .where(theirs),
+    // The owner role changes the plan, and only to one of the four words: Plus is retired.
+    for (const plan of ["owner_small", "owner_household", "fleet", "free"] as const) {
+      await systemRun(database.db, (tx) => tx.update(customers).set({ plan }).where(theirs));
+    }
+    for (const word of ["plus", "gold"]) {
+      expect(
+        await refusal(
+          systemRun(database.db, (tx) =>
+            tx
+              .update(customers)
+              .set({ plan: word as Plan })
+              .where(theirs),
+          ),
         ),
-      ),
-    ).toContain("customers_plan_check");
+        word,
+      ).toContain("customers_plan_check");
+    }
   });
 
   it("lets a run move a search along and never rewrite what it searches for", async () => {
@@ -1579,6 +1598,8 @@ describe("the run role's rights on what listings, searches and plans need", () =
     ).toEqual(
       [
         "customer_id",
+        // For the free quarter's one check of eligibility (src/billing/pass-credit.ts).
+        "disputed_at",
         "end_asked_at",
         "end_asked_reason",
         "end_reason",
@@ -1625,6 +1646,8 @@ describe("the run role's rights on what listings, searches and plans need", () =
           startsAt: passes.startsAt,
           endsAt: passes.endsAt,
           endedAt: passes.endedAt,
+          // Since migration 0073, for the free quarter's one check of eligibility.
+          disputedAt: passes.disputedAt,
         })
         .from(passes),
     );
@@ -1641,7 +1664,6 @@ describe("the run role's rights on what listings, searches and plans need", () =
       () => scope.run((tx) => tx.select({ cents: passes.refundedCents }).from(passes)),
       () => scope.run((tx) => tx.select({ cents: passes.refundAmountCents }).from(passes)),
       () => scope.run((tx) => tx.select({ id: passes.providerRefundId }).from(passes)),
-      () => scope.run((tx) => tx.select({ disputed: passes.disputedAt }).from(passes)),
       () => scope.run((tx) => tx.update(passes).set({ endAskedReason: null, endAskedAt: null })),
       () => scope.run((tx) => tx.insert(passes).values(passFor(scope.customerId))),
       () => scope.run((tx) => tx.update(passes).set({ status: "ended" })),
@@ -3126,6 +3148,53 @@ describe("a buyer's deletion (docs/deletion.md)", () => {
     expect(table).toEqual({ secured: true, policies: 0 });
   });
 
+  it("lets the run role read the switches and the last sign of email, and never write them", async () => {
+    const scope = await newScope();
+    const searchId = await addSearch(scope);
+    for (const attempt of [
+      () => scope.run((tx) => tx.update(customers).set({ mailOffAt: new Date() })),
+      () => scope.run((tx) => tx.update(customers).set({ mailActiveAt: new Date() })),
+      () => scope.run((tx) => tx.update(searches).set({ mailOffAt: new Date() })),
+    ]) {
+      expect(await refusal(attempt())).toContain("permission denied");
+    }
+    const rights = await rightsOf("ambaron_app");
+    expect(rights.filter((line) => /mail_off_at|mail_active_at/.test(line))).toEqual([]);
+    const [seen] = await scope.run((tx) =>
+      tx.select({ off: customers.mailOffAt, active: customers.mailActiveAt }).from(customers),
+    );
+    expect(seen).toEqual({ off: null, active: null });
+    const [search] = await scope.run((tx) =>
+      tx.select({ off: searches.mailOffAt }).from(searches).where(eq(searches.id, searchId)),
+    );
+    expect(search).toEqual({ off: null });
+    await systemRun(database.db, (tx) =>
+      tx.update(searches).set({ mailOffAt: new Date() }).where(eq(searches.id, searchId)),
+    );
+  });
+
+  it("keeps the mail columns empty on a search the run role adds (finding L1)", async () => {
+    const scope = await newScope();
+    const values = { customerId: scope.customerId, makes: ["Honda"], postalCode: "33101" };
+    for (const attempt of [
+      () => scope.run((tx) => tx.insert(searches).values({ ...values, mailOffAt: new Date() })),
+      () =>
+        scope.run((tx) =>
+          tx.insert(searches).values({ ...values, status: "paused", idlePausedAt: new Date() }),
+        ),
+    ]) {
+      expect(await refusal(attempt())).toContain("mail_off_at and idle_paused_at empty");
+    }
+    expect(await addSearch(scope)).toMatch(/^[0-9a-f-]{36}$/);
+    const [owner] = await systemRun(database.db, (tx) =>
+      tx
+        .insert(searches)
+        .values({ ...values, mailOffAt: new Date() })
+        .returning({ off: searches.mailOffAt }),
+    );
+    expect(owner?.off).toBeInstanceOf(Date);
+  });
+
   it("lets the run role read customers.closing_at and never write it", async () => {
     const scope = await newScope();
     expect(
@@ -3172,5 +3241,430 @@ describe("a buyer's deletion (docs/deletion.md)", () => {
       );
     await open();
     expect(await refusal(open())).toContain("deletions_one_open");
+  });
+});
+
+describe("the cars a household keeps (docs/vehicles.md)", () => {
+  const vinCar = (customerId: string, vin = "1HGCM82653A004353") => ({
+    customerId,
+    vin,
+    modelYear: 2003,
+    make: "HONDA",
+    model: "Accord",
+    trim: "EX-V6",
+    bodyClass: "Coupe",
+    fuel: "Gasoline",
+    entered: "vin" as const,
+    decodeCodes: "0",
+    decodedAt: new Date(),
+  });
+
+  it("gives the run role a read, an add and a remove of its own customer's cars, and no update", async () => {
+    const rights = await rightsOf("ambaron_app");
+    expect(rights.filter((line) => line.includes("household_cars")).sort()).toEqual([
+      "policy household_cars.customer_scope ALL {ambaron_app}",
+      "table household_cars DELETE",
+      "table household_cars INSERT",
+      "table household_cars SELECT",
+    ]);
+    const mine = await newScope();
+    const theirs = await newScope();
+    const [row] = await mine.run((tx) =>
+      tx.insert(householdCars).values(vinCar(mine.customerId)).returning({ id: householdCars.id }),
+    );
+    await theirs.run((tx) => tx.insert(householdCars).values(vinCar(theirs.customerId)));
+    // Each sees its own car only, and cannot write one for another customer.
+    expect(await mine.run((tx) => tx.select().from(householdCars))).toHaveLength(1);
+    expect(
+      await refusal(mine.run((tx) => tx.insert(householdCars).values(vinCar(theirs.customerId)))),
+    ).toContain("row-level security");
+    // No update, of a fact or of anything else.
+    expect(
+      await refusal(
+        mine.run((tx) =>
+          tx
+            .update(householdCars)
+            .set({ make: "TOYOTA" })
+            .where(eq(householdCars.id, row?.id ?? "")),
+        ),
+      ),
+    ).toContain("permission denied");
+    // Removing another customer's car removes nothing; its own goes.
+    await theirs.run((tx) => tx.delete(householdCars).where(eq(householdCars.id, row?.id ?? "")));
+    expect(await mine.run((tx) => tx.select().from(householdCars))).toHaveLength(1);
+    await mine.run((tx) => tx.delete(householdCars).where(eq(householdCars.id, row?.id ?? "")));
+    expect(await mine.run((tx) => tx.select().from(householdCars))).toHaveLength(0);
+  });
+
+  it("keeps a VIN once for a customer, and holds a car to what the way it was added carries", async () => {
+    const scope = await newScope();
+    const add = (values: Partial<typeof householdCars.$inferInsert>) =>
+      refusal(
+        scope.run((tx) =>
+          tx.insert(householdCars).values({ ...vinCar(scope.customerId), ...values }),
+        ),
+      );
+    expect(await add({})).toBe("nothing was refused");
+    expect(await add({})).toContain("household_cars_customer_vin");
+    const typed = {
+      vin: null,
+      trim: null,
+      bodyClass: null,
+      fuel: null,
+      entered: "typed" as const,
+      decodeCodes: null,
+      decodedAt: null,
+    };
+    // Two typed cars alike are two cars.
+    expect(await add(typed)).toBe("nothing was refused");
+    expect(await add(typed)).toBe("nothing was refused");
+    const refusedFor: Partial<typeof householdCars.$inferInsert>[] = [
+      { vin: "1HGCM82653A00435" },
+      { vin: "1HGCM82653A0043530" },
+      { vin: "1hgcm82653a004353" },
+      { vin: "IHGCM82653A004353" },
+      { vin: "1HGCM82653A0O4353" },
+      { vin: "1HGCQ82653A004353" },
+      { modelYear: 1899 },
+      { modelYear: 2101 },
+      { make: "" },
+      { make: "x".repeat(61) },
+      { model: "Ac\ncord" },
+      { trim: "" },
+      { bodyClass: "y".repeat(101) },
+      { decodeCodes: "0, 400" },
+      { decodeCodes: "abc" },
+      { entered: "guessed" as "vin" },
+      { decodeCodes: null },
+      { decodedAt: null },
+      { vin: null },
+      { ...typed, vin: "2HGCM82653A004353" },
+      { ...typed, trim: "EX" },
+      { ...typed, decodeCodes: "0" },
+      { ...typed, decodedAt: new Date() },
+    ];
+    for (const values of refusedFor) {
+      expect(await add(values), JSON.stringify(values)).toContain("household_cars_values_check");
+    }
+    expect(await add({ vin: "2HGCM82653A004353", decodeCodes: "0,400" })).toBe(
+      "nothing was refused",
+    );
+  });
+});
+
+// The Buying Pass's free quarter (docs/billing.md, "The free quarter with a Buying Pass";
+// drizzle/0059_plan_grants_rights.sql): both tables are the owner's to write, and a run reads its
+// own buyer's rows, all but the provider's id of a credit.
+describe("the Buying Pass's free quarter and the plans it grants", () => {
+  const DAY_MS = 86_400_000;
+
+  /** A credit of the buyer's for a pass of theirs, as the owner records one when the pass goes live. */
+  async function addCredit(
+    scope: Scope,
+    over: Partial<typeof passCredits.$inferInsert> = {},
+  ): Promise<{ id: string; passId: string }> {
+    const passId = over.passId ?? (await addPass(scope));
+    const [row] = await systemRun(database.db, (tx) =>
+      tx
+        .insert(passCredits)
+        .values({
+          customerId: scope.customerId,
+          passId,
+          grantedAt: new Date(),
+          lapsesAt: new Date(Date.now() + 180 * DAY_MS),
+          ...over,
+        })
+        .returning({ id: passCredits.id }),
+    );
+    return { id: row?.id ?? "", passId };
+  }
+
+  /** A grant of the buyer's from a pass of theirs, as the owner writes one when a credit is redeemed. */
+  async function addGrant(
+    scope: Scope,
+    over: Partial<typeof planGrants.$inferInsert> = {},
+  ): Promise<{ id: string; passId: string }> {
+    const passId = over.sourcePassId ?? (await addPass(scope));
+    const [row] = await systemRun(database.db, (tx) =>
+      tx
+        .insert(planGrants)
+        .values({
+          customerId: scope.customerId,
+          plan: "owner_small",
+          startsAt: new Date(),
+          endsAt: new Date(Date.now() + 90 * DAY_MS),
+          sourcePassId: passId,
+          ...over,
+        })
+        .returning({ id: planGrants.id }),
+    );
+    return { id: row?.id ?? "", passId };
+  }
+
+  it("gives a run a read of a credit's columns but the provider's id, a read of grants, and a policy on each", async () => {
+    const rights = await rightsOf("ambaron_app");
+    const on = (table: string) =>
+      rights
+        .filter((line) => line.startsWith(`table ${table} `) || line.startsWith(`column ${table}.`))
+        .sort();
+    expect(on("pass_credits")).toEqual(
+      [
+        "created_at",
+        "customer_id",
+        "granted_at",
+        "id",
+        "lapses_at",
+        "pass_id",
+        "redeem_started_at",
+        "redeemed_as",
+        "redeemed_at",
+        "reminded_at",
+      ]
+        .map((column) => `column pass_credits.${column} SELECT`)
+        .sort(),
+    );
+    expect(on("plan_grants")).toEqual(["table plan_grants SELECT"]);
+    for (const table of ["pass_credits", "plan_grants"]) {
+      expect(rights, table).toContain(`policy ${table}.customer_scope ALL {ambaron_app}`);
+    }
+  });
+
+  it("lets a run read its own buyer's credits, never the provider's id, and write none", async () => {
+    const scope = await newScope();
+    const other = await newScope();
+    const mine = await addCredit(scope);
+    await addCredit(other);
+    const seen = await scope.run((tx) =>
+      tx
+        .select({
+          id: passCredits.id,
+          customerId: passCredits.customerId,
+          passId: passCredits.passId,
+          lapsesAt: passCredits.lapsesAt,
+          redeemedAt: passCredits.redeemedAt,
+          redeemedAs: passCredits.redeemedAs,
+          remindedAt: passCredits.remindedAt,
+        })
+        .from(passCredits),
+    );
+    // Row security holds the read to the buyer's own credit.
+    expect(seen.map((row) => [row.id, row.customerId, row.passId])).toEqual([
+      [mine.id, scope.customerId, mine.passId],
+    ]);
+    const attempts = [
+      () => scope.run((tx) => tx.select().from(passCredits)),
+      () => scope.run((tx) => tx.select({ ref: passCredits.providerRef }).from(passCredits)),
+      () =>
+        scope.run((tx) =>
+          tx.insert(passCredits).values({
+            customerId: scope.customerId,
+            passId: mine.passId,
+            grantedAt: new Date(),
+            lapsesAt: new Date(Date.now() + DAY_MS),
+          }),
+        ),
+      () => scope.run((tx) => tx.update(passCredits).set({ redeemStartedAt: new Date() })),
+      () =>
+        scope.run((tx) =>
+          tx.update(passCredits).set({ redeemedAt: new Date(), redeemedAs: "grant" }),
+        ),
+      () => scope.run((tx) => tx.update(passCredits).set({ remindedAt: new Date() })),
+      () =>
+        scope.run((tx) =>
+          tx.update(passCredits).set({ lapsesAt: new Date(Date.now() + 1000 * DAY_MS) }),
+        ),
+      () => scope.run((tx) => tx.delete(passCredits)),
+    ];
+    for (const attempt of attempts) {
+      expect(await refusal(attempt())).toContain("permission denied");
+    }
+    const [kept] = await systemRun(database.db, (tx) =>
+      tx.select().from(passCredits).where(eq(passCredits.id, mine.id)),
+    );
+    expect(kept).toMatchObject({ redeemStartedAt: null, redeemedAt: null, remindedAt: null });
+  });
+
+  it("lets a run read its own buyer's grants and write none", async () => {
+    const scope = await newScope();
+    const other = await newScope();
+    const mine = await addGrant(scope);
+    await addGrant(other, { plan: "owner_household" });
+    const seen = await scope.run((tx) => tx.select().from(planGrants));
+    expect(seen.map((row) => [row.id, row.customerId, row.plan, row.sourcePassId])).toEqual([
+      [mine.id, scope.customerId, "owner_small", mine.passId],
+    ]);
+    const attempts = [
+      () =>
+        scope.run((tx) =>
+          tx.insert(planGrants).values({
+            customerId: scope.customerId,
+            plan: "fleet",
+            startsAt: new Date(),
+            endsAt: new Date(Date.now() + DAY_MS),
+            sourcePassId: mine.passId,
+          }),
+        ),
+      () =>
+        scope.run((tx) =>
+          tx.update(planGrants).set({ endsAt: new Date(Date.now() + 1000 * DAY_MS) }),
+        ),
+      () => scope.run((tx) => tx.update(planGrants).set({ plan: "owner_household" })),
+      () => scope.run((tx) => tx.delete(planGrants)),
+    ];
+    for (const attempt of attempts) {
+      expect(await refusal(attempt())).toContain("permission denied");
+    }
+  });
+
+  it("holds a credit, even for the owner, to its customer, pass and dates, and a redeemed one as it was redeemed", async () => {
+    const scope = await newScope();
+    const other = await newScope();
+    const credit = await addCredit(scope);
+    const anotherPass = await addPass(scope);
+    const theirPass = await addPass(other);
+    const byId = eq(passCredits.id, credit.id);
+    const change = (set: Partial<typeof passCredits.$inferInsert>) =>
+      refusal(systemRun(database.db, (tx) => tx.update(passCredits).set(set).where(byId)));
+    for (const [label, set] of [
+      ["customer", { customerId: other.customerId, passId: theirPass }],
+      ["pass", { passId: anotherPass }],
+      ["granted", { grantedAt: new Date(Date.now() - DAY_MS) }],
+      ["lapses", { lapsesAt: new Date(Date.now() + 365 * DAY_MS) }],
+    ] as const) {
+      expect(await change(set), label).toContain("a credit keeps its customer, pass and dates");
+    }
+    // An attempt at a balance credit is counted once as it starts, and at no other time.
+    for (const [label, set] of [
+      ["started, not counted", { redeemStartedAt: new Date() }],
+      ["started, counted twice", { redeemStartedAt: new Date(), balanceAttempts: 2 }],
+      ["counted, not started", { balanceAttempts: 1 }],
+    ] as const) {
+      expect(await change(set), label).toContain(
+        "an attempt at a balance credit is counted once, as it starts",
+      );
+    }
+    // While unredeemed, the owner records a balance credit asked for and a reminder.
+    expect(
+      await change({ redeemStartedAt: new Date(), balanceAttempts: 1, remindedAt: new Date() }),
+    ).toBe("nothing was refused");
+    // An open attempt's count stays as it is until the attempt is closed.
+    expect(await change({ balanceAttempts: 0 })).toContain(
+      "an attempt at a balance credit is counted once, as it starts",
+    );
+    expect(
+      await change({ redeemedAt: new Date(), redeemedAs: "balance", providerRef: "cbtxn_test_1" }),
+    ).toBe("nothing was refused");
+    // Once redeemed it stays as it was redeemed.
+    for (const [label, set] of [
+      ["redeemed at", { redeemedAt: new Date(Date.now() + DAY_MS) }],
+      ["redeemed as", { redeemedAs: "grant" as const, providerRef: null }],
+      ["provider's id", { providerRef: "cbtxn_test_2" }],
+      ["unredeemed", { redeemedAt: null, redeemedAs: null, providerRef: null }],
+    ] as const) {
+      expect(await change(set), label).toContain("a redeemed credit stays as it was redeemed");
+    }
+    const [kept] = await systemRun(database.db, (tx) => tx.select().from(passCredits).where(byId));
+    expect(kept).toMatchObject({
+      customerId: scope.customerId,
+      passId: credit.passId,
+      redeemedAs: "balance",
+      providerRef: "cbtxn_test_1",
+    });
+  });
+
+  it("holds a credit's and a grant's values, and their pass to their own customer, even for the owner", async () => {
+    const scope = await newScope();
+    const other = await newScope();
+    const theirPass = await addPass(other);
+    const now = Date.now();
+    for (const [label, over, constraint] of [
+      [
+        "lapses before granted",
+        { grantedAt: new Date(now), lapsesAt: new Date(now - DAY_MS) },
+        "pass_credits_values_check",
+      ],
+      [
+        "an unknown way",
+        { redeemedAt: new Date(), redeemedAs: "cash" as string as "grant" },
+        "pass_credits_values_check",
+      ],
+      ["redeemed with no way", { redeemedAt: new Date() }, "pass_credits_values_check"],
+      ["a way with no time", { redeemedAs: "grant" as const }, "pass_credits_values_check"],
+      [
+        "a provider's id on a grant",
+        { redeemedAt: new Date(), redeemedAs: "grant" as const, providerRef: "cbtxn_x" },
+        "pass_credits_values_check",
+      ],
+      ["another buyer's pass", { passId: theirPass }, "pass_credits_pass_id_same_customer"],
+    ] as const) {
+      expect(await refusal(addCredit(scope, over)), label).toContain(constraint);
+    }
+    for (const [label, over, constraint] of [
+      ["free", { plan: "free" as string as PaidPlan }, "plan_grants_values_check"],
+      ["plus", { plan: "plus" as string as PaidPlan }, "plan_grants_values_check"],
+      [
+        "ends before it starts",
+        { startsAt: new Date(now), endsAt: new Date(now - DAY_MS) },
+        "plan_grants_values_check",
+      ],
+      [
+        "another buyer's pass",
+        { sourcePassId: theirPass },
+        "plan_grants_source_pass_id_same_customer",
+      ],
+    ] as const) {
+      expect(await refusal(addGrant(scope, over)), label).toContain(constraint);
+    }
+    // One credit and one grant for each pass.
+    const credit = await addCredit(scope);
+    expect(await refusal(addCredit(scope, { passId: credit.passId }))).toContain(
+      "pass_credits_pass",
+    );
+    const grant = await addGrant(scope);
+    expect(await refusal(addGrant(scope, { sourcePassId: grant.passId }))).toContain(
+      "plan_grants_source_pass",
+    );
+  });
+
+  it("holds a grant, even for the owner, to its customer, plan, pass and start, and lets its end move", async () => {
+    const scope = await newScope();
+    const other = await newScope();
+    const grant = await addGrant(scope);
+    const anotherPass = await addPass(scope);
+    const theirPass = await addPass(other);
+    const byId = eq(planGrants.id, grant.id);
+    const change = (set: Partial<typeof planGrants.$inferInsert>) =>
+      refusal(systemRun(database.db, (tx) => tx.update(planGrants).set(set).where(byId)));
+    for (const [label, set] of [
+      ["customer", { customerId: other.customerId, sourcePassId: theirPass }],
+      ["plan", { plan: "owner_household" as const }],
+      ["pass", { sourcePassId: anotherPass }],
+      ["start", { startsAt: new Date(Date.now() - DAY_MS) }],
+    ] as const) {
+      expect(await change(set), label).toContain(
+        "a grant keeps its customer, plan, pass and start",
+      );
+    }
+    const ends = new Date(Date.now() + 30 * DAY_MS);
+    expect(await change({ endsAt: ends })).toBe("nothing was refused");
+    const [kept] = await systemRun(database.db, (tx) => tx.select().from(planGrants).where(byId));
+    expect(kept).toMatchObject({
+      customerId: scope.customerId,
+      plan: "owner_small",
+      sourcePassId: grant.passId,
+      endsAt: ends,
+    });
+  });
+
+  it("goes with the pass it came from, and with the buyer", async () => {
+    const scope = await newScope();
+    const credit = await addCredit(scope);
+    const grant = await addGrant(scope, { sourcePassId: credit.passId });
+    await systemRun(database.db, (tx) => tx.delete(passes).where(eq(passes.id, credit.passId)));
+    const left = await systemRun(database.db, async (tx) => ({
+      credits: await tx.select().from(passCredits).where(eq(passCredits.id, credit.id)),
+      grants: await tx.select().from(planGrants).where(eq(planGrants.id, grant.id)),
+    }));
+    expect(left).toEqual({ credits: [], grants: [] });
   });
 });

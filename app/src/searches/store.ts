@@ -7,25 +7,12 @@
 
 import { and, desc, eq, inArray, ne, or } from "drizzle-orm";
 import type { Tx } from "../db/client.js";
-import {
-  type ActionStatus,
-  actions,
-  customers,
-  type Plan,
-  type SearchStatus,
-  searches,
-} from "../db/schema.js";
+import { type ActionStatus, actions, type SearchStatus, searches } from "../db/schema.js";
 import { carryShown } from "../listings/store.js";
 import type { SearchRow } from "./fields.js";
 
 /** The statuses of a search that can still change. */
 export const LIVE_STATUSES: readonly SearchStatus[] = ["pending", "active", "paused"];
-
-/** The buyer's plan, in their scope. Anything unreadable is the free plan. */
-export async function planOf(tx: Tx): Promise<Plan> {
-  const [customer] = await tx.select({ plan: customers.plan }).from(customers).limit(1);
-  return customer?.plan === "plus" ? "plus" : "free";
-}
 
 /** One of the buyer's searches by id, or undefined. In the buyer's scope. */
 export async function loadSearch(tx: Tx, id: string): Promise<SearchRow | undefined> {

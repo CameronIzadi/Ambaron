@@ -1,6 +1,10 @@
-/* The pricing page (round four). Its words are the page's own, unchanged; each part is built against
-   one part of one reference site's pricing page, and no two parts against the same site
-   (studies/13-17-pricing/NOTES.md, from the captures of 1 December 2026):
+/* The pricing page (round four, with the Personal | Business tabs of 7 December below). Each part
+   of round four is built against one part of one reference site's pricing page, and no two parts
+   against the same site (studies/13-17-pricing/NOTES.md, from the captures of 1 December 2026); the
+   tabs are built from a study of five companies' toggles, the first part made under the rule of
+   7 December that a part is designed from several companies, never one:
+
+     the tabs              Claude's, Runway's, Gemini's, HeyGen's and Grok's plan toggles together
 
      the plan cards        Claude's: white cards with a small drawing above a serif name, the price, a
                            full-width button and the list, their rows lined up across cards by subgrid,
@@ -38,6 +42,100 @@
   max-width: 30em;
 }
 
+/* ---------- The Personal | Business tabs ---------- */
+/* Built from a study of five companies' plan toggles (Claude, Runway, Gemini, HeyGen and Grok;
+   output/research/step-1-pricing-tabs-reference.md), not traced from one: what the good ones share
+   is a short segmented control centred between the heading and the cards, the open choice a filled
+   shape on a tinted track, built as tabs, its own colour change quick (100 to 200ms) and the new
+   cards in place within about 400ms. Ours: a fully round track on the page's second ground with a
+   hairline, two tabs 40px tall, the open one a white pill with a hairline shadow (the shadow is ours,
+   from no reference), 40px above the first card. The cards of a panel opened by a press rise as
+   Claude's do, 16px over 400ms on its curve, 80ms apart; the old panel goes at once. With no script
+   the tabs are not drawn and both panels show one after the other, each under its own heading
+   (ours, from no reference: all five leave their second panel out without script). */
+.kt-pricing__switch {
+  display: none;
+}
+.kt-pricing__panel-h {
+  display: none;
+}
+@media (scripting: enabled) {
+  .kt-pricing__switch {
+    display: flex;
+    justify-content: center;
+    padding-top: clamp(36px, 4vw, 52px);
+  }
+  .kt-pricing__panel:not(.is-open) {
+    display: none;
+  }
+  .kt-pricing__panel > .kt-pricing__plans:first-child {
+    padding-top: 40px;
+  }
+  /* A jump to a panel stops with the tabs still in view above it. */
+  .kt-pricing__panel {
+    scroll-margin-top: 96px;
+  }
+}
+@media (scripting: none) {
+  .kt-pricing__panel-h {
+    display: block;
+    margin-bottom: clamp(28px, 3vw, 40px);
+    text-align: center;
+  }
+}
+.kt-pricing__panel:focus-visible {
+  outline-offset: 8px;
+  border-radius: 24px;
+}
+.kt-pricing__tabs {
+  display: inline-flex;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--bg-2);
+}
+.kt-pricing__tab {
+  min-height: 40px;
+  padding: 0 22px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-3);
+  font: 500 16px / 1 var(--sans);
+  letter-spacing: -0.006em;
+  cursor: pointer;
+  transition:
+    background-color 0.2s ease-in-out,
+    box-shadow 0.2s ease-in-out,
+    color 0.15s ease-in-out;
+}
+.kt-pricing__tab:hover {
+  color: var(--ink-2);
+}
+.kt-pricing__tab[aria-selected="true"] {
+  background: var(--card);
+  color: var(--ink);
+  box-shadow:
+    0 0 0 1px rgba(40, 30, 20, 0.05),
+    0 1px 3px rgba(40, 30, 20, 0.08);
+}
+.kt-pricing__tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 999px;
+}
+/* A phone: the track spans the column and the two tabs share it, 44px tall for the thumb (Runway's) */
+@media (max-width: 599px) {
+  .kt-pricing__tabs {
+    display: flex;
+    width: 100%;
+  }
+  .kt-pricing__tab {
+    flex: 1;
+    min-height: 44px;
+  }
+}
+
 /* ---------- The plan cards, after Claude's ---------- */
 /* Claude's: a grid of 310px cards with 24px between; each card is itself a grid whose rows are the
    outer grid's (grid-template-rows: subgrid; grid-row: span 5), so the drawing, the name, the price,
@@ -57,6 +155,27 @@
   .kt-pricing__row {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
+/* Three plans: Free and the owner plan's two sizes side by side from a laptop's width. */
+@media (min-width: 1000px) {
+  .kt-pricing__row {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+/* Business and Enterprise: two cards, centred, about as wide as two thirds of the column, as four of
+   the five studied companies set their two business cards (Claude 958, Runway 888, HeyGen 944,
+   Gemini about 1040 of their pages' columns). */
+.kt-pricing__row--two {
+  max-width: 880px;
+  margin-inline: auto;
+}
+@media (min-width: 1000px) {
+  .kt-pricing__row--two {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.kt-pricing__plans--business {
+  padding-bottom: clamp(64px, 6.4vw, 104px);
 }
 .kt-pricing__plan {
   display: grid;
@@ -221,6 +340,13 @@
 .kt-pricing__price .kt-pricing__soon {
   flex-basis: 100%;
 }
+/* The yearly price, on a quiet line of its own inside the price's row. */
+.kt-pricing__alt {
+  flex-basis: 100%;
+  font-size: 16px;
+  line-height: 1.45;
+  color: var(--ink-3);
+}
 .kt-pricing__pass {
   position: relative;
   isolation: isolate;
@@ -357,6 +483,12 @@
 .kt-pricing__table col.kt-pricing__cv {
   width: 24%;
 }
+.kt-pricing__table--three col.kt-pricing__c1 {
+  width: 40%;
+}
+.kt-pricing__table--three col.kt-pricing__cv {
+  width: 20%;
+}
 .kt-pricing__table th,
 .kt-pricing__table td {
   padding: 16px 16px 16px 0;
@@ -413,6 +545,12 @@
   }
   .kt-pricing__table col.kt-pricing__cv {
     width: 28%;
+  }
+  .kt-pricing__table--three col.kt-pricing__c1 {
+    width: 34%;
+  }
+  .kt-pricing__table--three col.kt-pricing__cv {
+    width: 22%;
   }
   .kt-pricing__table th,
   .kt-pricing__table td {
@@ -609,4 +747,27 @@
   .kt-pricing__a {
     padding-right: 0;
   }
+}
+
+/* ---------- The rise when a tab is chosen ---------- */
+/* The newly shown panel's cards rise, 80ms apart (Claude's keyframes, measured in frames). Last in
+   the sheet, so that the more specific rules come after the cards' own. */
+@keyframes kt-pricing-rise {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+}
+.kt-pricing__panel.is-rising .kt-pricing__plan,
+.kt-pricing__panel.is-rising .kt-pricing__pass {
+  animation: kt-pricing-rise 0.4s cubic-bezier(0.19, 1, 0.22, 1) both;
+}
+.kt-pricing__panel.is-rising .kt-pricing__plan:nth-child(2) {
+  animation-delay: 80ms;
+}
+.kt-pricing__panel.is-rising .kt-pricing__plan:nth-child(3) {
+  animation-delay: 160ms;
+}
+.kt-pricing__panel.is-rising .kt-pricing__pass {
+  animation-delay: 240ms;
 }

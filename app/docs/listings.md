@@ -70,6 +70,8 @@ export interface ListingProvider {
   // Optional: "Dealer lookups" below.
   findDealers?(query: DealerQuery): Promise<ProviderAnswer<{ dealers: unknown[] }>>;
   dealer?(ref: string): Promise<ProviderAnswer<{ dealer: unknown }>>;
+  // Optional: "Reading a sentence" below.
+  understand?(query: UnderstandQuery): Promise<ProviderAnswer<{ understood: unknown }>>;
 }
 export interface ProviderAnswer<T> {
   data: T;
@@ -96,6 +98,14 @@ Added for Ambaron's own list of dealers (`docs/dealers.md`, "The dealer list"), 
 - The desk asks for at most 50 and shows at most 20. A name is matched by the provider; a town is kept to by the desk, on the dealer's `city`, since the provider takes no town. A website is asked as its host and kept to the dealers whose website has the same host, with or without `www.`.
 - **Fields read**: `dealer_id` (`cleanRef`), `name` (`cleanLabel`, 80 characters), `website`, `city`, `state` (two capital letters or nothing), `postal_code` (five digits), and `address.line1` (100 characters). Nothing else: not the phone, the hours, the makes, the group or the coordinates. A dealer with no id or no name is dropped. The website is held to rule 5; an `http` address is taken as the same address over `https`, the only way a reader of the dealer's own site asks for it.
 - **What may be stored**: the provider's id, the name and the website, on the dealer's row of the list, and nothing more. The street address, town, state and ZIP code are printed on Cameron's own screen by `npm run dealers -- find`, so he can tell one store from another, and are never stored (the licence allows storing the provider's data only as the product needs it).
+
+## Reading a sentence
+
+Added for the website's search page (`docs/searches.md`, "The search page"), whose "Or describe it" box fills the form from a sentence the person types. One optional call on `ListingProvider`, `understand({ q, postalCode })`, called only through the desk (`ListingDesk.understand`) as one call of its own kind, `understand` in `listing_calls`, counted against `LISTINGS_DAILY_BUDGET_CENTS` like every other call (rule 8). A provider without it is refused in fixed words (`the listings provider cannot read a sentence`), and the page then shows no box. No model reads the sentence, ours or the provider's, and nothing is saved by it: the person checks the filled form and presses Save.
+
+- Visor: `GET /v1/search/understand` with `q` (1 to 200 characters) and, when the person has a ZIP code, `postal_code` (five digits). By the API reference: "No language model"; billed as a dealer lookup (so 1,000 micros when the header cannot be read); the answer's `data` holds `filters` and up to five `interpretations`, ordered with "the one explaining the most words first", each with a `listings_query` of listing parameters (strings, numbers or lists of either). Read on 6 December 2026 from the reference's "Understand a search" page. **Never run against Visor.**
+- **What is sent**: the person's own words with line breaks, control and invisible characters turned into spaces, cut to 200 characters; at least two characters, or the desk refuses. The ZIP code only when it is five digits.
+- **Fields read** (`readUnderstood` in `src/listings/desk.ts`): from the first interpretation's `listings_query`, or from `filters` when there is no interpretation, only `make` and `model` (the first of each, through `cleanLabel`, 60 characters), `year` (the oldest and newest of the years listed, each 1981 to next year), `max_price` and `max_mileage` (whole numbers from 1 to 2,000,000), `inventory_type` (`new` alone is new; `used` or `certified` without `new` is used; anything else is either), `postal_code` (five digits) and `radius` (1 to 500). Nothing else is read: not a dealer, a place or a listing. A value outside those bounds is left empty, and an answer that cannot be read fills nothing.
 
 ## Fields taken
 

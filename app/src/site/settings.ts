@@ -1,5 +1,6 @@
 // The settings the public pages state (docs/site.md): the prices, each plan's numbers, the quiet
-// hours, the pass's days and whether Plus can be paid for. The pages are built once at start from
+// hours, the pass's days, whether the owner and fleet plans are on sale, and the support address
+// the pricing page's "Contact us" writes to. The pages are built once at start from
 // the settings the server is running with, so a figure on a page is never a default the server
 // does not use, and never typed. A test that builds the website by hand without them gets the
 // loader's defaults.
@@ -11,16 +12,29 @@ export type SiteSettings = Pick<
   Config,
   | "AMBARON_ENV"
   | "PAYMENTS"
-  | "PLUS_PRICE_DOLLARS"
+  | "OWNER_SALES"
+  | "OWNER_SMALL_QUARTER_DOLLARS"
+  | "OWNER_SMALL_YEAR_DOLLARS"
+  | "OWNER_HOUSEHOLD_QUARTER_DOLLARS"
+  | "OWNER_HOUSEHOLD_YEAR_DOLLARS"
+  | "FLEET_SALES"
+  | "FLEET_VEHICLE_MONTH_DOLLARS"
+  | "FLEET_VEHICLES_MIN"
+  | "FLEET_VEHICLES_MAX"
+  | "SUPPORT_EMAIL"
+  | "CARS_MAX_FREE"
+  | "CARS_MAX_OWNER_SMALL"
+  | "CARS_MAX_OWNER_HOUSEHOLD"
   | "PASS_PRICE_DOLLARS"
   | "PASS_DAYS"
+  | "PASS_CREDIT_DAYS"
+  | "PASS_CREDIT_MONTHS"
   | "PASS_WAITLIST_KEEP_DAYS"
   | "SEARCHES_MAX_FREE"
-  | "SEARCHES_MAX_PLUS"
+  | "SEARCHES_MAX_PAID"
   | "CHECK_TIMES_FREE"
-  | "CHECK_TIMES_PLUS"
-  | "TEXTS_PER_MONTH_FREE"
-  | "TEXTS_PER_MONTH_PLUS"
+  | "CHECK_TIMES_PAID"
+  | "TEXTS_PER_MONTH_PAID"
   | "QUIET_HOURS_START"
   | "QUIET_HOURS_END"
   | "UNASKED_TEXTS_PER_DAY"
@@ -34,12 +48,22 @@ export function defaultSiteSettings(): SiteSettings {
 }
 
 /**
- * Whether a buyer can pay for Plus: false exactly when paymentsFrom (src/config.ts) says "off",
+ * Whether a buyer can pay at all: false exactly when paymentsFrom (src/config.ts) says "off",
  * which is PAYMENTS unset in production. Written out here because paymentsFrom takes the whole
  * Config; test/site-words.test.ts holds the two to the same answer for every case.
  */
 export function paymentsOn(settings: Pick<SiteSettings, "PAYMENTS" | "AMBARON_ENV">): boolean {
   return settings.PAYMENTS !== undefined || settings.AMBARON_ENV !== "production";
+}
+
+/**
+ * Whether the owner plan is on sale: OWNER_SALES on, with payments. Off, no page draws a button
+ * that buys it, and no page says why (docs/site.md).
+ */
+export function ownerSalesOn(
+  settings: Pick<SiteSettings, "PAYMENTS" | "AMBARON_ENV" | "OWNER_SALES">,
+): boolean {
+  return settings.OWNER_SALES === "on" && paymentsOn(settings);
 }
 
 const NUMBER_WORDS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
@@ -73,7 +97,17 @@ export function hourText(hour: number): string {
   return hour < 12 ? `${hour} a.m.` : `${hour - 12} p.m.`;
 }
 
-/** A whole-dollar price as the pages write it: "$20", "$1,200". */
+/**
+ * Whether the fleet plan is on sale: FLEET_SALES on, with payments. Off, the pricing page's Business
+ * card offers "Contact us" in place of "Get started", and nothing says why (docs/site.md).
+ */
+export function fleetSalesOn(
+  settings: Pick<SiteSettings, "PAYMENTS" | "AMBARON_ENV" | "FLEET_SALES">,
+): boolean {
+  return settings.FLEET_SALES === "on" && paymentsOn(settings);
+}
+
+/** A whole-dollar price as the pages write it: "$29", "$1,200". */
 export function dollars(amount: number): string {
   return `$${amount.toLocaleString("en-US")}`;
 }

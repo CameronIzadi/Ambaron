@@ -71,7 +71,11 @@ function wired(reply = "Hi!"): Harness {
 
 let subs = 0;
 
-/** A Google account that has signed in and has no phone yet, as Account.googleSignIn makes one. */
+/**
+ * A Google account with no phone and no customer: a row as the version before drizzle/0062 made
+ * it, which the phone's YES still ties to the number's buyer. An account made since has a customer
+ * of its own from its first sign-in; its YES is test/account-phone-yes.test.ts's.
+ */
 async function googleAccount(h: Harness, email = `person${subs + 1}@gmail.com`): Promise<string> {
   subs += 1;
   const [row] = await systemRun(h.ambaron.db, (tx) =>
@@ -624,6 +628,51 @@ describe("which YES ties the account (the pass's own tests for its question)", (
     expect(h.messaging.bodies(phone)).not.toContain(GOOGLE_CONNECTED_TEXT);
   });
 
+  it("ties nothing to a YES that arrives after the question but was sent before it, by the provider's time, and asks again", async () => {
+    const h = wired();
+    const accountId = await googleAccount(h, "sent.early@gmail.com");
+    const phone = newPhone();
+    await h.text(phone, signUpText(await googleCode(h, accountId)), { chatId: CHAT });
+    const scope = await h.scopeFor(phone);
+    const askedAt = h.clock.now();
+    h.clock.advanceMinutes(3);
+    // Recovered by the provider inside its fifteen minutes, so delivered as a live text: it was
+    // sent a minute before the question went out.
+    const lateYes = eventOf(
+      await h.text(phone, "yes", { chatId: CHAT, sentAt: new Date(askedAt.getTime() - 60_000) }),
+    );
+    expect((await accountRow(h, accountId)).customerId).not.toBe(await customerOf(h, phone));
+    expect(h.messaging.bodies(phone)).not.toContain(GOOGLE_CONNECTED_TEXT);
+    const question = googleQuestionText("sent.early@gmail.com");
+    expect(h.messaging.bodies(phone).filter((body) => body === question)).toHaveLength(2);
+    expect((await accountRow(h, accountId)).askedEventId).toBe(lateYes);
+    // A second try of that YES asks nothing more and is still settled by the gate.
+    const before = h.messaging.bodies(phone).length;
+    const yesMessage = await latestIn(scope);
+    expect(await gateOf(h).check({ scope, eventId: lateYes, message: yesMessage })).toBe("handled");
+    expect(h.messaging.bodies(phone)).toHaveLength(before);
+    expect(h.model.requests).toHaveLength(0);
+
+    // The YES sent after the question asked again ties the account.
+    h.clock.advanceMinutes(1);
+    await h.text(phone, "yes", { chatId: CHAT });
+    expect((await accountRow(h, accountId)).customerId).toBe(await customerOf(h, phone));
+    expect(h.messaging.bodies(phone).slice(-1)).toEqual([GOOGLE_CONNECTED_TEXT]);
+  });
+
+  it("ties nothing to a YES whose sending time the provider did not give, and asks again", async () => {
+    const h = wired();
+    const accountId = await googleAccount(h, "no.time@gmail.com");
+    const phone = newPhone();
+    await h.text(phone, signUpText(await googleCode(h, accountId)), { chatId: CHAT });
+    h.clock.advanceMinutes(2);
+    await h.text(phone, "yes", { chatId: CHAT, sentAt: null });
+    expect((await accountRow(h, accountId)).customerId).not.toBe(await customerOf(h, phone));
+    expect(h.messaging.bodies(phone)).not.toContain(GOOGLE_CONNECTED_TEXT);
+    const question = googleQuestionText("no.time@gmail.com");
+    expect(h.messaging.bodies(phone).filter((body) => body === question)).toHaveLength(2);
+  });
+
   it("ties nothing to a YES to the first of two questions once the second is the current one", async () => {
     const h = byHand();
     const { phone } = await knownBuyer(h);
@@ -745,7 +794,7 @@ describe("which YES ties the account (the pass's own tests for its question)", (
 });
 
 describe("the question beside the welcome", () => {
-  it("still asks after a refused welcome, and the model then answers the first text", async () => {
+  it("still asks after a refused welcome, and settles the code's text with no model run", async () => {
     const h = wired("Hello there.");
     const accountId = await googleAccount(h, "refused.welcome@gmail.com");
     const phone = newPhone();
@@ -755,8 +804,9 @@ describe("the question beside the welcome", () => {
     await h.text(phone, signUpText(await googleCode(h, accountId)), { chatId: CHAT });
     h.messaging.whileSending = undefined;
     expect(h.messaging.bodies(phone)).toContain(googleQuestionText("refused.welcome@gmail.com"));
-    expect(h.model.requests).toHaveLength(1);
-    expect(h.messaging.bodies(phone)).toContain("Hello there.");
+    // The number's buyer is only the text so far (provisional): the question is the whole answer.
+    expect(h.model.requests).toHaveLength(0);
+    expect(h.messaging.bodies(phone)).not.toContain("Hello there.");
   });
 
   it("asks nothing when the welcome's outcome is unknown: the prepared text is settled in silence", async () => {

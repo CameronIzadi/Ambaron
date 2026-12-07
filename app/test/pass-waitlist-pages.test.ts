@@ -136,7 +136,7 @@ describe("the form, for a visitor", () => {
       /not on sale|as planned|opens first|one state at a time|would/i,
     );
     expect(html).toContain(
-      '<p class="kt-ask__small">Free and Plus are open in every state now. Your email address is used only to email you about the Buying Pass in your state. <a class="kt-link" href="/waitlist/leave">Leave the waitlist</a></p>',
+      '<p class="kt-ask__small">Free, Plus and Family are open in every state now. Your email address is used only to email you about the Buying Pass in your state. <a class="kt-link" href="/waitlist/leave">Leave the waitlist</a></p>',
     );
     // No session token on a visitor's form, and the signed-out nav.
     expect(html).not.toContain('name="form"');
@@ -153,7 +153,7 @@ describe("joining as a visitor", () => {
     expectNoScript(first.html, "POST /waitlist");
     expect(first.html).toContain(">You're on the waitlist</h1>");
     expect(first.html).toContain(
-      "Ambaron will email you when the Buying Pass opens in California. Free and Plus are open to you now.",
+      "Ambaron will email you when the Buying Pass opens in California. Free, Plus and Family are open to you now.",
     );
     // One way onward for a visitor: starting on Free.
     expect(first.html).toContain(
@@ -318,7 +318,7 @@ describe("a signed-in buyer", () => {
     expect(empty.html).not.toContain('name="email"');
     expect(empty.html).not.toContain("You are on the waitlist for");
     expect(empty.html).toContain(
-      '<p class="kt-ask__small">Free and Plus are open in every state now. Ambaron will send that email to the address on your account. <a class="kt-link" href="/waitlist/leave">Leave the waitlist</a></p>',
+      '<p class="kt-ask__small">Free, Plus and Family are open in every state now. Ambaron will send that email to the address on your account. <a class="kt-link" href="/waitlist/leave">Leave the waitlist</a></p>',
     );
     expect(empty.html).not.toContain("used only");
     expect(empty.html).toContain('<a class="kt-nav__login" href="/account"');

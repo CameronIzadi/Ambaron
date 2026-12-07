@@ -54,6 +54,7 @@ import { tellOwner } from "../owner/tell.js";
 import { DEFAULT_PACING, type PacingSettings } from "../timers/pacing.js";
 import { DEFAULT_TIMEZONE } from "../timers/settings.js";
 import type { BuyerPass } from "./entitlements.js";
+import { openCreditOf, passCreditSettings, recordPassCredit } from "./pass-credit.js";
 import { type PassNoticeFacts, passNoticeStillTrue } from "./pass-notice-truth.js";
 import {
   keepPassNotice,
@@ -70,6 +71,7 @@ import {
 } from "./pass-refund-store.js";
 import {
   cancelledWithRefundText,
+  creditOfferText,
   type EndAsk,
   endQuestionText,
   HELD_NOTICES_OPENING,
@@ -90,39 +92,15 @@ import {
   refundGoneThroughText,
 } from "./pass-wording.js";
 import type { PassPresent, ProviderRefundRecord } from "./payments.js";
+import { readBuyerPass } from "./standing.js";
 
 /** The longest promotion code kept, after cleanLabel. The CHECK on the column says the same. */
 const PROMOTION_CODE_MAX = 60;
 
-/**
- * The buyer's Buying Pass as `entitlementsFor` takes it (src/billing/entitlements.ts), with the
- * database's own clock read in the same query, and so the same transaction, as the pass's row:
- * a live pass carries its end and that moment, and gives outreach only while the moment is
- * before the end. "ended" when the buyer has only ended passes, "none" otherwise; a checkout
- * not yet paid is no pass.
- *
- * It reads only the columns the run role is granted, so it works inside a run's own scope as
- * well as for the owner. This is the one place that says whether a buyer has a pass: everything
- * later in this stream that may contact a dealer asks it.
- */
-export async function readBuyerPass(tx: Tx, customerId: string): Promise<BuyerPass> {
-  const rows = await tx
-    .select({
-      status: passes.status,
-      endsAt: passes.endsAt,
-      // The database's clock read at this statement (clock_timestamp(), not the transaction's
-      // start): never the app's clock, an event's time or a model's (the comment on BuyerPass
-      // says why), and never stale for a claim that waited for the buyer's lock across the end.
-      asOf: sql<Date>`clock_timestamp()`.mapWith(passes.endsAt),
-    })
-    .from(passes)
-    .where(and(eq(passes.customerId, customerId), inArray(passes.status, ["live", "ended"])));
-  const live = rows.find((row) => row.status === "live");
-  if (live?.endsAt) {
-    return { kind: "live", endsAt: live.endsAt, asOf: live.asOf };
-  }
-  return rows.length > 0 ? { kind: "ended" } : { kind: "none" };
-}
+// readBuyerPass is written in src/billing/standing.ts, beside the grant's read, so that what a
+// buyer has can be read without this file's imports (the outbox reads it, and this file's imports
+// reach the outbox). Re-exported here for the pass's own callers.
+export { readBuyerPass } from "./standing.js";
 
 /** readBuyerPass as the owner, for code that holds no scope of the buyer's. */
 export function buyerPassOf(db: Db, customerId: string): Promise<BuyerPass> {
@@ -243,9 +221,11 @@ async function closeOpenThreads(tx: Tx, customerId: string): Promise<string[]> {
  * Ends one live pass of the buyer's, in the caller's owner-role transaction, which holds the
  * buyer's lock: the pass ends for `reason` at the database's own now(), any request to end it
  * stops waiting, a refund's case is recorded when one is decided, the buyer's open dealer
- * threads close, and the place for the dealers' closing notes is passed. Every way a pass stops
- * being live comes through here (docs/pass.md, rule 7). False when the pass was not
- * live: nothing is changed then.
+ * threads close, and the place for the dealers' closing notes is passed. The pass's free quarter
+ * is not touched: it stays the buyer's to redeem whatever the end (src/billing/pass-credit.ts),
+ * and a refund in full makes it unusable by being read. Every way a pass stops being live comes
+ * through here
+ * (docs/pass.md, rule 7). False when the pass was not live: nothing is changed then.
  */
 export async function endLivePass(
   tx: Tx,
@@ -1183,13 +1163,24 @@ export async function answerEndQuestion(
       return { kind: "answered", send: [await record(PASS_STAYS_OPEN_TEXT)] };
     }
     const paid = asked.amountPaidCents ?? 0;
+    // The free quarter's offer, added to an end that leaves it open (docs/billing.md, "The free
+    // quarter with a Buying Pass"): nothing when it is redeemed, lapsed or voided.
+    const withOffer = async (body: string, bought: boolean) => {
+      const credit = await openCreditOf(tx, { customerId: input.customerId, passId: asked.id });
+      return credit
+        ? `${body} ${creditOfferText({ lapsesAt: credit.lapsesAt, timezone: asked.timezone, months: passCreditSettings().months }, bought)}`
+        : body;
+    };
     if (asked.reason === "bought_a_car") {
       await endLivePass(tx, {
         passId: asked.id,
         customerId: input.customerId,
         reason: "purchased",
       });
-      return { kind: "answered", send: [await record(PASS_ENDED_ON_WORD_TEXT)] };
+      return {
+        kind: "answered",
+        send: [await record(await withOffer(PASS_ENDED_ON_WORD_TEXT, true))],
+      };
     }
     if (await outreachBegun(tx, input.customerId, asked.id)) {
       await endLivePass(tx, {
@@ -1202,7 +1193,14 @@ export async function answerEndQuestion(
       const offered = paid > 0 && question.payload.body === endQuestionText("cancel", false, paid);
       return {
         kind: "answered",
-        send: [await record(offered ? PASS_ENDED_SINCE_CONTACTED_TEXT : PASS_ENDED_ON_WORD_TEXT)],
+        send: [
+          await record(
+            await withOffer(
+              offered ? PASS_ENDED_SINCE_CONTACTED_TEXT : PASS_ENDED_ON_WORD_TEXT,
+              false,
+            ),
+          ),
+        ],
       };
     }
     await endLivePass(tx, {
@@ -2555,6 +2553,9 @@ export async function applyPassAnswer(
     if (!made?.endsAt) {
       return { applied: false };
     }
+    // The pass's free quarter, from the moment it is live (docs/billing.md, "The free quarter with
+    // a Buying Pass"), in the same transaction.
+    await recordPassCredit(tx, { customerId: input.customerId, passId: input.passId });
     const [buyer] = await tx
       .select({ timezone: customers.timezone })
       .from(customers)

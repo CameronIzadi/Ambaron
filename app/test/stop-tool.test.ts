@@ -26,7 +26,7 @@ import {
   textsTurnedOff,
 } from "../src/alerts/stop-tool.js";
 import { optOutTextKey, unaskedTextsSwitch } from "../src/alerts/store.js";
-import { ALERTS_OFF_TEXT, ALERTS_ON_TEXT, CANCEL_PLUS_LINE } from "../src/alerts/wording.js";
+import { ALERTS_OFF_TEXT, ALERTS_ON_TEXT, CANCEL_PLAN_LINE } from "../src/alerts/wording.js";
 import type { Database } from "../src/db/client.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
 import { actions, customers, events, runs, searches } from "../src/db/schema.js";
@@ -211,11 +211,11 @@ describe("turn_off_texts", () => {
     expect(h.messaging.overridesAsked).toHaveLength(1);
   });
 
-  it("adds the line on cancelling Plus for a buyer on Plus, as the gate does", async () => {
+  it("adds the line on cancelling the plan for a buyer on a paid plan, as the gate does", async () => {
     const { h, phone, scope } = await setup();
-    await setPlan(h, scope, "plus");
+    await setPlan(h, scope, "owner_small");
     await h.text(phone, BLOWING_UP);
-    expect(h.messaging.bodies(phone).at(-1)).toBe(`${ALERTS_OFF_TEXT} ${CANCEL_PLUS_LINE}`);
+    expect(h.messaging.bodies(phone).at(-1)).toBe(`${ALERTS_OFF_TEXT} ${CANCEL_PLAN_LINE}`);
   });
 
   it("ends the run: a later call in the same answer is not carried out, the model is not asked again, and no fixed line follows", async () => {

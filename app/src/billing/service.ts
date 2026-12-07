@@ -1,6 +1,6 @@
 // What billing does (docs/billing.md): a billing.changed event changes the buyer's plan and
-// tells them in fixed words, with no model run (rule 7), and plan links are made by code and
-// sealed at once (rule 5), so that the address is only ever opened by the outbox at send time.
+// tells them in fixed words, with no model run (rule 7). No text carries a checkout: a plan is
+// bought on the account page only (since 2026-12-06, when Plus and its texted offers went).
 // The account page's checkout is the one address handed back in the clear: it goes to the
 // buyer's own page behind their session, never into a text, and is never logged.
 
@@ -13,6 +13,12 @@ import { ensureCustomerConversation } from "../db/queries.js";
 import { customerScope } from "../db/scope.js";
 import type { Vault } from "../secrets/vault.js";
 import type { PlanSettings } from "./entitlements.js";
+import {
+  type CreditDeps,
+  type CreditRedeemed,
+  redeemPassCredit,
+  settlePassCredits,
+} from "./pass-credit.js";
 import {
   CARD_SETUP_ID,
   type CardSetupState,
@@ -27,10 +33,12 @@ import type {
   CardSetup,
   PlanBilling,
   PlanChangeOutcome,
+  PlanCheckout,
   PlanManagement,
-  PlusCheckout,
 } from "./plan-management.js";
-import { statusMeaning, storedStatusMeaning } from "./status.js";
+import { type OwnerPlan, type PlanTerm, readOwnerPlan, readPlanTerm } from "./prices.js";
+import { grantsRunUntil } from "./standing.js";
+import { statusMeaning } from "./status.js";
 import {
   applyPlanChange,
   bindProviderCustomer,
@@ -47,8 +55,8 @@ import {
   storeCardSetup,
   storedCardSetup,
   storedPlanBilling,
-  storedPlusCheckout,
-  storePlusCheckout,
+  storedPlanCheckout,
+  storePlanCheckout,
 } from "./store.js";
 import type {
   BillingBuyer,
@@ -94,11 +102,20 @@ function minutesFrom(at: Date, minutes: number): Date {
  */
 export const CHECKOUT_CLOCK_GRACE_MINUTES = 5;
 
-/** Where Stripe sends a buyer who paid for Plus from the account page, and one who turned back. */
+/** Where Stripe sends a buyer who paid for a plan from the account page, and one who turned back. */
 export const ACCOUNT_CHECKOUT_RETURN = {
-  successPath: "/account/plus/done",
+  successPath: "/account/plan/done",
   cancelPath: "/account",
 } as const;
+
+/**
+ * How far off the end of a buyer's granted plan must be for a checkout to put the first charge
+ * there (`subscription_data[trial_end]`). Stripe's page "Create a Checkout Session" (read
+ * 2026-12-06) says the trial end "Has to be at least 48 hours in the future"; a checkout stays
+ * open for up to 24 hours by Stripe's default `expires_at`, and the buyer may pay at its end, so
+ * 72. A grant that ends sooner is charged for at once: at most three days of it overlap the plan.
+ */
+export const CHECKOUT_TRIAL_MIN_HOURS = 72;
 
 /**
  * The provider's answers in the 4xx range that are not a refusal of the request itself: a
@@ -114,20 +131,6 @@ export function refusedByProvider(error: unknown): boolean {
   const status = error instanceof PaymentsError ? error.details.status : undefined;
   return status !== undefined && status >= 400 && status <= 499 && !NOT_REFUSALS.has(status);
 }
-
-/**
- * Why the chat was given no checkout: the buyer's stored subscription's payment is overdue and
- * Stripe has stopped retrying it (unpaid), so the buyer is on Free while it may still be collected.
- */
-export const OVERDUE_NO_CHECKOUT =
-  "the buyer has a Plus subscription whose payment is overdue, so no checkout is made";
-
-/**
- * Why the chat was given no checkout: the buyer's stored subscription gives Plus (active, trialing,
- * or past_due while Stripe retries a failed payment). Kept on the run's record; the model never
- * reads it, since the chat's own checks of the plan answer such a buyer first.
- */
-export const PLUS_NO_CHECKOUT = "the buyer has a Plus subscription, so no checkout is made";
 
 /**
  * How long a cancel or a keep from the account page holds its claim (`change_pending_until`):
@@ -146,20 +149,38 @@ const SETUP_STILL_CONFIRMING: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * The buyer holds a subscription for Plus that a second one must not be sold beside: one that
- * gives Plus, or one the provider may still collect (`blocksCheckout` in src/billing/status.ts).
+ * The buyer holds a subscription for a plan that a second one must not be sold beside: one that
+ * gives a plan, or one the provider may still collect (`blocksCheckout` in src/billing/status.ts).
  */
 function holdsSubscription(present: PresentState): boolean {
   return (
-    present.plan === "plus" ||
+    present.plan !== "free" ||
     (present.providerSubscriptionId !== null && statusMeaning(present.status).blocksCheckout)
   );
 }
 
 /**
- * Which change of Plus the account page asked for, each its own form: "end" (Cancel Plus on a plan
- * that renews), "keep" (Keep Plus) and "now" (Cancel Plus on a subscription whose payment failed:
- * past_due or unpaid). Each acts only on the kind of subscription it was shown for.
+ * Whether a checkout read back takes its first charge when this one would: the same time in whole
+ * seconds, or both at once. A session whose time is not known (undefined) is never the same.
+ */
+function sameTrial(held: Date | null | undefined, wanted: Date | undefined): boolean {
+  if (held === undefined) {
+    return false;
+  }
+  const want = wanted === undefined ? null : Math.floor(wanted.getTime() / 1000);
+  const have = held === null ? null : Math.floor(held.getTime() / 1000);
+  return want === have;
+}
+
+/** The page of a checkout, with its first charge's time when that is not at once. */
+function pageOf(url: string, trialEnd: Date | null): CheckoutMade {
+  return trialEnd ? { kind: "page", url, firstPaymentAt: trialEnd } : { kind: "page", url };
+}
+
+/**
+ * Which change of a plan the account page asked for, each its own form: "end" (cancel a plan that
+ * renews), "keep" (keep it) and "now" (cancel a subscription whose payment failed: past_due or
+ * unpaid). Each acts only on the kind of subscription it was shown for.
  */
 type PlanChange = "end" | "keep" | "now";
 
@@ -173,12 +194,13 @@ interface Unresolved {
   unresolved: boolean;
 }
 
-/** What the one way to a checkout for Plus came to (`plusCheckoutFor`). */
+/** What the one way to a checkout for a plan came to (`planCheckoutFor`). */
 type CheckoutMade =
-  | { kind: "page"; url: string }
+  | { kind: "page"; url: string; firstPaymentAt?: Date }
   | { kind: "has_subscription" }
-  /** The provider's or the store's error, when there was one, for the chat to report. */
-  | { kind: "failed"; error: unknown };
+  /** The plan and term have no price. */
+  | { kind: "off" }
+  | { kind: "failed" };
 
 /**
  * What one ask of the provider for a buyer's plan from the account page came to:
@@ -309,6 +331,17 @@ export class Billing implements BillingEvents, Omit<PlanLinks, "accountLink">, P
     if (!payments) {
       return done;
     }
+    // First the free quarters whose balance credit is being checked: each is settled by reading
+    // the provider, never asked for again (src/billing/pass-credit.ts). A failure is logged and
+    // leaves the plans' asks below to run.
+    try {
+      await settlePassCredits(this.creditDeps(), { limit: RECONCILE_BATCH });
+    } catch (error) {
+      const kind = error instanceof Error ? error.constructor.name : typeof error;
+      console.error(
+        `billing: the free quarters being checked could not be read, and the next housekeeping reads them again (${/^\w{1,60}$/.test(kind) ? kind : "Error"})`,
+      );
+    }
     const due = await reconcileDue(this.deps.db, {
       provider: payments.name,
       now: this.deps.clock.now(),
@@ -372,28 +405,6 @@ export class Billing implements BillingEvents, Omit<PlanLinks, "accountLink">, P
   }
 
   /**
-   * The checkout link for Plus that a text carries, sealed. The same one checkout the account
-   * page answers (`plusCheckoutFor`): while the buyer's last one can still be paid, it is that
-   * one, so a second try of the same text, a second text and a press on the page all carry one
-   * payable checkout. The text's key no longer keys the provider's checkout for that reason.
-   * Throws when payments are off, when the provider fails (its own error, which the tool keeps
-   * on the run's record), and in fixed words when the buyer's last checkout was completed.
-   */
-  async sealedCheckout(customerId: string, _key: string): Promise<string> {
-    this.needPayments();
-    const made = await this.plusCheckoutFor(customerId, "chat");
-    if (made.kind === "page") {
-      return this.deps.vault.seal(made.url);
-    }
-    if (made.kind === "has_subscription") {
-      throw new PaymentsError("the buyer's last checkout for Plus was completed");
-    }
-    throw made.error instanceof PaymentsError
-      ? made.error
-      : new PaymentsError("no checkout for Plus could be made");
-  }
-
-  /**
    * The provider customer the buyer is bound to, made at the provider and stored first when
    * there is none (docs/billing.md, rule 8). Called before any checkout is made, so every
    * payment lands on a provider customer that a stored row already names: a delivery is
@@ -444,17 +455,6 @@ export class Billing implements BillingEvents, Omit<PlanLinks, "accountLink">, P
     return account?.provider === payments.name;
   }
 
-  async overdue(customerId: string): Promise<boolean> {
-    const payments = this.deps.payments;
-    if (!payments) {
-      return false;
-    }
-    // As stored, from the provider's last answer applied: the chat sells no second subscription
-    // beside one the provider may still collect, and asks nothing of the provider to know it.
-    const stored = await storedPlanBilling(this.deps.db, { customerId, provider: payments.name });
-    return stored.hasProviderCustomer && storedStatusMeaning(stored.status).owedWithoutPlus;
-  }
-
   /**
    * Which buyer a provider customer is bound to, for the webhook's delivery about a card set-up,
    * or undefined when nobody is or payments are off. Marks no ask owed (`buyerOfProviderCustomer`).
@@ -467,7 +467,7 @@ export class Billing implements BillingEvents, Omit<PlanLinks, "accountLink">, P
     return buyerOfProviderCustomer(this.deps.db, { provider: payments.name, providerCustomerId });
   }
 
-  // Managing Plus on the account page (docs/billing.md, "Managing Plus on the account page";
+  // Managing a plan on the account page (docs/billing.md, "Managing a plan on the account page";
   // src/billing/plan-management.ts). Every method but `planBilling` asks the provider for the
   // buyer's present state, and applies it, through `askAndApply`, unless it ends before (payments
   // off, no binding, a claim or a stored set-up that refuses it). A request that changes
@@ -483,6 +483,7 @@ export class Billing implements BillingEvents, Omit<PlanLinks, "accountLink">, P
         status: "none",
         endsAtPeriodEnd: false,
         periodEndsAt: undefined,
+        term: null,
         cardForm: false,
         checking: false,
       };
@@ -508,88 +509,115 @@ export class Billing implements BillingEvents, Omit<PlanLinks, "accountLink">, P
     return this.changePlan(customerId, "now");
   }
 
-  async plusCheckout(customerId: string): Promise<PlusCheckout> {
-    if (!this.deps.payments) {
+  async planCheckout(customerId: string, plan: OwnerPlan, term: PlanTerm): Promise<PlanCheckout> {
+    // Read again from the words, so a value from a form that is not one of ours makes nothing.
+    if (!this.deps.payments || !readOwnerPlan(plan) || !readPlanTerm(term)) {
       return { kind: "off" };
     }
-    const made = await this.plusCheckoutFor(customerId, "page");
+    const made = await this.planCheckoutFor(customerId, plan, term);
     // In the clear, to the buyer's own page behind their session, and never logged.
-    return made.kind === "failed" ? { kind: "failed" } : made;
+    return made;
   }
 
   /**
-   * The one way to a checkout for Plus, from the account page and the chat alike
-   * (docs/billing.md, "Managing Plus on the account page"), so a buyer never holds two payable
-   * ones. The buyer is bound first (rule 8). From the page the provider is asked for the plan,
-   * and a buyer who holds a subscription for Plus (one that gives it, Stripe retrying a failed
-   * payment included, or one Stripe stopped retrying) is sold none. Then the checkout last made for the buyer is read from the store:
-   * until its stored time has passed by more than CHECKOUT_CLOCK_GRACE_MINUTES the provider is
-   * asked what it is now, and an open one is answered again, a completed one makes none, and an
-   * expired one is replaced; a read that fails makes none, since a second checkout is never made
-   * blind. A new one is asked for with a key made from the buyer, the provider customer, the
-   * checkout it replaces, the UTC day and the way asked, so two presses at once the same way are
-   * given the same one, and it is stored only while the one it replaces is still the stored one.
-   * A press that loses that compare-and-set hands out nothing: the address it holds was never
-   * stored.
+   * The first charge's time for a buyer with a live granted plan (the Buying Pass's free quarter):
+   * when the grants run out, when that is more than CHECKOUT_TRIAL_MIN_HOURS off by our clock;
+   * otherwise none, and the first charge is at once.
    */
-  private async plusCheckoutFor(customerId: string, via: "page" | "chat"): Promise<CheckoutMade> {
-    const payments = this.needPayments();
-    if (via === "chat") {
-      // The backstop behind the chat's own checks (docs/billing.md, rule 11), from what is stored
-      // and asking nothing of the provider: a buyer whose subscription Stripe stopped retrying
-      // (unpaid) is stored Free, and is sold no second subscription while the first may still be
-      // collected; and one whose stored subscription gives Plus (active, trialing, or past_due
-      // while Stripe retries the card) is sold none either, whatever a check of the plan said.
-      const stored = await storedPlanBilling(this.deps.db, { customerId, provider: payments.name });
-      if (stored.hasProviderCustomer) {
-        const meaning = storedStatusMeaning(stored.status);
-        if (meaning.owedWithoutPlus) {
-          throw new PaymentsError(OVERDUE_NO_CHECKOUT);
-        }
-        if (meaning.blocksCheckout) {
-          throw new PaymentsError(PLUS_NO_CHECKOUT);
-        }
-      }
+  private async trialEndFor(customerId: string): Promise<Date | undefined> {
+    const until = await customerScope(this.deps.db, customerId).run((tx) =>
+      grantsRunUntil(tx, customerId),
+    );
+    if (!until) {
+      return undefined;
     }
-    const failed = (why: string, error?: unknown): CheckoutMade => {
-      console.warn(`billing: no checkout for Plus was made: ${why} (customer ${customerId})`);
-      return { kind: "failed", error };
+    const soonest = this.deps.clock.now().getTime() + CHECKOUT_TRIAL_MIN_HOURS * 3_600_000;
+    return until.getTime() > soonest ? until : undefined;
+  }
+
+  /**
+   * Redeems the buyer's Buying Pass free quarter (src/billing/pass-credit.ts), for the account
+   * page's press and the redeem_free_quarter tool. The customer id is always the caller's own
+   * scope's or session's, never a model's or a form's.
+   */
+  redeemCredit(customerId: string, eventId?: string): Promise<CreditRedeemed> {
+    return redeemPassCredit(this.creditDeps(), customerId, eventId);
+  }
+
+  private creditDeps(): CreditDeps {
+    return {
+      db: this.deps.db,
+      payments: this.deps.payments,
+      cents: this.deps.settings.OWNER_SMALL_QUARTER_DOLLARS * 100,
+    };
+  }
+
+  /**
+   * The one way to a checkout for a plan, from the account page (docs/billing.md, "Managing a plan
+   * on the account page"), so a buyer never holds two payable ones. The buyer is bound first
+   * (rule 8). The provider is asked for the plan, and a buyer who holds a subscription for a plan
+   * (one that gives it, Stripe retrying a failed payment included, or one Stripe stopped retrying)
+   * is sold none. Then the checkout last made for the buyer is read from the store: until its
+   * stored time has passed by more than CHECKOUT_CLOCK_GRACE_MINUTES the provider is asked what it
+   * is now, and an open one for the same price is answered again, an open one for another price
+   * is expired first, a completed one makes none, and an expired one is replaced; a read or an
+   * expiry that fails makes none, since a second checkout is never made blind. A new one is asked
+   * for with a key made from the buyer, the provider customer, the price, the trial's end, the
+   * checkout it replaces and the UTC day, so two presses at once for the same price are given the
+   * same one, and it is stored only while the one it replaces is still the stored one. A press
+   * that loses that compare-and-set hands out nothing: the address it holds was never stored.
+   */
+  private async planCheckoutFor(
+    customerId: string,
+    plan: OwnerPlan,
+    term: PlanTerm,
+  ): Promise<CheckoutMade> {
+    const payments = this.needPayments();
+    const priceId = payments.planPriceId(plan, term);
+    if (!priceId) {
+      return { kind: "off" };
+    }
+    const failed = (why: string): CheckoutMade => {
+      console.warn(`billing: no checkout for a plan was made: ${why} (customer ${customerId})`);
+      return { kind: "failed" };
     };
     let providerCustomerId: string;
     try {
       providerCustomerId = await this.providerCustomerFor(customerId);
-    } catch (error: unknown) {
-      return failed("the buyer could not be bound to a provider customer", error);
+    } catch {
+      return failed("the buyer could not be bound to a provider customer");
     }
     const target = { customerId, provider: payments.name, providerCustomerId };
-    if (via === "page") {
-      const asked = await this.askAndApply(customerId);
-      // Only an answer that was applied decides anything: one passed by a later ask may be older
-      // than the provider's state now.
-      if (
-        asked.kind !== "answered" ||
-        !asked.applied ||
-        asked.providerCustomerId !== providerCustomerId
-      ) {
-        return failed("the provider's present state was not read and applied");
-      }
-      if (holdsSubscription(asked.present)) {
-        // Applied already: the page the buyer is sent back to shows it.
-        return { kind: "has_subscription" };
-      }
+    const asked = await this.askAndApply(customerId);
+    // Only an answer that was applied decides anything: one passed by a later ask may be older
+    // than the provider's state now.
+    if (
+      asked.kind !== "answered" ||
+      !asked.applied ||
+      asked.providerCustomerId !== providerCustomerId
+    ) {
+      return failed("the provider's present state was not read and applied");
     }
-    let stored: Awaited<ReturnType<typeof storedPlusCheckout>>;
+    if (holdsSubscription(asked.present)) {
+      // Applied already: the page the buyer is sent back to shows it.
+      return { kind: "has_subscription" };
+    }
+    let stored: Awaited<ReturnType<typeof storedPlanCheckout>>;
+    let trialEnd: Date | undefined;
     try {
-      stored = await storedPlusCheckout(this.deps.db, target);
-    } catch (error: unknown) {
-      return failed("the stored checkout could not be read", error);
+      stored = await storedPlanCheckout(this.deps.db, target);
+      // Only the plan the grant covers waits for the grant's end: a checkout for the larger plan
+      // during a grant is charged at once, so its higher tier is never had unpaid.
+      trialEnd = plan === "owner_small" ? await this.trialEndFor(customerId) : undefined;
+    } catch {
+      return failed("the stored checkout or grant could not be read");
     }
     if (!stored) {
       return failed("the buyer's binding changed");
     }
     const now = this.deps.clock.now();
     // Asked about until its stored end has passed by more than the grace on our clock: Stripe's
-    // clock decides when it expires, and an open one is never replaced.
+    // clock decides when it expires, and an open one is never replaced unexpired.
     const askAbout =
       stored.id !== null &&
       (stored.expiresAt === null ||
@@ -598,16 +626,30 @@ export class Billing implements BillingEvents, Omit<PlanLinks, "accountLink">, P
       let state: CheckoutPresent;
       try {
         state = await payments.readCheckout({ providerCustomerId, sessionId: stored.id });
-      } catch (error: unknown) {
-        return failed("the last checkout could not be read", error);
-      }
-      if (state.status === "open") {
-        return { kind: "page", url: state.url };
+      } catch {
+        return failed("the last checkout could not be read");
       }
       if (state.status === "complete") {
         // A subscription was made from it: asked for, so the plan and the page show it.
         await this.askAndApply(customerId);
         return { kind: "has_subscription" };
+      }
+      if (state.status === "open") {
+        // Reused only for the same price and the same first charge's time, as the session read
+        // back says it (finding H4 of the review of 2026-12-07: a session made before a free
+        // quarter was redeemed, with no trial, was handed back under the quarter's date).
+        if (stored.priceId === priceId && sameTrial(state.trialEnd, trialEnd)) {
+          return pageOf(state.url, state.trialEnd ?? null);
+        }
+        // Open for another plan, term or first charge: expired first, so the buyer never holds two
+        // payable checkouts. Stripe refuses one that is no longer open, and then nothing is made.
+        try {
+          await payments.expirePlanCheckout({ providerCustomerId, sessionId: stored.id });
+        } catch {
+          return failed(
+            "the last checkout, for another price or first charge, could not be expired",
+          );
+        }
       }
     }
     let made: MadeCheckout;
@@ -615,39 +657,43 @@ export class Billing implements BillingEvents, Omit<PlanLinks, "accountLink">, P
       made = await payments.createCheckout({
         customerRef: customerId,
         // The UTC day: a create whose answer was lost is not answered again by Stripe from its
-        // saved answer once that checkout may have expired. The way asked: the page's checkout
-        // carries its own return paths and the chat's does not, and Stripe refuses one key sent
-        // with different parameters.
+        // saved answer once that checkout may have expired. The price and the trial's end: Stripe
+        // refuses one key sent with different parameters.
         idempotencyKey: idempotencyKey(
-          "plus-checkout",
+          "plan-checkout",
           customerId,
           providerCustomerId,
+          priceId,
+          trialEnd ? String(Math.floor(trialEnd.getTime() / 1000)) : "no-trial",
           stored.id ?? "first",
           now.toISOString().slice(0, 10),
-          via,
         ),
         providerCustomerId,
-        returnTo: via === "page" ? ACCOUNT_CHECKOUT_RETURN : undefined,
+        plan,
+        term,
+        trialEnd,
+        returnTo: ACCOUNT_CHECKOUT_RETURN,
       });
-    } catch (error: unknown) {
-      return failed("the provider failed", error);
+    } catch {
+      return failed("the provider failed");
     }
     let kept: boolean;
     try {
-      kept = await storePlusCheckout(this.deps.db, {
+      kept = await storePlanCheckout(this.deps.db, {
         ...target,
         replaced: stored.id,
         id: made.sessionId,
         expiresAt: made.expiresAt,
+        priceId: made.priceId,
       });
-    } catch (error: unknown) {
-      return failed("the new checkout could not be stored", error);
+    } catch {
+      return failed("the new checkout could not be stored");
     }
     if (!kept) {
       // Another press stored a newer checkout meanwhile: that one is the buyer's, not this.
       return failed("another checkout was stored meanwhile");
     }
-    return { kind: "page", url: made.url };
+    return pageOf(made.url, made.trialEnd);
   }
 
   async cardSetup(customerId: string): Promise<CardSetup> {
@@ -987,7 +1033,7 @@ export class Billing implements BillingEvents, Omit<PlanLinks, "accountLink">, P
     await releasePlanChange(this.deps.db, { customerId, until }).catch(() => {
       // The claim runs out by itself at `until`.
       console.warn(
-        `billing: a claim on a change to Plus was left to run out (customer ${customerId})`,
+        `billing: a claim on a change to a plan was left to run out (customer ${customerId})`,
       );
     });
   }
@@ -1025,7 +1071,7 @@ export class Billing implements BillingEvents, Omit<PlanLinks, "accountLink">, P
     const until = new Date(now.getTime() + CHANGE_CLAIM_SECONDS * 1000);
     if (!(await claimPlanChange(this.deps.db, { ...target, now, until }))) {
       console.warn(
-        `billing: a change to Plus was not sent: another is still being sent (customer ${customerId})`,
+        `billing: a change to a plan was not sent: another is still being sent (customer ${customerId})`,
       );
       return "not_reached";
     }
@@ -1080,7 +1126,11 @@ export class Billing implements BillingEvents, Omit<PlanLinks, "accountLink">, P
       providerSubscriptionId: subscriptionId,
     };
     const what =
-      change === "now" ? "cancel Plus at once" : end ? "end Plus at the period's end" : "keep Plus";
+      change === "now"
+        ? "cancel the plan at once"
+        : end
+          ? "end the plan at the period's end"
+          : "keep the plan";
     try {
       await markAskOwed(this.deps.db, {
         ...target,
@@ -1088,7 +1138,7 @@ export class Billing implements BillingEvents, Omit<PlanLinks, "accountLink">, P
       });
     } catch {
       console.warn(
-        `billing: a change to Plus was not sent: an ask could not be marked owed first (customer ${customerId})`,
+        `billing: a change to a plan was not sent: an ask could not be marked owed first (customer ${customerId})`,
       );
       return "not_reached";
     }
@@ -1132,7 +1182,7 @@ export class Billing implements BillingEvents, Omit<PlanLinks, "accountLink">, P
       if (
         read !== undefined &&
         read.providerSubscriptionId === subscriptionId &&
-        read.plan === "plus" &&
+        read.plan !== "free" &&
         read.endsAtPeriodEnd === end
       ) {
         state.unresolved = false;

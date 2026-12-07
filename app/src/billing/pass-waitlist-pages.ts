@@ -10,6 +10,7 @@
 import { actions, escapeHtml, noticePage } from "../account/pages.js";
 import { US_STATES } from "../account/waitlist.js";
 import { askPage } from "../site/ask-page.js";
+import { ownerPlanNames } from "./plan-names.js";
 
 /** Where the form posts, and where the way off the list is. */
 export const PASS_WAITLIST_PATH = "/waitlist";
@@ -28,18 +29,20 @@ const PROBLEM_LINES: Record<WaitlistProblem, string> = {
 };
 
 /**
- * What is open to everyone now, as the pages say it: Free and Plus, or Free alone while Plus cannot
- * be paid for (`paymentsOn` in src/site/settings.ts, which the pricing page reads for the same
- * reason).
+ * What is open to everyone now, as the pages say it: Free and the two owner plans, or Free alone while
+ * no plan can be paid for (`paymentsOn` in src/site/settings.ts, which the pricing page reads for
+ * the same reason).
  */
 function openInEveryState(payments: boolean): string {
   return payments
-    ? "Free and Plus are open in every state now."
+    ? `Free, ${ownerPlanNames("and")} are open in every state now.`
     : "Free is open in every state now.";
 }
 
 function openToYou(payments: boolean): string {
-  return payments ? "Free and Plus are open to you now." : "Free is open to you now.";
+  return payments
+    ? `Free, ${ownerPlanNames("and")} are open to you now.`
+    : "Free is open to you now.";
 }
 
 /** A state's name from its two letters, or undefined when the page does not list it. */

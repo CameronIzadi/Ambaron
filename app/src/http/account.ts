@@ -3,7 +3,7 @@
 // the database is in src/account/service.ts. The public pages (home, pricing) and the site's
 // files are in src/http/site.ts, and the headers of every class in src/site/policy.ts.
 //
-// The plan's routes (cancel, resume, Get Plus, the card) reach the payment provider only through
+// The plan's routes (cancel, resume, a plan's checkout, the card) reach the payment provider only through
 // PlanManagement (src/billing/plan-management.ts), always for the session's customer, and answer
 // with the account's Plan view (a redirect to PLAN_DONE) or a panel of src/account/plan-pages.ts.
 //
@@ -22,7 +22,9 @@ import {
   accountPrivacyPage,
   BILLING_OFF,
   EMAIL_VERIFY_PATH,
+  planDate,
 } from "../account/account-page.js";
+import { CARS_PATH } from "../account/cars-pages.js";
 import {
   DELETE_FRESH_MINUTES,
   DELETE_PATH,
@@ -68,18 +70,23 @@ import {
   refusedChangePage,
 } from "../account/plan-pages.js";
 import { signUpQrContent } from "../account/qr.js";
+import { SEARCH_PATH } from "../account/search-pages.js";
 import {
   type Account,
   SESSION_LIFE_MS,
   type Session,
   SIGNIN_LINK_PATH,
   type SignUpResult,
-  type Visitor,
 } from "../account/service.js";
 import { signUpText } from "../account/signups.js";
 import { waitlistDocument, waitlistFullPage } from "../account/waitlist-pages.js";
+import type { PlanSettings } from "../billing/entitlements.js";
 import type { PlanChangeOutcome, PlanManagement } from "../billing/plan-management.js";
+import { planName } from "../billing/plan-names.js";
+import { planDollars, readOwnerPlan, readPlanTerm } from "../billing/prices.js";
+import type { Plan } from "../db/schema.js";
 import { CARD_CSP, fromThisSite, PRIVATE_CSP, registerPagePath } from "../site/policy.js";
+import { type AccountCars, registerCars } from "./cars.js";
 import { type EmailRoutes, registerEmail } from "./email.js";
 import {
   clearGoogleCookie,
@@ -89,14 +96,19 @@ import {
   isPrefetch,
   registerGoogle,
 } from "./google.js";
+import { type AccountSearches, registerSearches } from "./searches.js";
 
 export interface AccountHttpDeps {
   account: Account;
   /**
-   * The buyer's Plus, through billing (src/billing/plan-management.ts): what is stored of it for
+   * The buyer's plan, through billing (src/billing/plan-management.ts): what is stored of it for
    * the page, and every change, each of which asks the payment provider.
    */
   plans: PlanManagement;
+  /** Whether the owner plan is on sale: the Plan view's "Get" buttons and their route. */
+  ownerSales?: boolean | undefined;
+  /** The plans' dollars, for the checkout's panel (the settings kept the same as the prices). */
+  planSettings?: PlanSettings | undefined;
   /** Where the pages are served. The cookie is Secure exactly when this is https. */
   baseUrl: string;
   /** The number of the line the buyer texts. Absent when texting is a stand-in. */
@@ -126,7 +138,36 @@ export interface AccountHttpDeps {
    * "Your data".
    */
   deletions?: AccountDeletions | undefined;
+  /**
+   * The Cars view (docs/vehicles.md, "The page"): the household's cars. The app always gives it; a
+   * test of other pages may leave it out, and then its paths are not served.
+   */
+  cars?: AccountCars | undefined;
+  /**
+   * Whether the customer may text Ambaron (docs/account.md, "Every account has a customer"): a live
+   * Buying Pass, an owner or fleet plan, or a live owner grant. Only such a buyer with no phone yet
+   * is offered "One step left" (PHONE_STEP_PATH). src/app.ts hands it; left out, nobody is offered it.
+   */
+  mayTextFor?: ((customerId: string) => Promise<boolean>) | undefined;
+  /**
+   * The search page (docs/searches.md, "The search on the website"): the customer's searches, kept
+   * from their own form. The app always gives it; a test of other pages may leave it out, and then
+   * its paths are not served.
+   */
+  searches?: AccountSearches | undefined;
+  /**
+   * Told of every signed-in request under the account, as a sign that the customer reads what
+   * Ambaron sends (docs/alerts.md, "Alerts by email": an email customer's search is paused after
+   * MAIL_IDLE_PAUSE_DAYS with none). A failure to record it never stops the page.
+   */
+  visited?: ((customerId: string) => Promise<void>) | undefined;
 }
+
+/**
+ * "One step left" for a signed-in buyer who may text and has no phone yet: a code made for this
+ * load of the page, which their phone texts and confirms with YES (src/account/google-connect.ts).
+ */
+export const PHONE_STEP_PATH = "/account/phone";
 
 /**
  * What the delete page needs of the buyer's deletion: `ambaron.deletions`' own two calls, with their
@@ -138,8 +179,7 @@ export interface AccountDeletions {
   check(
     customerId: string,
   ): Promise<
-    | { allowed: true; plan: "free" | "plus" }
-    | { allowed: false; reason: "has_pass_rows" | "not_found" }
+    { allowed: true; plan: Plan } | { allowed: false; reason: "has_pass_rows" | "not_found" }
   >;
   /** Deletes the buyer. Throws only when it failed at its first step, with nothing changed. */
   deleteBuyer(
@@ -204,6 +244,10 @@ const PATHS: readonly (readonly [path: string, back: string])[] = [
   [GOOGLE_DISCONNECT_PATH, DETAILS_PATH],
   [DELETE_PATH, DETAILS_PATH],
   [DELETE_SIGN_IN_PATH, DETAILS_PATH],
+  [CARS_PATH, CARS_PATH],
+  [`${CARS_PATH}/*`, CARS_PATH],
+  [SEARCH_PATH, SEARCH_PATH],
+  [`${SEARCH_PATH}/*`, SEARCH_PATH],
   ["/account/*", PLAN_DONE],
   [SIGNOUT_PATH, DETAILS_PATH],
 ];
@@ -451,25 +495,35 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
   const buildCardPage = deps.cardPage ?? cardPage;
   const cookieName = sessionCookieName(deps.baseUrl);
 
-  /** Who the browser's cookie names: a buyer, or a signed-in Google account with no phone yet. */
-  const visitorOf = (c: Context): Promise<Visitor | undefined> =>
-    deps.account.visitor(getCookie(c, cookieName));
-
-  /** The buyer's session the cookie names. A Google account with no phone yet has none. */
+  /**
+   * The buyer's session the cookie names. Every account has a customer from the moment it is made,
+   * so a session started by Google or a mailed code is a buyer's like a texted link's.
+   */
   const sessionOf = sessionReader(deps.account, deps.baseUrl);
 
-  /**
-   * The buyer's session for a route under /account other than the Plan view itself, or where the
-   * browser goes instead: a signed-in Google account with no phone yet back to /account, whose one
-   * page is "One step left"; anyone else to sign in.
-   */
+  /** The buyer's session for a route under /account, or a redirect to sign in. */
   const buyerOr = async (c: Context): Promise<Session | Response> => {
     const session = await sessionOf(c);
-    if (session) {
-      return session;
+    if (session && deps.visited) {
+      await deps.visited(session.customerId).catch((error: unknown) => {
+        console.error(planRouteFailedLine("visited", error));
+      });
     }
-    // Asked only when there is no buyer's session: whether the cookie is a Google account's.
-    return c.redirect((await visitorOf(c)) ? "/account" : "/signin", 303);
+    return session ?? c.redirect("/signin", 303);
+  };
+
+  /** Whether the buyer may text Ambaron: what "One step left" is offered on. */
+  const mayText = async (customerId: string): Promise<boolean> => {
+    if (!deps.mayTextFor) {
+      return false;
+    }
+    try {
+      return await deps.mayTextFor(customerId);
+    } catch (error) {
+      // Not known: the step is not offered, and the page says nothing about texting.
+      console.error(planRouteFailedLine("mayTextFor", error));
+      return false;
+    }
   };
 
   /** The session's cookie, set the one way: by the texted link's tap and by "Continue with Google". */
@@ -601,7 +655,7 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
   /**
    * What a view of the account is drawn from, for the session's customer: what the buyer's own
    * scope holds (Account.settings), and only what the view shows of the two things read as the
-   * owner. `billing` is what billing stored of the buyer's Plus, which the Plan view shows; it
+   * owner. `billing` is what billing stored of the buyer's plan, which the Plan view shows; it
    * reaches no provider, and if it cannot be read the view still shows the plan as stored, with
    * nothing to press that needs the provider. `google` is the buyer's Google account, which the
    * Account view shows; if it cannot be read the view offers only the texted link, which is always
@@ -647,6 +701,7 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
     return {
       ...facts,
       billing,
+      ownerSales: deps.ownerSales === true,
       google: googleAccount,
       // "This browser" names the Google account when Google signed this browser in.
       signedInByGoogle: session.via === "google",
@@ -657,15 +712,28 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
     };
   };
 
-  // The Plan view, and the one page a signed-in Google account with no phone yet has.
+  // The Plan view. A buyer who may text and has no phone yet is offered "One step left" on it.
   app.get(PLAN_DONE, async (c) => {
-    const visitor = await visitorOf(c);
-    if (visitor?.kind === "account") {
-      return googleStep(c, visitor);
-    }
-    const session = visitor?.session;
+    const session = await sessionOf(c);
     const view = session ? await viewOf(session, `GET ${PLAN_DONE}`, { billing: true }) : undefined;
-    return view ? c.html(accountPage(view)) : c.redirect("/signin", 303);
+    if (!session || !view) {
+      return c.redirect("/signin", 303);
+    }
+    const phoneStep =
+      view.maskedPhone === undefined && (await mayText(session.customerId)) ? true : undefined;
+    return c.html(accountPage(phoneStep ? { ...view, phoneStep } : view));
+  });
+
+  // "One step left" for a buyer who may text and has no phone yet. Anyone else goes to the Plan view.
+  app.get(PHONE_STEP_PATH, async (c) => {
+    const session = await buyerOr(c);
+    if (session instanceof Response) {
+      return session;
+    }
+    if (!(await mayText(session.customerId))) {
+      return c.redirect(PLAN_DONE, 303);
+    }
+    return phoneStepPage(c, session);
   });
 
   // The Account view. A Google account with no phone yet is sent to its one page, as from every
@@ -691,38 +759,34 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
   });
 
   /**
-   * /account for a signed-in Google account with no phone yet: "One step left", with a code made
-   * for this load of the page and named with this session, so that the phone's YES keeps this
-   * browser signed in. A HEAD or a prefetch makes no code. Past the day's limit on codes, the
-   * page says so and shows none. When the account was tied a moment ago, the page is loaded
-   * again, as the buyer's.
+   * "One step left" for a signed-in buyer who may text and has no phone yet, with a code made for
+   * this load of the page and named with this session, so that the phone's YES keeps this browser
+   * signed in. A HEAD or a prefetch makes no code. Past the day's limit on codes, the page says so
+   * and shows none. When the phone was tied a moment ago, or the session is a texted link's, the
+   * Plan view.
    */
-  const googleStep = async (
-    c: Context,
-    visitor: Extract<Visitor, { kind: "account" }>,
-  ): Promise<Response> => {
+  const phoneStepPage = async (c: Context, session: Session): Promise<Response> => {
     if (c.req.method === "HEAD") {
       return c.body(null, 200);
     }
     if (isPrefetch(c)) {
       return c.body(null, 204);
     }
-    const step = await deps.account.phoneStep(visitor.accountId, visitor.sessionId);
-    if (step === undefined) {
-      return c.redirect("/account", 303);
+    const step = await deps.account.phoneStep(session.customerId, session.id);
+    const via = session.via === "email" || session.via === "google" ? session.via : undefined;
+    if (step === undefined || via === undefined) {
+      return c.redirect(PLAN_DONE, 303);
     }
     // "Signed in as" for a session a mailed code started, "Signed in with Google as" for Google's.
     if ("limit" in step) {
-      return c.html(
-        googleCodeLimitPage({ email: step.email, formToken: visitor.formToken, via: visitor.via }),
-      );
+      return c.html(googleCodeLimitPage({ email: step.email, formToken: session.formToken, via }));
     }
     return c.html(
       googlePhoneStepPage({
         ...signUpDoneFor(c, deps, step.code),
         email: step.email,
-        formToken: visitor.formToken,
-        via: visitor.via,
+        formToken: session.formToken,
+        via,
       }),
     );
   };
@@ -795,22 +859,73 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
     ),
   );
 
+  // The Buying Pass's free quarter (docs/billing.md, "The free quarter with a Buying Pass"): one
+  // button, for the session's own customer. The Plan view shows what became of it, so every outcome
+  // that changed something, or found nothing to change, goes back there.
   app.post(
-    "/account/plus",
-    planPost("POST /account/plus", checkoutFailedPage, async (c, customerId) => {
-      const view = await deps.account.settings(customerId);
-      if (!view || view.plan.plan === "plus") {
+    "/account/plan/free-quarter",
+    planPost("POST /account/plan/free-quarter", notConfirmedPage, async (c, customerId) => {
+      const redeemed = await deps.plans.redeemCredit(customerId);
+      switch (redeemed.kind) {
+        case "granted":
+        case "credited":
+        case "none":
+        case "plan_ending":
+        case "card_first":
+          return c.redirect(PLAN_DONE, 303);
+        case "not_reached":
+          return c.html(notReachedPage(), 502);
+        case "not_confirmed":
+          return c.html(notConfirmedPage(), 502);
+      }
+    }),
+  );
+
+  // A plan's checkout: the form names the plan and the term, read again here, and the customer is
+  // the session's. Only while the owner plan is on sale; otherwise the form is never drawn and a
+  // post is sent back to the Plan view.
+  app.post(
+    "/account/plan/checkout",
+    planPost("POST /account/plan/checkout", checkoutFailedPage, async (c, customerId) => {
+      const plan = readOwnerPlan(await formField(c, "plan"));
+      const term = readPlanTerm(await formField(c, "term"));
+      const settings = deps.planSettings;
+      if (!deps.ownerSales || !plan || !term || !settings) {
         return c.redirect(PLAN_DONE, 303);
       }
-      const checkout = await deps.plans.plusCheckout(customerId);
+      const view = await deps.account.settings(customerId);
+      if (view?.plan.stored !== "free") {
+        return c.redirect(PLAN_DONE, 303);
+      }
+      const checkout = await deps.plans.planCheckout(customerId, plan, term);
       switch (checkout.kind) {
-        case "page":
+        case "page": {
           // A link on a page of ours, never a redirect, and never logged: the address is Stripe's
-          // page for this one checkout.
-          return c.html(checkoutPage(checkout.url, view.plan.plusPriceDollars));
+          // page for this one checkout. The first payment's day is said as the Plan view says it.
+          // The first payment's day is the checkout's own, as Stripe holds it for the session handed
+          // out, never worked out here. Only the plan the grant covers waits for its end
+          // (src/billing/service.ts); a larger plan during a grant is charged at once, and the
+          // panel says so.
+          const grantEnd = view.plan.grantEndsAt;
+          const grantLive = grantEnd !== undefined && grantEnd.getTime() > view.now.getTime();
+          const firstPaymentOn =
+            checkout.firstPaymentAt === undefined
+              ? undefined
+              : planDate(checkout.firstPaymentAt, view.now, view.timezone);
+          return c.html(
+            checkoutPage(checkout.url, {
+              name: planName(plan),
+              priceDollars: planDollars(settings, plan, term),
+              term,
+              firstPaymentOn,
+              chargedDuringGrant:
+                plan !== "owner_small" && grantLive && firstPaymentOn === undefined,
+            }),
+          );
+        }
         case "has_subscription":
         case "off":
-          // A subscription the provider can still collect (one that gives Plus, a payment being
+          // A subscription the provider can still collect (one that gives a plan, a payment being
           // retried included, or one Stripe stopped retrying) is never sold a second time: the
           // plan block shows it.
           return c.redirect(PLAN_DONE, 303);
@@ -821,9 +936,9 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
   );
 
   // Where Stripe sends the buyer back from its checkout page. The plan is asked of the provider
-  // now, so the account page shows Plus at once when it was paid for; the provider's own delivery
-  // does the same, so an ask that fails here loses nothing.
-  app.get("/account/plus/done", async (c) => {
+  // now, so the account page shows the plan at once when it was paid for; the provider's own
+  // delivery does the same, so an ask that fails here loses nothing.
+  app.get("/account/plan/done", async (c) => {
     const session = await buyerOr(c);
     if (session instanceof Response) {
       return session;
@@ -831,7 +946,7 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
     try {
       await deps.plans.refresh(session.customerId);
     } catch (error) {
-      console.error(planRouteFailedLine("GET /account/plus/done", error));
+      console.error(planRouteFailedLine("GET /account/plan/done", error));
     }
     return c.redirect(PLAN_DONE, 303);
   });
@@ -936,18 +1051,26 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
     registerDelete(app, deps, deletions, { buyerOr, cookieName, secure });
   }
 
+  // The Cars view and its forms (src/http/cars.ts), under the same sessions.
+  if (deps.cars) {
+    registerCars(app, { account: deps.account, cars: deps.cars, buyerOr });
+  }
+
+  // The search page and its forms (src/http/searches.ts), under the same sessions.
+  if (deps.searches) {
+    registerSearches(app, { account: deps.account, searches: deps.searches, buyerOr });
+  }
+
   app.post(SIGNOUT_PATH, async (c) => {
-    // A buyer's session or a signed-in Google account's: both carry the form token of their own
-    // session's secret, and signing out ends that one session.
-    const visitor = await visitorOf(c);
-    if (!visitor) {
+    // Every session is a buyer's, and carries the form token of its own secret; signing out ends
+    // that one session.
+    const session = await sessionOf(c);
+    if (!session) {
       return c.redirect("/", 303);
     }
-    const formToken = visitor.kind === "buyer" ? visitor.session.formToken : visitor.formToken;
-    if (!deps.account.formTokenMatches({ formToken }, await formField(c, "form"))) {
-      // Back to the page the form is on: the Account view for a buyer, and for a Google account
-      // with no phone yet its one page.
-      return c.html(refusedPage(visitor.kind === "buyer" ? DETAILS_PATH : PLAN_DONE), 403);
+    if (!deps.account.formTokenMatches(session, await formField(c, "form"))) {
+      // Back to the Account view, where the form is (and "One step left" is reached from there).
+      return c.html(refusedPage(DETAILS_PATH), 403);
     }
     await deps.account.signOut(getCookie(c, cookieName));
     deleteCookie(c, cookieName, { path: "/", secure });
@@ -1007,7 +1130,7 @@ function registerDelete(
   const page = async (
     c: Context,
     session: Session,
-    plan: "free" | "plus",
+    plan: Plan,
     wrongWord: boolean,
   ): Promise<Response> => {
     const who = await deps.account.settings(session.customerId);
@@ -1025,6 +1148,16 @@ function registerDelete(
     );
   };
 
+  /**
+   * The panel for a session too old to delete with: a texted link for a buyer with a phone, and
+   * for one with none (an account opened on the website alone) a sign-out, since such a buyer is
+   * never texted.
+   */
+  const freshPanel = async (session: Session): Promise<string> => {
+    const who = await deps.account.settings(session.customerId);
+    return freshSignInPage(session.formToken, who?.maskedPhone !== undefined);
+  };
+
   app.get(DELETE_PATH, async (c) => {
     const session = await web.buyerOr(c);
     if (session instanceof Response) {
@@ -1037,7 +1170,7 @@ function registerDelete(
         : c.redirect("/signin", 303);
     }
     if (!fresh(session)) {
-      return c.html(freshSignInPage(session.formToken));
+      return c.html(await freshPanel(session));
     }
     return page(c, session, standing.plan, false);
   });
@@ -1077,6 +1210,9 @@ function registerDelete(
         return c.html(linkLimitPage(), 429);
       case "not_found":
         return c.redirect("/signin", 303);
+      case "no_phone":
+        // No phone to text a link to: the page's own panel says how to sign in again.
+        return c.redirect(DELETE_PATH, 303);
     }
   });
 
@@ -1094,7 +1230,7 @@ function registerDelete(
       return c.html(refusedPage(DETAILS_PATH), 403);
     }
     if (!fresh(session)) {
-      return c.html(freshSignInPage(session.formToken), 403);
+      return c.html(await freshPanel(session), 403);
     }
     // The one word, trimmed and in any case. Anything else deletes nothing and shows the page again.
     if (fieldOf(posted, "confirm")?.trim().toLowerCase() !== DELETE_WORD) {

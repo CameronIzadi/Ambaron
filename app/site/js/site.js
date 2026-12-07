@@ -872,6 +872,91 @@
   });
 })();
 
+/* The pricing page's Personal | Business tabs, the WAI-ARIA tabs pattern (pricing.css; the study of
+   five companies' toggles is output/research/step-1-pricing-tabs-reference.md). The tabs and both
+   panels are in the page's markup, the open panel marked .is-open, so the page draws the same thing
+   before this runs; with no script the tabs are not drawn and both panels show one after the other,
+   each under its own heading (pricing.css, scripting: none). A press, or Left, Right, Home or End on
+   a tab, opens its panel, and the open tab is the one in the tab order. The open panel is in the
+   address as #business (no hash for Personal), written without a new history entry, so
+   /pricing#business opens Business and a link into any part of a panel opens that panel. The cards
+   of a panel opened by a press rise as Claude's do (pricing.css). */
+(() => {
+  const list = document.querySelector(".kt-pricing__tabs");
+  if (!list) return;
+  const tabs = Array.from(list.querySelectorAll('[role="tab"]'));
+  const panels = tabs.map((tab) =>
+    document.getElementById(tab.getAttribute("aria-controls") ?? ""),
+  );
+  if (tabs.length < 2 || panels.includes(null)) return;
+  let open = Math.max(
+    0,
+    panels.findIndex((panel) => panel.classList.contains("is-open")),
+  );
+
+  function select(n, how) {
+    const changed = n !== open;
+    open = n;
+    tabs.forEach((tab, i) => {
+      const on = i === n;
+      tab.setAttribute("aria-selected", on ? "true" : "false");
+      tab.tabIndex = on ? 0 : -1;
+      panels[i].classList.toggle("is-open", on);
+      panels[i].hidden = !on;
+      // Drawn again from nothing, so the rise starts afresh each time a panel opens.
+      panels[i].classList.toggle("is-rising", on && changed && how.rise);
+    });
+    if (how.address) {
+      const hash = n === 0 ? "" : `#${panels[n].id}`;
+      if (window.location.hash !== hash) {
+        const { pathname, search } = window.location;
+        history.replaceState(history.state, "", `${pathname}${search}${hash}`);
+      }
+    }
+    if (how.focus) tabs[n].focus();
+  }
+
+  // The panel the address points into: the panel's own id, or the id of anything inside it.
+  function fromAddress() {
+    let id = "";
+    try {
+      id = decodeURIComponent(window.location.hash.slice(1));
+    } catch {
+      return null;
+    }
+    const target = id ? document.getElementById(id) : null;
+    if (!target) return null;
+    const n = panels.findIndex((panel) => panel === target || panel.contains(target));
+    return n < 0 ? null : n;
+  }
+
+  const first = fromAddress();
+  select(first ?? open, { address: false, rise: false, focus: false });
+  if (first !== null && first !== 0 && panels[first].id === window.location.hash.slice(1)) {
+    // The browser looked for the panel while it was not drawn: show its tabs, at the top.
+    list.scrollIntoView({ block: "start" });
+  }
+
+  tabs.forEach((tab, i) => {
+    tab.addEventListener("click", () => select(i, { address: true, rise: true, focus: false }));
+    tab.addEventListener("keydown", (e) => {
+      const last = tabs.length - 1;
+      let n = null;
+      if (e.key === "ArrowRight") n = i === last ? 0 : i + 1;
+      else if (e.key === "ArrowLeft") n = i === 0 ? last : i - 1;
+      else if (e.key === "Home") n = 0;
+      else if (e.key === "End") n = last;
+      if (n === null) return;
+      e.preventDefault();
+      select(n, { address: true, rise: true, focus: true });
+    });
+  });
+  window.addEventListener("hashchange", () => {
+    const n = fromAddress();
+    if (n !== null && n !== open) select(n, { address: false, rise: false, focus: false });
+  });
+})();
+
 /* The free check's form (/check): the canvas's own file field takes a file dropped on the canvas
    with no script. Here, while a file is dragged over the window, the whole window becomes that
    field (Photoroom's drop layer), by a class alone: the field is laid over the window by check.css,

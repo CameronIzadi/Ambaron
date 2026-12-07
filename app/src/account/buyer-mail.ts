@@ -9,11 +9,56 @@
 
 import { EMAIL_CODE_DIGITS, EMAIL_CODE_LIFE_MINUTES } from "./email-codes.js";
 
-/** One mail to a person: the address it goes to, a subject and a plain-text body. */
+/**
+ * One mail to a person: the address it goes to, a subject and a plain-text body. A sign-in mail is
+ * that alone. An alert email (docs/alerts.md, "Alerts by email") also has an HTML part beside the
+ * text, and its own headers: the two of one-click unsubscribe (RFC 8058).
+ */
 export interface BuyerMailMessage {
   to: string;
   subject: string;
   text: string;
+  /** The HTML part, sent beside the text. Left out, the mail is plain text alone. */
+  html?: string | undefined;
+  /** Headers added to the mail, each held to SES's rules for one (mailHeaderFault). */
+  headers?: readonly BuyerMailHeader[] | undefined;
+}
+
+/** One header added to a mail. */
+export interface BuyerMailHeader {
+  name: string;
+  value: string;
+}
+
+/**
+ * The most headers one mail may add: SES's limit on `Message.Headers` ("Maximum number of 15
+ * items", the SESv2 API reference's Message page, read 2026-12-06).
+ */
+export const MAIL_HEADERS_MAX = 15;
+
+/**
+ * Why a mail's headers would be refused, in fixed words, or undefined when SES takes them. SES's
+ * rules for a MessageHeader (the SESv2 API reference's MessageHeader page, read 2026-12-06): a name
+ * of 1 to 126 printable ASCII characters but the colon (`^[!-9;-@A-~]+$`), a value of 1 to 995
+ * printable ASCII characters (`[ -~]*`), the two together at most 996. Checked before any request,
+ * so a mail SES would refuse for its headers is never offered.
+ */
+export function mailHeaderFault(headers: readonly BuyerMailHeader[]): string | undefined {
+  if (headers.length > MAIL_HEADERS_MAX) {
+    return "the mail has more headers than the provider takes";
+  }
+  for (const header of headers) {
+    if (!/^[!-9;-@A-~]{1,126}$/.test(header.name)) {
+      return "a header's name is not one the provider takes";
+    }
+    if (!/^[ -~]{1,995}$/.test(header.value)) {
+      return "a header's value is not one the provider takes";
+    }
+    if (header.name.length + header.value.length > 996) {
+      return "a header is longer than the provider takes";
+    }
+  }
+  return undefined;
 }
 
 /**
@@ -29,8 +74,9 @@ export type BuyerMailOutcome =
   | { status: "unknown" };
 
 /**
- * The seam to the mail provider for sign-in mail. One request a call, never a second. It never
- * throws: whatever goes wrong is "unknown" (or "failed" for a documented refusal).
+ * The seam to the mail provider for buyer mail: sign-in codes and alert emails. One request a call,
+ * never a second. It never throws: whatever goes wrong is "unknown" (or "failed" for a documented
+ * refusal, and for headers that break the provider's rules, which are never offered).
  */
 export interface BuyerMail {
   readonly name: string;

@@ -21,7 +21,7 @@ import { signUpText } from "../src/account/signups.js";
 import { WELCOME_TEXT } from "../src/account/welcome.js";
 import { lastSaid, type ModelRequest, withoutSentLine } from "../src/agent/model.js";
 import { ScriptedModel } from "../src/agent/models/scripted.js";
-import { backToFreeText, nowPlusText } from "../src/billing/wording.js";
+import { backToFreeText, nowPaidText } from "../src/billing/wording.js";
 import { loadConfig } from "../src/config.js";
 import { SIGNUP_CODE_REMOVED } from "../src/events/router.js";
 
@@ -1513,23 +1513,23 @@ describe("the eval's steps", () => {
     expect(outcome.exitCode).toBe(0);
     const [, paid, cancelled] = scenario?.turns ?? [];
     expect(paid?.note).toBe(
-      "the payment provider's webhook said the buyer paid for Plus, and the route answered 200",
+      "the payment provider's webhook said the buyer paid for a plan, and the route answered 200",
     );
-    expect(paid?.texts).toEqual([{ by: "code", body: nowPlusText(PLAN_SETTINGS) }]);
+    expect(paid?.texts).toEqual([{ by: "code", body: nowPaidText("owner_small", PLAN_SETTINGS) }]);
     expect(paid?.runs).toEqual([]);
     expect(cancelled?.note).toBe(
-      "the payment provider's webhook said the buyer cancelled Plus, and the route answered 200",
+      "the payment provider's webhook said the buyer cancelled their plan, and the route answered 200",
     );
     expect(cancelled?.texts).toEqual([{ by: "code", body: backToFreeText(PLAN_SETTINGS) }]);
     const report = readFileSync(join(outcome.outDir ?? "", "report.md"), "utf8");
-    expect(report).toContain("**[The payment provider reports that the buyer paid for Plus]**");
-    expect(report).toContain("**[The payment provider reports that the buyer's Plus has ended]**");
+    expect(report).toContain("**[The payment provider reports that the buyer paid for a plan]**");
+    expect(report).toContain("**[The payment provider reports that the buyer's plan has ended]**");
   }, 120_000);
 
-  it("payment: a scenario on Plus starts with the provider's ids on record, so the account page's link can be sent", async () => {
+  it("payment: a scenario on a paid plan starts with the provider's ids on record, so the account page's link can be sent", async () => {
     const { outcome, scenario } = await dryRun(
-      [{ buyer: "hey" }, { buyer: "I want to cancel Plus" }, { payment: "cancelled" }],
-      { plan: "plus" },
+      [{ buyer: "hey" }, { buyer: "I want to cancel my plan" }, { payment: "cancelled" }],
+      { plan: "owner_small" },
     );
     expect(outcome.exitCode).toBe(0);
     const [, asked, cancelled] = scenario?.turns ?? [];
@@ -1538,7 +1538,7 @@ describe("the eval's steps", () => {
     // The eval reads a text as the stand-in line got it, so the sign-in link is in it: a link into
     // the eval's own throwaway database, as the stand-in's checkout address is.
     expect(asked?.texts.at(-1)?.body).toMatch(
-      /^You can change your card or cancel Plus on your account page\. Sign in here: \S+\/sign-in-link\/[\w-]{43} The link works once and expires in 10 minutes\.$/,
+      /^You can change your card or cancel your plan on your account page\. Sign in here: \S+\/sign-in-link\/[\w-]{43} The link works once and expires in 10 minutes\.$/,
     );
     expect(cancelled?.texts).toEqual([{ by: "code", body: backToFreeText(PLAN_SETTINGS) }]);
   }, 120_000);
@@ -1596,8 +1596,10 @@ describe("the eval's steps", () => {
   }, 120_000);
 
   it("rapid: a buyer past the month's allowance gets code's one line and no model run", async () => {
+    // Every buyer has the paid allowance (TEXTS_PER_MONTH_PAID and TEXTS_GRACE_PAID, 150 and 20
+    // by default), so a buyer past it has used more than 170.
     const { outcome, scenario } = await dryRun([{ rapid: ["one", "two", "three"] }], {
-      texts_used: 35,
+      texts_used: 175,
     });
     expect(outcome.exitCode).toBe(0);
     const [turn] = scenario?.turns ?? [];

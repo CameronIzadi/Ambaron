@@ -10,6 +10,7 @@ import { isPriceDrop } from "../searches/check.js";
 import { pacingNow } from "../timers/pacing.js";
 import { DEFAULT_TIMEZONE, mustWait } from "../timers/settings.js";
 import { unaskedTextsToday } from "../timers/unasked.js";
+import { mailStopOf } from "./mail-store.js";
 import type { AlertItem, AlertLimits } from "./types.js";
 
 /** An item of the event with the stored row it names. */
@@ -82,6 +83,27 @@ export async function heldNow(
     limits.pacing,
   );
   return pacing.state === "open" ? undefined : "paced";
+}
+
+/**
+ * Why no alert email may be written now, if one may not (docs/alerts.md, "Alerts by email"): the
+ * buyer has stopped this search's emails or all of them, or the day's cap of unasked messages is
+ * reached, emails and texts counted together. Quiet hours and pacing are a text's and do not apply.
+ */
+export async function mailHeldNow(
+  tx: Tx,
+  input: { customerId: string; searchId: string; timezone: string | null | undefined; now: Date },
+  limits: AlertLimits,
+): Promise<"mail stopped" | "daily cap" | undefined> {
+  if ((await mailStopOf(tx, input.customerId, input.searchId)) !== undefined) {
+    return "mail stopped";
+  }
+  const today = await unaskedTextsToday(tx, {
+    customerId: input.customerId,
+    timezone: input.timezone ?? DEFAULT_TIMEZONE,
+    now: input.now,
+  });
+  return today >= limits.unaskedPerDay ? "daily cap" : undefined;
 }
 
 /**

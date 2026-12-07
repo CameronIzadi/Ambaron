@@ -1,5 +1,5 @@
 // Where the recalls desk is asked (docs/recalls.md, "Where the lookups are made"): at a save
-// or change of a Plus buyer's search, for the read-back's cards, and at a Plus buyer's scheduled
+// or change of a paying buyer's search, for the read-back's cards, and at a paying buyer's scheduled
 // check, for the cars it will offer or tell of that have no answer yet. A Free buyer costs no
 // lookup, an answer is stored once and never asked for again, and a lookup that could not be
 // made fails neither the save nor the check. The check looks across customers, so each test has
@@ -66,14 +66,14 @@ async function recallColumns(h: Harness, searchId: string) {
     .sort((a, b) => a.year - b.year || (a.vin < b.vin ? -1 : 1));
 }
 
-/** A Plus buyer who has been greeted, with a 2019 CR-V added so that one group holds two cars. */
+/** A paying buyer who has been greeted, with a 2019 CR-V added so that one group holds two cars. */
 async function plusBuyer(h: Harness): Promise<{ phone: string; scope: Scope }> {
   const buyer = await greetedBuyer(h);
-  await setPlan(h, buyer.scope, "plus");
+  await setPlan(h, buyer.scope, "owner_small");
   return buyer;
 }
 
-describe("a save or a change of a Plus buyer's search", () => {
+describe("a save or a change of a paying buyer's search", () => {
   it("looks up each distinct model year of the read-back's cards once, and stores the answer on every first result of the group", async () => {
     const h = withSearch();
     const { phone, scope } = await plusBuyer(h);
@@ -188,7 +188,7 @@ describe("a save or a change of a Plus buyer's search", () => {
     expect((await recallColumns(h, search?.id ?? "")).filter((row) => row.checked)).toEqual([]);
   });
 
-  it("stores no answer for a buyer who left Plus while the statistics were asked", async () => {
+  it("stores no answer for a buyer who left the paid plan while the statistics were asked", async () => {
     const h = withSearch();
     const { phone, scope } = await plusBuyer(h);
     const fake = fakeListings(h);
@@ -202,7 +202,7 @@ describe("a save or a change of a Plus buyer's search", () => {
     } finally {
       spy.mockRestore();
     }
-    // The plan was read as Plus before the provider was asked, so the lookups were made; the
+    // The plan was read as a paid plan before the provider was asked, so the lookups were made; the
     // transaction read it as Free and stored none of them.
     const [search] = await searchesOf(h, scope);
     expect(search?.status).toBe("active");
@@ -283,9 +283,9 @@ async function toolContext(h: Harness, scope: Scope): Promise<ToolContext> {
   };
 }
 
-describe("a Plus buyer's scheduled check", () => {
+describe("a paying buyer's scheduled check", () => {
   /** A greeted buyer, the clock past the stand-in's own cars, and a running CR-V search due now. */
-  async function due(plan: "free" | "plus") {
+  async function due(plan: "free" | "owner_small") {
     const h = harness(database, { script: searchScript({}) });
     const buyer = await greetedBuyer(h);
     await setPlan(h, buyer.scope, plan);
@@ -305,7 +305,7 @@ describe("a Plus buyer's scheduled check", () => {
     });
 
   it("looks up the new cars it found, and writes the answer as the owner role", async () => {
-    const { h, searchId } = await due("plus");
+    const { h, searchId } = await due("owner_small");
     newCrv(h, 2021);
     newCrv(h, 2021, 24_500);
     newCrv(h, 2023);
@@ -337,7 +337,7 @@ describe("a Plus buyer's scheduled check", () => {
         settings: { RECALL_LOOKUPS_PER_CHECK: setting },
       });
       const buyer = await greetedBuyer(h);
-      await setPlan(h, buyer.scope, "plus");
+      await setPlan(h, buyer.scope, "owner_small");
       h.clock.advanceMinutes(PAST_OVERLAP_MINUTES);
       const searchId = await runningSearch(h, buyer.scope, { nextCheckAt: h.clock.now() });
       for (const year of [2020, 2021, 2022, 2023]) {
@@ -356,7 +356,7 @@ describe("a Plus buyer's scheduled check", () => {
   });
 
   it("never fails on a lookup that could not be made: the car is stored and offered unflagged", async () => {
-    const { h, searchId } = await due("plus");
+    const { h, searchId } = await due("owner_small");
     newCrv(h, 2022);
     recallsOf(h).failNext();
     const pass = await checkFor(h).run();
@@ -367,7 +367,7 @@ describe("a Plus buyer's scheduled check", () => {
   });
 
   it("asks again at a later check for a car with no answer, and never for one that has one", async () => {
-    const { h, searchId } = await due("plus");
+    const { h, searchId } = await due("owner_small");
     newCrv(h, 2022);
     recallsOf(h).failNext();
     await checkFor(h).run();
@@ -394,8 +394,8 @@ describe("a Plus buyer's scheduled check", () => {
     expect(recallsOf(h).calls).toBe(after);
   });
 
-  it("looks up a shown car whose price dropped and that was stored before the buyer was on Plus", async () => {
-    const { h, scope, searchId } = await due("plus");
+  it("looks up a shown car whose price dropped and that was stored before the buyer was on a paid plan", async () => {
+    const { h, scope, searchId } = await due("owner_small");
     const car = newCrv(h, 2020, 25_000);
     // Stored and shown while the buyer was on the free plan, so with no answer.
     await systemRun(h.ambaron.db, async (tx) => {
@@ -467,7 +467,7 @@ describe("a Plus buyer's scheduled check", () => {
   }
 
   it("looks a car up again as its new model year when the provider changes it, and keeps no other year's answer", async () => {
-    const { h, scope, searchId } = await due("plus");
+    const { h, scope, searchId } = await due("owner_small");
     // The stand-in lists one campaign for a 2025 CR-V here.
     recallsOf(h).setAnswer({ year: 2025, make: "Honda", model: "CR-V" }, [
       { NHTSACampaignNumber: "25V990701", ReportReceivedDate: "01/02/2025" },
@@ -490,7 +490,7 @@ describe("a Plus buyer's scheduled check", () => {
       settings: { RECALL_LOOKUPS_PER_CHECK: "0" },
     });
     const buyer = await greetedBuyer(h);
-    await setPlan(h, buyer.scope, "plus");
+    await setPlan(h, buyer.scope, "owner_small");
     h.clock.advanceMinutes(PAST_OVERLAP_MINUTES);
     const searchId = await runningSearch(h, buyer.scope, { nextCheckAt: h.clock.now() });
     await regroupedCar(h, buyer.scope, searchId);
@@ -501,7 +501,7 @@ describe("a Plus buyer's scheduled check", () => {
   });
 
   it("keeps the answer of a car whose model year, make and model the provider did not change", async () => {
-    const { h, scope, searchId } = await due("plus");
+    const { h, scope, searchId } = await due("owner_small");
     const vin = await regroupedCar(h, scope, searchId);
     // Back to a 2019, still at the lower price: the same group as stored.
     fakeListings(h).remove(vin);
@@ -527,7 +527,7 @@ describe("a Plus buyer's scheduled check", () => {
       settings: { RECALL_LOOKUPS_PER_CHECK: "1" },
     });
     const { scope } = await greetedBuyer(h);
-    await setPlan(h, scope, "plus");
+    await setPlan(h, scope, "owner_small");
     h.clock.advanceMinutes(PAST_OVERLAP_MINUTES);
     const searchId = await runningSearch(h, scope, { nextCheckAt: h.clock.now() });
     const sold = newCrv(h, 2020, 25_000);
@@ -561,8 +561,8 @@ describe("a Plus buyer's scheduled check", () => {
     ]);
   });
 
-  it("stores no answer for a buyer who left Plus while the check asked the provider", async () => {
-    const { h, scope, searchId } = await due("plus");
+  it("stores no answer for a buyer who left the paid plan while the check asked the provider", async () => {
+    const { h, scope, searchId } = await due("owner_small");
     newCrv(h, 2021);
     const fake = fakeListings(h);
     const search = fake.search.bind(fake);
@@ -577,7 +577,7 @@ describe("a Plus buyer's scheduled check", () => {
     } finally {
       spy.mockRestore();
     }
-    // The claim read Plus, so the lookup was made; the write read Free and stored nothing.
+    // The claim read a paid plan, so the lookup was made; the write read Free and stored nothing.
     expect(recallsOf(h).calls - before).toBe(1);
     expect(await recallColumns(h, searchId)).toEqual([
       expect.objectContaining({ year: 2021, recallCount: null, checked: false }),
@@ -595,7 +595,7 @@ describe("a Plus buyer's scheduled check", () => {
   });
 
   it("leaves the run role unable to write the answer itself", async () => {
-    const { h, scope, searchId } = await due("plus");
+    const { h, scope, searchId } = await due("owner_small");
     newCrv(h, 2021);
     await checkFor(h).run();
     const [row] = await carsOf(h, searchId);

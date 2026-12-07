@@ -16,7 +16,7 @@
 // gate decides from rows its own action does not flip, or from the texts it keyed from the
 // event's id, so a second try of the event gives the same answer (src/agent/gates.ts).
 
-import { and, eq, gt, isNotNull, isNull, ne } from "drizzle-orm";
+import { and, eq, gt, isNotNull, isNull, ne, type SQL, sql } from "drizzle-orm";
 import type { ActionRow } from "../actions/outbox.js";
 import type { GateAnswer, GateDeps, GateInput, MessageGate } from "../agent/gates.js";
 import { allowMessageToCustomer } from "../agent/policy.js";
@@ -25,11 +25,14 @@ import { PASS_END_YES_WORDS } from "../billing/pass-end-gate.js";
 import { anotherTextBetween } from "../billing/pass-store.js";
 import { idempotencyKey } from "../core/ids.js";
 import type { Db, Tx } from "../db/client.js";
-import { lockCustomer } from "../db/queries.js";
-import { events, webAccounts, webSessions } from "../db/schema.js";
-import { type Claim, renewClaimForBuyer, systemRun } from "../db/scope.js";
+import { lockArrival, lockCustomer } from "../db/queries.js";
+import { customerIdentities, events, webAccounts, webSessions } from "../db/schema.js";
+import { type Claim, customerScope, renewClaimForBuyer, systemRun } from "../db/scope.js";
+import { isClosing } from "../deletion/closing.js";
+import { isBare, removeBareCustomer } from "./account-customer.js";
 import { accountAddress } from "./account-types.js";
 import { GOOGLE_QUESTION_LIFE_MS, lockGoogleAccounts } from "./google-store.js";
+import { foldPhoneCustomer, isFoldable } from "./phone-fold.js";
 import { claimSignUpWithTime, expireGoogleCodes } from "./signups.js";
 import { lockCap } from "./waitlist.js";
 import { isSignUpTextOnly, welcomeKey } from "./welcome.js";
@@ -57,6 +60,14 @@ export const GOOGLE_CONNECTED_TEXT =
 export const GOOGLE_ALREADY_TEXT =
   "This number's Ambaron account already has a sign-in on the website. Sign in there to add another way.";
 
+/**
+ * Sent in place of the question, or in answer to the YES, when the number is another Ambaron
+ * account's, one with searches, cars or a plan of its own: a number is never moved off an account
+ * that holds anything (src/account/phone-fold.ts). Fixed wording, for the owner to approve.
+ */
+export const PHONE_TAKEN_TEXT =
+  "This number is already on another Ambaron account, so it was not connected. To use that account, sign in on the website with this number.";
+
 /** Why a try of the gate failed: the question was still being sent by another worker. */
 export const GOOGLE_QUESTION_IN_FLIGHT =
   "the question that names the Google account is still being sent by another worker";
@@ -74,6 +85,47 @@ export function googleAlreadyKey(eventId: string): string {
 /** The key of the "connected" line the YES that tied the account is answered with. */
 export function googleConnectedKey(eventId: string): string {
   return idempotencyKey("google.connected", eventId);
+}
+
+/** The key of the "taken" line one event is answered with, a code's or a YES's. */
+export function phoneTakenKey(eventId: string): string {
+  return idempotencyKey("google.taken", eventId);
+}
+
+/**
+ * An account with no phone yet: its customer (its own, or none on a row from before drizzle/0062)
+ * has no phone identity. Only such an account's code asks a question, and only such an account is
+ * tied by a YES.
+ */
+const accountHasNoPhone: SQL = sql`not exists (select 1 from ${customerIdentities} where ${customerIdentities.customerId} = ${webAccounts.customerId} and ${customerIdentities.kind} = 'phone')`;
+
+/**
+ * How a YES joins a number to an account (docs/account.md, "The phone's YES"), decided under the
+ * caller's locks with the account's customer locked here:
+ * - "tie": the account's customer holds nothing but the account (or the row has none, from before
+ *   every account had one), so the account is moved onto the number's customer, as before, and its
+ *   bare customer removed;
+ * - "fold": the account's customer holds something (a pass, a search, a car) and the number's is
+ *   provisional, so the number's customer is folded into the account's (src/account/phone-fold.ts);
+ * - "taken": both hold something, so nothing is joined;
+ * - undefined: the account's customer is closing.
+ */
+async function joinWay(
+  tx: Tx,
+  account: { customerId: string | null },
+  numberCustomerId: string,
+): Promise<"tie" | "fold" | "taken" | undefined> {
+  if (account.customerId === null) {
+    return "tie";
+  }
+  await lockCustomer(tx, account.customerId);
+  if (await isClosing(tx, account.customerId)) {
+    return undefined;
+  }
+  if (await isBare(tx, account.customerId)) {
+    return "tie";
+  }
+  return (await isFoldable(tx, numberCustomerId)) ? "fold" : "taken";
 }
 
 /** The columns of the question, cleared together. */
@@ -137,7 +189,14 @@ export async function recordGoogleQuestion(
       askedEventId: input.eventId,
       askedSessionId: input.sessionId,
     })
-    .where(and(eq(webAccounts.id, input.accountId), isNull(webAccounts.customerId)))
+    .where(
+      and(
+        eq(webAccounts.id, input.accountId),
+        accountHasNoPhone,
+        // An account is never asked about from its own customer.
+        sql`${webAccounts.customerId} is distinct from ${input.customerId}::uuid`,
+      ),
+    )
     .returning({ id: webAccounts.id });
   if (asked.length === 0) {
     return false;
@@ -160,7 +219,18 @@ export function isGoogleYes(body: string): boolean {
  * What this event's text asks: the question or the "already" line, and whether to send it now. A
  * question found still unsent on a second try is not sent once it can no longer be answered.
  */
-type Asked = { action: ActionRow; send: boolean } | undefined;
+type Asked =
+  | {
+      action: ActionRow;
+      send: boolean;
+      /**
+       * The number's customer is provisional (isFoldable): a number that has only ever texted a
+       * code. The code's text is then settled here whatever else it said, since such a number may
+       * not text Ambaron yet and the question is all it is owed.
+       */
+      provisional: boolean;
+    }
+  | undefined;
 
 /**
  * The gate. Asked after the opt-out, welcome and help gates, and before the Buying Pass's end
@@ -190,7 +260,12 @@ export function googleConnectGate(deps: GateDeps & { db: Db }): MessageGate {
         }
         // A refused or unknown question is not sent again: the buyer loads the website's page
         // for a new code.
-        return (await answerForCode(deps, input)) ? "handled" : "go_on";
+        // A YES that was asked the question again (answerYes) is settled by it on a second try too.
+        return asked.provisional ||
+          isGoogleYes(input.message.body) ||
+          (await answerForCode(deps, input))
+          ? "handled"
+          : "go_on";
       }
       if (!isGoogleYes(input.message.body)) {
         return "go_on";
@@ -200,7 +275,14 @@ export function googleConnectGate(deps: GateDeps & { db: Db }): MessageGate {
         // No live question: the YES is the next gate's, or the model's.
         return "go_on";
       }
-      await deps.outbox.dispatch(input.scope, answer.id);
+      // A YES that folded the number into the account's customer recorded its line for that
+      // customer, and the event is that customer's now: the line is sent in its scope, under the
+      // same claim (renewed by the event's id).
+      const scope =
+        answer.customerId === input.scope.customerId
+          ? input.scope
+          : customerScope(deps.db, answer.customerId, claim);
+      await deps.outbox.dispatch(scope, answer.id);
       return "handled";
     },
   };
@@ -249,7 +331,8 @@ async function askFor(
     if (
       !recorded &&
       !(await deps.outbox.findByKey(tx, googleQuestionKey(eventId))) &&
-      !(await deps.outbox.findByKey(tx, googleAlreadyKey(eventId)))
+      !(await deps.outbox.findByKey(tx, googleAlreadyKey(eventId))) &&
+      !(await deps.outbox.findByKey(tx, phoneTakenKey(eventId)))
     ) {
       return undefined;
     }
@@ -263,14 +346,15 @@ async function askFor(
       await lockCustomer(tx, input.customerId);
     }
     const now = deps.clock.now();
+    const provisional = await isFoldable(tx, input.customerId);
     const question = await deps.outbox.findByKey(tx, googleQuestionKey(eventId));
     if (question) {
       if (question.status !== "approved") {
-        return { action: question, send: true };
+        return { action: question, send: true, provisional };
       }
       // Recorded and never sent (a try that stopped before its dispatch). Sent now only while it
       // can still be answered: still this account's latest question to this buyer, in its time,
-      // and the account still has no buyer. Otherwise it is left unsent here.
+      // and the account still has no phone. Otherwise it is left unsent here.
       const [live] = await tx
         .select({ id: webAccounts.id })
         .from(webAccounts)
@@ -278,20 +362,23 @@ async function askFor(
           and(
             eq(webAccounts.askedEventId, eventId),
             eq(webAccounts.askedCustomerId, input.customerId),
-            isNull(webAccounts.customerId),
+            accountHasNoPhone,
             gt(webAccounts.askedUntil, now),
           ),
         )
         .limit(1);
-      return { action: question, send: live !== undefined };
+      return { action: question, send: live !== undefined, provisional };
     }
-    const already = await deps.outbox.findByKey(tx, googleAlreadyKey(eventId));
-    if (already) {
-      return { action: already, send: true };
+    const answered =
+      (await deps.outbox.findByKey(tx, googleAlreadyKey(eventId))) ??
+      (await deps.outbox.findByKey(tx, phoneTakenKey(eventId)));
+    if (answered) {
+      return { action: answered, send: true, provisional };
     }
     const [account] = await tx
       .select({
         id: webAccounts.id,
+        customerId: webAccounts.customerId,
         provedEmail: webAccounts.provedEmail,
         googleEmail: webAccounts.googleEmail,
         until: webAccounts.askedUntil,
@@ -301,7 +388,7 @@ async function askFor(
         and(
           eq(webAccounts.askedEventId, eventId),
           eq(webAccounts.askedCustomerId, input.customerId),
-          isNull(webAccounts.customerId),
+          accountHasNoPhone,
         ),
       )
       .limit(1);
@@ -332,6 +419,29 @@ async function askFor(
           why: "the fixed line that this number's account already has a Google account",
         }),
         send: true,
+        provisional,
+      };
+    }
+    const way = await joinWay(tx, account, input.customerId);
+    if (way === undefined || way === "taken") {
+      // A YES could join nothing: the account is closing, or the number is another account's.
+      await tx
+        .update(webAccounts)
+        .set(NO_QUESTION)
+        .where(and(eq(webAccounts.id, account.id), eq(webAccounts.askedEventId, eventId)));
+      if (way === undefined) {
+        return undefined;
+      }
+      return {
+        action: await recordLine(deps, tx, {
+          customerId: input.customerId,
+          conversationId: message.conversationId,
+          key: phoneTakenKey(eventId),
+          body: PHONE_TAKEN_TEXT,
+          why: "the fixed line that this number is already another Ambaron account's",
+        }),
+        send: true,
+        provisional,
       };
     }
     return {
@@ -343,6 +453,7 @@ async function askFor(
         why: "the fixed question that names the Google account the buyer's text carried a code of",
       }),
       send: true,
+      provisional,
     };
   });
 }
@@ -384,7 +495,8 @@ async function answerYes(
     if (
       !asking &&
       !(await deps.outbox.findByKey(tx, googleConnectedKey(eventId))) &&
-      !(await deps.outbox.findByKey(tx, googleAlreadyKey(eventId)))
+      !(await deps.outbox.findByKey(tx, googleAlreadyKey(eventId))) &&
+      !(await deps.outbox.findByKey(tx, phoneTakenKey(eventId)))
     ) {
       return undefined;
     }
@@ -399,10 +511,12 @@ async function answerYes(
     } else {
       await lockCustomer(tx, input.customerId);
     }
-    // A second try of the YES finds the line its first try recorded with the tie.
+    // A second try of the YES finds the line its first try recorded with the tie. After a fold
+    // the event and the line are the account's customer's, which this try is run for now.
     const done =
       (await deps.outbox.findByKey(tx, googleConnectedKey(eventId))) ??
-      (await deps.outbox.findByKey(tx, googleAlreadyKey(eventId)));
+      (await deps.outbox.findByKey(tx, googleAlreadyKey(eventId))) ??
+      (await deps.outbox.findByKey(tx, phoneTakenKey(eventId)));
     if (done) {
       return done;
     }
@@ -410,16 +524,19 @@ async function answerYes(
     const [account] = await tx
       .select({
         id: webAccounts.id,
+        customerId: webAccounts.customerId,
         askedEventId: webAccounts.askedEventId,
         askedUntil: webAccounts.askedUntil,
         askedSessionId: webAccounts.askedSessionId,
+        provedEmail: webAccounts.provedEmail,
+        googleEmail: webAccounts.googleEmail,
       })
       .from(webAccounts)
       .where(
         and(
           eq(webAccounts.askedCustomerId, input.customerId),
           isNotNull(webAccounts.askedEventId),
-          isNull(webAccounts.customerId),
+          accountHasNoPhone,
         ),
       )
       .limit(1);
@@ -428,7 +545,7 @@ async function answerYes(
     }
     const question = await deps.outbox.findByKey(tx, googleQuestionKey(account.askedEventId));
     const [yes] = await tx
-      .select({ receivedAt: events.receivedAt })
+      .select({ receivedAt: events.receivedAt, payload: events.payload })
       .from(events)
       .where(and(eq(events.id, eventId), eq(events.customerId, input.customerId)))
       .limit(1);
@@ -447,6 +564,35 @@ async function answerYes(
     if (await anotherTextBetween(tx, input.customerId, question.id, sentAt, yes.receivedAt)) {
       return undefined;
     }
+    // Arriving after the question is not enough: Linq delivers a text it recovered up to
+    // LINQ_RECONCILED_MAX_AGE_MINUTES late as a live one, so a YES the buyer sent to something
+    // else before the question went out can arrive after it. The YES counts only when the
+    // provider's own sending time (MessageReceived.sentAt) is at or after the question's. One
+    // with no time that can be read, or sent before the question, ties nothing, and the question
+    // is asked again, keyed by this YES, which becomes the question the next YES answers.
+    if (!sentAfter(yes.payload, sentAt)) {
+      const email = accountAddress(account);
+
+      if (email === undefined) {
+        return undefined;
+      }
+      await tx
+        .update(webAccounts)
+        .set({
+          askedEventId: eventId,
+          askedUntil: new Date(now.getTime() + GOOGLE_QUESTION_LIFE_MS),
+        })
+        .where(
+          and(eq(webAccounts.id, account.id), eq(webAccounts.askedEventId, account.askedEventId)),
+        );
+      return recordLine(deps, tx, {
+        customerId: input.customerId,
+        conversationId: message.conversationId,
+        key: googleQuestionKey(eventId),
+        body: googleQuestionText(email),
+        why: "the fixed question asked again, since the YES was not sent after it by the provider's time",
+      });
+    }
     if (await hasGoogle(tx, input.customerId)) {
       await tx.update(webAccounts).set(NO_QUESTION).where(eq(webAccounts.id, account.id));
       return recordLine(deps, tx, {
@@ -457,18 +603,73 @@ async function answerYes(
         why: "the fixed line that this number's account already has a Google account",
       });
     }
-    const tied = await tx
-      .update(webAccounts)
-      .set({
-        customerId: input.customerId,
-        connectedAt: now,
-        connectedEventId: eventId,
-        ...NO_QUESTION,
-      })
-      .where(and(eq(webAccounts.id, account.id), isNull(webAccounts.customerId)))
-      .returning({ id: webAccounts.id });
-    if (tied.length === 0) {
+    const way = await joinWay(tx, account, input.customerId);
+    if (way === undefined) {
       return undefined;
+    }
+    if (way === "taken") {
+      await tx.update(webAccounts).set(NO_QUESTION).where(eq(webAccounts.id, account.id));
+      return recordLine(deps, tx, {
+        customerId: input.customerId,
+        conversationId: message.conversationId,
+        key: phoneTakenKey(eventId),
+        body: PHONE_TAKEN_TEXT,
+        why: "the fixed line that this number is already another Ambaron account's",
+      });
+    }
+    // Whose the account is from now on, and the thread its "connected" line goes in.
+    let owner = input.customerId;
+    let conversationId = message.conversationId;
+    const sameCustomer =
+      account.customerId === null
+        ? isNull(webAccounts.customerId)
+        : eq(webAccounts.customerId, account.customerId);
+    if (way === "tie") {
+      // The account's customer holds nothing but the account: the account moves onto the
+      // number's customer, as an account with no customer always did, and its bare one goes.
+      const tied = await tx
+        .update(webAccounts)
+        .set({
+          customerId: input.customerId,
+          connectedAt: now,
+          connectedEventId: eventId,
+          ...NO_QUESTION,
+        })
+        .where(and(eq(webAccounts.id, account.id), sameCustomer))
+        .returning({ id: webAccounts.id });
+      if (tied.length === 0) {
+        return undefined;
+      }
+      if (account.customerId !== null) {
+        await removeBareCustomer(tx, account.customerId);
+      }
+    } else {
+      // The account's customer is the one that stays: the number's provisional customer is
+      // folded into it, under the number's arrival lock, so no text of the number is being
+      // stored under the provisional customer meanwhile (src/events/router.ts finds the number's
+      // new customer when it finds the old one gone).
+      const into = account.customerId;
+      if (into === null) {
+        throw new Error("a fold needs the account's customer");
+      }
+      await lockArrival(tx, input.customerId);
+      // Every question asked of the number's customer ends first: asked_customer_id names it,
+      // and the fold removes it.
+      await tx
+        .update(webAccounts)
+        .set(NO_QUESTION)
+        .where(eq(webAccounts.askedCustomerId, input.customerId));
+      const moved = await foldPhoneCustomer(tx, { from: input.customerId, into });
+      const tied = await tx
+        .update(webAccounts)
+        .set({ connectedAt: now, connectedEventId: eventId, ...NO_QUESTION })
+        .where(and(eq(webAccounts.id, account.id), sameCustomer))
+        .returning({ id: webAccounts.id });
+      if (tied.length === 0) {
+        throw new Error("the account changed while its customer was locked");
+      }
+      owner = into;
+      conversationId = moved.get(message.conversationId) ?? conversationId;
     }
     // signups before web_sessions, the order the sweep takes them in, so the two cannot wait on
     // each other's rows.
@@ -482,13 +683,23 @@ async function answerYes(
         ),
       );
     return recordLine(deps, tx, {
-      customerId: input.customerId,
-      conversationId: message.conversationId,
+      customerId: owner,
+      conversationId,
       key: googleConnectedKey(eventId),
       body: GOOGLE_CONNECTED_TEXT,
       why: "the fixed line that the buyer's YES connected their Google account",
     });
   });
+}
+
+/**
+ * Whether a YES was sent at or after its question, by the provider's own sending time on the
+ * stored event (MessageReceived.sentAt). No time, or one that cannot be read, is not after.
+ */
+function sentAfter(payload: Record<string, unknown>, questionSentAt: Date): boolean {
+  const said = payload.sentAt;
+  const at = typeof said === "string" ? Date.parse(said) : Number.NaN;
+  return Number.isFinite(at) && at >= questionSentAt.getTime();
 }
 
 async function hasGoogle(tx: Tx, customerId: string): Promise<boolean> {

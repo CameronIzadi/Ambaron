@@ -6,14 +6,25 @@
 // It is read inside the buyer's own scope (Account.settings in src/account/service.ts opens it),
 // so row security holds every query here to one buyer: nothing here names another customer, and
 // nothing here could reach another's rows if it did. Every figure is the one code already
-// decides with: the plan's limits from entitlementsFor, the month's texts as the allowance gate
-// counts them, the running searches as the search tools count places taken.
+// decides with: the plan's limits from entitlementsFor (what the buyer has, read by
+// src/billing/standing.ts), the month's texts as the allowance gate counts them, the running
+// searches as the search tools count places taken.
 
 import { count, eq, inArray } from "drizzle-orm";
 import { entitlementsFor, type PlanSettings } from "../billing/entitlements.js";
 import { monthStartOnClock, textsRunSince } from "../billing/meter.js";
+import { type BuyerCredit, readBuyerCredit } from "../billing/pass-credit.js";
+import {
+  OWNER_PLANS,
+  type OwnerPlan,
+  PLAN_TERMS,
+  type PlanTerm,
+  planDollars,
+} from "../billing/prices.js";
+import { readStanding } from "../billing/standing.js";
 import type { Tx } from "../db/client.js";
 import { customerPhone } from "../db/queries.js";
+import { householdCars } from "../db/schema/vehicles.js";
 import { customerCards, customers, type Plan, searches as searchesTable } from "../db/schema.js";
 import { placesTaken } from "../searches/store.js";
 import { DEFAULT_TIMEZONE } from "../timers/settings.js";
@@ -21,9 +32,29 @@ import { maskPhone } from "./phone.js";
 
 /** The buyer's plan and the month's use of it. Every number is one code decides with. */
 export interface PlanFacts {
+  /** The plan the buyer has: the higher of the stored plan and a live grant's (`effectivePlan`). */
   plan: Plan;
-  /** PLUS_PRICE_DOLLARS: what Plus costs a month. */
-  plusPriceDollars: number;
+  /** customers.plan: what the payment provider said when last asked. */
+  stored: Plan;
+  /** When the plan granted by the Buying Pass's free quarter ends, while it is the plan the buyer has. */
+  grantEndsAt: Date | undefined;
+  /** The Buying Pass's free quarter, when there is one to start or one being applied. */
+  credit: BuyerCredit;
+  /** The dollars of each owner plan and term, from the settings kept the same as the provider's prices. */
+  prices: Readonly<Record<OwnerPlan, Readonly<Record<PlanTerm, number>>>>;
+  /** The cars in the buyer's garage, and the most every plan keeps there (CARS_MAX_FREE, or more). */
+  carsUsed: number;
+  carsMax: number;
+  /**
+   * The cars the plan covers, which each car feature limits itself to when it is built (shop
+   * calls, recall booking, loan and insurance checks): none on Free. Which of a larger garage's
+   * cars count is decided with the first such feature (docs/vehicles.md).
+   */
+  carsCovered: number;
+  /** The fewest cars the plan is for: 1 for the plan for fewer cars, one more than it for the other. */
+  carsFrom: number;
+  /** Whether the buyer may text Ambaron (a paid plan, a grant or a live Buying Pass). */
+  texting: boolean;
   /** How many searches the plan lets run at once. */
   searchesMax: number;
   /** How many searches take a place under that limit now (placesTaken). */
@@ -70,7 +101,6 @@ export async function readAccountView(
   const [buyer] = await tx
     .select({
       offAt: customers.improvementOffAt,
-      plan: customers.plan,
       timezone: customers.timezone,
     })
     .from(customers)
@@ -95,7 +125,19 @@ export async function readAccountView(
   const textsUsed = await textsRunSince(tx, {
     since: monthStartOnClock(input.now, timezone),
   });
-  const allowed = entitlementsFor(buyer.plan, input.plans);
+  const standing = await readStanding(tx, input.customerId);
+  const plan = standing?.plan ?? "free";
+  const allowed = entitlementsFor(plan, input.plans, standing?.pass);
+  const grantEndsAt =
+    standing && standing.grant.kind === "live" && standing.grant.plan === plan
+      ? standing.grant.endsAt
+      : undefined;
+  const prices = Object.fromEntries(
+    OWNER_PLANS.map((owner) => [
+      owner,
+      Object.fromEntries(PLAN_TERMS.map((term) => [term, planDollars(input.plans, owner, term)])),
+    ]),
+  ) as PlanFacts["prices"];
 
   // Counted in the buyer's own scope, so row security holds it to their searches. A search whose
   // read-back has not gone out yet (pending) is counted, as it is among the places taken: the line
@@ -105,13 +147,24 @@ export async function readAccountView(
     .from(searchesTable)
     .where(inArray(searchesTable.status, ["pending", "active", "paused"]));
 
+  // The garage's cars, counted in the buyer's own scope: row security holds it to their rows.
+  const [garage] = await tx.select({ total: count() }).from(householdCars);
+
   return {
     maskedPhone: phone === undefined ? undefined : maskPhone(phone),
     email: typeof email === "string" && email ? email : undefined,
     improvementOn: buyer.offAt === null,
     plan: {
-      plan: buyer.plan === "plus" ? "plus" : "free",
-      plusPriceDollars: input.plans.PLUS_PRICE_DOLLARS,
+      plan,
+      stored: standing?.stored ?? "free",
+      grantEndsAt,
+      credit: await readBuyerCredit(tx, input.customerId),
+      prices,
+      carsUsed: Number(garage?.total ?? 0),
+      carsMax: allowed.carsMax,
+      carsCovered: allowed.carsCovered,
+      carsFrom: plan === "owner_household" ? input.plans.CARS_MAX_OWNER_SMALL + 1 : 1,
+      texting: allowed.texting,
       searchesMax: allowed.searchesMax,
       searchesRunning: await placesTaken(tx),
       checksPerDay: allowed.checkTimes.length,

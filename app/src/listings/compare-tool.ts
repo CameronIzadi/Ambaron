@@ -8,21 +8,20 @@
 // other's edits.
 //
 // Code writes every word and every figure the buyer reads, from the stored rows by the card's own
-// functions, and only where entitlementsFor(...).comparisons is true. A buyer whose plan has none
-// is texted the Plus offer instead, by billing's own functions, and no car of theirs is read. The
-// model is told which cars went out, by id and name, and never a figure of them.
+// functions, and only where entitlementsFor(...).comparisons is true: for a buyer who pays (a paid
+// plan, a grant or a live Buying Pass). A buyer who does not is texted nothing, and no car of
+// theirs is read: the model is told why (the Plus offer this texted went with Plus on 2026-12-06).
+// The model is told which cars went out, by id and name, and never a figure of them.
 
 import { inArray } from "drizzle-orm";
 import { z } from "zod";
 import type { ActionRow } from "../actions/outbox.js";
 import type { TextStatus, ToolContext, ToolDef, ToolKit, ToolOutput } from "../agent/tools.js";
-import { entitlementsFor, type PlanSettings } from "../billing/entitlements.js";
-import { LINK_REPLY_FIRST, reportSent, whyNoLink } from "../billing/tools.js";
-import { comparisonOfferText, PLAN_LINK } from "../billing/wording.js";
+import { entitlementsIn } from "../billing/standing.js";
 import { idempotencyKey } from "../core/ids.js";
 import type { Tx } from "../db/client.js";
 import { lockCustomer, threadHasOurText } from "../db/queries.js";
-import { type ActionStatus, searches } from "../db/schema.js";
+import { searches } from "../db/schema.js";
 import {
   type StoredCarOptions,
   storedCarCardLines,
@@ -30,7 +29,6 @@ import {
 } from "../estimate/listing.js";
 import { isKnownDistance } from "../estimate/shipping.js";
 import { isForSale } from "../searches/check.js";
-import { planOf } from "../searches/store.js";
 import { REPLY_FIRST } from "../searches/tools.js";
 import { COMPARE_FEWEST, COMPARE_MOST, type ComparedCar, comparisonText } from "./compare.js";
 import { type FlagSettings, flagsLine, redFlags } from "./flags.js";
@@ -68,12 +66,16 @@ const NOT_SET_UP: ToolOutput = {
 const NOT_A_FIGURE =
   "Do not repeat it, and do not type any figure of these cars yourself: no price, no mileage, no estimate and no fee.";
 
-/** On the free plan: why nothing was compared, before what became of the offer. */
-const ON_FREE =
-  "Side-by-side comparisons are part of Plus, and the buyer is on the free plan, so nothing was compared.";
-/** What the model may still do on the free plan, as the rules allow on any plan. */
-const OPINION_ALLOWED =
-  "You may still give a one-line opinion on the cars in your own words, with no figure of either.";
+/**
+ * A buyer who does not pay: nothing was compared and nothing was texted. What the model may still
+ * do is what the rules allow on any plan.
+ */
+const NOT_ON_PLAN: ToolOutput = {
+  ok: false,
+  status: "not_on_plan",
+  error:
+    "side-by-side comparisons come with a paid plan or a Buying Pass, and the buyer has neither, so nothing was compared and nothing was texted. You may still give a one-line opinion on the cars in your own words, with no figure of either.",
+};
 
 /**
  * The key of one comparison in one event: the event and the set of cars by their VINs, whatever
@@ -84,14 +86,6 @@ const OPINION_ALLOWED =
  */
 export function comparisonKey(eventId: string, vins: readonly string[]): string {
   return idempotencyKey("compare_cars", eventId, ...[...vins].sort());
-}
-
-/**
- * The key of the Plus offer compare_cars texts a free buyer: the event alone, so that one event
- * sends the offer once, whichever cars and however many calls.
- */
-export function comparisonOfferKey(eventId: string): string {
-  return idempotencyKey("compare_cars_plus", eventId);
 }
 
 /** The ZIP code of each row's own search, which its card's estimate is made with. */
@@ -216,116 +210,12 @@ async function alreadyTexted(
   return reported(await kit.dispatchText(ctx, earlier), ALREADY_TEXTED);
 }
 
-/** What the model is told once the offer has gone out, now or by an earlier call or try. */
-const OFFERED: ToolOutput = {
-  ok: true,
-  status: "plus_offered",
-  note: `${ON_FREE} Code has texted the buyer that, with the Plus offer and its link. Do not repeat it, do not write a web address, and do not call upgrade_to_plus as well. ${OPINION_ALLOWED}`,
-};
-
-/** What the model is told of the offer from what became of its text, as upgrade_to_plus is. */
-function offerReported(status: TextStatus): ToolOutput {
-  const said = reportSent(status);
-  if (said.ok === true && said.status === "sent") {
-    return OFFERED;
-  }
-  return { ...said, note: `${ON_FREE} ${String(said.note ?? "")}`.trim() };
-}
-
-/**
- * A free buyer's answer: the Plus offer, upgrade_to_plus's own words after one sentence, with a
- * checkout made and sealed as upgrade_to_plus makes one, under a key of the event alone. The key
- * is looked up under the buyer's lock before anything is recorded, and an offer already recorded
- * is answered from its real status. Nothing of the cars is read.
- */
-async function offerPlus(
-  ctx: ToolContext,
-  kit: ToolKit,
-  settings: PlanSettings,
-): Promise<ToolOutput> {
-  const key = comparisonOfferKey(ctx.eventId);
-  // The offer already recorded in this event is looked up first, under the buyer's lock, and
-  // answered from what became of it: the gates below are for a new send only, so a later call in
-  // a run that has used up its texts does not say that no offer went out.
-  const found = await ctx.scope.run(async (tx) => {
-    await lockCustomer(tx, ctx.scope.customerId);
-    return {
-      earlier: await ctx.outbox.findByKey(tx, key),
-      linkable: await threadHasOurText(tx, ctx.conversationId),
-    };
-  });
-  if (found.earlier) {
-    return answerFor(ctx, kit, key, found.earlier);
-  }
-  const refused = await whyNoLink(ctx, kit);
-  if (refused) {
-    return { ok: false, error: `${ON_FREE} No offer was texted: ${String(refused.error)}` };
-  }
-  if (!found.linkable) {
-    return LINK_REPLY_FIRST;
-  }
-  // Made before the text is recorded, as upgrade_to_plus makes it: billing answers with the
-  // buyer's one payable checkout while it can still be paid, so a second try makes no second one.
-  const sealed = await ctx.plans?.sealedCheckout(ctx.scope.customerId, key);
-  if (!sealed) {
-    return { ok: false, error: `${ON_FREE} No offer was texted: payments are not connected.` };
-  }
-  const action = await ctx.scope.run(async (tx) => {
-    await lockCustomer(tx, ctx.scope.customerId);
-    const recorded = await ctx.outbox.findByKey(tx, key);
-    return (
-      recorded ??
-      (
-        await kit.recordText(ctx, tx, key, comparisonOfferText(settings), {
-          sealed: { [PLAN_LINK]: sealed },
-        })
-      ).action
-    );
-  });
-  return answerFor(ctx, kit, key, action);
-}
-
-/** What a recorded text's stored status says became of it, as a send would report it. */
-function textStatusOf(status: ActionStatus): TextStatus {
-  switch (status) {
-    case "sent":
-      return "sent";
-    case "unknown":
-      return "unknown";
-    case "failed":
-    case "cancelled":
-      return "failed";
-    default:
-      return "in_progress";
-  }
-}
-
-/**
- * The model's answer about a recorded offer. One that is settled is answered from its status;
- * one still waiting is sent when the run may still text, and is otherwise left to housekeeping.
- * After a send the action's status is read again, so that a send skipped because another worker
- * holds the text is answered from where the text is now, not from what was read before.
- */
-async function answerFor(
-  ctx: ToolContext,
-  kit: ToolKit,
-  key: string,
-  action: ActionRow,
-): Promise<ToolOutput> {
-  if (action.status !== "approved" || !kit.mayText(ctx)) {
-    return offerReported(textStatusOf(action.status));
-  }
-  await kit.dispatchText(ctx, action);
-  const now = await ctx.scope.run((tx) => ctx.outbox.findByKey(tx, key));
-  return offerReported(textStatusOf(now?.status ?? action.status));
-}
-
 // biome-ignore lint/suspicious/noExplicitAny: the registry holds tools with different argument types.
 export function compareTools(kit: ToolKit): ToolDef<any>[] {
   const compareCars: ToolDef<Args> = {
     name: "compare_cars",
     description:
-      "Text the buyer two or three of their cars side by side, with how they differ on price, miles, year and the out-the-door estimate. Use it when the buyer asks to compare their cars or which is the better buy on the numbers. Code writes every figure; on the free plan it texts the Plus offer instead.",
+      "Text the buyer two or three of their cars side by side, with how they differ on price, miles, year and the out-the-door estimate. Use it when the buyer asks to compare their cars or which is the better buy on the numbers. Code writes every figure. It compares only for a buyer with a paid plan or a Buying Pass.",
     args: z.strictObject({
       listing_ids: z
         .array(z.uuid())
@@ -349,7 +239,7 @@ export function compareTools(kit: ToolKit): ToolDef<any>[] {
       }
       // Everything is decided under the buyer's lock, the plan first: before any car is read,
       // anything is recorded, or a comparison found by its key is sent, so that a buyer who
-      // has left Plus is never sent one, not even one recorded while they were on it.
+      // has stopped paying is never sent one, not even one recorded while they paid.
       const done = await ctx.scope.run(
         async (
           tx,
@@ -360,7 +250,7 @@ export function compareTools(kit: ToolKit): ToolDef<any>[] {
           | { free: true }
         > => {
           await lockCustomer(tx, ctx.scope.customerId);
-          const allowed = entitlementsFor(await planOf(tx), settings);
+          const allowed = await entitlementsIn(tx, ctx.scope.customerId, settings);
           if (!allowed.comparisons) {
             return { free: true };
           }
@@ -416,7 +306,7 @@ export function compareTools(kit: ToolKit): ToolDef<any>[] {
         },
       );
       if ("free" in done) {
-        return offerPlus(ctx, kit, settings);
+        return NOT_ON_PLAN;
       }
       if ("refused" in done) {
         return done.refused;

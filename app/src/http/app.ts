@@ -30,6 +30,7 @@ import { type CheckHttpDeps, registerCheck } from "./check.js";
 import { type DealerPagesDeps, registerDealerPages } from "./dealer-pages.js";
 import { registerDevViewer } from "./dev-viewer.js";
 import type { HealthCheck } from "./health.js";
+import { type MailPagesDeps, registerMailPages } from "./mail-pages.js";
 import { type PassWaitlistHttpDeps, registerPassWaitlist } from "./pass-waitlist.js";
 import { registerSite, type SiteHttpDeps } from "./site.js";
 import { registerWaitlist, type WaitlistHttpDeps } from "./waitlist.js";
@@ -122,6 +123,11 @@ export interface HttpDeps {
   passWaitlist?: PassWaitlistHttpDeps | undefined;
   /** The pages behind a dealer's invite and confirmation links (docs/dealers.md), bound to the app. */
   dealerPages?: DealerPagesDeps | undefined;
+  /**
+   * The pages behind the links in an email to a customer (docs/alerts.md, "Alerts by email"),
+   * bound to the app. Served with the account pages.
+   */
+  mailPages?: MailPagesDeps | undefined;
   /** The free check's pages (docs/check.md). Present only while CHECK is set. */
   check?: CheckHttpDeps | undefined;
   /** The app's clock. Defaults to the system's. */
@@ -639,6 +645,8 @@ export function createHttpApp(deps: HttpDeps): Hono {
         channel: input.data.channel ?? "imessage",
         from: input.data.from,
         body: input.data.body,
+        // The stand-in plays the provider, which says when every text was sent (`sent_at`).
+        sentAt: (deps.now ?? (() => new Date()))().toISOString(),
       });
       // The stand-in plays the provider, which lifts its own opt-out block on any text that is
       // not an opt-out keyword. Once for each message: only after the router took it as a new
@@ -703,6 +711,9 @@ export function createHttpApp(deps: HttpDeps): Hono {
     }
     if (deps.dealerPages) {
       registerDealerPages(app, { ...deps.dealerPages, baseUrl: deps.account.baseUrl });
+    }
+    if (deps.mailPages) {
+      registerMailPages(app, { ...deps.mailPages, baseUrl: deps.account.baseUrl });
     }
     if (deps.check) {
       registerCheck(app, deps.check);

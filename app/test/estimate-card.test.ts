@@ -406,10 +406,10 @@ describe("the all-in line of a far-away car (long distance)", () => {
     ]);
   });
 
-  it("gives a Plus buyer's far-away card the all-in line and the same flags as the car nearby", async () => {
+  it("gives a paying buyer's far-away card the all-in line and the same flags as the car nearby", async () => {
     const h = harness(database, { script: replyOnce("Hello.") });
     const buyer = await buyerAt(h, "33101");
-    await setPlan(h, buyer.scope, "plus");
+    await setPlan(h, buyer.scope, "owner_small");
     // A dealer's own fee of $1,500, above the typical Florida range, and a price far under the
     // similar cars' median: two flags that read the price and the fee, which shipping must not
     // move.

@@ -67,6 +67,7 @@ describe("how an optional argument is declared to the model", () => {
   it("requires every argument and lets an optional one be null, for every tool", () => {
     expect(ALL.map((spec) => spec.name).sort()).toEqual([
       "accept_quote",
+      "add_car",
       "answer_dealer",
       "ask_dealer",
       "car_details",
@@ -77,11 +78,14 @@ describe("how an optional argument is declared to the model", () => {
       "end_buying_pass",
       "end_search",
       "explain_pass_refund",
+      "list_cars",
       "manage_plan",
       "out_the_door",
       "pause_search",
       "propose_payment",
+      "redeem_free_quarter",
       "remember_observation",
+      "remove_car",
       "reply_to_customer",
       "resume_search",
       "save_search",
@@ -93,7 +97,6 @@ describe("how an optional argument is declared to the model", () => {
       "start_buying_pass",
       "turn_off_texts",
       "update_card",
-      "upgrade_to_plus",
     ]);
     for (const spec of ALL) {
       // One flat object of plain values. A tool with an object or a list inside its
@@ -326,6 +329,10 @@ describe("every tool's arguments go through that one step", () => {
     // new optional id is tried here the day it is added. The search tools' fields are each
     // optional, and each is tried.
     expect(seen.sort()).toEqual([
+      "add_car.make",
+      "add_car.model",
+      "add_car.vin",
+      "add_car.year",
       "answer_dealer.payment",
       "answer_dealer.programs",
       "answer_dealer.trade_in",
@@ -373,11 +380,11 @@ describe("every tool's arguments go through that one step", () => {
       "show_quotes.thread",
       "start_buying_pass.search",
     ]);
-    // Null for each, a blank and spaces as well for the nine that are text (out_the_door's plate
+    // Null for each, a blank and spaces as well for the twelve that are text (out_the_door's plate
     // and answer_dealer's payment and trade_in among them: a list of allowed words is text to the
-    // model), and the all-zeros id for the two optional ids, start_buying_pass's search and
-    // show_quotes's thread.
-    expect(checked).toBe(seen.length + 2 * 9 + 2);
+    // model; add_car's VIN, make and model), and the all-zeros id for the two optional ids,
+    // start_buying_pass's search and show_quotes's thread.
+    expect(checked).toBe(seen.length + 2 * 12 + 2);
   });
 
   it("refuses the all-zeros id for every required id of every tool, before the tool runs", async () => {
@@ -411,6 +418,7 @@ describe("every tool's arguments go through that one step", () => {
       "end_search.search_id",
       "out_the_door.listing_id",
       "pause_search.search_id",
+      "remove_car.car_id",
       "resume_search.search_id",
       "show_matches.search_id",
     ]);

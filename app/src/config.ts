@@ -165,11 +165,34 @@ const RETIRED_PRODUCT_SETTINGS: Readonly<Record<string, string>> = {
 };
 
 /**
+ * The settings of the $20-a-month Plus plan of 2026-11-28, retired on 2026-12-06 (docs/billing.md,
+ * "Plans"), with what takes each one's place, in fixed words. "Plus" has named the owner plan for
+ * one or two cars since 2026-12-07; these settings are not its.
+ */
+const RETIRED_PLAN_SETTINGS: Readonly<Record<string, string>> = {
+  STRIPE_PRICE_PLUS: "Use the four STRIPE_PRICE_OWNER_ settings",
+  PLUS_PRICE_DOLLARS: "Use the four OWNER_ dollar settings",
+  SEARCHES_MAX_PLUS: "Use SEARCHES_MAX_PAID",
+  CHECK_TIMES_PLUS: "Use CHECK_TIMES_PAID",
+  TEXTS_PER_MONTH_PLUS: "Use TEXTS_PER_MONTH_PAID",
+  TEXTS_GRACE_PLUS: "Use TEXTS_GRACE_PAID",
+  TEXTS_PER_MONTH_FREE: "The free plan does not text: leave it out",
+  TEXTS_GRACE_FREE: "The free plan does not text: leave it out",
+};
+
+/**
  * A key travels in a header. A stray newline, space or other odd character in one makes
  * the request fail with an error that quotes the whole header, key included. So a key must
  * be visible ASCII with nothing else, and a bad one is refused at start, by name.
  */
 const headerSafeKey = () => z.string().regex(/^[!-~]+$/);
+
+/** A Stripe price's id: letters, digits and underscores, as Stripe makes them. */
+const stripePriceId = () =>
+  z
+    .string()
+    .regex(/^[A-Za-z0-9_]{1,200}$/)
+    .optional();
 
 /**
  * A model's name is stored on every run, sent to the provider and shown in errors about
@@ -363,11 +386,14 @@ const Env = z.object({
   PHOTOS_MIN_FOR_REAL: wholeNumber(1, 100, 4),
   /** When a free buyer's searches are checked, on their own clock (docs/searches.md). */
   CHECK_TIMES_FREE: clockTimes().prefault("09:00"),
-  /** When a Plus buyer's searches are checked, on their own clock. */
-  CHECK_TIMES_PLUS: clockTimes().prefault("09:00,18:00"),
-  /** How many searches may be active at once on each plan. */
+  /**
+   * When a paying buyer's searches are checked, on their own clock: one with a live Buying Pass,
+   * a paid plan or a plan granted by a purchase (docs/billing.md, "What each plan allows").
+   */
+  CHECK_TIMES_PAID: clockTimes().prefault("09:00,18:00"),
+  /** How many searches may be active at once: free, and paying. */
   SEARCHES_MAX_FREE: wholeNumber(1, 50, 1),
-  SEARCHES_MAX_PLUS: wholeNumber(1, 50, 5),
+  SEARCHES_MAX_PAID: wholeNumber(1, 50, 5),
   /** Days with no text from the buyer before code asks if they are still looking. */
   IDLE_ASK_DAYS: wholeNumber(1, 365, 21),
   /** Days after that question, with no text, before the search is paused. */
@@ -376,16 +402,16 @@ const Env = z.object({
   PRICE_DROP_MIN_DOLLARS: wholeNumber(0, 100_000, 250),
   PRICE_DROP_MIN_PERCENT: z.coerce.number().min(0).max(100).default(1),
   /**
-   * How a buyer pays for Plus (docs/billing.md): "stripe", or "stand-in" for made-up
+   * How a buyer pays for a plan or a pass (docs/billing.md): "stripe", or "stand-in" for made-up
    * checkouts. Unset means the stand-in outside production and no payments at all in
    * production, which refuses the stand-in.
    */
   PAYMENTS: z.enum(["stripe", "stand-in"]).optional(),
-  /** Stripe's secret key. The four STRIPE_ settings are given together, exactly when PAYMENTS is "stripe". */
+  /** Stripe's secret key. The three STRIPE_ keys are given together, exactly when PAYMENTS is "stripe". */
   STRIPE_SECRET_KEY: headerSafeKey().optional(),
   /**
    * Stripe's publishable key, for Stripe's own card fields on the account's card page
-   * (docs/billing.md, "Managing Plus on the account page"). Safe in a page, by Stripe's own
+   * (docs/billing.md, "Managing the plan on the account page"). Safe in a page, by Stripe's own
    * statement, and of the same mode as the secret key: test with test, live with live.
    */
   STRIPE_PUBLISHABLE_KEY: z
@@ -394,23 +420,13 @@ const Env = z.object({
     .optional(),
   /** The signing secret of Stripe's webhook endpoint, which checks each delivery. */
   STRIPE_WEBHOOK_SECRET: headerSafeKey().optional(),
-  /** The id of the Plus price in Stripe. */
-  STRIPE_PRICE_PLUS: z
-    .string()
-    .regex(/^[A-Za-z0-9_]{1,200}$/)
-    .optional(),
   /**
-   * The price of Plus a month, in whole dollars, as the texts about the plan state it. What is
-   * really charged is the provider's price object (STRIPE_PRICE_PLUS): the two are kept the
-   * same by hand, and nothing checks one against the other.
+   * Texts a month a paying buyer's own messages may start a model run for. Texting is for paying
+   * buyers alone (docs/billing.md, "What each plan allows"): the free plan has no allowance.
    */
-  PLUS_PRICE_DOLLARS: wholeNumber(1, 10_000, 20),
-  /** Texts a month the buyer's own messages may start a model run for, on each plan. */
-  TEXTS_PER_MONTH_FREE: wholeNumber(1, 100_000, 30),
-  TEXTS_PER_MONTH_PLUS: wholeNumber(1, 100_000, 150),
+  TEXTS_PER_MONTH_PAID: wholeNumber(1, 100_000, 150),
   /** How many more are answered past that before code answers alone. */
-  TEXTS_GRACE_FREE: wholeNumber(0, 100_000, 5),
-  TEXTS_GRACE_PLUS: wholeNumber(0, 100_000, 20),
+  TEXTS_GRACE_PAID: wholeNumber(0, 100_000, 20),
 
   // The rest of phase 1 is built by parallel sessions, each adding its settings in its own
   // section below and its checks in its own function after loadConfig, so that two sessions'
@@ -445,7 +461,7 @@ const Env = z.object({
    */
   SIMILAR_CALLS_AT_SAVE: wholeNumber(0, 5, 3),
   /**
-   * The red flags on Plus (docs/listings.md, "Red flags"): a price under the median of similar
+   * The red flags for paying buyers (docs/listings.md, "Red flags"): a price under the median of similar
    * cars by at least this percent of the median is flagged, since a price that low can be a
    * mistake, a branded car or a lure.
    */
@@ -461,7 +477,7 @@ const Env = z.object({
    */
   FLAG_RECALLS: z.enum(["park_warning", "listed"]).default("park_warning"),
   /**
-   * The most recall lookups one save or change of a search makes for a Plus buyer's first
+   * The most recall lookups one save or change of a search makes for a paying buyer's first
    * cards, one for each distinct model year, make and model among them (docs/recalls.md,
    * "Where the lookups are made"). 0 turns them off. The buyer is waiting for the read-back.
    */
@@ -592,8 +608,9 @@ const Env = z.object({
     .prefault("31536000"),
   /**
    * The one email address the answer to HELP gives for support (src/account/help.ts,
-   * docs/account.md): carriers' rules ask that the answer carry a way to reach support. Optional:
-   * unset, the answer is as it was. One plain address and nothing else, never on ambaron.com or a
+   * docs/account.md): carriers' rules ask that the answer carry a way to reach support. The pricing
+   * page's "Contact us" on Business and Enterprise is a mailto: to it too (docs/site.md). Optional:
+   * unset, the answer is as it was and those cards have no button. One plain address and nothing else, never on ambaron.com or a
    * name under it (that domain belongs to someone else). The settings report prints its name only,
    * as for every setting.
    */
@@ -610,7 +627,7 @@ const Env = z.object({
    * The email provider of the dealer channel (src/dealers/types.ts): "off"; "ses", Amazon SES
    * (src/dealers/ses.ts), which needs every SES_ setting below and DEALER_EMAIL_DOMAIN; or
    * "stand-in", which sends nothing and keeps what it was given in memory. Off unless it is set,
-   * and valid in production, where Free and Plus run before the pass is switched on. Production
+   * and valid in production, where the free plan runs before the pass is switched on. Production
    * refuses the stand-in.
    */
   DEALER_EMAIL: z.enum(["off", "stand-in", "ses"]).default("off"),
@@ -701,7 +718,7 @@ const Env = z.object({
   DEALER_SITE_PAUSE_MS: wholeNumber(0, 60_000, 2000),
   /**
    * Whether the Buying Pass is sold (docs/pass.md): "off" or "on". Off unless it is set.
-   * Production refuses "on" until dealer outreach is built: Free and Plus run there first. While
+   * Production refuses "on" until dealer outreach is built: the free plan runs there first. While
    * it is off nothing about the pass is offered and no checkout for one can be made. On needs
    * payments connected, and with PAYMENTS=stripe it needs STRIPE_PRICE_PASS.
    */
@@ -713,10 +730,11 @@ const Env = z.object({
     .optional(),
   /**
    * The price of the Buying Pass, in whole dollars, as the texts about it state it. What is
-   * really charged is the provider's price object (STRIPE_PRICE_PASS): the two are kept the same
-   * by hand, as PLUS_PRICE_DOLLARS is, and nothing checks one against the other.
+   * really charged is the provider's price object (STRIPE_PRICE_PASS), and the checkout refuses
+   * a Stripe price whose amount is not this one (docs/pass.md, rule 6): the two are changed
+   * together (docs/deploy.md).
    */
-  PASS_PRICE_DOLLARS: wholeNumber(1, 10_000, 199),
+  PASS_PRICE_DOLLARS: wholeNumber(1, 10_000, 100),
   /** How many days a Buying Pass lasts from the moment it becomes live. */
   PASS_DAYS: wholeNumber(1, 365, 90),
   // The reach shown before paying (docs/pass.md, "The reach shown before paying").
@@ -890,8 +908,8 @@ const Env = z.object({
    * they were before email sign-in); "ses", one mail for each code through Amazon SES, which
    * needs SES_REGION, SES_ACCESS_KEY_ID, SES_SECRET_ACCESS_KEY and BUYER_MAIL_FROM, and works
    * with DEALER_EMAIL off; or "stand-in", which sends nothing and keeps the mails in memory.
-   * Off unless set. Production refuses the stand-in. Set it only after the deploy that carries
-   * email sign-in has finished, so that no server of the version before is still running.
+   * Off unless set. Production needs ses: free accounts are made on the website by the emailed
+   * code, and texting is for members (docs/account.md, "Signing up").
    */
   BUYER_MAIL: z.enum(["off", "stand-in", "ses"]).default("off"),
   /**
@@ -906,6 +924,105 @@ const Env = z.object({
    */
   BUYER_MAIL_DAILY_MAX: wholeNumber(1, 100_000, 1000),
 
+  // --- The free watch by email (docs/alerts.md, "Alerts by email"). ---
+  /**
+   * The most emails to customers (alerts, a new search's first cars, the paused note, the
+   * reminder of a free quarter) sent in 24 hours, for everyone together, apart from the sign-in
+   * codes' own cap, so that a flood cannot spend the sender's quota or standing with AWS. Past it
+   * an email is not sent, and the cars it would have shown wait for the next check. 1 to 1,000,000.
+   */
+  ALERT_MAIL_DAILY_MAX: wholeNumber(1, 1_000_000, 5000),
+  /**
+   * The sender's postal address, printed in every email to a customer's footer, as CAN-SPAM asks
+   * of a commercial email (15 U.S.C. 7704(a)(5)). One line of 5 to 200 characters, with no line
+   * break. Production refuses to start without it while emails to customers can be sent; outside
+   * production an email with none is not sent.
+   */
+  ALERT_MAIL_POSTAL_ADDRESS: z
+    .string()
+    .regex(/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]{5,200}$/u)
+    .optional(),
+  /**
+   * How many days a customer who gets alerts by email may go with no sign of reading them (a
+   * press of a car's link, a visit to the account while signed in, a change to a search) before
+   * their search is paused, with one email that says so. Opens are never counted. 7 to 365.
+   */
+  MAIL_IDLE_PAUSE_DAYS: wholeNumber(7, 365, 28),
+
+  // --- Cars by VIN: the cars a household keeps and the VIN decoder (docs/vehicles.md). ---
+  /**
+   * Where a VIN is decoded: "nhtsa", NHTSA's public vPIC API, or "stand-in" for made-up answers.
+   * Unset means the stand-in outside production and no decoding at all in production, which
+   * refuses the stand-in. With none, a car is added by its year, make and model alone.
+   */
+  VIN_DECODER: z.enum(["nhtsa", "stand-in"]).optional(),
+  /** Where vPIC is reached. A decode names a customer's car, so it must be https. */
+  VPIC_BASE_URL: z
+    .string()
+    .refine((value) => value.startsWith("https://") && URL.canParse(value))
+    .default("https://vpic.nhtsa.dot.gov/api"),
+  /**
+   * The most requests to the VIN decoder in a day (UTC), decodes and lists of makes and models
+   * together. vPIC charges nothing: the cap is there so that a fault cannot hammer a public
+   * service. Counted in memory, per process.
+   */
+  VIN_DECODES_DAILY_MAX: wholeNumber(0, 10_000, 1000),
+  // --- Plans: the owner plan, the fleet plan and the grant after a purchase (docs/billing.md). ---
+  /**
+   * Whether the owner plan is sold (docs/billing.md, "Plans"): "off" or "on". Off unless it is
+   * set: with it off no page offers it and no checkout for it can be made. Production refuses
+   * "on" until the step that builds what the plan does. On needs payments connected, and with
+   * PAYMENTS=stripe the four STRIPE_PRICE_OWNER_ settings.
+   */
+  OWNER_SALES: z.enum(["off", "on"]).default("off"),
+  /** Whether the fleet plan is sold. Off unless set; nothing can sell it until it is priced. */
+  FLEET_SALES: z.enum(["off", "on"]).default("off"),
+  /**
+   * The owner plan's four prices in Stripe, two products of two prices each (Stripe's own
+   * guidance: tiers are products, intervals are prices): the plan for fewer cars and the plan for
+   * more, each billed every three calendar months (`interval=month`, `interval_count=3`) or every
+   * year. Given together or not at all, and only with PAYMENTS=stripe.
+   */
+  STRIPE_PRICE_OWNER_SMALL_QUARTER: stripePriceId(),
+  STRIPE_PRICE_OWNER_SMALL_YEAR: stripePriceId(),
+  STRIPE_PRICE_OWNER_HOUSEHOLD_QUARTER: stripePriceId(),
+  STRIPE_PRICE_OWNER_HOUSEHOLD_YEAR: stripePriceId(),
+  /**
+   * The four prices in whole dollars, as the pages and texts state them. What is really charged
+   * is Stripe's price object: the two are kept the same by hand (docs/deploy.md).
+   */
+  OWNER_SMALL_QUARTER_DOLLARS: wholeNumber(1, 10_000, 30),
+  OWNER_SMALL_YEAR_DOLLARS: wholeNumber(1, 10_000, 90),
+  OWNER_HOUSEHOLD_QUARTER_DOLLARS: wholeNumber(1, 10_000, 50),
+  OWNER_HOUSEHOLD_YEAR_DOLLARS: wholeNumber(1, 10_000, 150),
+  /**
+   * The fleet plan's price for each vehicle a month, in whole dollars (Cameron, 2026-12-07: $20 a
+   * vehicle a month with a 5-vehicle minimum). Nothing charges it yet.
+   */
+  FLEET_VEHICLE_MONTH_DOLLARS: wholeNumber(1, 10_000, 20),
+  /** The fewest vehicles the fleet plan is priced for: a smaller fleet pays for this many. */
+  FLEET_VEHICLES_MIN: wholeNumber(1, 1000, 5),
+  /** The most vehicles the fleet plan keeps and covers. At least FLEET_VEHICLES_MIN. */
+  FLEET_VEHICLES_MAX: wholeNumber(1, 1000, 40),
+  /** The most cars a free account keeps (`carsMax` in src/billing/entitlements.ts). */
+  CARS_MAX_FREE: wholeNumber(0, 100, 5),
+  /** The cars the owner plan for fewer cars covers. */
+  CARS_MAX_OWNER_SMALL: wholeNumber(1, 100, 2),
+  /** The cars the owner plan for more cars covers. */
+  CARS_MAX_OWNER_HOUSEHOLD: wholeNumber(1, 100, 5),
+  /**
+   * How many days of the owner plan for fewer cars the Buying Pass's free quarter gives when it is
+   * redeemed on a free account (docs/billing.md, "The free quarter with a Buying Pass"). Every
+   * pass carries one, whether or not a car is bought.
+   */
+  PASS_CREDIT_DAYS: wholeNumber(1, 365, 90),
+  /** How many months after the pass is bought the free quarter can be redeemed. */
+  PASS_CREDIT_MONTHS: wholeNumber(1, 24, 6),
+  /**
+   * How many days before the free quarter lapses the reminder is due (`creditsDueReminder` in
+   * src/billing/pass-credit.ts). Fewer days than the months above hold.
+   */
+  PASS_CREDIT_REMINDER_DAYS: wholeNumber(1, 60, 14),
   // --- The free check: a quote or a repair estimate read and checked (docs/check.md). ---
   /**
    * Who reads a document at /check: "off", no check page at all; "openai", the model named by
@@ -953,7 +1070,6 @@ const LINQ_TOGETHER = ["LINQ_API_KEY", "LINQ_WEBHOOK_SECRET", "LINQ_FROM_NUMBER"
 const STRIPE_TOGETHER = [
   "STRIPE_SECRET_KEY",
   "STRIPE_WEBHOOK_SECRET",
-  "STRIPE_PRICE_PLUS",
   "STRIPE_PUBLISHABLE_KEY",
 ] as const;
 
@@ -984,6 +1100,14 @@ export function listingsFrom(config: Config): "visor" | "stand-in" | "off" {
  */
 export function recallsFrom(config: Config): "nhtsa" | "stand-in" | "off" {
   return config.RECALLS ?? (config.AMBARON_ENV === "production" ? "off" : "stand-in");
+}
+
+/**
+ * Where a VIN is decoded, in the same way: the stand-in outside production unless set, none in
+ * production. checkVehicleSettings has refused the stand-in in production.
+ */
+export function vinDecoderFrom(config: Config): "nhtsa" | "stand-in" | "off" {
+  return config.VIN_DECODER ?? (config.AMBARON_ENV === "production" ? "off" : "stand-in");
 }
 
 /** How a buyer pays, in the same way: the stand-in outside production unless set, none in production. */
@@ -1102,6 +1226,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     if (env[retired]) {
       // Names only: both are fixed words from the table above. The value may be a key.
       throw new SettingsError(`${retired}: this setting was renamed. Use ${replacement}`);
+    }
+  }
+  for (const [retired, instead] of Object.entries(RETIRED_PLAN_SETTINGS)) {
+    if (env[retired]) {
+      // A settings file from before the plans of 6 December would otherwise be read with these
+      // ignored in silence: a Plus price nothing charges any more, or limits that moved.
+      throw new SettingsError(
+        `${retired}: the $20-a-month Plus of 2026-11-28 was retired. ${instead}`,
+      );
     }
   }
   // Hosts set NODE_ENV=production as a matter of course, and an unset AMBARON_ENV means
@@ -1246,8 +1379,18 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   checkLongDistanceSettings(config);
   checkOwnerSettings(config);
   checkBuyerMailSettings(config);
+  checkVehicleSettings(config);
+  checkPlanSettings(config);
   checkCheckSettings(config);
   return config;
+}
+
+/** The checks of the household's cars' settings. Throws a SettingsError, as loadConfig does. */
+function checkVehicleSettings(config: Config): void {
+  if (config.AMBARON_ENV === "production" && config.VIN_DECODER === "stand-in") {
+    // A made-up decode has no place on a real customer's car.
+    throw new SettingsError("production needs VIN_DECODER to be nhtsa or unset");
+  }
 }
 
 /** The checks of the plan's features' settings. Throws a SettingsError, as loadConfig does. */
@@ -1422,6 +1565,13 @@ function checkPassSettings(config: Config): void {
   if (config.PASS_ENDING_NOTICE_DAYS >= config.PASS_DAYS) {
     throw new SettingsError("PASS_ENDING_NOTICE_DAYS must be fewer than PASS_DAYS");
   }
+  // The credit's reminder goes before it lapses, so it must fit in the shortest window the
+  // months can make (28 days a month).
+  if (config.PASS_CREDIT_REMINDER_DAYS >= config.PASS_CREDIT_MONTHS * 28) {
+    throw new SettingsError(
+      "PASS_CREDIT_REMINDER_DAYS must be fewer than the days PASS_CREDIT_MONTHS holds",
+    );
+  }
   const domain = config.DEALER_EMAIL_DOMAIN;
   if (domain !== undefined && (domain === "ambaron.com" || domain.endsWith(".ambaron.com"))) {
     // That domain belongs to someone else: mail to or from it is never ours.
@@ -1558,9 +1708,12 @@ const BUYER_MAIL_SES = ["SES_REGION", "SES_ACCESS_KEY_ID", "SES_SECRET_ACCESS_KE
 
 /** The checks of signing in by email's settings (docs/account.md, "Signing in by email"). */
 function checkBuyerMailSettings(config: Config): void {
-  if (config.AMBARON_ENV === "production" && config.BUYER_MAIL === "stand-in") {
-    // The stand-in sends nothing, so a person would wait for a code that never comes.
-    throw new SettingsError("production needs BUYER_MAIL to be off or ses");
+  if (config.AMBARON_ENV === "production" && config.BUYER_MAIL !== "ses") {
+    // Free is the website and email (docs/account.md, "Signing up"): the emailed code is how a
+    // person signs up and signs in there. Off, the website's sign-up would be the old typed one,
+    // which makes a customer only by a text, and texting is for members. The stand-in sends
+    // nothing, so a person would wait for a code that never comes.
+    throw new SettingsError("production needs BUYER_MAIL to be ses");
   }
   const from = config.BUYER_MAIL_FROM;
   if (from !== undefined) {
@@ -1580,6 +1733,73 @@ function checkBuyerMailSettings(config: Config): void {
   } else if (config.BUYER_MAIL === "off" && from !== undefined) {
     // An address with nothing to send from it would be ignored in silence.
     throw new SettingsError("BUYER_MAIL_FROM is given, but BUYER_MAIL is off");
+  }
+  if (
+    config.AMBARON_ENV === "production" &&
+    config.BUYER_MAIL !== "off" &&
+    config.ALERT_MAIL_POSTAL_ADDRESS === undefined
+  ) {
+    // Every email to a customer carries the sender's postal address (docs/alerts.md, "Alerts by
+    // email"); with buyer mail on, the free watch emails its alerts.
+    throw new SettingsError(
+      "production needs ALERT_MAIL_POSTAL_ADDRESS while emails to customers can be sent",
+    );
+  }
+}
+
+/** The owner plan's four Stripe prices, given together or not at all. */
+const OWNER_PRICES = [
+  "STRIPE_PRICE_OWNER_SMALL_QUARTER",
+  "STRIPE_PRICE_OWNER_SMALL_YEAR",
+  "STRIPE_PRICE_OWNER_HOUSEHOLD_QUARTER",
+  "STRIPE_PRICE_OWNER_HOUSEHOLD_YEAR",
+] as const;
+
+/** The checks of the plans' settings (docs/billing.md, "Plans"). */
+function checkPlanSettings(config: Config): void {
+  const missing = OWNER_PRICES.filter((name) => !config[name]);
+  if (missing.length > 0 && missing.length < OWNER_PRICES.length) {
+    // Half a catalogue: a plan or a term the page offers with no price to charge for it.
+    throw new SettingsError(
+      `the owner plan's prices are given together. Missing: ${missing.join(", ")}`,
+    );
+  }
+  if (missing.length === 0 && config.PAYMENTS !== "stripe") {
+    throw new SettingsError(
+      "the STRIPE_PRICE_OWNER_ settings are given, but PAYMENTS is not stripe",
+    );
+  }
+  // Two of the ids the same would make one price read as two plans, or a pass as a plan.
+  const given = OWNER_PRICES.map((name) => config[name]).filter(
+    (id): id is string => id !== undefined,
+  );
+  if (new Set(given).size !== given.length) {
+    throw new SettingsError("the four STRIPE_PRICE_OWNER_ settings must be four different prices");
+  }
+  if (config.STRIPE_PRICE_PASS && given.includes(config.STRIPE_PRICE_PASS)) {
+    throw new SettingsError("STRIPE_PRICE_PASS must not be one of the owner plan's prices");
+  }
+  if (config.OWNER_SALES === "on") {
+    // What the owner plan does for a buyer is built in a later step: until then production sells
+    // none of it, as it sells no Buying Pass until outreach is built.
+    if (config.AMBARON_ENV === "production") {
+      throw new SettingsError(
+        "production needs OWNER_SALES to be off until the owner plan is built",
+      );
+    }
+    if (paymentsFrom(config) === "off") {
+      throw new SettingsError("OWNER_SALES=on needs payments connected");
+    }
+    if (config.PAYMENTS === "stripe" && missing.length > 0) {
+      throw new SettingsError(`OWNER_SALES=on with PAYMENTS=stripe needs: ${missing.join(", ")}`);
+    }
+  }
+  if (config.FLEET_VEHICLES_MIN > config.FLEET_VEHICLES_MAX) {
+    throw new SettingsError("FLEET_VEHICLES_MIN must not be more than FLEET_VEHICLES_MAX");
+  }
+  if (config.FLEET_SALES === "on") {
+    // The fleet plan has no price to charge yet (a later step prices it), so nothing can sell it.
+    throw new SettingsError("FLEET_SALES=on needs the fleet plan's price, which is not built yet");
   }
 }
 

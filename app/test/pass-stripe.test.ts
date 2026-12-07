@@ -27,7 +27,7 @@ function answering(answers: [number, unknown][], sent: Sent[]): typeof fetch {
 const adapter = (send: typeof fetch, pricePass: string | null = "price_Pass1") =>
   new StripePayments({
     secretKey: "sk_test_123",
-    pricePlus: "price_Plus1",
+    planPrices: [{ id: "price_Small1", plan: "owner_small", term: "quarter" }],
     pricePass: pricePass ?? undefined,
     returnUrl: "https://ambaron.test",
     fetch: send,

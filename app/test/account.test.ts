@@ -386,7 +386,18 @@ describe("the pages' headers (rules 11 and 12)", () => {
       formToken: nasty,
       plan: {
         plan: "free" as const,
-        plusPriceDollars: 20,
+        stored: "free" as const,
+        grantEndsAt: undefined,
+        credit: { kind: "none" } as const,
+        prices: {
+          owner_small: { quarter: 29, year: 89 },
+          owner_household: { quarter: 49, year: 149 },
+        },
+        carsUsed: 0,
+        carsMax: 5,
+        carsCovered: 0,
+        carsFrom: 1,
+        texting: true,
         searchesMax: 1,
         searchesRunning: 1,
         checksPerDay: 1,
@@ -1074,10 +1085,10 @@ describe("the email address from a sign-up, which is not an identity (rules 13 a
     expect(page).toContain(
       '<p class="kt-account__name">Email</p>\n<span class="kt-account__right"><span class="kt-account__value kt-account__email">O&#39;Brien.Cars@example.com</span><span class="tagc">Not verified</span></span>',
     );
-    // The only forms are, on Plan, Get Plus (Free with payments connected), on Account, signing
-    // out, and on Privacy, the switch: none of them changes the email.
+    // The only forms are, on Account, signing out, and on Privacy, the switch: none of them
+    // changes the email. Plan has none on Free while the owner plan is not on sale.
     for (const [path, forms] of [
-      [PLAN_VIEW, ["/account/plus"]],
+      [PLAN_VIEW, []],
       [DETAILS_VIEW, ["/signout"]],
       [PRIVACY_VIEW, ["/account/improve"]],
     ] as const) {
@@ -1417,10 +1428,10 @@ describe("a link to the account page asked for in the chat (rule 3)", () => {
     await h.ambaron.outbox.dispatch(scope, chat.action.id);
     const token = linkTokens(h, phone).at(-1);
     expect(h.messaging.bodies(phone).at(-1)).toBe(
-      `You can change your card or cancel Plus on your account page. Sign in here: https://ambaron.test/sign-in-link/${token} The link works once and expires in 10 minutes.`,
+      `You can change your card or cancel your plan on your account page. Sign in here: https://ambaron.test/sign-in-link/${token} The link works once and expires in 10 minutes.`,
     );
     expect(MANAGE_PLAN_TEXT).toBe(
-      "You can change your card or cancel Plus on your account page. Sign in here: {{secret:signin_link}} The link works once and expires in 10 minutes.",
+      "You can change your card or cancel your plan on your account page. Sign in here: {{secret:signin_link}} The link works once and expires in 10 minutes.",
     );
     expect(chat.action.payload.body).toBe(MANAGE_PLAN_TEXT);
     expect(JSON.stringify(chat.action)).not.toContain(String(token));
@@ -2033,9 +2044,12 @@ describe('the account\'s three views (docs/account.md, "The account page")', () 
       );
       expect(html, path).not.toMatch(/<script/i);
       expect(html, path).toContain(SIGNED_IN_NAV);
-      // The list has the three views in its order, and only the open one is marked.
+      // The list has the four views in its order (Cars, docs/vehicles.md, has a test file of its
+      // own), and only the open one is marked.
       expect(listItems(html), path).toEqual(
-        VIEWS.map((view): [string, boolean] => [view.path, view.path === path]),
+        [PLAN_VIEW, "/account/vehicles", DETAILS_VIEW, PRIVACY_VIEW].map(
+          (one): [string, boolean] => [one, one === path],
+        ),
       );
       expect(html.match(/<nav class="kt-account__nav"/g), path).toHaveLength(1);
     }

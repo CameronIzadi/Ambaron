@@ -17,6 +17,7 @@ import {
   notInArray,
   sql,
 } from "drizzle-orm";
+import type { ChannelOf } from "../alerts/channel.js";
 import { type PassTimerOwed, passEndTextsOwed, passNoticesOwed } from "../billing/pass-store.js";
 import type { Clock } from "../core/clock.js";
 import type { Db, Tx } from "../db/client.js";
@@ -118,6 +119,12 @@ export interface TimerSweepDeps {
   pacing?: PacingSettings | undefined;
   /** Where the owner's daily count goes. The console unless a test says otherwise. */
   log?: ((line: string) => void) | undefined;
+  /**
+   * Which way a buyer's alerts go (src/alerts/channel.ts). The texted question and pause are for a
+   * buyer Ambaron texts; a buyer reached by email has the idle pause by email
+   * (src/alerts/mail-housekeeping.ts). Left out, every buyer is texted.
+   */
+  channelOf?: ChannelOf | undefined;
 }
 
 /** The owner's daily line: fixed words and counts, never an id. */
@@ -304,6 +311,9 @@ export class TimerSweep {
     );
     let planned = 0;
     for (const buyer of quiet) {
+      if (this.deps.channelOf && (await this.deps.channelOf(buyer.customerId)) !== "text") {
+        continue;
+      }
       planned += await systemRun(this.deps.db, (tx) => this.planIdle(tx, buyer, now, idle));
     }
     return planned;

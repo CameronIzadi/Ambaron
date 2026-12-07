@@ -15,6 +15,7 @@
 
 import { timingSafeEqual } from "node:crypto";
 import {
+  type AnyColumn,
   and,
   count,
   desc,
@@ -26,6 +27,7 @@ import {
   lt,
   notExists,
   or,
+  type SQL,
   sql,
 } from "drizzle-orm";
 import type { ActionRow, Outbox } from "../actions/outbox.js";
@@ -56,6 +58,7 @@ import { isClosing } from "../deletion/closing.js";
 import { tellOwner } from "../owner/tell.js";
 import type { Vault } from "../secrets/vault.js";
 import { secretPlaceholder } from "../secrets/vault.js";
+import { hasPhone, isBare, makeAccountCustomer, removeBareCustomer } from "./account-customer.js";
 import {
   accountAddress,
   type EmailSignInAnswer,
@@ -143,13 +146,13 @@ export const SIGNIN_TEXT = `Your Ambaron sign-in link: ${secretPlaceholder(SIGNI
 
 /**
  * The text that carries a sign-in link to the account page when the buyer asks in the chat to
- * cancel Plus or change their card (docs/billing.md, rule 11). Billing's texts are in
+ * cancel their plan or change their card (docs/billing.md, rule 11). Billing's texts are in
  * src/billing/wording.ts, which exports this one too. It is written here, beside SIGNIN_TEXT,
  * because it is a sign-in text like that one, with the same placeholder and the same minutes:
  * this file uses it, so were it written there, each file would import the other, and the
  * minutes could be read before they were set.
  */
-export const MANAGE_PLAN_TEXT = `You can change your card or cancel Plus on your account page. Sign in here: ${secretPlaceholder(SIGNIN_LINK)} The link works once and expires in ${LINK_LIFE_MINUTES} minutes.`;
+export const MANAGE_PLAN_TEXT = `You can change your card or cancel your plan on your account page. Sign in here: ${secretPlaceholder(SIGNIN_LINK)} The link works once and expires in ${LINK_LIFE_MINUTES} minutes.`;
 
 /**
  * The text that carries a sign-in link to the account page when the buyer texts "delete my data"
@@ -158,7 +161,7 @@ export const MANAGE_PLAN_TEXT = `You can change your card or cancel Plus on your
  */
 export const DELETE_DATA_TEXT = `You can delete your data on your account page. Sign in here: ${secretPlaceholder(SIGNIN_LINK)} The link works once and expires in ${LINK_LIFE_MINUTES} minutes.`;
 
-/** Which of the chat's two sign-in texts `accountLink` records: managing Plus, or deleting. */
+/** Which of the chat's two sign-in texts `accountLink` records: managing a plan, or deleting. */
 export type AccountLinkText = "plan" | "delete";
 
 /**
@@ -166,9 +169,10 @@ export type AccountLinkText = "plan" | "delete";
  * what the outbox recorded for the text: it was sent, or is still on its way or of unknown outcome
  * ("sent"); the texting provider definitely refused it, or it was ended unsent ("not_sent"); the
  * chat's sign-in limits are reached for now; or the buyer is not one a link may go to (their
- * deletion has closed the door).
+ * deletion has closed the door); or the buyer has no phone to text a link to ("no_phone": an
+ * account opened on the website alone, whose fresh sign-in is the website's own).
  */
-export type DeleteSignIn = "sent" | "not_sent" | "limit" | "not_found";
+export type DeleteSignIn = "sent" | "not_sent" | "limit" | "not_found" | "no_phone";
 
 /**
  * Where a texted sign-in link points. A path of its own that no shop's address has, so
@@ -221,20 +225,16 @@ export interface Session {
 }
 
 /**
- * Who a session cookie names: a buyer, or an account that has signed in and has no phone yet,
- * whose one page is "One step left" (docs/account.md, "Signing in with Google"). `email` is the
- * account's address (accountAddress), and `via` how this session was started.
+ * Who a session cookie names: always a buyer, since every account has a customer from the moment
+ * it is made (docs/account.md, "Every account has a customer"). An account made before that, with
+ * no customer, opens nothing: it signs in again, and the sign-in gives it its customer.
  */
-export type Visitor =
-  | { kind: "buyer"; session: Session }
-  | {
-      kind: "account";
-      sessionId: string;
-      accountId: string;
-      email: string;
-      formToken: string;
-      via: "google" | "email";
-    };
+export type Visitor = {
+  kind: "buyer";
+  session: Session;
+  /** The account the session names, for a session Google or a mailed code started. */
+  accountId?: string | undefined;
+};
 
 /**
  * How a session was started, read from its row: its `via`, or for a row the server of the version
@@ -520,7 +520,7 @@ export class Account {
 
   /**
    * Makes a sign-in link to the buyer's account page and writes down the text that carries it,
-   * when the buyer asked in the chat to cancel Plus or change their card (docs/billing.md, rule
+   * when the buyer asked in the chat to cancel their plan or change their card (docs/billing.md, rule
    * 11). It is the form's link in all but its words and its count: the same limits, but counted
    * from the chat's own links (`via = "chat"`), so the form, where anyone can type a buyer's
    * number, cannot use up the links the buyer's own text may ask for; the same ten minutes, the
@@ -549,7 +549,7 @@ export class Account {
     key: string;
     runId?: string | undefined;
     claim?: Claim | undefined;
-    /** Which text carries the link: managing Plus (the default), or "delete my data". */
+    /** Which text carries the link: managing a plan (the default), or "delete my data". */
     text?: AccountLinkText | undefined;
   }): Promise<AccountLinkAnswer> {
     const now = this.deps.clock.now();
@@ -597,11 +597,21 @@ export class Account {
     const scope = customerScope(this.deps.db, customerId);
     // The buyer's thread is found inside their own scope, as sendLink finds it; a buyer whose
     // deletion has closed the door gets none (docs/deletion.md).
-    const conversationId = await scope.run(async (tx) =>
-      (await isClosing(tx, customerId)) ? undefined : ensureCustomerConversation(tx, customerId),
+    // A buyer with no phone is never texted, and no thread is made for them (docs/account.md,
+    // "Every account has a customer").
+    const conversationId = await scope.run(
+      async (tx): Promise<string | "not_found" | "no_phone"> => {
+        if (await isClosing(tx, customerId)) {
+          return "not_found";
+        }
+        if (!(await hasPhone(tx, customerId))) {
+          return "no_phone";
+        }
+        return ensureCustomerConversation(tx, customerId);
+      },
     );
-    if (conversationId === undefined) {
-      return "not_found";
+    if (conversationId === "not_found" || conversationId === "no_phone") {
+      return conversationId;
     }
     const now = this.deps.clock.now();
     const answer = await systemRun(
@@ -836,11 +846,7 @@ export class Account {
           };
         }
       }
-      const makeOrFind = async () => {
-        await tx
-          .insert(webAccounts)
-          .values({ ...google, createdAt: now })
-          .onConflictDoNothing({ target: webAccounts.googleSub });
+      const find = async () => {
         const [row] = await tx
           .select({
             id: webAccounts.id,
@@ -854,13 +860,33 @@ export class Account {
           .for("update");
         return row;
       };
-      const account = (await makeOrFind()) ?? (await makeOrFind());
-      if (!account) {
+      // A Google account not seen before is made with its own customer, in this transaction
+      // (docs/account.md, "Every account has a customer"). When another first press made it at the
+      // same moment, the insert does nothing and the customer made for it here is removed again.
+      const makeOrFind = async () => {
+        const found = await find();
+        if (found) {
+          return found;
+        }
+        const customerId = await makeAccountCustomer(tx, { email, now });
+        const [made] = await tx
+          .insert(webAccounts)
+          .values({ ...google, customerId, createdAt: now })
+          .onConflictDoNothing({ target: webAccounts.googleSub })
+          .returning({ id: webAccounts.id });
+        if (!made) {
+          await removeBareCustomer(tx, customerId);
+        }
+        return find();
+      };
+      const found = (await makeOrFind()) ?? (await makeOrFind());
+      if (!found) {
         throw new Error("the Google account was neither made nor found");
       }
+      const account = { ...found, customerId: await ownCustomer(tx, found, email, now) };
       // A buyer whose deletion has closed the door opens nothing on the website (docs/deletion.md).
       // `visitor` holds a session a sign-in at the door's own moment made, as it does a texted link's.
-      if (account.customerId !== null && (await isClosing(tx, account.customerId))) {
+      if (await isClosing(tx, account.customerId)) {
         return { kind: "closed" };
       }
       if (account.email !== email || account.authoritative !== authoritative) {
@@ -877,24 +903,25 @@ export class Account {
   }
 
   /**
-   * The step a signed-in account with no phone yet is shown, whether Google or a mailed code opened
-   * it, for one load of the page in the session `sessionId`: its address (accountAddress) and a
-   * sign-up code made now. The code names the account
-   * and that session, works once and lives GOOGLE_CODE_LIFE_MS. An earlier code is left to run its
-   * course: a second load, even one another site's link caused, must not end the code on a page
-   * the person is reading. Undefined when the account is gone or has a buyer by now (the page then
-   * loads as the buyer's). `limit` when the account has been made GOOGLE_CODES_PER_DAY codes in
-   * the last day, used or not, and then none is made: each is kept for a day (sweepSignUps), so
-   * without it one account could fill the table.
+   * "One step left": the step a signed-in buyer who may text and has no phone yet is shown
+   * (docs/account.md, rule 28), for one load of the page in the session `sessionId`: the address of
+   * the account that opens them (accountAddress) and a sign-up code made now. Whether the buyer may
+   * text (a payer) is the route's to ask (mayTextFor) before it calls this. The code names the
+   * account and that session, works once and lives GOOGLE_CODE_LIFE_MS. An earlier code is left to
+   * run its course: a second load, even one another site's link caused, must not end the code on a
+   * page the person is reading. Undefined when the buyer has no account or has a phone by now (the
+   * route then sends them to the Plan view). `limit` when the account has been made
+   * GOOGLE_CODES_PER_DAY codes in the last day, used or not, and then none is made: each is kept
+   * for a day (sweepSignUps), so without it one account could fill the table.
    *
    * Under the cap's lock, first, as every path that changes a sign-up row takes it (CAP_LOCK in
-   * src/account/waitlist.ts), and then the account's row FOR SHARE: a tie (the phone's YES, or
-   * Connect Google) updates that row, so it waits for a code being made here and then ends it
-   * (expireGoogleCodes), or this read waits for the tie and makes none. The row holds no place, has
-   * no network address's hash, and is not counted against the form's limits (signUpAs).
+   * src/account/waitlist.ts), and then the account's row FOR SHARE: the phone's YES updates that
+   * row, so it waits for a code being made here and then ends it (expireGoogleCodes), or this read
+   * waits for the tie, then finds the phone and makes none. The row holds no place, has no network
+   * address's hash, and is not counted against the form's limits (signUpAs).
    */
-  async phoneStep(accountId: string, sessionId: string): Promise<PhoneStep | undefined> {
-    if (!UUID.test(accountId)) {
+  async phoneStep(customerId: string, sessionId: string): Promise<PhoneStep | undefined> {
+    if (!UUID.test(customerId)) {
       return undefined;
     }
     const now = this.deps.clock.now();
@@ -902,18 +929,19 @@ export class Account {
       await lockCap(tx);
       const [row] = await tx
         .select({
+          id: webAccounts.id,
           provedEmail: webAccounts.provedEmail,
           googleEmail: webAccounts.googleEmail,
-          customerId: webAccounts.customerId,
         })
         .from(webAccounts)
-        .where(eq(webAccounts.id, accountId))
+        .where(eq(webAccounts.customerId, customerId))
         .limit(1)
         .for("share");
       const email = row ? accountAddress(row) : undefined;
-      if (!row || row.customerId !== null || email === undefined) {
+      if (!row || email === undefined || (await hasPhone(tx, customerId))) {
         return undefined;
       }
+      const accountId = row.id;
       const account = { email };
       const [made] = await tx
         .select({ total: count() })
@@ -1006,7 +1034,10 @@ export class Account {
         .where(eq(webAccounts.googleSub, proof.sub))
         .limit(1)
         .for("update");
-      if (holder && holder.customerId !== null) {
+      // An account whose customer holds anything is another person's Ambaron account. One whose
+      // customer holds nothing yet (isBare: no phone, no search, no car, no plan) is the account a
+      // "Continue with Google" made and left, and comes to this buyer, its bare customer removed.
+      if (holder && holder.customerId !== null && !(await lockedBare(tx, holder.customerId))) {
         return "taken";
       }
       if (own) {
@@ -1022,6 +1053,9 @@ export class Account {
           }
           await tx.delete(signups).where(eq(signups.accountId, holder.id));
           await tx.delete(webAccounts).where(eq(webAccounts.id, holder.id));
+          if (holder.customerId !== null) {
+            await removeBareCustomer(tx, holder.customerId);
+          }
         }
         const [added] = await tx
           .update(webAccounts)
@@ -1034,8 +1068,9 @@ export class Account {
         return "connected";
       }
       if (holder) {
-        // An account with no buyer yet, read and locked under the lock every tie takes. Its
-        // question on a phone, if one is being asked, is over: it is this buyer's now.
+        // An account whose customer holds nothing yet, read and locked under the lock every tie
+        // takes. Its question on a phone, if one is being asked, is over: it is this buyer's now,
+        // and its bare customer is removed.
         const [adopted] = await tx
           .update(webAccounts)
           .set({
@@ -1048,9 +1083,19 @@ export class Account {
             askedEventId: null,
             askedSessionId: null,
           })
-          .where(and(eq(webAccounts.id, holder.id), isNull(webAccounts.customerId)))
+          .where(
+            and(
+              eq(webAccounts.id, holder.id),
+              holder.customerId === null
+                ? isNull(webAccounts.customerId)
+                : eq(webAccounts.customerId, holder.customerId),
+            ),
+          )
           .returning({ id: webAccounts.id });
         if (adopted) {
+          if (holder.customerId !== null) {
+            await removeBareCustomer(tx, holder.customerId);
+          }
           await tx.delete(webSessions).where(eq(webSessions.accountId, adopted.id));
           await expireGoogleCodes(tx, adopted.id, now);
           return "connected";
@@ -1122,6 +1167,12 @@ export class Account {
           );
         return cleared !== undefined;
       }
+      // Google is the account's only way in. With no phone to text a sign-in link to, removing it
+      // would leave the buyer's searches and cars behind a door nobody can open: nothing changes
+      // (the Account view offers no Disconnect then, onlyWayIn).
+      if (!(await hasPhone(tx, input.customerId))) {
+        return false;
+      }
       await tx.delete(signups).where(eq(signups.accountId, account.id));
       const [removed] = await tx.delete(webAccounts).where(mine).returning({ id: webAccounts.id });
       return removed !== undefined;
@@ -1141,25 +1192,29 @@ export class Account {
     if (!UUID.test(customerId)) {
       return { state: "none" };
     }
-    const [account] = await systemRun(this.deps.db, (tx) =>
-      tx
+    const read = await systemRun(this.deps.db, async (tx) => {
+      const [row] = await tx
         .select({
           id: webAccounts.id,
           email: webAccounts.googleEmail,
           authoritative: webAccounts.googleAuthoritative,
+          provedEmail: webAccounts.provedEmail,
         })
         .from(webAccounts)
         .where(and(eq(webAccounts.customerId, customerId), isNotNull(webAccounts.googleSub)))
-        .limit(1),
-    );
+        .limit(1);
+      return row ? { row, phone: await hasPhone(tx, customerId) } : undefined;
+    });
+    const account = read?.row;
     // The Google columns are set together (google_accounts_google_together_check), so a row with
     // Google's id has its address and its authority.
-    return account && account.email !== null && account.authoritative !== null
+    return read && account && account.email !== null && account.authoritative !== null
       ? {
           state: "connected",
           id: account.id,
           email: account.email,
           authoritative: account.authoritative,
+          onlyWayIn: account.provedEmail === null && !read.phone,
         }
       : { state: "none" };
   }
@@ -1197,8 +1252,8 @@ export class Account {
     if (!UUID.test(customerId)) {
       return { provedEmail: undefined, google: googleOn ? { state: "none" } : { state: "off" } };
     }
-    const [account] = await systemRun(this.deps.db, (tx) =>
-      tx
+    const read = await systemRun(this.deps.db, async (tx) => {
+      const [row] = await tx
         .select({
           id: webAccounts.id,
           sub: webAccounts.googleSub,
@@ -1208,8 +1263,10 @@ export class Account {
         })
         .from(webAccounts)
         .where(eq(webAccounts.customerId, customerId))
-        .limit(1),
-    );
+        .limit(1);
+      return { row, phone: await hasPhone(tx, customerId) };
+    });
+    const account = read.row;
     let google: GoogleAccountView = { state: "off" };
     if (googleOn) {
       // The Google columns are set together (google_accounts_google_together_check).
@@ -1223,6 +1280,7 @@ export class Account {
               id: account.id,
               email: account.googleEmail,
               authoritative: account.authoritative,
+              onlyWayIn: account.provedEmail === null && !read.phone,
             }
           : { state: "none" };
     }
@@ -1386,10 +1444,10 @@ export class Account {
   }
 
   /**
-   * Who the cookie's value names, if its session is still good: a buyer, or a signed-in account
-   * with no buyer yet. One read of the session with its account and its buyer, who is the
-   * session's own customer for a texted link's and the account's customer for one an account
-   * started, as tied when it is read. A buyer whose deletion has closed the door opens no
+   * Who the cookie's value names, if its session is still good: a buyer. One read of the session
+   * with its account and its buyer, who is the session's own customer for a texted link's and the
+   * account's own customer for one an account started (every account has one from the moment it
+   * is made, docs/account.md). A buyer whose deletion has closed the door opens no
    * session (their sessions were ended at the door; this holds one a sign-in made at the same
    * moment).
    */
@@ -1407,8 +1465,6 @@ export class Account {
           accountId: webSessions.accountId,
           customerId: webSessions.customerId,
           via: webSessions.via,
-          provedEmail: webAccounts.provedEmail,
-          googleEmail: webAccounts.googleEmail,
           buyerId: customers.id,
         })
         .from(webSessions)
@@ -1448,23 +1504,15 @@ export class Account {
           byTextedLink: via === "link",
           signedInAt: row.createdAt,
         },
+        ...(row.accountId !== null ? { accountId: row.accountId } : {}),
       };
     }
-    const email = accountAddress(row);
-    if (row.accountId !== null && email !== undefined && via !== "link") {
-      return {
-        kind: "account",
-        sessionId: row.id,
-        accountId: row.accountId,
-        email,
-        formToken,
-        via,
-      };
-    }
+    // An account made before every account had a customer (drizzle/0062) opens nothing: signing in
+    // again gives it its customer (ownCustomer).
     return undefined;
   }
 
-  /** The buyer's session a cookie's value names, if it is still good: never an account's with no buyer. */
+  /** The buyer's session a cookie's value names, if it is still good. */
   async session(secret: string | undefined): Promise<Session | undefined> {
     const visitor = await this.visitor(secret);
     return visitor?.kind === "buyer" ? visitor.session : undefined;
@@ -1564,6 +1612,8 @@ export class Account {
             lt(webSessions.lastUsedAt, new Date(now.getTime() - SESSION_IDLE_MS)),
           ),
         );
+      // Only an account with no customer is ever swept: a row from before every account had one
+      // (drizzle/0062). An account with a customer is a free account, kept until its own deletion.
       const noSession = notExists(
         tx
           .select({ id: webSessions.id })
@@ -1626,6 +1676,53 @@ async function startSession(
     createdAt: now,
   });
   return secret;
+}
+
+/**
+ * Whether another account's customer holds nothing yet (isBare), read under that customer's own
+ * lock, so that nothing of theirs (a search or a car made on the website) is written between this
+ * answer and the removal of the bare customer that follows it. The callers hold the cap's lock, the
+ * one lock of all accounts and the buyer's own, which nothing that writes such a customer's rows
+ * takes, so taking this customer's lock after them waits on nobody who waits on them.
+ */
+async function lockedBare(tx: Tx, customerId: string): Promise<boolean> {
+  await lockCustomer(tx, customerId);
+  return isBare(tx, customerId);
+}
+
+/**
+ * The customer an account opens, in the caller's owner transaction, its row already read FOR
+ * UPDATE: its own. An account made before every account had a customer (drizzle/0062) is given one
+ * here, at its sign-in, with its address on the card.
+ */
+async function ownCustomer(
+  tx: Tx,
+  account: { id: string; customerId: string | null },
+  email: string,
+  now: Date,
+): Promise<string> {
+  if (account.customerId !== null) {
+    return account.customerId;
+  }
+  const customerId = await makeAccountCustomer(tx, { email, now });
+  const [given] = await tx
+    .update(webAccounts)
+    .set({ customerId })
+    .where(and(eq(webAccounts.id, account.id), isNull(webAccounts.customerId)))
+    .returning({ id: webAccounts.id });
+  if (given) {
+    return customerId;
+  }
+  await removeBareCustomer(tx, customerId);
+  const [current] = await tx
+    .select({ customerId: webAccounts.customerId })
+    .from(webAccounts)
+    .where(eq(webAccounts.id, account.id))
+    .limit(1);
+  if (!current?.customerId) {
+    throw new Error("an account's customer was neither given nor found");
+  }
+  return current.customerId;
 }
 
 /** The key an address is found by: the whole address in lower case. A cleaned address is ASCII. */
@@ -1696,8 +1793,8 @@ export type ProvedAddressAccount =
   | {
       kind: "account";
       accountId: string;
-      /** The buyer it is tied to, or null before its phone's YES. */
-      customerId: string | null;
+      /** The customer it opens: its own, made with it (docs/account.md, "Every account has a customer"). */
+      customerId: string;
       /**
        * "proved": the address was proved on it before; "joined": it is the Google account Google
        * is authoritative for that address on, and the address is proved on it now; "made": it is
@@ -1738,10 +1835,14 @@ export async function accountForProvedAddress(
   const answer = async (
     row: { id: string; customerId: string | null },
     how: "proved" | "joined" | "made",
-  ): Promise<ProvedAddressAccount> =>
-    row.customerId !== null && (await isClosing(tx, row.customerId))
-      ? { kind: "closed" }
-      : { kind: "account", accountId: row.id, customerId: row.customerId, how };
+  ): Promise<ProvedAddressAccount> => {
+    if (row.customerId !== null && (await isClosing(tx, row.customerId))) {
+      return { kind: "closed" };
+    }
+    // An account made before every account had a customer gets its own here.
+    const customerId = await ownCustomer(tx, row, email, input.now);
+    return { kind: "account", accountId: row.id, customerId, how };
+  };
   const byKey = async () =>
     (
       await tx
@@ -1781,10 +1882,18 @@ export async function accountForProvedAddress(
       return answer(joined, "joined");
     }
   }
-  await tx
+  // A new account and its own customer are made together, in this
+  // transaction; when another request made the account first, the customer
+  // made here is removed again.
+  const customerId = await makeAccountCustomer(tx, { email, now: input.now });
+  const [inserted] = await tx
     .insert(webAccounts)
-    .values({ ...proved, createdAt: input.now })
-    .onConflictDoNothing({ target: webAccounts.provedEmailKey });
+    .values({ ...proved, customerId, createdAt: input.now })
+    .onConflictDoNothing({ target: webAccounts.provedEmailKey })
+    .returning({ id: webAccounts.id });
+  if (!inserted) {
+    await removeBareCustomer(tx, customerId);
+  }
   const made = await byKey();
   if (!made) {
     throw new Error("the account for a proved address was neither made nor found");
@@ -1888,7 +1997,11 @@ export async function proveAddressForBuyer(
     }
     return "proved";
   };
-  const adopt = async (accountId: string, alsoProve: boolean): Promise<ProveAnswer> => {
+  const adopt = async (
+    account: { id: string; customerId: string | null },
+    alsoProve: boolean,
+  ): Promise<ProveAnswer> => {
+    const accountId = account.id;
     const [adopted] = await tx
       .update(webAccounts)
       .set({
@@ -1900,15 +2013,32 @@ export async function proveAddressForBuyer(
         askedSessionId: null,
         ...(alsoProve ? proved : {}),
       })
-      .where(and(eq(webAccounts.id, accountId), isNull(webAccounts.customerId)))
+      .where(
+        and(
+          eq(webAccounts.id, accountId),
+          account.customerId === null
+            ? isNull(webAccounts.customerId)
+            : eq(webAccounts.customerId, account.customerId),
+        ),
+      )
       .returning({ id: webAccounts.id });
     if (!adopted) {
       throw new Error("an account with no buyer changed while its row was locked");
+    }
+    // The account's own customer held nothing but the account: it goes.
+    if (account.customerId !== null) {
+      await removeBareCustomer(tx, account.customerId);
     }
     await tx.delete(webSessions).where(eq(webSessions.accountId, accountId));
     await expireGoogleCodes(tx, accountId, now);
     return "proved";
   };
+  // An account is another buyer's when its customer holds anything beyond the account itself
+  // (docs/account.md, "Every account has a customer"); a bare one is nobody's yet.
+  const othersBuyer = async (row: { customerId: string | null }): Promise<boolean> =>
+    row.customerId !== null &&
+    row.customerId !== session.customerId &&
+    !(await lockedBare(tx, row.customerId));
   const [holder] = await tx
     .select(accountColumns)
     .from(webAccounts)
@@ -1916,17 +2046,20 @@ export async function proveAddressForBuyer(
     .limit(1)
     .for("update");
   if (holder) {
-    if (holder.customerId !== null) {
+    if (await othersBuyer(holder)) {
       return "taken";
     }
     if (!own) {
-      return adopt(holder.id, false);
+      return adopt(holder, false);
     }
     if (holder.googleSub !== null) {
       return "taken";
     }
     await tx.delete(signups).where(eq(signups.accountId, holder.id));
     await tx.delete(webAccounts).where(eq(webAccounts.id, holder.id));
+    if (holder.customerId !== null) {
+      await removeBareCustomer(tx, holder.customerId);
+    }
     return proveOnOwn(own.id);
   }
   const google = await tx
@@ -1940,15 +2073,17 @@ export async function proveAddressForBuyer(
     )
     .limit(2)
     .for("update");
-  if (google.some((row) => row.customerId !== null && row.customerId !== session.customerId)) {
-    return "taken";
+  for (const row of google) {
+    if (await othersBuyer(row)) {
+      return "taken";
+    }
   }
   if (own) {
     return proveOnOwn(own.id);
   }
   const [only] = google;
   if (google.length === 1 && only && only.provedEmailKey === null) {
-    return adopt(only.id, true);
+    return adopt(only, true);
   }
   await tx.insert(webAccounts).values({
     ...proved,
@@ -1990,4 +2125,53 @@ async function isBuyersLiveSession(
     .limit(1)
     .for("update", { of: webSessions });
   return row !== undefined && !(await isClosing(tx, session.customerId));
+}
+
+// ---------- Email to a customer (docs/alerts.md, "Alerts by email") ----------
+
+/**
+ * The address an email to the customer goes to: the address a mailed code proved on their web
+ * account, or else the address Google gave for it only when Google is authoritative for it
+ * (`email_authoritative`: a Gmail address, or a Workspace account's, by its `hd` claim);
+ * undefined otherwise. Google's "Verify the Google ID token" page: "When email does not contain a
+ * @gmail.com suffix and hd is absent, Google is not authoritative", and email_verified may be true
+ * only because Google verified the address when the account was made, so the mailbox may since
+ * have changed hands, and an alert would carry the buyer's search and their stop and resume links
+ * to whoever holds it now. Read by the owner, in the caller's transaction, when an email is sent
+ * and when the channel is chosen; never stored on the email's action.
+ */
+export async function mailAddressOf(tx: Tx, customerId: string): Promise<string | undefined> {
+  const rows = await tx
+    .select({
+      proved: webAccounts.provedEmail,
+      google: webAccounts.googleEmail,
+      authoritative: webAccounts.googleAuthoritative,
+    })
+    .from(webAccounts)
+    .where(eq(webAccounts.customerId, customerId))
+    .orderBy(webAccounts.createdAt);
+  for (const row of rows) {
+    const address = row.proved ?? (row.authoritative === true ? row.google : null);
+    if (address) {
+      return address;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * The same test as mailAddressOf, as a condition on a query of the owner's: true where the customer
+ * in `customerId` has an address an email may go to. The idle pause filters on it before its limit
+ * (src/alerts/mail-housekeeping.ts), so that the web accounts' table is still named only here.
+ */
+export function mailAddressExists(customerId: AnyColumn): SQL {
+  return sql`exists (select 1 from ${webAccounts} where ${webAccounts.customerId} = ${customerId} and (${webAccounts.provedEmail} is not null or (${webAccounts.googleEmail} is not null and ${webAccounts.googleAuthoritative})))`;
+}
+
+/**
+ * Whether an email to the customer has an address to go to, for the choice of the way their alerts
+ * go (src/alerts/channel.ts). Read as the owner, since the web accounts' table is the owner's alone.
+ */
+export function hasMailAddress(db: Db, customerId: string): Promise<boolean> {
+  return systemRun(db, async (tx) => (await mailAddressOf(tx, customerId)) !== undefined);
 }

@@ -5,7 +5,8 @@
 
 import type { Outbox } from "../actions/outbox.js";
 import type { RunSummary } from "../agent/runner.js";
-import { entitlementsFor, type PlanSettings } from "../billing/entitlements.js";
+import type { Entitlements, PlanSettings } from "../billing/entitlements.js";
+import { entitlementsIn } from "../billing/standing.js";
 import type { Clock } from "../core/clock.js";
 import type { Tx } from "../db/client.js";
 import { ensureCustomerConversation } from "../db/queries.js";
@@ -20,7 +21,8 @@ import { carForModel, searchForModel } from "../searches/view.js";
 import { pacingNow } from "../timers/pacing.js";
 import { DEFAULT_TIMEZONE } from "../timers/settings.js";
 import { alertTextKey } from "../timers/unasked.js";
-import { heldNow, type StandingItem, standingItems } from "./rows.js";
+import { type ChannelOf, TEXT_ALWAYS } from "./channel.js";
+import { heldNow, mailHeldNow, type StandingItem, settleLeftOut, standingItems } from "./rows.js";
 import type { AlertLimits, AlertRunInput, AlertRunner } from "./types.js";
 
 export interface AlertsDeps {
@@ -37,7 +39,26 @@ export interface AlertsDeps {
    */
   planSettings: PlanSettings;
   flags?: FlagSettings | undefined;
+  /**
+   * Which way the buyer's alerts go (src/alerts/channel.ts), the same answer the check was given.
+   * Left out, every buyer is texted.
+   */
+  channelOf?: ChannelOf | undefined;
 }
+
+/**
+ * The conversation an email alert run is given in place of a buyer's thread: none is stored under
+ * this id, so the run reads no texts. Such a buyer may have no conversation at all, and an alert
+ * by email makes none (docs/alerts.md, "Alerts by email").
+ */
+export const NO_THREAD = "00000000-0000-0000-0000-000000000000";
+
+/**
+ * What the note says, in fixed words, when the alert goes by email: there is no thread, and the
+ * cars the buyer was shown recently are the ones Ambaron's emails carried.
+ */
+export const ALERT_NOTE_BY_EMAIL =
+  "This buyer gets alerts by email, not by text: there is no text thread. Your message becomes the email's opening line, above the cars' cards, which code writes. The cars shown recently are the ones Ambaron's emails carried.";
 
 const NO_RUN: RunSummary = { status: "done", steps: 0, toolsUsed: [], replied: false };
 
@@ -87,10 +108,12 @@ export function alertNote(
   items: readonly StandingItem[],
   flagsOf?: FlagsOf,
   unanswered = false,
+  byEmail = false,
 ): string {
   const cars = items.map((item) => itemForModel(item, flagsOf));
   return [
     ALERT_NOTE_HEAD,
+    ...(byEmail ? [ALERT_NOTE_BY_EMAIL] : []),
     ...(unanswered ? [ALERT_NOTE_UNANSWERED] : []),
     `The search, as stored:\n${JSON.stringify(searchForModel(search), null, 2)}`,
     `The cars, best first by the check's ranking within each kind of news:\n${JSON.stringify(cars, null, 2)}`,
@@ -100,7 +123,13 @@ export function alertNote(
 /** What was decided before the model is asked: no run, or the run's note and its items. */
 type Decided =
   | { run: false }
-  | { run: true; conversationId: string; note: string; items: StandingItem[] };
+  | {
+      run: true;
+      conversationId: string;
+      note: string;
+      items: StandingItem[];
+      channel: "text" | "mail";
+    };
 
 export class Alerts implements AlertRunner {
   constructor(private readonly deps: AlertsDeps) {}
@@ -113,7 +142,12 @@ export class Alerts implements AlertRunner {
       const sent = await this.deps.outbox.dispatch(scope, recorded.id);
       return { ...NO_RUN, replied: sent.status === "sent" || recorded.status === "sent" };
     }
-    const decided = await scope.run((tx) => this.decide(tx, input));
+    // Asked outside the buyer's transaction, with the check's own function (src/alerts/channel.ts).
+    const channel = await (this.deps.channelOf ?? TEXT_ALWAYS)(scope.customerId);
+    if (channel === "none") {
+      return NO_RUN;
+    }
+    const decided = await scope.run((tx) => this.decide(tx, input, channel));
     if (!decided.run) {
       return NO_RUN;
     }
@@ -129,6 +163,7 @@ export class Alerts implements AlertRunner {
         searchId: event.searchId,
         items: decided.items.map((item) => ({ listingId: item.listingId, kind: item.kind })),
         limits: this.deps.limits,
+        channel: decided.channel,
       },
       maxSteps: ALERT_MODEL_CALLS,
     });
@@ -141,7 +176,7 @@ export class Alerts implements AlertRunner {
    * one item stands, and an unasked text may be sent now. Nothing is changed when it is not: a
    * held alert's cars are offered again by the next check that runs.
    */
-  private async decide(tx: Tx, input: AlertRunInput): Promise<Decided> {
+  private async decide(tx: Tx, input: AlertRunInput, channel: "text" | "mail"): Promise<Decided> {
     const now = this.deps.clock.now();
     // An event that waited through a gap is old news by now, and its cars may have sold since
     // it was stored: the next check on schedule asks the provider again and offers what stands.
@@ -164,16 +199,20 @@ export class Alerts implements AlertRunner {
     if (!search || search.customerId !== input.scope.customerId || search.status !== "active") {
       return { run: false };
     }
-    // A search the plan no longer covers, as when the buyer left Plus after the check queued
-    // this event, is held as the check would hold it: nothing is settled, so its news is
-    // offered again if the buyer comes back to Plus.
-    const allowed = entitlementsFor(buyer.plan, this.deps.planSettings);
+    // A search the plan no longer covers, as when the buyer stopped paying after the check
+    // queued this event, is held as the check would hold it: nothing is settled, so its news is
+    // offered again if the buyer pays again.
+    const allowed = await entitlementsIn(tx, input.scope.customerId, this.deps.planSettings);
     if (await overSearchLimit(tx, search, allowed.searchesMax)) {
       return { run: false };
     }
     const ids = [...new Set(input.event.items.map((item) => item.listingId))];
     const rows = await loadListings(tx, ids, now);
-    const items = standingItems(input.event.items, rows, search.id, this.deps.limits);
+    const standing = standingItems(input.event.items, rows, search.id, this.deps.limits);
+    if (channel === "mail") {
+      return this.decideMail(tx, input, { search, standing, timezone: buyer.timezone, allowed });
+    }
+    const items = standing;
     if (items.length === 0) {
       return { run: false };
     }
@@ -196,16 +235,71 @@ export class Alerts implements AlertRunner {
       this.deps.limits.pacing,
     );
     // The plan as it is now, by the rule the outbox writes the alert's cards with.
-    const { planSettings, flags } = this.deps;
-    const flagsOf: FlagsOf | undefined =
-      planSettings && flags && entitlementsFor(buyer.plan, planSettings).redFlags
-        ? (row) => redFlags(row, flags, now).map((flag) => flag.words)
-        : undefined;
     return {
       run: true,
       conversationId: await ensureCustomerConversation(tx, input.scope.customerId),
-      note: alertNote(search, items, flagsOf, pacing.inStretch),
+      note: alertNote(search, items, this.flagsOf(allowed, now), pacing.inStretch),
       items,
+      channel: "text",
     };
+  }
+
+  /**
+   * The rest of decide for a buyer reached by email (docs/alerts.md, "Alerts by email"). A car no
+   * longer listed is not news an email carries: it is marked gone at once, as an alert that left it
+   * out would mark it, and is not offered. Held while the buyer has stopped the search's emails or
+   * had the day's unasked messages; quiet hours and pacing are a text's. No conversation is made:
+   * the run reads the search, the cars and the cars recent emails carried, in place of a thread.
+   */
+  private async decideMail(
+    tx: Tx,
+    input: AlertRunInput,
+    found: {
+      search: SearchRow;
+      standing: StandingItem[];
+      timezone: string | null;
+      allowed: Entitlements;
+    },
+  ): Promise<Decided> {
+    const now = this.deps.clock.now();
+    const items = found.standing.filter((item) => item.kind !== "gone");
+    if (items.length === 0 && found.standing.length === 0) {
+      return { run: false };
+    }
+    const held = await mailHeldNow(
+      tx,
+      {
+        customerId: input.scope.customerId,
+        searchId: found.search.id,
+        timezone: found.timezone,
+        now,
+      },
+      this.deps.limits,
+    );
+    if (held) {
+      return { run: false };
+    }
+    await settleLeftOut(
+      tx,
+      found.standing.filter((item) => item.kind === "gone"),
+    );
+    if (items.length === 0) {
+      return { run: false };
+    }
+    return {
+      run: true,
+      conversationId: NO_THREAD,
+      note: alertNote(found.search, items, this.flagsOf(found.allowed, now), false, true),
+      items,
+      channel: "mail",
+    };
+  }
+
+  /** The red flags of a car, for a buyer whose plan has them, by the rule the cards use. */
+  private flagsOf(allowed: Entitlements, now: Date): FlagsOf | undefined {
+    const { planSettings, flags } = this.deps;
+    return planSettings && flags && allowed.redFlags
+      ? (row) => redFlags(row, flags, now).map((flag) => flag.words)
+      : undefined;
   }
 }

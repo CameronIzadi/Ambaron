@@ -17,7 +17,7 @@ import { conversations, customers, type ProviderHealth, searches } from "../db/s
 import { type Claim, renewClaimForBuyer, systemRun } from "../db/scope.js";
 import { storedPacing } from "../timers/pacing.js";
 import type { UnaskedTextsSwitch } from "./types.js";
-import { ALERTS_OFF_TEXT, ALERTS_ON_TEXT, CANCEL_PLUS_LINE } from "./wording.js";
+import { ALERTS_OFF_TEXT, ALERTS_ON_TEXT, CANCEL_PLAN_LINE } from "./wording.js";
 
 /** What became of one reading of a chat's health. */
 export type ChatHealthRecorded = "recorded" | "older" | "no conversation";
@@ -182,9 +182,9 @@ export async function setUnaskedTexts(
         conversationId: input.conversationId,
         body: input.on
           ? ALERTS_ON_TEXT
-          : // A Plus buyer who texted "cancel" may have meant the plan.
-            buyer.plan === "plus"
-            ? `${ALERTS_OFF_TEXT} ${CANCEL_PLUS_LINE}`
+          : // A buyer on a paid plan who texted "cancel" may have meant the plan.
+            buyer.plan !== "free"
+            ? `${ALERTS_OFF_TEXT} ${CANCEL_PLAN_LINE}`
             : ALERTS_OFF_TEXT,
         // The texting provider may block a number that sent an opt-out word, so this text
         // may fail. A failure raises no second text.

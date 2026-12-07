@@ -31,6 +31,9 @@ afterEach(() => {
 const SESSION = "__Host-ambaron_session";
 const EMAIL = "__Host-ambaron_email";
 const DETAILS = "/account/details";
+
+/** "One step left": where a buyer who may text and has no phone yet connects one. */
+const STEP = "/account/phone";
 const SIGNED_IN_NAV = '<a class="kt-nav__login" href="/account" aria-current="page">Account</a>';
 
 /** The app as it is wired for real, with the stand-in mail: sign-up required, welcome and card. */
@@ -158,7 +161,7 @@ function stepCodeIn(html: string): string {
 
 /** Ties a phone to the browser's account: the step's code texted from it, then a YES. */
 async function tiePhone(h: Harness, browser: Browser, phone: string, email: string) {
-  const step = await browser.page("/account");
+  const step = await browser.page(STEP);
   expect(step.html).toContain("One step left.");
   await h.text(phone, signUpText(stepCodeIn(step.html)));
   expect(h.messaging.bodies(phone)).toContain(googleQuestionText(email));
@@ -212,7 +215,11 @@ describe("from the field to a signed-in account page", () => {
     const browser = new Browser(h);
     await signInByCode(h, browser, email);
 
-    const step = await browser.page("/account");
+    // The Plan view opens at once, and offers the step to a buyer who may text.
+    const first = await browser.page("/account");
+    expect(first.html).toContain('<h1 class="kt-account__title" id="account-title">Plan</h1>');
+    expect(first.html).toContain(`href="${STEP}"`);
+    const step = await browser.page(STEP);
     expect(step.html).toContain(
       `<p class="kt-signin__lead">Signed in as <span class="kt-signin__address">${email}</span>.</p>`,
     );

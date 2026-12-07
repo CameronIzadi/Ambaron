@@ -17,6 +17,12 @@ const env = (values: Record<string, string>) => values as NodeJS.ProcessEnv;
 /** A whole set the loader accepts for production. Every value but the environment's is made up. */
 const PRODUCTION: Record<string, string> = {
   AMBARON_ENV: "production",
+  BUYER_MAIL: "ses",
+  SES_REGION: "us-east-1",
+  SES_ACCESS_KEY_ID: "AKIAUNUSEDUNUSED0000",
+  SES_SECRET_ACCESS_KEY: "unused-secret",
+  BUYER_MAIL_FROM: "signin@example.org",
+  ALERT_MAIL_POSTAL_ADDRESS: "100 Example Street, Miami, FL 33101",
   PUBLIC_BASE_URL: "https://zqx41host.example",
   DATABASE_URL: "postgres://owner:zqx44pw@zqx44db.example:5432/zqx44name",
   AMBARON_VAULT_KEY: Buffer.alloc(32, 7).toString("base64"),
@@ -133,6 +139,12 @@ describe("the settings report", () => {
       "  LINQ_WEBHOOK_SECRET",
       "  LINQ_FROM_NUMBER",
       "  STOP_GRACE_SECONDS",
+      "  SES_REGION",
+      "  SES_ACCESS_KEY_ID",
+      "  SES_SECRET_ACCESS_KEY",
+      "  BUYER_MAIL",
+      "  BUYER_MAIL_FROM",
+      "  ALERT_MAIL_POSTAL_ADDRESS",
       "Names that look like Ambaron's settings but are not ones it knows: none.",
       "The settings check passed for production. Nothing was connected to.",
     ]);

@@ -402,7 +402,7 @@ describe("save_search", () => {
 });
 
 describe("the plan's limit on searches (rule 11)", () => {
-  it("refuses a free buyer's second search and lets a Plus buyer have it", async () => {
+  it("refuses a free buyer's second search and lets a paying buyer have it", async () => {
     const h = withSearch({
       "and a rav4": once("save_search", { ...CRV, makes: ["Toyota"], models: ["RAV4"] }),
     });
@@ -413,7 +413,7 @@ describe("the plan's limit on searches (rule 11)", () => {
     expect((await searchesOf(h, free.scope)).map((row) => row.status)).toEqual(["active"]);
 
     const plus = await greetedBuyer(h);
-    await setPlan(h, plus.scope, "plus");
+    await setPlan(h, plus.scope, "owner_small");
     await says(h, plus.phone, "find me a cr-v");
     await says(h, plus.phone, "and a rav4");
     expect(lastOutput(h)).toMatchObject({ ok: true, status: "saved" });
@@ -421,7 +421,7 @@ describe("the plan's limit on searches (rule 11)", () => {
       "active",
       "active",
     ]);
-    // Plus is read back as twice a day.
+    // A paid plan is read back as twice a day.
     expect(h.messaging.bodies(plus.phone).at(-1)).toContain("I check twice a day");
   });
 
@@ -858,9 +858,9 @@ describe("the figure against similar cars on a search's first cards", () => {
   it("makes no statistics call when the event is tried again and finds its text", async () => {
     const h = withSearch();
     const { scope } = await greetedBuyer(h);
-    // On Plus, so that the second try gets past the plan's limit, which is asked before the
+    // On a paid plan, so that the second try gets past the plan's limit, which is asked before the
     // key is looked up, and reaches the text the first try recorded.
-    await setPlan(h, scope, "plus");
+    await setPlan(h, scope, "owner_small");
     addSimilarCrvs(h);
     // Two tries of one event take the same keys (keyMaker), as the runner gives them.
     const eventId = randomUUID();
@@ -1837,7 +1837,7 @@ describe("pause, resume and end my search past the allowance (docs/billing.md, r
   it("are acted on by code alone, in fixed words, and give the same answer when the event is run again", async () => {
     const h = harness(database, {
       script: searchScript({}),
-      settings: { TEXTS_PER_MONTH_FREE: "1", TEXTS_GRACE_FREE: "0" },
+      settings: { TEXTS_PER_MONTH_PAID: "1", TEXTS_GRACE_PAID: "0" },
     });
     const { phone, scope } = await greetedBuyer(h);
     const id = await runningSearch(h, scope);

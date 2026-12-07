@@ -1,4 +1,5 @@
 import type { Handler, Hono } from "hono";
+import { hasPhone } from "./account/account-customer.js";
 import { FakeBuyerMail } from "./account/buyer-mail-fake.js";
 import { SesBuyerMail } from "./account/buyer-mail-ses.js";
 import { registerDeleteCommands } from "./account/delete-command.js";
@@ -8,7 +9,8 @@ import { GoogleFlow, googleDoor } from "./account/google.js";
 import { googleConnectGate } from "./account/google-connect.js";
 import type { GoogleDoor } from "./account/google-types.js";
 import { helpGate } from "./account/help.js";
-import { Account } from "./account/service.js";
+import { membersGate } from "./account/members-gate.js";
+import { Account, hasMailAddress, mailAddressOf } from "./account/service.js";
 import { welcomeGate } from "./account/welcome.js";
 import { Outbox } from "./actions/outbox.js";
 import type { MessageGate } from "./agent/gates.js";
@@ -17,12 +19,23 @@ import { DemoModel } from "./agent/models/demo.js";
 import { OpenAIModel } from "./agent/models/openai.js";
 import { RETRY_COOLDOWN_SECONDS, RETRY_TOO_SOON, Runner } from "./agent/runner.js";
 import { TraceSweep } from "./agent/trace-sweep.js";
+import { type ChannelOf, channelDecider } from "./alerts/channel.js";
+import { MailHousekeeping } from "./alerts/mail-housekeeping.js";
+import { readCarToken, readResumeToken, readStopToken } from "./alerts/mail-links.js";
+import { MAIL_PAGE_WORDS } from "./alerts/mail-pages.js";
+import { carTarget, markMailActive, stopAllMail, stopSearchMail } from "./alerts/mail-store.js";
 import { optOutGate } from "./alerts/opt-out.js";
 import { Alerts } from "./alerts/runner.js";
 import { type ChatHealthRecorded, recordChatHealth, unaskedTextsSwitch } from "./alerts/store.js";
 import type { AlertRunner } from "./alerts/types.js";
 import { Approvals } from "./approvals/service.js";
-import { allowanceGate, registerPlanCommands, WholeMessageCommands } from "./billing/allowance.js";
+import {
+  allowanceGate,
+  planCommandsGate,
+  registerPlanCommands,
+  WholeMessageCommands,
+} from "./billing/allowance.js";
+import { usePassCredits } from "./billing/pass-credit.js";
 import { heldNoticesGate, passEndGate } from "./billing/pass-end-gate.js";
 import { passOutreach } from "./billing/pass-outreach.js";
 import { finishReleases, PassPlans, planMayBeReleased, releasePlan } from "./billing/pass-plan.js";
@@ -34,7 +47,9 @@ import { useClosingNotes } from "./billing/pass-store.js";
 import { passTimerHandlers } from "./billing/pass-timers.js";
 import { sweepPassWaitlist } from "./billing/pass-waitlist.js";
 import { FakePayments, type PaymentsAdapter } from "./billing/payments.js";
+import { planPricesFrom } from "./billing/prices.js";
 import { Billing, type ReconcilePass } from "./billing/service.js";
+import { carsMaxFor as carsMaxOfPlan, textingIn } from "./billing/standing.js";
 import type { PassPrompt } from "./billing/stripe.js";
 import { StripePayments } from "./billing/stripe.js";
 import type { PlanLinks, ProviderChange } from "./billing/types.js";
@@ -57,10 +72,12 @@ import {
   paymentsFrom,
   recallsFrom,
   SettingsError,
+  vinDecoderFrom,
 } from "./config.js";
 import { type Clock, systemClock } from "./core/clock.js";
 import { tellProgress } from "./core/progress.js";
 import { createDatabase, type Database, type Db } from "./db/client.js";
+import { customerScope } from "./db/scope.js";
 import { DealerRuns } from "./dealers/dealer-runs.js";
 import {
   acceptDealerInvite,
@@ -114,12 +131,18 @@ import { NhtsaRecalls } from "./recalls/nhtsa.js";
 import type { RecallProvider } from "./recalls/types.js";
 import { type CheckPass, type PaceClock, RequestPace, SearchCheck } from "./searches/check.js";
 import { registerSearchCommands } from "./searches/commands.js";
+import { WebSearches } from "./searches/web.js";
 import { Vault } from "./secrets/vault.js";
 import { strictTransportHeader } from "./site/policy.js";
 import { TimerHandlers } from "./timers/handlers.js";
 import { pacingSettingsFrom } from "./timers/pacing.js";
 import { timerSettingsFrom } from "./timers/settings.js";
 import { TimerSweep } from "./timers/sweep.js";
+import { Cars, type CarsMaxFor, customerCars } from "./vehicles/cars.js";
+import { VinDesk } from "./vehicles/desk.js";
+import { FakeVinDecoder } from "./vehicles/fake.js";
+import { NhtsaVpic } from "./vehicles/nhtsa.js";
+import type { VinDecoder } from "./vehicles/types.js";
 import { createWorkflows } from "./workflows/inngest.js";
 import { type PoolStopped, WorkerPool } from "./workflows/pool.js";
 import { type EventQueue, InlineQueue } from "./workflows/queue.js";
@@ -144,6 +167,22 @@ export interface Overrides {
   recallProvider?: RecallProvider;
   /** Where the recalls desk's line about its daily cap goes. For tests. */
   recallsLog?: (line: string) => void;
+  /** The VIN decoder, in place of the one VIN_DECODER names. `fakeVins` is then undefined. */
+  vinDecoder?: VinDecoder;
+  /** Where the VIN desk's line about its daily cap goes. For tests. */
+  vinsLog?: (line: string) => void;
+  /** How many cars a customer may keep, in place of the plan's. For tests. */
+  carsMaxFor?: CarsMaxFor;
+  /**
+   * Whether the owner plan is on sale, for the Cars view's line at the limit, in place of
+   * OWNER_SALES with payments. For tests.
+   */
+  ownerSales?: () => boolean;
+  /**
+   * Whether a customer may text Ambaron (docs/account.md, "Who may text"), in place of the answer
+   * wired here. For tests, the eval and the demo, whose buyers text without a pass.
+   */
+  mayTextFor?: (customerId: string) => Promise<boolean>;
   clock?: Clock;
   /**
    * The time the scheduled check paces its provider requests by, in place of the real one.
@@ -331,12 +370,21 @@ export interface Ambaron {
   traceSweep: TraceSweep;
   /**
    * The one caller of the recalls provider (docs/recalls.md). Not connected when RECALLS works
-   * out as off. Handed to the search tools and the scheduled check, which look up a Plus
+   * out as off. Handed to the search tools and the scheduled check, which look up a paying
    * buyer's cars through it.
    */
   recalls: RecallDesk;
   /** The stand-in recalls provider, when it is the one in use. Never in production. */
   fakeRecalls: FakeRecalls | undefined;
+  /**
+   * The one caller of the VIN decoder (docs/vehicles.md). Not connected when VIN_DECODER works out
+   * as off. Handed to the household's cars, on the website and in a payer's text.
+   */
+  vins: VinDesk;
+  /** The stand-in VIN decoder, when it is the one in use. Never in production. */
+  fakeVins: FakeVinDecoder | undefined;
+  /** The cars a household keeps (docs/vehicles.md): the page's and a payer's tools' one way in. */
+  cars: Cars;
   /** The in-process queue, when one is in use. */
   inlineQueue: InlineQueue | undefined;
   /** The server's worker pool, when it is built with `background` and QUEUE=inline. */
@@ -349,6 +397,8 @@ export interface Ambaron {
   fakeOwnerMail: FakeOwnerMail | undefined;
   /** Sign-in mail's stand-in, when BUYER_MAIL is "stand-in". Never in production. */
   fakeBuyerMail: FakeBuyerMail | undefined;
+  /** Which way a buyer's alerts go (src/alerts/channel.ts), as the check and the alert run ask it. */
+  channelOf: ChannelOf;
   /**
    * The reader of a dealer's own site, when DEALER_SITE_READER names one (docs/dealers.md,
    * "Reading a dealer's own site"). The reach shown before paying reads dealers' sites with it.
@@ -575,20 +625,21 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   const listingSweep = new ListingSweep({ db, clock });
   const traceSweep = new TraceSweep({ db, clock, keptDays: config.TRACE_KEPT_DAYS });
 
-  // How Ambaron is paid for Plus and the Buying Pass, and how a pass is refunded. Built before the
+  // How Ambaron is paid for a plan and the Buying Pass, and how a pass is refunded. Built before the
   // outbox, which sends a pass's refund through the refunder. Not PAY_ON_BEHALF, which is the
   // agent paying for the buyer.
   const paymentsMode = paymentsFrom(config);
   const fakePayments = paymentsMode === "stand-in" ? new FakePayments() : undefined;
   let payments: PaymentsAdapter | undefined = fakePayments;
   if (paymentsMode === "stripe") {
-    // loadConfig lets PAYMENTS=stripe through only with all four Stripe settings.
-    if (!config.STRIPE_SECRET_KEY || !config.STRIPE_PRICE_PLUS || !config.STRIPE_WEBHOOK_SECRET) {
+    // loadConfig lets PAYMENTS=stripe through only with the Stripe settings that go together.
+    if (!config.STRIPE_SECRET_KEY || !config.STRIPE_WEBHOOK_SECRET) {
       throw new SettingsError("PAYMENTS=stripe needs all of the STRIPE_ settings");
     }
     payments = new StripePayments({
       secretKey: config.STRIPE_SECRET_KEY,
-      pricePlus: config.STRIPE_PRICE_PLUS,
+      // The owner plan's four prices, or none (checkPlanSettings in src/config.ts).
+      planPrices: planPricesFrom(config),
       pricePass: config.STRIPE_PRICE_PASS,
       returnUrl: config.PUBLIC_BASE_URL,
       ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
@@ -626,6 +677,35 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     ...(overrides.recallsLog ? { log: overrides.recallsLog } : {}),
   });
 
+  // The VIN decoder (docs/vehicles.md), in the manner of recalls: vPIC when VIN_DECODER says so,
+  // the stand-in's made-up answers outside production, and nothing in production unless vPIC is
+  // named. loadConfig refuses VIN_DECODER=stand-in in production, and this refuses it again here.
+  const vinSource = vinDecoderFrom(config);
+  if (!overrides.vinDecoder && vinSource === "stand-in" && config.AMBARON_ENV === "production") {
+    throw new SettingsError("production needs VIN_DECODER to be nhtsa or unset");
+  }
+  const fakeVins =
+    !overrides.vinDecoder && vinSource === "stand-in" ? new FakeVinDecoder() : undefined;
+  const vinDecoder: VinDecoder | undefined =
+    overrides.vinDecoder ??
+    (vinSource === "nhtsa"
+      ? new NhtsaVpic({
+          baseUrl: config.VPIC_BASE_URL,
+          ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
+        })
+      : fakeVins);
+  const vins = new VinDesk({
+    decoder: vinDecoder,
+    clock,
+    dailyMax: config.VIN_DECODES_DAILY_MAX,
+    ...(overrides.vinsLog ? { log: overrides.vinsLog } : {}),
+  });
+  // The plan's own limit (`Entitlements.carsMax`: the free plan's, or the cars a paid plan or a
+  // live grant covers when that is more), read in the customer's transaction under its lock.
+  const carsMaxFor: CarsMaxFor =
+    overrides.carsMaxFor ?? ((tx, customerId) => carsMaxOfPlan(tx, customerId, config));
+  const cars = new Cars({ vins, carsMaxFor, clock });
+
   const timerSettings = timerSettingsFrom(config);
   // The ladder of unasked texts while the provider marks a chat as one-sided (docs/alerts.md,
   // rule 13), read by the alert runner and its tool, the check and the timers.
@@ -638,6 +718,14 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   // given after each step of a pass and after each item of a step that waits on a provider once
   // an item, and it never throws into the work.
   const beat = () => tellProgress(() => housekeepingTicker?.beat());
+  // Mail to a buyer, only with BUYER_MAIL set: sign-in codes (the email door, below) and emails to
+  // customers (the outbox), through one sender of its own, never the dealer channel's or the
+  // owner's (docs/account.md, "Signing in by email"; docs/alerts.md, "Alerts by email").
+  const fakeBuyerMail = config.BUYER_MAIL === "stand-in" ? new FakeBuyerMail() : undefined;
+  if (fakeBuyerMail && config.AMBARON_ENV === "production") {
+    throw new SettingsError("production needs BUYER_MAIL to be ses");
+  }
+  const buyerMail = config.BUYER_MAIL === "ses" ? buyerSesFrom(config, overrides) : fakeBuyerMail;
   const outbox = new Outbox({
     onProgress: beat,
     db,
@@ -650,7 +738,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     // News from a dealer's run is held at its claim once the day of its send has had its cap.
     passNewsPerDay: config.PASS_NEWS_PER_DAY,
     photosMinForReal: config.PHOTOS_MIN_FOR_REAL,
-    // A Plus buyer's cards end their facts with the line of red flags.
+    // A paying buyer's cards end their facts with the line of red flags.
     planSettings: config,
     flags: config,
     // The dealer channel asks the Buying Pass this when an email to a dealer is claimed for
@@ -683,6 +771,14 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       });
     },
     shippingFromMiles: config.SHIPPING_FROM_MILES,
+    // Email to customers, through the buyer mail sender (docs/alerts.md, "Alerts by email").
+    customerMail: buyerMail && {
+      mail: buyerMail,
+      baseUrl: config.PUBLIC_BASE_URL,
+      postalAddress: config.ALERT_MAIL_POSTAL_ADDRESS,
+      dailyMax: config.ALERT_MAIL_DAILY_MAX,
+      addressOf: mailAddressOf,
+    },
     // The buyer's tap on the plan of first emails releases the plan, and sends nothing
     // (docs/pass.md, "The plan and the one approval").
     releasePlan: (actionId) => releasePlan(db, actionId),
@@ -741,20 +837,25 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   );
   // Signing in by email, only with BUYER_MAIL set (docs/account.md, "Signing in by email"): its own
   // mail sender, never the dealer channel's or the owner's. Off, the door is off.
-  const fakeBuyerMail = config.BUYER_MAIL === "stand-in" ? new FakeBuyerMail() : undefined;
-  if (fakeBuyerMail && config.AMBARON_ENV === "production") {
-    throw new SettingsError("production needs BUYER_MAIL to be off or ses");
-  }
   const email = emailDoor({
     account,
     vault,
     clock,
-    mail: config.BUYER_MAIL === "ses" ? buyerSesFrom(config, overrides) : fakeBuyerMail,
+    mail: buyerMail,
     dailyMax: config.BUYER_MAIL_DAILY_MAX,
+  });
+  // Which way a buyer's alerts go, one answer for the check and the alert run
+  // (src/alerts/channel.ts): by text to a phone the plan lets Ambaron text, else by email to an
+  // address the web account proved, while email to customers is on.
+  const channelOf = channelDecider({
+    mayText: (customerId) => mayTextFor(customerId),
+    hasPhone: (customerId) => customerScope(db, customerId).run((tx) => hasPhone(tx, customerId)),
+    hasAddress: buyerMail ? (customerId) => hasMailAddress(db, customerId) : undefined,
   });
   // What a search.found event does: code checks the event and the limits, and the alerts
   // model may send one alert or nothing.
   const alerts: AlertRunner = new Alerts({
+    channelOf,
     outbox,
     clock,
     limits: {
@@ -764,7 +865,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       pacing: pacingSettings,
     },
     lateHours: config.CHECK_LATE_HOURS,
-    // A Plus buyer's alert run is shown each car's red flags, so that it can weigh them.
+    // A paying buyer's alert run is shown each car's red flags, so that it can weigh them.
     planSettings: config,
     flags: config,
   });
@@ -785,18 +886,17 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
           ? overrides.standInPublishableKey
           : undefined,
   });
-  // Billing cannot hold the account service, so the plan tools and the gate get one object that
-  // takes the checkout and the ask of the provider from billing and the sign-in link to the
-  // account page, where Plus is managed, from the account service (docs/billing.md, rule 11).
+  // Billing cannot hold the account service, so the plan tool and the gate get one object that
+  // takes the ask of the provider from billing and the sign-in link to the account page, where a
+  // plan is bought and managed, from the account service (docs/billing.md, rule 11).
   const plans: PlanLinks = {
     get connected() {
       return billing.connected;
     },
-    sealedCheckout: (customerId, key) => billing.sealedCheckout(customerId, key),
     hasProviderCustomer: (customerId) => billing.hasProviderCustomer(customerId),
-    overdue: (customerId) => billing.overdue(customerId),
     refresh: (customerId) => billing.refresh(customerId),
     accountLink: (input) => account.accountLink(input),
+    redeemCredit: (customerId, eventId) => billing.redeemCredit(customerId, eventId),
   };
   const deletions = new Deletions({
     db,
@@ -879,6 +979,13 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   // the allowance can hold a text back (docs/billing.md, rule 4).
   const gateDeps = { outbox, clock, config };
   const googleGate = googleConnectGate({ ...gateDeps, db });
+  // Who may text Ambaron (docs/account.md, "Who may text"): `Entitlements.texting`, so a live
+  // Buying Pass, a paid plan or a live grant (a redeemed free quarter), read in the customer's
+  // own scope as every other reader of the plan reads it (src/billing/standing.ts).
+  const mayTextFor =
+    overrides.mayTextFor ??
+    ((customerId: string): Promise<boolean> =>
+      customerScope(db, customerId).run((tx) => textingIn(tx, customerId, config)));
   // The welcome comes after the opt-out words, so "stop" as a first text is not welcomed, and
   // before the allowance, so the first text is welcomed whatever the month's count says.
   const gates: readonly MessageGate[] = overrides.gates ?? [
@@ -907,6 +1014,13 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     // after the pass's end gate, so its question is answered first when it is the text before, and
     // before the allowance, so a buyer past their month's messages can still answer.
     ...(replyAsks ? [replyAskGate({ ...gateDeps, asks: replyAsks })] : []),
+    // The whole-message plan commands ("manage plan", "cancel my subscription" and the rest):
+    // before the members gate, so a buyer whose subscription the provider stopped retrying, who is
+    // stored as Free and so no member, can still reach the page that changes the card or cancels.
+    planCommandsGate({ commands }),
+    // Texting is for members: anyone else gets one fixed line a day and no model, after every
+    // question above has had its answer and before the allowance (src/account/members-gate.ts).
+    membersGate({ ...gateDeps, mayTextFor }),
     allowanceGate({ ...gateDeps, plans, commands }),
   ];
   // A dealer's run (docs/dealers.md, "A dealer's run"): the owner's gate and class desk, and the
@@ -930,6 +1044,13 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   // Every end of a pass records the dealers' closing notes in its own transaction (docs/dealers.md,
   // "The closing note"). Handed to the pass's store here, since it records through the outbox.
   useClosingNotes(closingNoteRecorder({ outbox, channelOn: config.DEALER_EMAIL !== "off" }));
+  // The Buying Pass's free quarter (docs/billing.md, "The free quarter with a Buying Pass"): how
+  // long it runs, how long it can be redeemed, and when its reminder is due.
+  usePassCredits({
+    days: config.PASS_CREDIT_DAYS,
+    months: config.PASS_CREDIT_MONTHS,
+    reminderDays: config.PASS_CREDIT_REMINDER_DAYS,
+  });
   // Housekeeping's sending of the passes' first emails and follow-ups, and "no reply".
   const passSending = new PassSending({
     db,
@@ -984,6 +1105,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     payOnBehalf: config.PAY_ON_BEHALF === "stand-in",
     listings,
     recalls,
+    // The household's cars: add_car, remove_car and list_cars reach them only through this.
+    cars,
     planSettings: config,
     // A dealer's written quotes, stored with code's own check. Only record_quote reaches it, and
     // only a dealer's run is offered that, which nothing starts yet.
@@ -1039,7 +1162,32 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     idle: { askDays: config.IDLE_ASK_DAYS, pauseDays: config.IDLE_PAUSE_DAYS },
     passTimers: { noticeDays: config.PASS_ENDING_NOTICE_DAYS },
     pacing: pacingSettings,
+    channelOf,
   });
+  // Housekeeping's emails to customers (docs/alerts.md, "Alerts by email"), only with buyer mail on.
+  const mailHousekeeping = buyerMail
+    ? new MailHousekeeping({
+        db,
+        clock,
+        outbox,
+        channelOf,
+        idleDays: config.MAIL_IDLE_PAUSE_DAYS,
+        baseUrl: config.PUBLIC_BASE_URL,
+      })
+    : undefined;
+  // A failure is logged in fixed words and leaves the rest of housekeeping to go on: each email is
+  // recorded once under its key, so the next pass does what this one could not.
+  const mailStep = async (what: string, run: () => Promise<number>): Promise<number> => {
+    try {
+      return await run();
+    } catch (error) {
+      const kind = error instanceof Error ? error.constructor.name : typeof error;
+      console.error(
+        `mail: ${what} failed, and the next housekeeping runs it again (${/^\w{1,60}$/.test(kind) ? kind : "Error"})`,
+      );
+      return 0;
+    }
+  };
   const searchCheck = new SearchCheck({
     onProgress: beat,
     db,
@@ -1048,6 +1196,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     recalls,
     settings: config,
     ingest,
+    channelOf,
     ...(overrides.checkPace ? { pace: new RequestPace(overrides.checkPace) } : {}),
   });
   const housekeeping = async () => {
@@ -1093,6 +1242,15 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       released: await outbox.sweepApproved().finally(beat),
       requeued: router ? await router.requeueStale().finally(beat) : 0,
     };
+    // After the checks: a search paused here is not checked again, and its email goes now.
+    if (mailHousekeeping) {
+      await mailStep("pausing the searches whose emails go unread", () =>
+        mailHousekeeping.idlePause(),
+      ).finally(beat);
+      await mailStep("reminding of free quarters about to lapse", () =>
+        mailHousekeeping.creditReminders(),
+      ).finally(beat);
+    }
     // Old sign-ups, links and ended sessions are removed. Nothing waits on this.
     await account.sweep().finally(beat);
     // And the Buying Pass's waitlist rows from the website that have been kept long enough
@@ -1364,6 +1522,76 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     },
   };
 
+  // The links in an email to a customer (docs/alerts.md, "Alerts by email"). The token's mac is
+  // each link's authority; the customer is the one it names.
+  // The website's own searches (docs/searches.md, "The search on the website"), written by the owner.
+  const webSearches = new WebSearches({
+    db,
+    clock,
+    listings,
+    outbox,
+    planSettings: config,
+    mailOn: buyerMail !== undefined,
+  });
+  const mailPages: NonNullable<Parameters<typeof createHttpApp>[0]["mailPages"]> = {
+    followCar: async (token, press) => {
+      const named = readCarToken(vault, token);
+      if (!named) {
+        return undefined;
+      }
+      const now = clock.now();
+      const target = await carTarget(db, { ...named, now });
+      if (target && press) {
+        await markMailActive(db, target.customerId, now);
+      }
+      return target && { pageUrl: target.pageUrl };
+    },
+    readStop: (token) => {
+      const named = readStopToken(vault, token);
+      return named && { forSearch: named.searchId !== null };
+    },
+    stopMail: async (token, what) => {
+      const named = readStopToken(vault, token);
+      if (!named) {
+        return undefined;
+      }
+      const now = clock.now();
+      if (what === "search" && named.searchId !== null) {
+        await stopSearchMail(db, { customerId: named.customerId, searchId: named.searchId, now });
+      } else {
+        await stopAllMail(db, named.customerId, now);
+      }
+      return "stopped";
+    },
+    // The idle pause's Resume (docs/alerts.md, "Alerts by email"): the button resumes the search
+    // the link names, only for the customer it names and only while the one pause it names is the
+    // search's state, and leaves the search's email as it is (resumeIdle).
+    resume: {
+      read: (token) => readResumeToken(vault, token) !== undefined,
+      press: async (token) => {
+        const named = readResumeToken(vault, token);
+        if (!named) {
+          return undefined;
+        }
+        const outcome = await webSearches.resumeIdle(
+          named.customerId,
+          named.searchId,
+          named.pausedAt,
+        );
+        switch (outcome) {
+          case "done":
+            return { status: "resumed" };
+          case "at_limit":
+            return { status: "refused", reason: MAIL_PAGE_WORDS.notResumedLimit };
+          case "not_found":
+            return { status: "refused", reason: MAIL_PAGE_WORDS.notResumedEnded };
+          case "closing":
+            return undefined;
+        }
+      },
+    },
+  };
+
   const http = createHttpApp({
     router,
     approvals,
@@ -1401,8 +1629,13 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     account: {
       account,
       // The account page's plan block and its routes reach the payment provider only through
-      // billing (docs/billing.md, "Managing Plus on the account page").
+      // billing (docs/billing.md, "Managing a plan on the account page").
       plans: billing,
+      // The four "Get" buttons of the owner plan, only while it is on sale (checkPlanSettings in
+      // src/config.ts refuses OWNER_SALES=on in production and without payments).
+      ownerSales: config.OWNER_SALES === "on" && paymentsMode !== "off",
+      // The dollars the checkout's panel names, kept the same as the provider's prices.
+      planSettings: config,
       // "Delete my data" (docs/deletion.md): the page asks whether a buyer may be deleted, and
       // deletes, always for the session's customer. This file is the one that reaches
       // src/deletion/, so the refusal's sentence is handed over from here too.
@@ -1418,6 +1651,21 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       google,
       // Signing in by email (docs/account.md, "Signing in by email"): off unless BUYER_MAIL is set.
       email,
+      // The Cars view (docs/vehicles.md, "The page"), each call in the session's customer's scope.
+      cars: {
+        customers: customerCars(cars, db),
+        // As the Plan view's "Get" buttons: the owner plan on sale, with payments connected.
+        ownerSales:
+          overrides.ownerSales ?? (() => config.OWNER_SALES === "on" && paymentsMode !== "off"),
+        // The line at the limit names the plans only when one holds more than the buyer's limit.
+        mostCarsOnAPlan: Math.max(config.CARS_MAX_OWNER_SMALL, config.CARS_MAX_OWNER_HOUSEHOLD),
+      },
+      // "One step left" is offered only to a buyer who may text (docs/account.md, "Who may text").
+      mayTextFor,
+      // The search page (docs/searches.md, "The search on the website"), written by the owner.
+      searches: webSearches,
+      // A signed-in visit is a sign the customer reads what Ambaron sends (docs/alerts.md).
+      visited: (customerId) => markMailActive(db, customerId, clock.now()),
     },
     waitlist: {
       db,
@@ -1433,6 +1681,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     // The free check (docs/check.md): served only while CHECK is set.
     check: checkHttpFrom(config, overrides, db, vault, () => clock.now()),
     dealerPages: dealerInvitePage,
+    mailPages,
     onDeliveryFailed: (providerRef) => outbox.markUndelivered("linq", providerRef),
     // The pictures a text carried are deleted at Linq once it is delivered or has failed for good.
     onMessageSettled: (providerRef) => outbox.markPicturesDue(providerRef),
@@ -1498,12 +1747,16 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     traceSweep,
     recalls,
     fakeRecalls,
+    vins,
+    fakeVins,
+    cars,
     inlineQueue,
     pool,
     fakes,
     fakeDealerEmail,
     fakeOwnerMail,
     fakeBuyerMail,
+    channelOf,
     siteReader,
     housekeeping,
     timerSweep,

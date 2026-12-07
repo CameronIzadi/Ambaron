@@ -161,7 +161,7 @@ describe("a search just made active", () => {
 describe("a check", () => {
   it("tells onProgress once for each search it checks, and a sign that throws changes nothing", async () => {
     const { h, scope } = await setup();
-    await setPlan(h, scope, "plus");
+    await setPlan(h, scope, "owner_small");
     const ids = [await runningSearch(h, scope), await runningSearch(h, scope)];
     for (const id of ids) {
       await makeDue(h, id);
@@ -922,7 +922,7 @@ describe("a check", () => {
     expect(await alertsHandled(h)).toEqual([]);
   });
 
-  it("holds a free buyer to one checked search, and checks a second on Plus", async () => {
+  it("holds a free buyer to one checked search, and checks a second on a paid plan", async () => {
     const { h, scope } = await setup();
     const oldest = await runningSearch(h, scope);
     h.clock.advanceMinutes(1);
@@ -934,7 +934,7 @@ describe("a check", () => {
     expect(newestAsked(h)[0]?.query.models).toEqual(["CR-V"]);
     // The held one is moved on to its next time all the same.
     expect((await searchRow(h, second))?.checkCount).toBe(1);
-    await setPlan(h, scope, "plus");
+    await setPlan(h, scope, "owner_small");
     await makeDue(h, oldest);
     await makeDue(h, second);
     expect(await checkFor(h).run()).toMatchObject({ checked: 2, held: 0 });
@@ -949,8 +949,8 @@ describe("a check", () => {
     await checkFor(h).run();
     // Sunday's 9:00 in New York is an hour later in UTC.
     expect((await searchRow(h, id))?.nextCheckAt?.toISOString()).toBe("2026-11-01T14:00:00.000Z");
-    // A buyer on Plus who moved to Los Angeles: the plan and the clock are read at the check.
-    await setPlan(h, scope, "plus");
+    // A buyer on a paid plan who moved to Los Angeles: the plan and the clock are read at the check.
+    await setPlan(h, scope, "owner_small");
     await systemRun(h.ambaron.db, (tx) =>
       tx
         .update(customers)
@@ -1083,7 +1083,7 @@ describe("a check", () => {
 
   it("reads the plan and the switch for unasked texts when it claims, not when the pass began", async () => {
     const { h, scope } = await setup();
-    await setPlan(h, scope, "plus");
+    await setPlan(h, scope, "owner_small");
     const first = await runningSearch(h, scope);
     h.clock.advanceMinutes(1);
     const second = await runningSearch(h, scope, { models: ["Civic"] });
@@ -1113,7 +1113,7 @@ describe("a check", () => {
     expect((await searchRow(h, second))?.lastCheckedAt).toBeNull();
 
     // And once the buyer texts stop while the first is asked about, the second is not asked.
-    await setPlan(h, scope, "plus");
+    await setPlan(h, scope, "owner_small");
     fake.search = async (query) => {
       if (query.vins.length === 0) {
         await systemRun(h.ambaron.db, (tx) =>

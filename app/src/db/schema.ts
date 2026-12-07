@@ -43,7 +43,18 @@ export type Trust = "customer" | "third_party" | "system" | "alert" | "dealer";
  * "dealer", as the CHECKs say.
  */
 export type Source = Exclude<Trust, "alert" | "dealer">;
-export type Plan = "free" | "plus";
+/**
+ * What a customer pays for (docs/billing.md, "Plans"). "free" pays nothing; "owner_small" and
+ * "owner_household" are the owner plan for fewer cars and for more (each billed every three months
+ * or yearly, a Stripe price each); "fleet" is for a small business's vehicles, priced in a later
+ * step. A CHECK in drizzle/0057_owner_plans.sql holds the column to these words. The names a
+ * buyer or a visitor reads are in PLAN_NAMES (src/billing/plan-names.ts), never here.
+ */
+export type Plan = "free" | "owner_small" | "owner_household" | "fleet";
+/** Every plan, from the least to the most. */
+export const PLANS: readonly Plan[] = ["free", "owner_small", "owner_household", "fleet"];
+/** A plan that is paid for. */
+export type PaidPlan = Exclude<Plan, "free">;
 export type Channel = "imessage" | "sms";
 /**
  * The texting provider's own word on a conversation's health, as its webhooks and its answers to
@@ -64,7 +75,8 @@ export type ActionKind =
   | "contact.share"
   | "email.send"
   | "refund.make"
-  | "outreach.start";
+  | "outreach.start"
+  | "mail.send";
 export type ActionStatus =
   | "awaiting_approval"
   | "approved"
@@ -118,6 +130,19 @@ export const customers = pgTable("customers", {
    * src/deletion/; the run role may read it and never write it.
    */
   closingAt: ts("closing_at"),
+  /**
+   * When the customer stopped all email from Ambaron but sign-in codes, by the button on an
+   * email's stop page (docs/alerts.md, "Alerts by email"). Null means email goes. Written only by
+   * the owner role, from that page; the run role may read it and never write it.
+   */
+  mailOffAt: ts("mail_off_at"),
+  /**
+   * The customer's last sign of reading their email alerts: a press of a car's link in one, a
+   * visit to the account while signed in, or a change to a search. Opens are never counted.
+   * Read by the idle pause by email (docs/alerts.md, "Alerts by email"). Written only by the
+   * owner role.
+   */
+  mailActiveAt: ts("mail_active_at"),
   createdAt: createdAt(),
 });
 
@@ -890,6 +915,20 @@ export const searches = pgTable(
     failedChecks: integer("failed_checks").notNull().default(0),
     /** When code asked the buyer whether they are still looking. */
     idleAskedAt: ts("idle_asked_at"),
+    /**
+     * When the customer stopped this search's alert email by one click on its stop link
+     * (docs/alerts.md, "Alerts by email"). Null means its alerts may be emailed. Written only by
+     * the owner role, from that page.
+     */
+    mailOffAt: ts("mail_off_at"),
+    /**
+     * When the idle pause by email paused this search (src/alerts/mail-housekeeping.ts), while that
+     * pause is the search's state: its Resume link names this moment and works only for it. Set
+     * only by the owner role with the pause, and cleared by the database whenever the search's
+     * status changes in any other statement (drizzle/0074), so a later resume, pause or end ends
+     * the link.
+     */
+    idlePausedAt: ts("idle_paused_at"),
     createdAt: createdAt(),
     endedAt: ts("ended_at"),
   },
@@ -1014,7 +1053,7 @@ export const listingCalls = pgTable(
     id: id(),
     customerId: uuid("customer_id").references(() => customers.id),
     searchId: uuid("search_id").references(() => searches.id),
-    /** "search" or "price_stats". */
+    /** "search", "price_stats", "dealer_lookup" or "understand". */
     kind: text("kind").notNull(),
     /** The provider's own word for how the call was charged. */
     usageClass: text("usage_class"),
@@ -1062,13 +1101,20 @@ export const billingAccounts = pgTable(
     /** When the subscription's paid period ends, as the provider said when last asked. */
     periodEndsAt: ts("period_ends_at"),
     /**
-     * The provider's id of the last checkout for Plus made for this buyer, and when the provider
-     * said it stops being payable. A new one is made only when this one can no longer be paid, so
-     * a buyer never holds two payable checkouts for Plus, from the page or the chat
-     * (docs/billing.md, "Managing Plus on the account page").
+     * How often the paid subscription is billed, from its item's price when last asked: "quarter"
+     * or "year" (`PlanTerm` in src/billing/prices.ts), or null when the plan is not a paid one.
      */
-    plusCheckoutId: text("plus_checkout_id"),
-    plusCheckoutExpiresAt: ts("plus_checkout_expires_at"),
+    planTerm: text("plan_term"),
+    /**
+     * The provider's id of the last checkout for a plan made for this buyer, when the provider
+     * said it stops being payable, and the provider's price it was made for. A new one is made
+     * only when this one can no longer be paid, or after it has been expired for another price,
+     * so a buyer never holds two payable checkouts for a plan (docs/billing.md, "Managing the plan
+     * on the account page").
+     */
+    planCheckoutId: text("plan_checkout_id"),
+    planCheckoutExpiresAt: ts("plan_checkout_expires_at"),
+    planCheckoutPrice: text("plan_checkout_price"),
     /**
      * The provider's id of the card set-up the card page last made for this buyer, and when its
      * card was given to the subscription. Only this set-up can be applied, once: an earlier one,
