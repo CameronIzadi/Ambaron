@@ -274,7 +274,7 @@ Settled with Cameron before the parallel build started. His words are quoted whe
   - a free Garage: cars, with recall, renewal and value alerts by email;
   - a free watch: one saved search, with alerts by email (his choice: "keep it by email", at about $2 to $4 a year for each free user with a search running);
   - the Buying Pass at $99;
-  - the Garage, Individual at $29 for 90 days or $89 a year, Family at $49 or $149. "Garage", "Owner", "Individual" and "Family" are placeholders, not names (Cameron: "the garage owner & family agent is not actually called that, thats just the literal name, i dont know what to call it as a subcription yet"). Code, tables and routes use neutral words, and every name a visitor reads sits in one wording constant marked as a placeholder;
+  - the Garage, Individual at $29 for 90 days or $89 a year, Family at $49 or $149 (named and repriced on 7 December: "Decisions of 2026-12-07" below). "Garage", "Owner", "Individual" and "Family" were placeholders, not names (Cameron: "the garage owner & family agent is not actually called that, thats just the literal name, i dont know what to call it as a subcription yet"). Code, tables and routes use neutral words, and every name a visitor reads sits in one wording constant marked as a placeholder;
   - a one-off repair job at $12 to $15, with a savings guarantee;
   - small fleets of 5 to 40 light-duty vehicles, at about $299 a month for 15.
 - **Build first, prove after.** Cameron: "Real world proof we leave off until everything is built since it will be easier to test and less costly for me." The build is seven steps in two lanes, about 105 to 127 hours (the table is in the assessment file). Steps 1 (plans, accounts and the Garage base) and 2 (the free check) were started on 6 December as nested sessions.
@@ -297,6 +297,27 @@ Settled with Cameron before the parallel build started. His words are quoted whe
   - **Migrations** are 0065 to 0072. Step 1's 0057 to 0064 go before them in the journal at its merge (board #13).
   - **Not built or not run:** reading a PDF, any real link-preview reader, and any live service.
   - **Wording:** Cameron has not read `output/wording/restructure-step-2-wording-list.md` yet. Nothing is live.
+
+## Decisions of 2026-12-07: plan names and prices
+
+- **The plans are named and priced** (Cameron, 7 December, replacing the placeholders and prices of 6 December).
+  - **Personal:**
+    - **Free**: every account starts here, with the web check of quotes and repair estimates and the basic Garage by email.
+    - **Plus**: 1 or 2 vehicles, $30 every 3 months ("$10/mo") or $90 a year ("save 25%").
+    - **Family**: 3 to 5 vehicles, $50 every 3 months or $150 a year.
+    - His reasons: Plus is "instantly familiar from ChatGPT and Cursor as the standard AI individual upgrade"; Family is "universally understood from Apple, Spotify, and 1Password".
+    - Plus's features, in his words: "blue-bubble texting, autonomous shop calling, recalls, loan/insurance checks".
+  - **Business:**
+    - **Business**: "For fleets of 5–40 vehicles".
+    - **Enterprise**: "Contact us" only, for the first year.
+  - **Buying Pass**: $100 once, for 90 days, and it includes 90 days of Plus. He keeps the name. A later full-deal tier at $200 to $250 would be "Buying Pass Pro".
+- **The pricing page has a Personal | Business tab toggle**, so a consumer sees three plans and no fleet pricing. The Buying Pass stays a separate highlighted card, not mixed in with the subscriptions.
+- **Settled by the lead and told to him; his to overturn:**
+  - **Business is $20 a vehicle a month with a 5-vehicle minimum**, the second of the two forms he gave. The first was $300 a month for up to 15 vehicles and $20 for each one past that. The two agree at 15 vehicles. Pricing per vehicle is how CarAdvise ($4.99 a vehicle) and Fleetio price, and it does not ask a five-truck business for $300.
+  - **Enterprise is "more than 40 vehicles"**, which closes the gap that his 5–40 and 50+ left.
+  - **The free quarter keeps the redeem of 6 December:** 90 days of Plus, started any time within 6 months of buying the pass.
+  - **"Plus" is now the owner plan for 1 or 2 cars.** The $20-a-month Plus of 28 November stays retired.
+- **Where it is built:** step 1 changes the names, prices and settings and adds the tab toggle to the pricing page it already rewrote. The page is shown to him in pictures before it merges.
 
 ## Long distance: in phase 1 since 2026-11-28
 
