@@ -10,4 +10,6 @@ You are a worker in a CARAGENT implementation led by another agent. Follow your 
 - do not commit, switch branches or touch other workers' files unless the brief says to;
 - report in the format it asks for, including anything you did not finish or could not verify.
 
+Before any engineering choice your brief leaves to you, follow the `engineering-research` skill (`.claude/skills/engineering-research/SKILL.md`): research online how successful AI companies and other great companies do it, write down the sources, then decide. Your report says which choice rests on which source, and which rests on nothing found.
+
 When the brief and the repository's CLAUDE.md disagree, the brief wins. If you're blocked, say so in your report instead of working around the brief.
