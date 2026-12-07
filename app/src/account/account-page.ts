@@ -589,7 +589,7 @@ ${failed}<div class="kt-account__planhead">
 ${lines.map((line) => `<p class="kt-account__planline">${escapeHtml(line)}</p>\n`).join("")}</div>
 ${controls.pill}
 </div>
-<div class="kt-account__tiles">
+<div class="kt-account__tiles${texts === "" ? "" : " kt-account__tiles--four"}">
 <div class="kt-account__tile">
 <p class="kt-account__tlabel">Cars</p>
 <p class="kt-account__fig">${figure(plan.carsUsed, plan.carsMax)}</p>

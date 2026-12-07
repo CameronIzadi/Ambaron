@@ -864,10 +864,13 @@ describe("the views as functions of their view", () => {
     expect(texting).toContain(
       '<p class="kt-account__note">Alerts are not counted, and reaching the limit does not stop them.</p>',
     );
+    // Four tiles are laid out two by two, then in one row; three stay in one row.
+    expect(free).toContain('<div class="kt-account__tiles">');
+    expect(texting).toContain('<div class="kt-account__tiles kt-account__tiles--four">');
     // The cars' tile is first, whatever the plan.
     for (const html of [free, texting]) {
       expect(html).toMatch(
-        /<div class="kt-account__tiles">\n<div class="kt-account__tile">\n<p class="kt-account__tlabel">Cars<\/p>/,
+        /<div class="kt-account__tiles( kt-account__tiles--four)?">\n<div class="kt-account__tile">\n<p class="kt-account__tlabel">Cars<\/p>/,
       );
     }
   });

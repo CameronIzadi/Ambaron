@@ -896,12 +896,22 @@ html {
 
 /* ---------- from 640px: the tiles side by side, the rows in columns ---------- */
 @media (min-width: 640px) {
+  /* Three tiles in a row; four (a plan with texting) two by two here, in one row from 1200px. */
   .kt-account__tiles {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
   .kt-account__tile + .kt-account__tile {
     border-top: 0;
     border-left: 1px solid var(--line);
+  }
+  .kt-account__tiles--four {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .kt-account__tiles--four .kt-account__tile:nth-child(odd) {
+    border-left: 0;
+  }
+  .kt-account__tiles--four .kt-account__tile:nth-child(n + 3) {
+    border-top: 1px solid var(--line);
   }
   .kt-account__switchrow {
     grid-template-columns: minmax(0, 1fr) auto;
@@ -928,6 +938,19 @@ html {
   .kt-account__way > .kt-account__actform > .btn {
     grid-column: auto;
     justify-self: end;
+  }
+}
+
+/* ---------- from 1200px: the four tiles in one row ---------- */
+@media (min-width: 1200px) {
+  .kt-account__tiles--four {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .kt-account__tiles--four .kt-account__tile:nth-child(n + 2) {
+    border-left: 1px solid var(--line);
+  }
+  .kt-account__tiles--four .kt-account__tile:nth-child(n + 3) {
+    border-top: 0;
   }
 }
 
