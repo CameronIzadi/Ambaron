@@ -360,6 +360,32 @@ Settled with Cameron before the parallel build started. His words are quoted whe
   - **Not run:** Stripe, SES, vPIC and the listings provider have not met this code. One test-mode checkout should confirm that Stripe echoes Checkout Session metadata (H4) before launch.
   - **Wording:** Cameron has not read `output/wording/restructure-step-1-wording-list.md` whole yet. Nothing is live.
   - **Seen and not changed:** on a phone, the account page shows a pale strip under the footer. It was already there in the account page merged on 4 December.
+- **Step 1's wording pass is merged, with the pass's 90 days of Plus usable as a credit at a plan's checkout** (Cameron, 7 December, on the pictures and the wording list after his five-point review: "yes merge"). It is pull request 53, a merge commit that keeps the piece's commits; `main` and `agent-build` are `9994cd31` on GitHub.
+  - **What it is:**
+    - plain US English on the account pages, the alert emails, the plan texts, the pricing page and the policy drafts;
+    - the 90 days of Plus either started on their own or set aside as a one-time coupon off a plan checkout's first bill, with starting them cancelling a held checkout so one credit is never used twice;
+    - the pricing page's billing switch, with Plus as the featured plan;
+    - one solid button on the account's Plan view;
+    - the lapse reminder email's button;
+    - back-to-Free texts that say what still runs.
+  - **Migration** 0075. The next free number is 0076.
+  - **His five points of 7 December, and what was done** (each checked against the page first, on his "dont just take my input as truth"):
+    - the Plan view has one solid button;
+    - Plus is featured;
+    - the reminder email has the button;
+    - the sticky bars he saw were full-page screenshot artifacts, and the real pages were right;
+    - the tagline "The AI advocate for car buyers." is not changed. It is decided once, site-wide, with the home page's words in step 6.
+  - **Checks:**
+    - The whole check passed on the merge commit (`9994cd31`: 4,975 passed, 47 skipped; the branch alone had passed with 4,999 before the Inngest tests left `agent-build`).
+    - Real PostgreSQL passed on `17792485`: 4,985 passed. No query changed after it.
+    - One Sol pass and one fix round, on the credit and the back-to-Free texts. The credit's six findings are known limits in `app/docs/billing.md`.
+    - The real model, on 59a, 25, 26 and 27, for $0.09: all right.
+  - **The lead's defaults he did not change:**
+    - the switch opens on "Every 3 months";
+    - moving from the 90 days to Family charges Family in full, and the 90 days keep running.
+  - **Owed:**
+    - the postal address in the alert emails is the placeholder "100 Example Street" until he gives a real one, and no email goes to a real person before then;
+    - one Stripe test-mode checkout, for the metadata echo (H4) and the coupon.
 
 ## Long distance: in phase 1 since 2026-11-28
 
