@@ -41,7 +41,7 @@ export interface PlanFacts {
   credit: BuyerCredit;
   /** The dollars of each owner plan and term, from the settings kept the same as the provider's prices. */
   prices: Readonly<Record<OwnerPlan, Readonly<Record<PlanTerm, number>>>>;
-  /** The buyer's cars and the most the plan keeps: none are kept until the Garage's cars are built. */
+  /** The buyer's cars and the most the plan keeps: the household's cars. */
   carsUsed: number;
   carsMax: number;
   /** Whether the buyer may text Ambaron (a paid plan, a grant or a live Buying Pass). */
@@ -148,7 +148,7 @@ export async function readAccountView(
       grantEndsAt,
       credit: await readBuyerCredit(tx, input.customerId),
       prices,
-      // No table of the buyer's cars exists yet: the Garage's cars come with the next piece.
+      // No table of the buyer's cars exists yet: the household's cars come with the next piece.
       carsUsed: 0,
       carsMax: allowed.carsMax,
       texting: allowed.texting,

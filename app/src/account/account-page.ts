@@ -268,7 +268,7 @@ function checksADay(count: number): string {
 }
 
 /**
- * The plan's one line, from its own limits and its price: "$29 every 3 months. Up to five saved
+ * The plan's one line, from its own limits and its price: "$30 every 3 months. Up to five saved
  * searches, checked twice a day" for a plan paid for, the limits alone otherwise.
  */
 function planLine(plan: PlanFacts, term: PlanBilling["term"]): string {

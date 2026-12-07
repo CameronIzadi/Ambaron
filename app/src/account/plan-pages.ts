@@ -48,7 +48,7 @@ ${actions(BACK)}`,
 }
 
 /**
- * What the checkout panel says of the plan and its price: "$29 every 3 months" or "$89 a year",
+ * What the checkout panel says of the plan and its price: "$30 every 3 months" or "$90 a year",
  * then, for a checkout whose first payment waits for the end of a granted plan, when it is taken;
  * or, for a checkout of a larger plan during a grant (`chargedDuringGrant`), that the grant does not
  * cover it and the first payment is taken at once.

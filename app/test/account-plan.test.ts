@@ -576,7 +576,7 @@ describe("a plan's checkout", () => {
       form({ form: token, plan: "owner_small", term: "year" }, { cookie }),
     );
     expect(lead(await atOnce.text())).toBe(
-      "$89 a year. You pay on Stripe&#39;s page, and you can cancel on your account page.",
+      "$90 a year. You pay on Stripe&#39;s page, and you can cancel on your account page.",
     );
   });
 
@@ -591,7 +591,7 @@ describe("a plan's checkout", () => {
     );
     expect(response.status).toBe(200);
     expect(lead(await response.text())).toBe(
-      `$49 every 3 months. Your free quarter from the Buying Pass covers ${planName("owner_small")} only, so your first payment is taken when you pay. You pay on Stripe&#39;s page, and you can cancel on your account page.`,
+      `$50 every 3 months. Your free quarter from the Buying Pass covers ${planName("owner_small")} only, so your first payment is taken when you pay. You pay on Stripe&#39;s page, and you can cancel on your account page.`,
     );
   });
 
