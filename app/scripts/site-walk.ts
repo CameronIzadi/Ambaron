@@ -109,7 +109,7 @@ import { renderApprovalPage, renderResultPage } from "../src/approvals/page.js";
 import { passWaitlistLimitPage, passWaitlistOpenPage } from "../src/billing/pass-waitlist-pages.js";
 import { FakePayments, PaymentsError, type StandInPresent } from "../src/billing/payments.js";
 import { loadConfig } from "../src/config.js";
-import { passes } from "../src/db/schema/pass.js";
+import { passCredits, passes } from "../src/db/schema/pass.js";
 import { customerIdentities, searches, webSessions } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
 import { ensureDealer, makeInvite } from "../src/dealers/directory.js";
@@ -949,6 +949,35 @@ async function giveSearches(buyer: Buyer, cars: [make: string, model: string][])
 }
 
 /**
+ * A Buying Pass of this buyer's that ended unbought and left its 90 days of Plus, lapsing in six
+ * months, written as the owner: a pass is bought through a texted checkout, which the walk does not
+ * reach over HTTP.
+ */
+async function giveCredit(buyer: Buyer): Promise<void> {
+  const customerId = await customerIdOf(buyer);
+  await systemRun(ambaron.db, async (tx) => {
+    const [pass] = await tx
+      .insert(passes)
+      .values({
+        customerId,
+        provider: "stand-in",
+        providerSessionId: `cs_test_walk_credit_${buyer.n}`,
+        offeredAt: new Date(),
+        status: "ended",
+        endReason: "checkout_expired",
+        endedAt: new Date(),
+      })
+      .returning({ id: passes.id });
+    await tx.insert(passCredits).values({
+      customerId,
+      passId: String(pass?.id),
+      grantedAt: new Date(),
+      lapsesAt: new Date(Date.now() + 182 * DAY_MS),
+    });
+  });
+}
+
+/**
  * A subscription for this buyer, the way a browser reaches one: the stand-in provider told it has
  * this customer with no subscription (one it was told nothing of is one it cannot answer for, and
  * nothing is sold then), the plan card's own "Get" form for the plan, which makes the checkout, then the
@@ -960,6 +989,7 @@ async function subscribe(
   cookie: Cookie,
   state: Pick<StandInPresent, "plan" | "status" | "term"> & { endsAtPeriodEnd?: boolean },
 ): Promise<void> {
+  const chosen = state.plan === "owner_household" ? "owner_household" : "owner_small";
   const sent = cookieHeader(cookie);
   const plan = await (await call("/account", { cookie: sent })).text();
   const token = /name="form" value="([^"]+)"/.exec(plan)?.[1];
@@ -973,7 +1003,7 @@ async function subscribe(
   });
   const made = payments.checkouts.length;
   const asked = await call("/account/plan/checkout", {
-    form: { form: token, plan: "owner_small", term: "quarter" },
+    form: { form: token, plan: chosen, term: state.term ?? "quarter" },
     cookie: sent,
   });
   await asked.text();
@@ -1045,6 +1075,27 @@ async function accountStates(first: AccountState): Promise<Walk["account"]> {
   );
   await add("stopped", "Free, where the provider has stopped retrying a payment", (buyer, cookie) =>
     subscribe(buyer, cookie, { plan: "free", status: "unpaid" }),
+  );
+  await add("credit", "Free, with a Buying Pass's 90 days of Plus not yet used", async (buyer) => {
+    await giveCredit(buyer);
+    // The stand-in answers for this customer, with no subscription, so a "Get" press makes a checkout.
+    payments.present.set(FakePayments.customerIdFor(await customerIdOf(buyer)), {
+      plan: "free",
+      status: "none",
+      providerSubscriptionId: null,
+    });
+  });
+  await add(
+    "family",
+    "Family every 3 months, its first bill taken off by a Buying Pass's credit",
+    async (buyer, cookie) => {
+      await giveCredit(buyer);
+      await subscribe(buyer, cookie, {
+        plan: "owner_household",
+        term: "quarter",
+        status: "active",
+      });
+    },
   );
   await add("google", "Free, with a Google account connected", async (_buyer, cookie) => {
     const ended = await googleWalk("/auth/google/start?for=connect", cookie);
