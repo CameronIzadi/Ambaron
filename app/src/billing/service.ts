@@ -10,14 +10,14 @@ import { idempotencyKey } from "../core/ids.js";
 import { eachWithProgress } from "../core/progress.js";
 import type { Db, Tx } from "../db/client.js";
 import { ensureCustomerConversation } from "../db/queries.js";
-import { customerScope, systemRun } from "../db/scope.js";
+import { customerScope } from "../db/scope.js";
 import type { Vault } from "../secrets/vault.js";
 import type { PlanSettings } from "./entitlements.js";
 import {
   type CreditDeps,
   type CreditRedeemed,
-  creditForCheckout,
-  heldCredit,
+  creditForCheckoutOf,
+  heldCreditOf,
   redeemPassCredit,
   settleCheckoutCredits,
   settleCheckoutRead,
@@ -518,7 +518,7 @@ export class Billing implements BillingEvents, Omit<PlanLinks, "accountLink">, P
       };
     }
     const stored = await storedPlanBilling(this.deps.db, { customerId, provider: payments.name });
-    const held = await systemRun(this.deps.db, (tx) => heldCredit(tx, customerId));
+    const held = await heldCreditOf(this.deps.db, customerId);
     return {
       connected: true,
       ...stored,
@@ -653,8 +653,8 @@ export class Billing implements BillingEvents, Omit<PlanLinks, "accountLink">, P
     }
     let stored: Awaited<ReturnType<typeof storedPlanCheckout>>;
     let trialEnd: Date | undefined;
-    let held: Awaited<ReturnType<typeof heldCredit>>;
-    let wanted: Awaited<ReturnType<typeof creditForCheckout>>;
+    let held: Awaited<ReturnType<typeof heldCreditOf>>;
+    let wanted: Awaited<ReturnType<typeof creditForCheckoutOf>>;
     try {
       stored = await storedPlanCheckout(this.deps.db, target);
       // Only the plan the grant covers waits for the grant's end: a checkout for the larger plan
@@ -663,10 +663,8 @@ export class Billing implements BillingEvents, Omit<PlanLinks, "accountLink">, P
       // The Buying Pass credit set aside for a checkout, and the one this checkout would carry: none
       // beside a trial, since Stripe's pages differ on whether a `once` coupon is used by the
       // trial's $0 invoice (output/research/credit-toward-family.md).
-      held = await systemRun(this.deps.db, (tx) => heldCredit(tx, customerId));
-      wanted = trialEnd
-        ? undefined
-        : await systemRun(this.deps.db, (tx) => creditForCheckout(tx, customerId));
+      held = await heldCreditOf(this.deps.db, customerId);
+      wanted = trialEnd ? undefined : await creditForCheckoutOf(this.deps.db, customerId);
     } catch {
       return failed("the stored checkout or grant could not be read");
     }

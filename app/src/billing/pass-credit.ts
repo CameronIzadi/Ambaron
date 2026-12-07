@@ -809,6 +809,19 @@ export async function creditForCheckout(
   };
 }
 
+/** `heldCredit`, read as the owner in a transaction of its own, for the billing service. */
+export function heldCreditOf(db: Db, customerId: string): ReturnType<typeof heldCredit> {
+  return systemRun(db, (tx) => heldCredit(tx, customerId));
+}
+
+/** `creditForCheckout`, read as the owner in a transaction of its own, for the billing service. */
+export function creditForCheckoutOf(
+  db: Db,
+  customerId: string,
+): ReturnType<typeof creditForCheckout> {
+  return systemRun(db, (tx) => creditForCheckout(tx, customerId));
+}
+
 /** What one read of a plan checkout did to the credit set aside for it. */
 export type CheckoutSettled = "used" | "cleared" | "open" | "none";
 
