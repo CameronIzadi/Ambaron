@@ -85,8 +85,8 @@ describe("the figures a setting decides", () => {
     const pricing = await read("/pricing");
     for (const figure of [
       // The month leads, to the nearest dollar, and the saving is worked out: 95 against 4 x 31.
-      `${planName("owner_small")} For one to three vehicles $10 /month billed $31 every 3 months, or $95 a year (save 23%)`,
-      `${planName("owner_household")} For four to seven vehicles $18 /month billed $55 every 3 months, or $160 a year (save 27%)`,
+      `${planName("owner_small")} For one to three vehicles $31 / 3 months $95 / year`,
+      `${planName("owner_household")} For four to seven vehicles $55 / 3 months $160 / year`,
       `${planName("fleet")} For fleets of 6–35 vehicles $23 /vehicle/month 6-vehicle minimum`,
       "Up to 35 vehicles",
       "Enterprise More than 35 vehicles",
@@ -169,10 +169,10 @@ describe("the figures a setting decides", () => {
     const site = await siteWith(undefined);
     const pricing = words(await site.read("/pricing"));
     expect(pricing).toContain(
-      `$${Math.round(defaults.OWNER_SMALL_QUARTER_DOLLARS / 3)} /month billed $${defaults.OWNER_SMALL_QUARTER_DOLLARS} every 3 months, or $${defaults.OWNER_SMALL_YEAR_DOLLARS} a year`,
+      `$${defaults.OWNER_SMALL_QUARTER_DOLLARS} / 3 months $${defaults.OWNER_SMALL_YEAR_DOLLARS} / year`,
     );
     expect(pricing).toContain(
-      `$${Math.round(defaults.OWNER_HOUSEHOLD_QUARTER_DOLLARS / 3)} /month billed $${defaults.OWNER_HOUSEHOLD_QUARTER_DOLLARS} every 3 months, or $${defaults.OWNER_HOUSEHOLD_YEAR_DOLLARS} a year`,
+      `$${defaults.OWNER_HOUSEHOLD_QUARTER_DOLLARS} / 3 months $${defaults.OWNER_HOUSEHOLD_YEAR_DOLLARS} / year`,
     );
     expect(pricing).toContain(
       `$${defaults.FLEET_VEHICLE_MONTH_DOLLARS} /vehicle/month ${defaults.FLEET_VEHICLES_MIN}-vehicle minimum`,

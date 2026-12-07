@@ -8,10 +8,9 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { siteAssets } from "../src/site/assets.js";
 import {
-  billedLine,
-  monthOfQuarter,
   pricingFlags,
   pricingPage,
+  yearSaveWords,
   yearSavingPercent,
 } from "../src/site/pricing.js";
 import { carsRange, defaultSiteSettings, type SiteSettings } from "../src/site/settings.js";
@@ -111,6 +110,89 @@ describe("the tabs", () => {
   });
 });
 
+describe("the billing switch", () => {
+  it("is a radio group named Billing period, inside the Personal panel only, Every 3 months first", () => {
+    const html = pricingPage();
+    const personal = panel(html, "personal");
+    expect(personal).toContain(
+      '<div class="kt-pricing__period" role="radiogroup" aria-label="Billing period">\n' +
+        '          <button class="kt-pricing__period-opt" type="button" role="radio" aria-checked="true" tabindex="0" data-period="quarter">Every 3 months</button>\n' +
+        '          <button class="kt-pricing__period-opt" type="button" role="radio" aria-checked="false" tabindex="-1" data-period="year">Yearly <span class="kt-pricing__save">save 25%</span></button>\n' +
+        "        </div>",
+    );
+    // Above the cards, and nowhere on Business.
+    expect(personal.indexOf("kt-pricing__period")).toBeLessThan(personal.indexOf('id="plan-free"'));
+    expect(panel(html, "business")).not.toContain("kt-pricing__period");
+    expect(html.match(/role="radiogroup"/g)).toHaveLength(1);
+  });
+
+  it("has each paid card carry both billed figures, with no figure a month anywhere", () => {
+    const html = pricingPage();
+    const card = (id: string) => {
+      const start = html.indexOf(`aria-labelledby="${id}"`);
+      return html.slice(start, html.indexOf("</article>", start));
+    };
+    for (const [id, quarter, year] of [
+      ["plan-small", "$30", "$90"],
+      ["plan-household", "$50", "$150"],
+    ] as const) {
+      expect(card(id), id).toContain(
+        `<p class="kt-pricing__price"><span class="kt-pricing__per" data-period="quarter"><span class="kt-pricing__fig">${quarter}</span> <span class="kt-pricing__unit">/ 3 months</span></span> <span class="kt-pricing__per" data-period="year"><span class="kt-pricing__fig">${year}</span> <span class="kt-pricing__unit">/ year</span></span></p>`,
+      );
+    }
+    // Free is the same in both states.
+    expect(card("plan-free")).toContain(
+      '<p class="kt-pricing__price"><span class="kt-pricing__fig">$0</span></p>',
+    );
+    const personal = words(panel(html, "personal"));
+    expect(personal).not.toMatch(/\/month|\/mo\b|a month billed|\$10\b|\$17\b/);
+    // The table states both periods, with no script needed.
+    expect(personal).toContain("Plus $30 every 3 months or $90 a year");
+    expect(personal).toContain("Family $50 every 3 months or $150 a year");
+  });
+
+  it("is drawn only with script, which hides the other figure; with none both figures show", () => {
+    expect(CSS).toMatch(/^\.kt-pricing__period \{\s*display: none;\s*\}/m);
+    const blocks = [...CSS.matchAll(/@media \(scripting: enabled\) \{([\s\S]*?)\n\}/g)].map(
+      (m) => m[1],
+    );
+    const enabled = blocks.find((b) => b?.includes("kt-pricing__period")) ?? "";
+    expect(enabled).toMatch(/\.kt-pricing__period \{\s*display: flex;/);
+    expect(enabled).toContain(
+      '#personal:not([data-period="year"]) .kt-pricing__per[data-period="year"],\n' +
+        '  #personal[data-period="year"] .kt-pricing__per[data-period="quarter"] {\n' +
+        "    display: none;",
+    );
+    // No hidden attribute, so a page with no script shows both.
+    expect(pricingPage()).not.toMatch(/\shidden[\s>=]/);
+  });
+
+  it("is run by the site's one script as a WAI-ARIA radio group that only marks the panel", () => {
+    const block = SCRIPT.slice(
+      SCRIPT.indexOf("The Personal panel's billing switch"),
+      SCRIPT.indexOf("The free check's form"),
+    );
+    expect(block).toContain('document.querySelector(".kt-pricing__period")');
+    for (const key of [
+      '"ArrowRight"',
+      '"ArrowLeft"',
+      '"ArrowDown"',
+      '"ArrowUp"',
+      '"Home"',
+      '"End"',
+    ]) {
+      expect(block, key).toContain(key);
+    }
+    expect(block).toContain('option.setAttribute("aria-checked", on ? "true" : "false")');
+    expect(block).toContain('panel.dataset.period = "year"');
+    // Not in the address, not remembered, never a style attribute, never a field.
+    expect(block).not.toMatch(
+      /history\.|location|localStorage|sessionStorage|cookie|\.value\b|\.checked\b/,
+    );
+    expect(block).not.toMatch(/setAttribute\(\s*["']style/);
+  });
+});
+
 describe("the Business panel", () => {
   it("states the fleet plan's price per vehicle and its range, and Enterprise past the largest fleet", () => {
     const text = words(panel(pricingPage(WITH_SUPPORT), "business"));
@@ -167,8 +249,8 @@ describe("the page's words", () => {
     const text = words(mainOf(pricingPage()));
     for (const line of [
       "Free For checking a quote and keeping your vehicles $0",
-      "Plus For one or two vehicles $10 /month",
-      "Family For three to five vehicles $17 /month",
+      "Plus For one or two vehicles $30 / 3 months $90 / year",
+      "Family For three to five vehicles $50 / 3 months $150 / year",
       "Text Ambaron from any phone, 150 texts a month",
       "Calls repair shops for competing quotes",
       "Recall parts checks and booking",
@@ -184,21 +266,33 @@ describe("the page's words", () => {
 });
 
 describe("the figures worked out from the settings", () => {
-  it("lead with the month, to the nearest dollar", () => {
-    expect(monthOfQuarter(30)).toBe("$10");
-    expect(monthOfQuarter(50)).toBe("$17");
-    expect(monthOfQuarter(31)).toBe("$10");
-    expect(monthOfQuarter(1)).toBe("$0");
-  });
-
   it("name a year's saving against four quarters as a whole percentage, and none when there is none", () => {
     expect(yearSavingPercent(30, 90)).toBe(25);
     expect(yearSavingPercent(50, 150)).toBe(25);
     expect(yearSavingPercent(31, 95)).toBe(23);
     expect(yearSavingPercent(30, 120)).toBe(0);
     expect(yearSavingPercent(30, 130)).toBe(0);
-    expect(billedLine(30, 90)).toBe("billed $30 every 3 months, or $90 a year (save 25%)");
-    expect(billedLine(30, 120)).toBe("billed $30 every 3 months, or $120 a year");
+  });
+
+  it("put one saving on the switch: the same for both plans, the most when they differ, none at all", () => {
+    expect(yearSaveWords(defaultSiteSettings())).toBe("save 25%");
+    expect(
+      yearSaveWords({
+        ...defaultSiteSettings(),
+        OWNER_SMALL_YEAR_DOLLARS: 95,
+        OWNER_HOUSEHOLD_YEAR_DOLLARS: 140,
+      }),
+    ).toBe("save up to 30%");
+    const none = {
+      ...defaultSiteSettings(),
+      OWNER_SMALL_YEAR_DOLLARS: 120,
+      OWNER_HOUSEHOLD_YEAR_DOLLARS: 200,
+    };
+    expect(yearSaveWords(none)).toBe("");
+    expect(pricingFlags(none)["year-saves"]).toBe(false);
+    const html = pricingPage(none);
+    expect(html).toContain('data-period="year">Yearly</button>');
+    expect(html).not.toContain("kt-pricing__save");
   });
 
   it("say the cars a plan is for from the first it covers to the most", () => {

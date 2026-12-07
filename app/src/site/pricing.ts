@@ -10,7 +10,9 @@
 // card draws a button.
 //
 // The toggle is the site's one script's (site/js/site.js); with no script both panels show one after
-// the other, each under its own heading (site/css/pricing.css).
+// the other, each under its own heading (site/css/pricing.css). The Personal panel's billing switch,
+// Every 3 months | Yearly, is the same script's: each paid card carries both billed figures, and the
+// switch shows one; with no script the switch is not drawn and both figures show.
 
 import { ownerPlanNames, PLAN_NAMES } from "../billing/plan-names.js";
 import { sitePage } from "./layout.js";
@@ -69,14 +71,6 @@ function monthsWords(months: number): string {
 }
 
 /**
- * A quarterly price as a month, to the nearest whole dollar, as the card's large figure: $30 is
- * "$10", $50 is "$17" (Claude's Pro card shows $200 a year as "$17" a month the same way).
- */
-export function monthOfQuarter(quarter: number): string {
-  return dollars(Math.round(quarter / 3));
-}
-
-/**
  * What a year saves against four quarters, as a whole percentage, or 0 when it saves nothing:
  * $90 against 4 x $30 is 25.
  */
@@ -85,13 +79,25 @@ export function yearSavingPercent(quarter: number, year: number): number {
   return Math.max(saved, 0);
 }
 
-/** The line under the card's figure: "billed $30 every 3 months, or $90 a year (save 25%)". */
-export function billedLine(quarter: number, year: number): string {
-  const saved = yearSavingPercent(quarter, year);
-  const line = `billed ${dollars(quarter)} every 3 months, or ${dollars(year)} a year`;
-  return saved > 0 ? `${line} (save ${saved}%)` : line;
+/**
+ * The quiet words inside the switch's "Yearly": "save 25%" when both plans save the same, "save up
+ * to 27%" when they differ (Google One's "Save up to 16%"), and nothing when neither saves.
+ */
+export function yearSaveWords(settings: SiteSettings): string {
+  const small = yearSavingPercent(
+    settings.OWNER_SMALL_QUARTER_DOLLARS,
+    settings.OWNER_SMALL_YEAR_DOLLARS,
+  );
+  const household = yearSavingPercent(
+    settings.OWNER_HOUSEHOLD_QUARTER_DOLLARS,
+    settings.OWNER_HOUSEHOLD_YEAR_DOLLARS,
+  );
+  const most = Math.max(small, household);
+  if (most === 0) {
+    return "";
+  }
+  return small === household ? `save ${most}%` : `save up to ${most}%`;
 }
-
 /** The fleets the Business card is for: "5–40". */
 function fleetRange(min: number, max: number): string {
   return min === max ? max.toLocaleString("en-US") : `${min}–${max}`;
@@ -113,18 +119,13 @@ export function pricingWords(settings: SiteSettings): Readonly<Record<string, st
     "small-name": PLAN_NAMES.plans.owner_small,
     "household-name": PLAN_NAMES.plans.owner_household,
     "fleet-name": fleetName,
-    "small-month": monthOfQuarter(settings.OWNER_SMALL_QUARTER_DOLLARS),
-    "household-month": monthOfQuarter(settings.OWNER_HOUSEHOLD_QUARTER_DOLLARS),
-    "small-billed": billedLine(
-      settings.OWNER_SMALL_QUARTER_DOLLARS,
-      settings.OWNER_SMALL_YEAR_DOLLARS,
-    ),
-    "household-billed": billedLine(
-      settings.OWNER_HOUSEHOLD_QUARTER_DOLLARS,
-      settings.OWNER_HOUSEHOLD_YEAR_DOLLARS,
-    ),
+    // The billed figures with their period, both in the page; the billing switch (site/js/site.js)
+    // shows one with script on. No figure a month.
     "small-quarter": dollars(settings.OWNER_SMALL_QUARTER_DOLLARS),
     "household-quarter": dollars(settings.OWNER_HOUSEHOLD_QUARTER_DOLLARS),
+    "small-year": dollars(settings.OWNER_SMALL_YEAR_DOLLARS),
+    "household-year": dollars(settings.OWNER_HOUSEHOLD_YEAR_DOLLARS),
+    "year-save": yearSaveWords(settings),
     "free-cars": sentenceStart(carsWords(settings.CARS_MAX_FREE)),
     "small-cars": carsRange(1, settings.CARS_MAX_OWNER_SMALL),
     "household-cars": carsRange(
@@ -176,6 +177,7 @@ export function pricingFlags(settings: SiteSettings): Readonly<Record<string, bo
     "fleet-contact": !fleetSales && contact,
     contact,
     "free-garage": settings.CARS_MAX_FREE > 0,
+    "year-saves": yearSaveWords(settings) !== "",
   };
 }
 

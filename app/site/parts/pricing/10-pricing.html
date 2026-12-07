@@ -21,6 +21,12 @@
     <div class="wrap">
       <div class="kt-pricing__in">
         <h2 class="h2 kt-pricing__panel-h" id="personal-h">For you and your household</h2>
+        <div class="kt-pricing__period" role="radiogroup" aria-label="Billing period">
+          <!-- biome-ignore lint/a11y/useSemanticElements: radio buttons, not inputs, so the script never reads a form field (docs/site.md) -->
+          <button class="kt-pricing__period-opt" type="button" role="radio" aria-checked="true" tabindex="0" data-period="quarter">Every 3 months</button>
+          <!-- biome-ignore lint/a11y/useSemanticElements: as above -->
+          <button class="kt-pricing__period-opt" type="button" role="radio" aria-checked="false" tabindex="-1" data-period="year">Yearly{{#year-saves}} <span class="kt-pricing__save">{{year-save}}</span>{{/year-saves}}</button>
+        </div>
         <div class="kt-pricing__row rv">
           <article class="kt-pricing__plan" aria-labelledby="plan-free">
             <svg class="kt-pricing__mark" viewBox="0 0 48 48" width="48" height="48" aria-hidden="true" focusable="false"><path d="M6 34h36M15 34a9 9 0 0 1 18 0"/></svg>
@@ -45,7 +51,7 @@
               <h2 class="kt-pricing__plan-name" id="plan-small">{{small-name}}</h2>
               <p class="kt-pricing__plan-who">For {{small-cars}}</p>
             </div>
-            <p class="kt-pricing__price"><span class="kt-pricing__fig">{{small-month}}</span> <span class="kt-pricing__unit">/month</span> <span class="kt-pricing__alt">{{small-billed}}</span></p>
+            <p class="kt-pricing__price"><span class="kt-pricing__per" data-period="quarter"><span class="kt-pricing__fig">{{small-quarter}}</span> <span class="kt-pricing__unit">/ 3 months</span></span> <span class="kt-pricing__per" data-period="year"><span class="kt-pricing__fig">{{small-year}}</span> <span class="kt-pricing__unit">/ year</span></span></p>
             <div class="kt-pricing__act">{{#owner-sales}}<a class="btn btn--line btn--lg btn--block" href="@@href:signup@@">Get started</a>{{/owner-sales}}</div>
             <ul class="kt-pricing__list">
               <li class="kt-pricing__list-lead"><span class="kt-pricing__more" aria-hidden="true"></span><span>Everything in Free, plus</span></li>
@@ -63,7 +69,7 @@
               <h2 class="kt-pricing__plan-name" id="plan-household">{{household-name}}</h2>
               <p class="kt-pricing__plan-who">For {{household-cars}}</p>
             </div>
-            <p class="kt-pricing__price"><span class="kt-pricing__fig">{{household-month}}</span> <span class="kt-pricing__unit">/month</span> <span class="kt-pricing__alt">{{household-billed}}</span></p>
+            <p class="kt-pricing__price"><span class="kt-pricing__per" data-period="quarter"><span class="kt-pricing__fig">{{household-quarter}}</span> <span class="kt-pricing__unit">/ 3 months</span></span> <span class="kt-pricing__per" data-period="year"><span class="kt-pricing__fig">{{household-year}}</span> <span class="kt-pricing__unit">/ year</span></span></p>
             <div class="kt-pricing__act">{{#owner-sales}}<a class="btn btn--lg btn--block" href="@@href:signup@@">Get started</a>{{/owner-sales}}</div>
             <ul class="kt-pricing__list">
               <li class="kt-pricing__list-lead"><span class="kt-pricing__more" aria-hidden="true"></span><span>Everything in {{small-name}}, for {{household-cars}}</span></li>
@@ -117,7 +123,7 @@
             <caption class="sr">What Free, {{small-name}} and {{household-name}} include</caption>
             <colgroup><col class="kt-pricing__c1"><col class="kt-pricing__cv"><col class="kt-pricing__cv"><col class="kt-pricing__cv"></colgroup>
             <thead>
-              <tr><th scope="col"><span class="sr">Feature</span></th><th scope="col"><span class="kt-pricing__th-name">Free</span> <span class="kt-pricing__th-price">$0</span></th><th scope="col"><span class="kt-pricing__th-name">{{small-name}}</span> <span class="kt-pricing__th-price">{{small-quarter}} every 3 months</span></th><th scope="col"><span class="kt-pricing__th-name">{{household-name}}</span> <span class="kt-pricing__th-price">{{household-quarter}} every 3 months</span></th></tr>
+              <tr><th scope="col"><span class="sr">Feature</span></th><th scope="col"><span class="kt-pricing__th-name">Free</span> <span class="kt-pricing__th-price">$0</span></th><th scope="col"><span class="kt-pricing__th-name">{{small-name}}</span> <span class="kt-pricing__th-price">{{small-quarter}} every 3 months or {{small-year}} a year</span></th><th scope="col"><span class="kt-pricing__th-name">{{household-name}}</span> <span class="kt-pricing__th-price">{{household-quarter}} every 3 months or {{household-year}} a year</span></th></tr>
             </thead>
             <tbody>
               <tr class="kt-pricing__band"><th scope="rowgroup" colspan="4">Your vehicles</th></tr>
