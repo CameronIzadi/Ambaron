@@ -2124,3 +2124,26 @@ async function isBuyersLiveSession(
     .for("update", { of: webSessions });
   return row !== undefined && !(await isClosing(tx, session.customerId));
 }
+
+// ---------- Email to a customer (docs/alerts.md, "Alerts by email") ----------
+
+/**
+ * The address an email to the customer goes to: the address a mailed code proved on their web
+ * account, or else the address Google gave for it; undefined when no web account of theirs has
+ * either. Read by the owner, in the caller's transaction, when an email is sent and when the
+ * channel is chosen; never stored on the email's action.
+ */
+export async function mailAddressOf(tx: Tx, customerId: string): Promise<string | undefined> {
+  const rows = await tx
+    .select({ proved: webAccounts.provedEmail, google: webAccounts.googleEmail })
+    .from(webAccounts)
+    .where(eq(webAccounts.customerId, customerId))
+    .orderBy(webAccounts.createdAt);
+  for (const row of rows) {
+    const address = row.proved ?? row.google;
+    if (address) {
+      return address;
+    }
+  }
+  return undefined;
+}

@@ -1,4 +1,5 @@
 import { and, asc, eq, gt, inArray, isNotNull, isNull, lt, lte, ne, or, sql } from "drizzle-orm";
+import type { BuyerMail } from "../account/buyer-mail.js";
 import {
   allowContactCard,
   allowMessageToCustomer,
@@ -8,6 +9,9 @@ import {
   isDealerEmailGrant,
   isPassRefundGrant,
 } from "../agent/policy.js";
+import { type MailCard, writeMail } from "../alerts/mail.js";
+import { carLink, resumeLink, stopLink } from "../alerts/mail-links.js";
+import { mailSentSince, mailStopOf } from "../alerts/mail-store.js";
 import type { PlanSettings } from "../billing/entitlements.js";
 import { passNoticeStillTrue } from "../billing/pass-notice-truth.js";
 import type { PassRefunds } from "../billing/pass-refunds.js";
@@ -85,7 +89,9 @@ import {
 } from "../listings/store.js";
 import { cardText, goneCardText } from "../listings/wording.js";
 import { tellOwner } from "../owner/tell.js";
+import { fieldsOf } from "../searches/fields.js";
 import { activateReadBack, readBackNoLongerDue } from "../searches/store.js";
+import { watchingWords } from "../searches/wording.js";
 import { safeErrorText } from "../secrets/redact.js";
 import { insertSecrets, type Vault } from "../secrets/vault.js";
 import { storedPacing } from "../timers/pacing.js";
@@ -94,6 +100,7 @@ import { passNewsToday } from "../timers/unasked.js";
 import {
   ContactCardPayload,
   DealerEmailPayload,
+  MailPayload,
   MessagePayload,
   OutreachStartPayload,
   PaymentPayload,
@@ -203,6 +210,21 @@ export interface OutboxDeps {
    * the marker fails before anything is offered to the provider, and none goes out with the marker.
    */
   dealerStopLink?: ((dealerId: string) => string) | undefined;
+  /**
+   * Email to customers (docs/alerts.md, "Alerts by email"): the mail adapter shared with sign-in
+   * codes, the site's address for the email's links, ALERT_MAIL_POSTAL_ADDRESS, ALERT_MAIL_DAILY_MAX,
+   * and the reader of the customer's proved address (owner-role code in src/account/service.ts,
+   * called in an owner transaction). Left out, every mail.send fails in fixed words, unsent.
+   */
+  customerMail?:
+    | {
+        mail: BuyerMail;
+        baseUrl: string;
+        postalAddress: string | undefined;
+        dailyMax: number;
+        addressOf: (tx: Tx, customerId: string) => Promise<string | undefined>;
+      }
+    | undefined;
   /**
    * DEALER_EMAILS_PER_THREAD_PER_DAY, asked again when an email to a dealer is claimed.
    * DEALER_EMAILS_PER_DAY_DEFAULT when left out.
@@ -935,6 +957,10 @@ export class Outbox {
       const heldEmail = await this.holdDealerEmail(tx, scope.customerId, actionId);
       if (heldEmail) {
         return { held: heldEmail };
+      }
+      const heldMail = await this.holdMail(tx, scope.customerId, actionId);
+      if (heldMail) {
+        return { held: heldMail };
       }
       // Read now, after the holds above have taken the buyer's lock where they needed it: a
       // dispatch that waited for the lock must not judge the six hours by when it began.
@@ -1708,6 +1734,40 @@ export class Outbox {
   }
 
   /**
+   * Ends an approved email to the customer unsent when they have since stopped all email but
+   * sign-in codes, or stopped its search's alert email, by a link in an email (docs/alerts.md,
+   * "Alerts by email"). Read in the claim's own transaction, so a press of the stop link before
+   * the claim is never overtaken by an email recorded before it. Quiet hours and the texting
+   * provider's pacing are a text's and do not hold an email.
+   */
+  private async holdMail(
+    tx: Tx,
+    customerId: string,
+    actionId: string,
+  ): Promise<string | undefined> {
+    const [row] = await tx
+      .select({ kind: actions.kind, payload: actions.payload })
+      .from(actions)
+      .where(and(eq(actions.id, actionId), eq(actions.status, "approved")))
+      .limit(1);
+    if (row?.kind !== "mail.send") {
+      return undefined;
+    }
+    const searchId = typeof row.payload.searchId === "string" ? row.payload.searchId : undefined;
+    const stop = await mailStopOf(tx, customerId, searchId);
+    if (!stop) {
+      return undefined;
+    }
+    const reason = `the email was not sent: ${stop}`;
+    const [ended] = await tx
+      .update(actions)
+      .set({ status: "failed", error: reason, updatedAt: this.deps.clock.now() })
+      .where(and(eq(actions.id, actionId), eq(actions.status, "approved")))
+      .returning({ id: actions.id });
+    return ended ? reason : undefined;
+  }
+
+  /**
    * Ends an approved text a pass's timer wrote unsent when its moment has gone (docs/pass.md,
    * rule 9): a notice before the end for a pass that is no longer live or whose last moment has
    * passed, and the text after the end past its window. Read in the claim's own transaction.
@@ -2120,7 +2180,7 @@ export class Outbox {
       case "outreach.start":
         return this.sendOutreachStart(action);
       case "mail.send":
-        throw new DefiniteFailure("email to customers is not connected yet");
+        return this.sendMail(scope, action);
     }
   }
 
@@ -2417,6 +2477,122 @@ export class Outbox {
         if (payload.readBack) {
           await activateReadBack(tx, action.id, payload.readBack, now);
         }
+        return undefined;
+      },
+    };
+  }
+
+  /**
+   * Sends an email to the customer's own proved address (docs/alerts.md, "Alerts by email"). The
+   * address, the cards, the links and the footer are all read and written now, from stored rows,
+   * and nothing of them is stored on the action. A car that is no longer stored, or gone, stops the
+   * whole email, as a text's does. The mail provider's documented refusal is a failure; anything
+   * else is unknown, and an email is never sent twice by code. The cars count as shown only once
+   * the provider has taken the email.
+   */
+  private async sendMail(scope: Scope, action: ActionRow): Promise<Sent> {
+    const payload = await beforeSending(async () => MailPayload.parse(action.payload));
+    const settings = this.deps.customerMail;
+    if (!settings) {
+      throw new DefiniteFailure("email to customers is not connected");
+    }
+    const postalAddress = settings.postalAddress;
+    const outgoing = await beforeSending(async () => {
+      if (postalAddress === undefined) {
+        throw new DefiniteFailure("no postal address is set for emails to customers");
+      }
+      const now = this.deps.clock.now();
+      // The whole account's ceiling, across every customer, so read as the owner. This email is
+      // counted among them, being claimed.
+      const { address, sentToday } = await systemRun(this.deps.db, async (tx) => ({
+        address: await settings.addressOf(tx, action.customerId),
+        sentToday: await mailSentSince(tx, new Date(now.getTime() - 24 * 60 * 60_000)),
+      }));
+      if (sentToday > settings.dailyMax) {
+        throw new DefiniteFailure("the day's ceiling on emails to customers is reached");
+      }
+      if (!address) {
+        throw new DefiniteFailure("the customer has no proved email address");
+      }
+      return scope.run(async (tx) => {
+        const ids = payload.cars ?? [];
+        const rows = await loadListings(tx, ids, now);
+        if (rows.length !== ids.length || rows.some((row) => row.status === "gone")) {
+          throw new DefiniteFailure("a car this email shows is no longer listed or has run out");
+        }
+        const zips = await searchZips(tx, rows);
+        const [search] = payload.searchId
+          ? await tx.select().from(searches).where(eq(searches.id, payload.searchId)).limit(1)
+          : [];
+        if (payload.searchId && !search) {
+          throw new DefiniteFailure("the search this email is about is not the customer's");
+        }
+        const cards: MailCard[] = rows.map((row) => ({
+          car: row,
+          link: carLink(settings.baseUrl, this.deps.vault, action.id, row.id),
+          // Worked out now, from the row as stored and its own search's ZIP code, as a text's.
+          estimateLines: storedCarCardLines(row, zips.get(row.searchId), now, {
+            shippingFromMiles: this.deps.shippingFromMiles,
+          }),
+        }));
+        const stop = stopLink(
+          settings.baseUrl,
+          this.deps.vault,
+          action.customerId,
+          payload.searchId ?? null,
+        );
+        const written = writeMail({
+          kind: payload.kind,
+          lead: payload.lead,
+          searchWords: search ? watchingWords(fieldsOf(search)) : undefined,
+          cards,
+          resumeLink:
+            payload.kind === "paused" && payload.searchId
+              ? resumeLink(settings.baseUrl, this.deps.vault, action.customerId, payload.searchId)
+              : undefined,
+          accountLink: new URL("/account", settings.baseUrl).href,
+          stopLink: stop,
+          postalAddress,
+        });
+        return {
+          message: {
+            to: address,
+            ...written,
+            headers: [
+              { name: "List-Unsubscribe", value: `<${stop}>` },
+              { name: "List-Unsubscribe-Post", value: "List-Unsubscribe=One-Click" },
+            ],
+          },
+          shown: rows.map((row) => ({ id: row.id, price: row.price, seq: null })),
+        };
+      });
+    });
+    // The address is kept out of any error the outbox stores.
+    const outcome = await atProvider([outgoing.message.to], () =>
+      settings.mail.send(outgoing.message),
+    );
+    if (outcome.status === "failed") {
+      if (outcome.account) {
+        // The same sender as sign-in codes: a refusal of the whole account stops those too, so the
+        // owner is told as sign-in mail tells him, once a day (docs/owner.md).
+        const day = this.deps.clock.now().toISOString().slice(0, 10);
+        await systemRun(this.deps.db, (tx) =>
+          tellOwner(tx, { fault: "sign_in_mail_refused", about: day }),
+        );
+      }
+      throw new DefiniteFailure(
+        `the mail provider refused the email (HTTP ${outcome.httpStatus}, code ${outcome.code})`,
+        { accountRefused: outcome.account },
+      );
+    }
+    if (outcome.status !== "sent") {
+      throw new Error("the mail provider's answer could not be confirmed");
+    }
+    return {
+      providerRef: `ses:${outcome.ref}`,
+      finalize: async (tx) => {
+        // Only now has the customer been shown these cars, at these prices.
+        await markListingsShown(tx, outgoing.shown, this.deps.clock.now());
         return undefined;
       },
     };

@@ -9,7 +9,7 @@ import { googleConnectGate } from "./account/google-connect.js";
 import type { GoogleDoor } from "./account/google-types.js";
 import { helpGate } from "./account/help.js";
 import { membersGate } from "./account/members-gate.js";
-import { Account } from "./account/service.js";
+import { Account, mailAddressOf } from "./account/service.js";
 import { welcomeGate } from "./account/welcome.js";
 import { Outbox } from "./actions/outbox.js";
 import type { MessageGate } from "./agent/gates.js";
@@ -697,6 +697,14 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   // given after each step of a pass and after each item of a step that waits on a provider once
   // an item, and it never throws into the work.
   const beat = () => tellProgress(() => housekeepingTicker?.beat());
+  // Mail to a buyer, only with BUYER_MAIL set: sign-in codes (the email door, below) and emails to
+  // customers (the outbox), through one sender of its own, never the dealer channel's or the
+  // owner's (docs/account.md, "Signing in by email"; docs/alerts.md, "Alerts by email").
+  const fakeBuyerMail = config.BUYER_MAIL === "stand-in" ? new FakeBuyerMail() : undefined;
+  if (fakeBuyerMail && config.AMBARON_ENV === "production") {
+    throw new SettingsError("production needs BUYER_MAIL to be ses");
+  }
+  const buyerMail = config.BUYER_MAIL === "ses" ? buyerSesFrom(config, overrides) : fakeBuyerMail;
   const outbox = new Outbox({
     onProgress: beat,
     db,
@@ -742,6 +750,14 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       });
     },
     shippingFromMiles: config.SHIPPING_FROM_MILES,
+    // Email to customers, through the buyer mail sender (docs/alerts.md, "Alerts by email").
+    customerMail: buyerMail && {
+      mail: buyerMail,
+      baseUrl: config.PUBLIC_BASE_URL,
+      postalAddress: config.ALERT_MAIL_POSTAL_ADDRESS,
+      dailyMax: config.ALERT_MAIL_DAILY_MAX,
+      addressOf: mailAddressOf,
+    },
     // The buyer's tap on the plan of first emails releases the plan, and sends nothing
     // (docs/pass.md, "The plan and the one approval").
     releasePlan: (actionId) => releasePlan(db, actionId),
@@ -800,15 +816,11 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   );
   // Signing in by email, only with BUYER_MAIL set (docs/account.md, "Signing in by email"): its own
   // mail sender, never the dealer channel's or the owner's. Off, the door is off.
-  const fakeBuyerMail = config.BUYER_MAIL === "stand-in" ? new FakeBuyerMail() : undefined;
-  if (fakeBuyerMail && config.AMBARON_ENV === "production") {
-    throw new SettingsError("production needs BUYER_MAIL to be ses");
-  }
   const email = emailDoor({
     account,
     vault,
     clock,
-    mail: config.BUYER_MAIL === "ses" ? buyerSesFrom(config, overrides) : fakeBuyerMail,
+    mail: buyerMail,
     dailyMax: config.BUYER_MAIL_DAILY_MAX,
   });
   // What a search.found event does: code checks the event and the limits, and the alerts

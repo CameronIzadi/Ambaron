@@ -92,7 +92,7 @@ export function checksWords(checksPerDay: number): string {
 const plainToken = (token: string) => token.replaceAll("_", " ");
 
 /** The sentences of the read-back's second line: everything a search holds past its name. */
-function detailSentences(fields: SearchFields): string[] {
+export function detailSentences(fields: SearchFields): string[] {
   const sentences: string[] = [];
   if (fields.models.length > 0 && fields.bodyTypes.length > 0) {
     sentences.push(`Body type: ${joinOr(fields.bodyTypes)}.`);
@@ -182,10 +182,7 @@ export function readBackText(
     widerOffer?: WiderOffer | undefined;
   },
 ): string {
-  const inventory = fields.inventory.map((kind) => INVENTORY_WORDS[kind] ?? kind);
-  const watching = [inventory.length > 0 ? joinOr(inventory) : null, searchName(fields)]
-    .filter((part): part is string => part !== null && part !== "")
-    .join(" ");
+  const watching = watchingWords(fields);
   const lines = [
     `${options.change ? "Changed. " : ""}Watching for: ${watching}.`,
     detailSentences(fields).join(" "),
@@ -200,6 +197,14 @@ export function readBackText(
   return (
     offer.held === 0 ? [lines.join("\n"), lead, offered] : [lines.join("\n"), offered, lead]
   ).join("\n\n");
+}
+
+/** "used Honda CR-V": the search's kind of car and its name, as the read-back's first line says. */
+export function watchingWords(fields: SearchFields): string {
+  const inventory = fields.inventory.map((kind) => INVENTORY_WORDS[kind] ?? kind);
+  return [inventory.length > 0 ? joinOr(inventory) : null, searchName(fields)]
+    .filter((part): part is string => part !== null && part !== "")
+    .join(" ");
 }
 
 export function pausedText(fields: SearchFields): string {
