@@ -199,13 +199,35 @@ export const FRESH_SIGN_IN_SENTENCE = `Deleting your data needs a sign-in from t
  * The session is older than the minutes: one button that asks for a new sign-in link, a POST with
  * the form token, and the way back.
  */
-export function freshSignInPage(formToken: string): string {
+export function freshSignInPage(formToken: string, byPhone = true): string {
+  if (!byPhone) {
+    return freshWebSignInPage(formToken);
+  }
   return signedInPanel(
     "Sign in again to do this",
     `<p class="kt-signin__lead">${FRESH_SIGN_IN_SENTENCE}</p>
 <form class="kt-signin__acts" method="post" action="${DELETE_SIGN_IN_PATH}">
 <input type="hidden" name="form" value="${escapeHtml(formToken)}">
 <button class="btn btn--lg btn--block" type="submit">Text me a sign-in link</button>
+<a class="btn btn--line btn--lg btn--block" href="${ACCOUNT_VIEW}">Back to your account</a>
+</form>`,
+  );
+}
+
+/**
+ * Said on the panel for a session made too long ago, to a buyer with no phone: an account opened on
+ * the website alone, which is never texted (docs/account.md, "Every account has a customer").
+ */
+export const FRESH_WEB_SIGN_IN_SENTENCE = `Deleting your data needs a sign-in from the last ${DELETE_FRESH_MINUTES} minutes. Sign out, then sign in again the way you usually do.`;
+
+/** The panel for a session made too long ago, for a buyer with no phone: Sign out, and the way back. */
+function freshWebSignInPage(formToken: string): string {
+  return signedInPanel(
+    "Sign in again to do this",
+    `<p class="kt-signin__lead">${FRESH_WEB_SIGN_IN_SENTENCE}</p>
+<form class="kt-signin__acts" method="post" action="/signout">
+<input type="hidden" name="form" value="${escapeHtml(formToken)}">
+<button class="btn btn--lg btn--block" type="submit">Sign out</button>
 <a class="btn btn--line btn--lg btn--block" href="${ACCOUNT_VIEW}">Back to your account</a>
 </form>`,
   );

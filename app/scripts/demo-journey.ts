@@ -107,7 +107,13 @@ export async function runDemo(options: { print?: (line: string) => void } = {}):
       paceAt += ms;
     },
   };
-  const ambaron = createAmbaron(config, { clock, model, checkPace });
+  // The demo's buyer texts as a member: who may text is the app's gate, not the demo's.
+  const ambaron = createAmbaron(config, {
+    clock,
+    model,
+    checkPace,
+    mayTextFor: async () => true,
+  });
   await ambaron.migrate();
   try {
     return await journey(ambaron, clock, model, print);

@@ -75,7 +75,6 @@ import {
   type Session,
   SIGNIN_LINK_PATH,
   type SignUpResult,
-  type Visitor,
 } from "../account/service.js";
 import { signUpText } from "../account/signups.js";
 import { waitlistDocument, waitlistFullPage } from "../account/waitlist-pages.js";
@@ -133,7 +132,19 @@ export interface AccountHttpDeps {
    * test of other pages may leave it out, and then its paths are not served.
    */
   cars?: AccountCars | undefined;
+  /**
+   * Whether the customer may text Ambaron (docs/account.md, "Every account has a customer"): a live
+   * Buying Pass, an owner or fleet plan, or a live owner grant. Only such a buyer with no phone yet
+   * is offered "One step left" (PHONE_STEP_PATH). src/app.ts hands it; left out, nobody is offered it.
+   */
+  mayTextFor?: ((customerId: string) => Promise<boolean>) | undefined;
 }
+
+/**
+ * "One step left" for a signed-in buyer who may text and has no phone yet: a code made for this
+ * load of the page, which their phone texts and confirms with YES (src/account/google-connect.ts).
+ */
+export const PHONE_STEP_PATH = "/account/phone";
 
 /**
  * What the delete page needs of the buyer's deletion: `ambaron.deletions`' own two calls, with their
@@ -460,25 +471,30 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
   const buildCardPage = deps.cardPage ?? cardPage;
   const cookieName = sessionCookieName(deps.baseUrl);
 
-  /** Who the browser's cookie names: a buyer, or a signed-in Google account with no phone yet. */
-  const visitorOf = (c: Context): Promise<Visitor | undefined> =>
-    deps.account.visitor(getCookie(c, cookieName));
-
-  /** The buyer's session the cookie names. A Google account with no phone yet has none. */
+  /**
+   * The buyer's session the cookie names. Every account has a customer from the moment it is made,
+   * so a session started by Google or a mailed code is a buyer's like a texted link's.
+   */
   const sessionOf = sessionReader(deps.account, deps.baseUrl);
 
-  /**
-   * The buyer's session for a route under /account other than the Plan view itself, or where the
-   * browser goes instead: a signed-in Google account with no phone yet back to /account, whose one
-   * page is "One step left"; anyone else to sign in.
-   */
+  /** The buyer's session for a route under /account, or a redirect to sign in. */
   const buyerOr = async (c: Context): Promise<Session | Response> => {
     const session = await sessionOf(c);
-    if (session) {
-      return session;
+    return session ?? c.redirect("/signin", 303);
+  };
+
+  /** Whether the buyer may text Ambaron: what "One step left" is offered on. */
+  const mayText = async (customerId: string): Promise<boolean> => {
+    if (!deps.mayTextFor) {
+      return false;
     }
-    // Asked only when there is no buyer's session: whether the cookie is a Google account's.
-    return c.redirect((await visitorOf(c)) ? "/account" : "/signin", 303);
+    try {
+      return await deps.mayTextFor(customerId);
+    } catch (error) {
+      // Not known: the step is not offered, and the page says nothing about texting.
+      console.error(planRouteFailedLine("mayTextFor", error));
+      return false;
+    }
   };
 
   /** The session's cookie, set the one way: by the texted link's tap and by "Continue with Google". */
@@ -666,15 +682,28 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
     };
   };
 
-  // The Plan view, and the one page a signed-in Google account with no phone yet has.
+  // The Plan view. A buyer who may text and has no phone yet is offered "One step left" on it.
   app.get(PLAN_DONE, async (c) => {
-    const visitor = await visitorOf(c);
-    if (visitor?.kind === "account") {
-      return googleStep(c, visitor);
-    }
-    const session = visitor?.session;
+    const session = await sessionOf(c);
     const view = session ? await viewOf(session, `GET ${PLAN_DONE}`, { billing: true }) : undefined;
-    return view ? c.html(accountPage(view)) : c.redirect("/signin", 303);
+    if (!session || !view) {
+      return c.redirect("/signin", 303);
+    }
+    const phoneStep =
+      view.maskedPhone === undefined && (await mayText(session.customerId)) ? true : undefined;
+    return c.html(accountPage(phoneStep ? { ...view, phoneStep } : view));
+  });
+
+  // "One step left" for a buyer who may text and has no phone yet. Anyone else goes to the Plan view.
+  app.get(PHONE_STEP_PATH, async (c) => {
+    const session = await buyerOr(c);
+    if (session instanceof Response) {
+      return session;
+    }
+    if (!(await mayText(session.customerId))) {
+      return c.redirect(PLAN_DONE, 303);
+    }
+    return phoneStepPage(c, session);
   });
 
   // The Account view. A Google account with no phone yet is sent to its one page, as from every
@@ -700,38 +729,34 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
   });
 
   /**
-   * /account for a signed-in Google account with no phone yet: "One step left", with a code made
-   * for this load of the page and named with this session, so that the phone's YES keeps this
-   * browser signed in. A HEAD or a prefetch makes no code. Past the day's limit on codes, the
-   * page says so and shows none. When the account was tied a moment ago, the page is loaded
-   * again, as the buyer's.
+   * "One step left" for a signed-in buyer who may text and has no phone yet, with a code made for
+   * this load of the page and named with this session, so that the phone's YES keeps this browser
+   * signed in. A HEAD or a prefetch makes no code. Past the day's limit on codes, the page says so
+   * and shows none. When the phone was tied a moment ago, or the session is a texted link's, the
+   * Plan view.
    */
-  const googleStep = async (
-    c: Context,
-    visitor: Extract<Visitor, { kind: "account" }>,
-  ): Promise<Response> => {
+  const phoneStepPage = async (c: Context, session: Session): Promise<Response> => {
     if (c.req.method === "HEAD") {
       return c.body(null, 200);
     }
     if (isPrefetch(c)) {
       return c.body(null, 204);
     }
-    const step = await deps.account.phoneStep(visitor.accountId, visitor.sessionId);
-    if (step === undefined) {
-      return c.redirect("/account", 303);
+    const step = await deps.account.phoneStep(session.customerId, session.id);
+    const via = session.via === "email" || session.via === "google" ? session.via : undefined;
+    if (step === undefined || via === undefined) {
+      return c.redirect(PLAN_DONE, 303);
     }
     // "Signed in as" for a session a mailed code started, "Signed in with Google as" for Google's.
     if ("limit" in step) {
-      return c.html(
-        googleCodeLimitPage({ email: step.email, formToken: visitor.formToken, via: visitor.via }),
-      );
+      return c.html(googleCodeLimitPage({ email: step.email, formToken: session.formToken, via }));
     }
     return c.html(
       googlePhoneStepPage({
         ...signUpDoneFor(c, deps, step.code),
         email: step.email,
-        formToken: visitor.formToken,
-        via: visitor.via,
+        formToken: session.formToken,
+        via,
       }),
     );
   };
@@ -951,17 +976,15 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
   }
 
   app.post(SIGNOUT_PATH, async (c) => {
-    // A buyer's session or a signed-in Google account's: both carry the form token of their own
-    // session's secret, and signing out ends that one session.
-    const visitor = await visitorOf(c);
-    if (!visitor) {
+    // Every session is a buyer's, and carries the form token of its own secret; signing out ends
+    // that one session.
+    const session = await sessionOf(c);
+    if (!session) {
       return c.redirect("/", 303);
     }
-    const formToken = visitor.kind === "buyer" ? visitor.session.formToken : visitor.formToken;
-    if (!deps.account.formTokenMatches({ formToken }, await formField(c, "form"))) {
-      // Back to the page the form is on: the Account view for a buyer, and for a Google account
-      // with no phone yet its one page.
-      return c.html(refusedPage(visitor.kind === "buyer" ? DETAILS_PATH : PLAN_DONE), 403);
+    if (!deps.account.formTokenMatches(session, await formField(c, "form"))) {
+      // Back to the Account view, where the form is (and "One step left" is reached from there).
+      return c.html(refusedPage(DETAILS_PATH), 403);
     }
     await deps.account.signOut(getCookie(c, cookieName));
     deleteCookie(c, cookieName, { path: "/", secure });
@@ -1039,6 +1062,16 @@ function registerDelete(
     );
   };
 
+  /**
+   * The panel for a session too old to delete with: a texted link for a buyer with a phone, and
+   * for one with none (an account opened on the website alone) a sign-out, since such a buyer is
+   * never texted.
+   */
+  const freshPanel = async (session: Session): Promise<string> => {
+    const who = await deps.account.settings(session.customerId);
+    return freshSignInPage(session.formToken, who?.maskedPhone !== undefined);
+  };
+
   app.get(DELETE_PATH, async (c) => {
     const session = await web.buyerOr(c);
     if (session instanceof Response) {
@@ -1051,7 +1084,7 @@ function registerDelete(
         : c.redirect("/signin", 303);
     }
     if (!fresh(session)) {
-      return c.html(freshSignInPage(session.formToken));
+      return c.html(await freshPanel(session));
     }
     return page(c, session, standing.plan, false);
   });
@@ -1091,6 +1124,9 @@ function registerDelete(
         return c.html(linkLimitPage(), 429);
       case "not_found":
         return c.redirect("/signin", 303);
+      case "no_phone":
+        // No phone to text a link to: the page's own panel says how to sign in again.
+        return c.redirect(DELETE_PATH, 303);
     }
   });
 
@@ -1108,7 +1144,7 @@ function registerDelete(
       return c.html(refusedPage(DETAILS_PATH), 403);
     }
     if (!fresh(session)) {
-      return c.html(freshSignInPage(session.formToken), 403);
+      return c.html(await freshPanel(session), 403);
     }
     // The one word, trimmed and in any case. Anything else deletes nothing and shows the page again.
     if (fieldOf(posted, "confirm")?.trim().toLowerCase() !== DELETE_WORD) {

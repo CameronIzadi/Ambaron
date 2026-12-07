@@ -30,7 +30,7 @@ import { PassReach } from "./billing/pass-reach.js";
 import { PassRefunder } from "./billing/pass-refunds.js";
 import { PassSending } from "./billing/pass-send.js";
 import { Passes } from "./billing/pass-service.js";
-import { useClosingNotes } from "./billing/pass-store.js";
+import { buyerPassOf, useClosingNotes } from "./billing/pass-store.js";
 import { passTimerHandlers } from "./billing/pass-timers.js";
 import { sweepPassWaitlist } from "./billing/pass-waitlist.js";
 import { FakePayments, type PaymentsAdapter } from "./billing/payments.js";
@@ -152,6 +152,11 @@ export interface Overrides {
    * until piece A wires entitlements here.
    */
   ownerSales?: () => boolean;
+  /**
+   * Whether a customer may text Ambaron (docs/account.md, "Who may text"), in place of the answer
+   * wired here. For tests, the eval and the demo, whose buyers text without a pass.
+   */
+  mayTextFor?: (customerId: string) => Promise<boolean>;
   clock?: Clock;
   /**
    * The time the scheduled check paces its provider requests by, in place of the real one.
@@ -923,6 +928,14 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   // the allowance can hold a text back (docs/billing.md, rule 4).
   const gateDeps = { outbox, clock, config };
   const googleGate = googleConnectGate({ ...gateDeps, db });
+  // Who may text Ambaron (docs/account.md, "Who may text"): a live Buying Pass, for now.
+  // piece A wires entitlements here
+  const mayTextFor =
+    overrides.mayTextFor ??
+    (async (customerId: string): Promise<boolean> => {
+      const pass = await buyerPassOf(db, customerId);
+      return pass.kind === "live" && pass.asOf < pass.endsAt;
+    });
   // The welcome comes after the opt-out words, so "stop" as a first text is not welcomed, and
   // before the allowance, so the first text is welcomed whatever the month's count says.
   const gates: readonly MessageGate[] = overrides.gates ?? [
@@ -1467,6 +1480,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
         customers: customerCars(cars, db),
         ownerSales: overrides.ownerSales ?? (() => false),
       },
+      // "One step left" is offered only to a buyer who may text (docs/account.md, "Who may text").
+      mayTextFor,
     },
     waitlist: {
       db,

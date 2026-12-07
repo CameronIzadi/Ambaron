@@ -1315,6 +1315,8 @@ describe("the Google sign-in pages", () => {
       baseUrl: "https://ambaron.test",
       plans,
       google,
+      // Every buyer here may text, so a Google account with no phone is offered "One step left".
+      mayTextFor: async () => true,
     });
     return site;
   }
@@ -1336,7 +1338,7 @@ describe("the Google sign-in pages", () => {
     const sessionId = String((await h.ambaron.account.session(cookie.split("=")[1]))?.id);
     const accountOf = vi.spyOn(h.ambaron.account, "googleAccountOf");
     // A Google account that has not texted yet, signed in by the account's own service: its
-    // session opens "One step left" at /account.
+    // session opens "One step left" at /account/phone.
     const fresh = await h.ambaron.account.googleSignIn({
       sub: "2098765",
       email: "lin.maya@gmail.com",
@@ -1376,7 +1378,7 @@ describe("the Google sign-in pages", () => {
       {
         label: "one step left",
         google: door({}),
-        path: "/account",
+        path: "/account/phone",
         status: 200,
         cookie: googleCookie,
       },

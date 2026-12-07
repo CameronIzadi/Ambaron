@@ -134,7 +134,10 @@ export function identityOf(who: {
   return railIdentity({
     initial: initial === undefined ? undefined : escapeHtml(initial),
     first: `<span class="kt-account__email">${breakableEmail(who.email)}</span>`,
-    second: `<span class="kt-account__mono">${phone}</span>`,
+    // An account opened on the website alone has no phone: its address is the whole identity.
+    ...(who.maskedPhone === undefined
+      ? {}
+      : { second: `<span class="kt-account__mono">${phone}</span>` }),
   });
 }
 

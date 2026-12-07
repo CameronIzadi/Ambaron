@@ -352,6 +352,8 @@ const ambaron = createAmbaron(config, {
   googleFetch: google.fetch,
   lineNumber: LINE_NUMBER,
   standInPublishableKey: PUBLISHABLE_KEY,
+  // Every walked buyer may text, so "One step left" is there to picture.
+  mayTextFor: async () => true,
 });
 if (!ambaron.fakes || !ambaron.fakePayments) {
   throw new Error("site-walk: the stand-in texting adapter or payment provider is not in use");
@@ -368,6 +370,7 @@ const mailAmbaron = createAmbaron(mailConfig, {
   googleFetch: mailGoogle.fetch,
   lineNumber: LINE_NUMBER,
   standInPublishableKey: PUBLISHABLE_KEY,
+  mayTextFor: async () => true,
 });
 if (!mailAmbaron.fakes || !mailAmbaron.fakeBuyerMail) {
   throw new Error("site-walk: the second app's stand-in texting adapter or mail is not in use");
@@ -1292,7 +1295,7 @@ async function codeSignedIn(email: string): Promise<MailBrowser> {
 async function codeBuyer(): Promise<MailBrowser> {
   const { email, phone } = mailPerson("code");
   const browser = await codeSignedIn(email);
-  const step = await browser.page("/account");
+  const step = await browser.page("/account/phone");
   const code = /My sign-up code is ([A-Z0-9]{4}-[A-Z0-9]{4})/.exec(step)?.[1];
   if (!code) {
     throw new Error('site-walk: "One step left" carries no code');
@@ -1389,7 +1392,7 @@ const MAIL_STATES: Record<
     what: '"One step left" for an account a mailed code opened, with no phone yet',
     make: async () => ({
       browser: await codeSignedIn(mailPerson("step").email),
-      path: "/account",
+      path: "/account/phone",
     }),
   },
   "account-verify": {
@@ -1428,7 +1431,7 @@ async function mailState(name: string): Promise<MailState> {
   const made = await state.make();
   // Opened once as the browser will open it: a page that does not open fails the walk here. The
   // code page reads its request and changes nothing, and the Account view writes nothing.
-  if (made.path !== "/account") {
+  if (made.path !== "/account/phone") {
     await made.browser.page(made.path);
   }
   return {
@@ -1522,9 +1525,10 @@ try {
     form: {},
   });
   signedInCookie = cookieOf(pressed);
+  // A new Google account lands on its own Plan view: every account has a customer from the start.
   const step = await googleWalk("/auth/google/start?for=signup");
-  if (step?.status !== 200 || !step.page.includes("One step left")) {
-    throw new Error('site-walk: "Continue with Google" did not end on "One step left"');
+  if (step?.status !== 200 || step.path !== "/account") {
+    throw new Error('site-walk: "Continue with Google" did not end on the account page');
   }
   account = await accountStates({
     what: "Free, new, with no search",
