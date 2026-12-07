@@ -109,6 +109,21 @@
   position: relative;
   width: min(100%, 640px);
 }
+/* The line under the canvas that opens an example, as Photoroom's "No image? Try one of these" sits
+   small and close under its tool */
+.kt-up__try {
+  width: min(100%, 640px);
+  margin-top: calc(-1 * clamp(12px, 1.6vw, 22px));
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--ink-3);
+  text-align: center;
+  text-wrap: pretty;
+}
+.kt-up__try .kt-link {
+  color: var(--ink);
+  font-weight: 500;
+}
 
 /* The canvas */
 .kt-drop {
@@ -719,6 +734,17 @@ a.kt-card__fig:hover .kt-card__flabel {
   letter-spacing: -0.018em;
   text-wrap: balance;
 }
+/* An example's label above its heading: a quiet chip that says the document is made up */
+.kt-res__eg {
+  padding: 5px 14px;
+  border-radius: 999px;
+  background: var(--card);
+  box-shadow: 0 0 0 1px var(--line-2);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--ink-2);
+}
 .kt-res__from {
   font-size: clamp(18px, 1.4vw, 20px);
   line-height: 1.45;
@@ -881,4 +907,7 @@ a.kt-card__fig:hover .kt-card__flabel {
   margin-inline: auto;
   font-size: 16px;
   color: var(--ink-3);
+}
+.kt-res__foot--eg {
+  justify-items: center;
 }

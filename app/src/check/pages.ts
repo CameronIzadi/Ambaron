@@ -1,24 +1,28 @@
 // The free check's pages (docs/check.md, "The pages"): the form at /check, the private result at
-// /check/r/<id>, and the answers to the result's two buttons. Every
-// sentence here is in the step's wording list. Every value written into a page is escaped. The
-// share page and the card name no business, person, city or VIN; the private result may name the
-// business (the lead's answer B8 of 2026-12-06).
-//
-// The look is a first build in the site's frame, plain on purpose: the examination and the mocks
-// for these pages go to Cameron at the step's second stop, and the look is built on his word.
+// /check/r/<id>, the public examples at /check/example/*, and the answers to the result's two
+// buttons. Every sentence here is in the step's wording list. Every value written into a page is
+// escaped. The share page and the card name no business, person, city or VIN; the private result
+// may name the business (the lead's answer B8 of 2026-12-06). The look is the one Cameron approved
+// at the step's second stop (view.ts says what each part is built against).
 
 import { escapeHtml } from "../site/html.js";
 import { sitePage } from "../site/layout.js";
 import { exampleResult } from "./example.js";
 import { markedResult } from "./marks.js";
 import type { CheckRefusal } from "./service.js";
-import type { StoredCheck } from "./store.js";
+import type { CheckResult, StoredCheck } from "./store.js";
 import type { CheckKind, Finding } from "./types.js";
 import { cardMarkup, DROP_WORDS, documentMarkup, summaryMarkup } from "./view.js";
 import { findingWords } from "./wording.js";
 
 export const CHECK_PATH = "/check";
 export const RESULT_PATH = "/check/r";
+/** The two examples' pages: public, computed on each request, never stored (example.ts). */
+export const EXAMPLE_PATH = "/check/example";
+export const EXAMPLE_PATHS: Record<CheckKind, string> = {
+  car_quote: `${EXAMPLE_PATH}/quote`,
+  repair: `${EXAMPLE_PATH}/repair`,
+};
 export const SHARE_PATH = "/c";
 export const CHECK_STYLES = ["css/check.css"] as const;
 
@@ -102,6 +106,25 @@ export const RESULT_WORDS = {
   again: "Check another document",
 } as const;
 
+/**
+ * The words of the examples: the line under the form's canvas, after Photoroom's "No image? Try one
+ * of these" under its tool, and the example's result page, which says it is an example beside its
+ * heading.
+ */
+export const EXAMPLE_WORDS = {
+  try: "No quote yet? Try an example:",
+  tryCar: "a dealer quote",
+  tryOr: "or",
+  tryRepair: "a repair estimate",
+  titleCar: "Example: a dealer quote, checked | Ambaron",
+  titleRepair: "Example: a repair estimate, checked | Ambaron",
+  label: "Example",
+  headingCar: "A dealer quote, checked",
+  headingRepair: "A repair estimate, checked",
+  about: "A made-up document, checked the same way as yours.",
+  own: "Check your own",
+} as const;
+
 export const QUOTES_WORDS = {
   title: "Other quotes | Ambaron",
   heading: "Other quotes",
@@ -162,6 +185,7 @@ export function checkFormPage(refusal?: CheckRefusal, asOf: Date = new Date()): 
         </div>
         ${exampleCards(asOf)}
       </div>
+      ${tryLine()}
       <div class="kt-up__more">
         <div class="kt-field kt-up__link">
           <label for="check-link">${escapeHtml(w.link)}</label>
@@ -191,6 +215,12 @@ export function checkFormPage(refusal?: CheckRefusal, asOf: Date = new Date()): 
   </div>
 </section>`,
   });
+}
+
+/** The line under the canvas that opens either example's result. */
+function tryLine(): string {
+  const e = EXAMPLE_WORDS;
+  return `<p class="kt-up__try">${escapeHtml(e.try)} <a class="kt-link" href="${EXAMPLE_PATHS.car_quote}">${escapeHtml(e.tryCar)}</a> ${escapeHtml(e.tryOr)} <a class="kt-link" href="${EXAMPLE_PATHS.repair}">${escapeHtml(e.tryRepair)}</a></p>`;
 }
 
 /**
@@ -224,39 +254,16 @@ export function resultPage(stored: StoredCheck, wordsOf: WordsOf, keepDays: numb
     stored.result.kind === "car_quote" ? stored.result.reading.dealer : stored.result.reading.shop;
   const name = business.name.state === "read" ? business.name.value : null;
   const id = escapeHtml(stored.id);
-  const findings = stored.result.findings;
-  const marked = markedResult(stored.result);
-  const cards = (severity: Finding["severity"]) =>
-    findings
-      .map((finding, index) =>
-        finding.severity === severity ? cardMarkup(finding, index, wordsOf(finding), marked) : "",
-      )
-      .join("");
-  const checks = findings.some((finding) => finding.severity === "check")
-    ? `<ul class="kt-check__findings kt-res__cards">${cards("check")}</ul>`
-    : `<p class="kt-res__none">${escapeHtml(r.none)}</p>`;
-  const notes = findings.some((finding) => finding.severity === "note")
-    ? `<h2 class="kt-res__h2">${escapeHtml(r.notes)}</h2><ul class="kt-check__findings kt-res__cards">${cards("note")}</ul>`
-    : "";
+  const head = `<h1 class="kt-res__h1" id="result-h">${escapeHtml(car ? r.headingCar : r.headingRepair)}</h1>
+      ${name ? `<p class="kt-res__from">${escapeHtml(r.from(name))}</p>` : ""}`;
   return page({
     kind: "private",
     title: car ? r.titleCar : r.titleRepair,
-    body: `<section class="kt-res" aria-labelledby="result-h">
-  <div class="wrap kt-res__frame">
-    <header class="kt-res__head">
-      <h1 class="kt-res__h1" id="result-h">${escapeHtml(car ? r.headingCar : r.headingRepair)}</h1>
-      ${name ? `<p class="kt-res__from">${escapeHtml(r.from(name))}</p>` : ""}
-      ${summaryMarkup(findings)}
-    </header>
-    <div class="kt-res__tool">
-      <div class="kt-doc kt-res__doc">${documentMarkup(marked, findings)}</div>
-      <div class="kt-res__panel">
-        <h2 class="kt-res__h2">${escapeHtml(r.checks)}</h2>
-        ${checks}
-        ${notes}
-      </div>
-    </div>
-    <div class="kt-res__next">
+    body: resultSection(
+      stored.result,
+      wordsOf,
+      head,
+      `<div class="kt-res__next">
       <div class="kt-res__act">
         <h2 class="kt-res__h2">${escapeHtml(car ? r.quotesHeadingCar : r.quotesHeadingRepair)}</h2>
         <form method="post" action="${RESULT_PATH}/${id}/quotes"><button class="btn btn--lg" type="submit">${escapeHtml(r.quotesButton)}</button></form>
@@ -271,10 +278,72 @@ export function resultPage(stored: StoredCheck, wordsOf: WordsOf, keepDays: numb
     <div class="kt-res__foot">
       <p class="kt-res__kept">${escapeHtml(r.kept(keepDays))}</p>
       <p><a class="kt-link" href="${CHECK_PATH}">${escapeHtml(r.again)}</a></p>
-    </div>
-  </div>
-</section>`,
+    </div>`,
+    ),
   });
+}
+
+/**
+ * An example's result: the same drawing as a visitor's, from a made-up document checked by code on
+ * this request (example.ts), said to be an example beside its heading, with the way to check one's
+ * own in place of the buttons, the share card and the line about keeping. A public page: it holds
+ * nothing of anyone's, and nothing of it is stored.
+ */
+export function examplePage(result: CheckResult, wordsOf: WordsOf): string {
+  const e = EXAMPLE_WORDS;
+  const car = result.kind === "car_quote";
+  const head = `<p class="kt-res__eg">${escapeHtml(e.label)}</p>
+      <h1 class="kt-res__h1" id="result-h">${escapeHtml(car ? e.headingCar : e.headingRepair)}</h1>
+      <p class="kt-res__from">${escapeHtml(e.about)}</p>`;
+  return page({
+    kind: "public",
+    title: car ? e.titleCar : e.titleRepair,
+    examples: true,
+    body: resultSection(
+      result,
+      wordsOf,
+      head,
+      `<div class="kt-res__foot kt-res__foot--eg">
+      <p><a class="btn btn--dark btn--lg" href="${CHECK_PATH}">${escapeHtml(e.own)}</a></p>
+    </div>`,
+    ),
+  });
+}
+
+/** The result's section: the head, the counts, the document beside the findings, then `after`. */
+function resultSection(result: CheckResult, wordsOf: WordsOf, head: string, after: string): string {
+  const r = RESULT_WORDS;
+  const findings = result.findings;
+  const marked = markedResult(result);
+  const cards = (severity: Finding["severity"]) =>
+    findings
+      .map((finding, index) =>
+        finding.severity === severity ? cardMarkup(finding, index, wordsOf(finding), marked) : "",
+      )
+      .join("");
+  const checks = findings.some((finding) => finding.severity === "check")
+    ? `<ul class="kt-check__findings kt-res__cards">${cards("check")}</ul>`
+    : `<p class="kt-res__none">${escapeHtml(r.none)}</p>`;
+  const notes = findings.some((finding) => finding.severity === "note")
+    ? `<h2 class="kt-res__h2">${escapeHtml(r.notes)}</h2><ul class="kt-check__findings kt-res__cards">${cards("note")}</ul>`
+    : "";
+  return `<section class="kt-res" aria-labelledby="result-h">
+  <div class="wrap kt-res__frame">
+    <header class="kt-res__head">
+      ${head}
+      ${summaryMarkup(findings)}
+    </header>
+    <div class="kt-res__tool">
+      <div class="kt-doc kt-res__doc">${documentMarkup(marked, findings)}</div>
+      <div class="kt-res__panel">
+        <h2 class="kt-res__h2">${escapeHtml(r.checks)}</h2>
+        ${checks}
+        ${notes}
+      </div>
+    </div>
+    ${after}
+  </div>
+</section>`;
 }
 
 /** The answer to "Get me other quotes": what does it, and the way to a free account. */

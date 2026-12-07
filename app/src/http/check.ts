@@ -1,17 +1,22 @@
-// The free check's routes (docs/check.md, "The pages"). The form at /check is a public page; its
-// answer, the private result at /check/r/<id>, the share page at /c/<token> and the card's
-// pictures are private pages: no script, no-store, noindex. Only the form's POST takes a body over
-// MAX_FORM_BYTES, sized for its pictures. A picture is handed to the service in memory and never
-// written anywhere; nothing a visitor typed or sent is logged.
+// The free check's routes (docs/check.md, "The pages"). The form at /check and the two examples at
+// /check/example/* are public pages; the form's answer, the private result at /check/r/<id>, the
+// share page at /c/<token> and the card's pictures are private pages: no script, no-store,
+// noindex. Only the form's POST takes a body over MAX_FORM_BYTES, sized for its pictures. A
+// picture is handed to the service in memory and never written anywhere; nothing a visitor typed
+// or sent is logged.
 
 import type { Context, Hono } from "hono";
 import { refusedPage } from "../account/pages.js";
 import { cardDataOf } from "../check/card.js";
 import { renderCard } from "../check/card-render.js";
+import { exampleRepairResult, exampleResult } from "../check/example.js";
 import { PICTURES_MAX, PICTURES_TOTAL_MAX_BYTES } from "../check/intake.js";
 import {
   CHECK_PATH,
   checkFormPage,
+  EXAMPLE_PATH,
+  EXAMPLE_PATHS,
+  examplePage,
   quotesPage,
   RESULT_PATH,
   resultPage,
@@ -114,6 +119,11 @@ export function registerCheck(app: Hono, deps: CheckHttpDeps): void {
     refused: () => refusedPage(CHECK_PATH),
     maxFormBytes: CHECK_FORM_MAX_BYTES,
   });
+  // The examples hold nothing of anyone's: public pages, computed on each request and never stored.
+  registerPagePath(app, `${EXAMPLE_PATH}/*`, "public", {
+    ...policy,
+    refused: () => refusedPage(EXAMPLE_PATH),
+  });
   registerPagePath(app, `${RESULT_PATH}/*`, "private", {
     ...policy,
     refused: () => refusedPage(RESULT_PATH),
@@ -124,6 +134,15 @@ export function registerCheck(app: Hono, deps: CheckHttpDeps): void {
   });
 
   app.get(CHECK_PATH, (c) => c.html(checkFormPage()));
+
+  // An example's result: a made-up document checked by code on this request. No row, no attempt,
+  // no limit, no model and no link: nothing of it is stored or counted.
+  app.get(EXAMPLE_PATHS.car_quote, (c) =>
+    c.html(examplePage(exampleResult(deps.now()), deps.wordsOf)),
+  );
+  app.get(EXAMPLE_PATHS.repair, (c) =>
+    c.html(examplePage(exampleRepairResult(deps.now()), deps.wordsOf)),
+  );
 
   app.post(CHECK_PATH, async (c) => {
     if (reading >= CHECKS_AT_ONCE) {
