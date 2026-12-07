@@ -173,7 +173,6 @@ export class MailHousekeeping {
    */
   async creditReminders(): Promise<number> {
     const due = await creditsDueReminder(this.deps.db, { limit: CREDITS_PER_PASS });
-    const accountLink = new URL("/account", this.deps.baseUrl).href;
     let recorded = 0;
     for (const credit of due) {
       const id = await systemRun(this.deps.db, async (tx) => {
@@ -190,7 +189,7 @@ export class MailHousekeeping {
           idempotencyKey: creditReminderKey(credit.id),
           payload: {
             kind: "credit_reminder",
-            lead: creditReminderLead(credit.lapsesAt, accountLink),
+            lead: creditReminderLead(credit.lapsesAt),
             credit: { id: credit.id, lapsesAt: credit.lapsesAt.toISOString() },
           },
           status: "approved",
