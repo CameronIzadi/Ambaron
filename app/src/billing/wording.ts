@@ -10,30 +10,57 @@ import type { PlanSettings } from "./entitlements.js";
 import { planName } from "./plan-names.js";
 
 /**
- * After a verified delivery moved the buyer onto a paid plan. A welcome, in the owner's words of
- * 2026-11-28 about Plus's: the first wording, "You're on Plus. I now check twice a day.", read as
- * a status line to someone who had just paid. "More often" and no count, so the words stay true
- * whatever the plans' check times are set to, and are left out when a paid plan adds no check.
- * The plan's name is a placeholder until Cameron names the plans (src/billing/plan-names.ts).
+ * After a verified delivery moved the buyer onto a paid plan: a welcome that names the plan from
+ * the one constant (src/billing/plan-names.ts) and says what texting is for, in the lead's words of
+ * 2026-12-07. A paid plan is where texting starts, so the welcome is about texting and not about
+ * how often searches are checked, which the account page says.
  */
-export function nowPaidText(plan: PaidPlan, settings: PlanSettings): string {
-  const checksMore = settings.CHECK_TIMES_PAID.length > settings.CHECK_TIMES_FREE.length;
-  const welcome = `Welcome to ${planName(plan)}!`;
-  return checksMore ? `${welcome} I now check more often.` : welcome;
+export function nowPaidText(plan: PaidPlan): string {
+  return `Welcome to ${planName(plan)}. Text me anytime about your vehicles, a quote, a repair or your car search.`;
+}
+
+/** What became of the buyer's searches when their paid plan ended, read from stored rows. */
+export interface SearchesAtFree {
+  /** Searches that are `active`, which the check runs in the order they were made. */
+  active: number;
+  /** Searches that are `paused`, kept and not checked. */
+  paused: number;
+  /**
+   * Whether alerts can now reach the buyer by email (channelOf's "mail": email to customers is on
+   * and the web account proved an address). On Free nobody is texted, so without it a search finds
+   * nobody to tell and is not checked (src/alerts/channel.ts).
+   */
+  byMail: boolean;
 }
 
 /**
- * After a verified delivery moved the buyer back to the free plan. It says what goes on, what
- * became of the rest and how to come back. A search past the free plan's limit is kept and not
- * checked (src/searches/check.ts), and is checked again once the buyer pays again, so "saved"
- * and "pick them back up" are what code does. A plan is bought on the account page only.
+ * After a verified delivery moved the buyer back to the free plan. It says what really happens
+ * (the lead's brief of 2026-12-07): texting ends, since Free does not text (the members gate,
+ * src/account/members-gate.ts); the searches Free runs go on, checked as Free checks them, with
+ * alerts by email, only when there is such a search and an address to email; and the rest are
+ * saved, since a search past Free's limit is kept and not checked (src/searches/check.ts) and is
+ * checked again once the buyer pays again. Every clause is decided from `searches`, stored rows
+ * the caller read in the transaction that changes the plan. A plan is bought on the account page.
  */
-export function backToFreeText(settings: PlanSettings): string {
-  const searches =
-    settings.SEARCHES_MAX_FREE === 1
-      ? "your first search"
-      : `your first ${counted(settings.SEARCHES_MAX_FREE, "search", "searches")}`;
-  return `Your plan has ended, so you're on the free plan. I'm still watching ${searches} ${timesADay(settings.CHECK_TIMES_FREE.length)}. Any other searches are saved, and I'll pick them back up if you choose a plan again on your account page.`;
+export function backToFreeText(settings: PlanSettings, searches: SearchesAtFree): string {
+  const parts = ["Your plan has ended, so you're on Free, which doesn't include texting."];
+  const running = searches.byMail ? Math.min(searches.active, settings.SEARCHES_MAX_FREE) : 0;
+  if (running > 0) {
+    const which =
+      running === 1
+        ? "Your first search keeps"
+        : `Your first ${counted(running, "search", "searches")} keep`;
+    parts.push(
+      `${which} running ${timesADay(settings.CHECK_TIMES_FREE.length)}, with alerts by email.`,
+    );
+  }
+  const saved = searches.active + searches.paused - running;
+  if (saved > 0) {
+    parts.push(
+      `${running > 0 ? (saved === 1 ? "Your other search is" : "Your other searches are") : saved === 1 ? "Your search is" : "Your searches are"} saved for when you choose a plan again on your account page.`,
+    );
+  }
+  return parts.join(" ");
 }
 
 /**

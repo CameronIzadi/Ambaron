@@ -140,42 +140,51 @@ describe("what a plan allows", () => {
 
   it("states the plans in their texts from the same settings, so a changed setting cannot make a text false", () => {
     const defaults = loadConfig(env({}));
-    expect(nowPaidText("owner_small", defaults)).toBe("Welcome to Plus! I now check more often.");
-    expect(nowPaidText("owner_household", defaults)).toBe(
-      "Welcome to Family! I now check more often.",
+    // The welcome names the plan from the one constant and says what texting is for.
+    expect(nowPaidText("owner_small")).toBe(
+      "Welcome to Plus. Text me anytime about your vehicles, a quote, a repair or your car search.",
     );
-    expect(nowPaidText("fleet", defaults)).toBe("Welcome to Business! I now check more often.");
-    expect(backToFreeText(defaults)).toBe(
-      "Your plan has ended, so you're on the free plan. I'm still watching your first search once a day. Any other searches are saved, and I'll pick them back up if you choose a plan again on your account page.",
+    expect(nowPaidText("owner_household")).toBe(
+      "Welcome to Family. Text me anytime about your vehicles, a quote, a repair or your car search.",
+    );
+    expect(nowPaidText("fleet")).toMatch(/^Welcome to Business\. /);
+
+    const ended = "Your plan has ended, so you're on Free, which doesn't include texting.";
+    // No search: only that texting has ended.
+    expect(backToFreeText(defaults, { active: 0, paused: 0, byMail: true })).toBe(ended);
+    // One running search and an address: it keeps running, as Free checks, by email.
+    expect(backToFreeText(defaults, { active: 1, paused: 0, byMail: true })).toBe(
+      `${ended} Your first search keeps running once a day, with alerts by email.`,
+    );
+    // More than Free runs, and a paused one: the rest are saved.
+    expect(backToFreeText(defaults, { active: 3, paused: 1, byMail: true })).toBe(
+      `${ended} Your first search keeps running once a day, with alerts by email. Your other searches are saved for when you choose a plan again on your account page.`,
+    );
+    expect(backToFreeText(defaults, { active: 2, paused: 0, byMail: true })).toMatch(
+      / Your other search is saved for when/,
+    );
+    // No address to email: nothing is promised to run, and every search is saved.
+    expect(backToFreeText(defaults, { active: 1, paused: 0, byMail: false })).toBe(
+      `${ended} Your search is saved for when you choose a plan again on your account page.`,
+    );
+    expect(backToFreeText(defaults, { active: 2, paused: 1, byMail: false })).toMatch(
+      / Your searches are saved for when/,
     );
 
-    const changed = loadConfig(
-      env({ SEARCHES_MAX_FREE: "2", CHECK_TIMES_PAID: "07:00,12:00,18:00" }),
+    const changed = loadConfig(env({ SEARCHES_MAX_FREE: "2", CHECK_TIMES_FREE: "08:00,17:00" }));
+    expect(backToFreeText(changed, { active: 3, paused: 0, byMail: true })).toBe(
+      `${ended} Your first two searches keep running twice a day, with alerts by email. Your other search is saved for when you choose a plan again on your account page.`,
     );
-    // No count in the welcome, so three checks a day read the same as two.
-    expect(nowPaidText("owner_small", changed)).toBe("Welcome to Plus! I now check more often.");
-    expect(backToFreeText(changed)).toBe(
-      "Your plan has ended, so you're on the free plan. I'm still watching your first two searches once a day. Any other searches are saved, and I'll pick them back up if you choose a plan again on your account page.",
-    );
-
-    // A paid plan that checks no more often than the free one: the welcome does not say it does.
-    const same = loadConfig(env({ CHECK_TIMES_PAID: "09:00" }));
-    expect(nowPaidText("owner_household", same)).toBe("Welcome to Family!");
-    // "Plus" is the plan for one or two cars since 7 December: only its own welcome names it, and
-    // none of these speaks of the $20-a-month Plus retired on 6 December.
-    expect(nowPaidText("owner_small", defaults)).toMatch(/^Welcome to Plus!/);
-    for (const text of [nowPaidText("fleet", same), backToFreeText(changed)]) {
-      expect(text).not.toMatch(/plus/i);
-    }
+    // None of these speaks of the $20-a-month Plus retired on 6 December.
     for (const text of [
-      nowPaidText("owner_small", defaults),
-      nowPaidText("fleet", same),
-      backToFreeText(changed),
+      nowPaidText("owner_small"),
+      nowPaidText("fleet"),
+      backToFreeText(changed, { active: 3, paused: 2, byMail: true }),
     ]) {
       expect(text).not.toMatch(/\$20|a month/);
     }
+    expect(backToFreeText(changed, { active: 3, paused: 2, byMail: true })).not.toMatch(/plus/i);
   });
-
   it("names each plan from one place", () => {
     expect(PLANS.map(planName)).toEqual(["Free", "Plus", "Family", "Business"]);
     expect(PLANS.map((plan) => PLAN_NAMES.plans[plan])).toEqual(PLANS.map(planName));

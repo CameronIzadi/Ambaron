@@ -1515,12 +1515,14 @@ describe("the eval's steps", () => {
     expect(paid?.note).toBe(
       "the payment provider's webhook said the buyer paid for a plan, and the route answered 200",
     );
-    expect(paid?.texts).toEqual([{ by: "code", body: nowPaidText("owner_small", PLAN_SETTINGS) }]);
+    expect(paid?.texts).toEqual([{ by: "code", body: nowPaidText("owner_small") }]);
     expect(paid?.runs).toEqual([]);
     expect(cancelled?.note).toBe(
       "the payment provider's webhook said the buyer cancelled their plan, and the route answered 200",
     );
-    expect(cancelled?.texts).toEqual([{ by: "code", body: backToFreeText(PLAN_SETTINGS) }]);
+    expect(cancelled?.texts).toEqual([
+      { by: "code", body: backToFreeText(PLAN_SETTINGS, { active: 0, paused: 0, byMail: false }) },
+    ]);
     const report = readFileSync(join(outcome.outDir ?? "", "report.md"), "utf8");
     expect(report).toContain("**[The payment provider reports that the buyer paid for a plan]**");
     expect(report).toContain("**[The payment provider reports that the buyer's plan has ended]**");
@@ -1540,7 +1542,9 @@ describe("the eval's steps", () => {
     expect(asked?.texts.at(-1)?.body).toMatch(
       /^You can change your card or cancel your plan on your account page\. Sign in here: \S+\/sign-in-link\/[\w-]{43} The link works once and expires in 10 minutes\.$/,
     );
-    expect(cancelled?.texts).toEqual([{ by: "code", body: backToFreeText(PLAN_SETTINGS) }]);
+    expect(cancelled?.texts).toEqual([
+      { by: "code", body: backToFreeText(PLAN_SETTINGS, { active: 0, paused: 0, byMail: false }) },
+    ]);
   }, 120_000);
 
   it("rapid: hands in every text before any is run, and the queue runs each in order", async () => {

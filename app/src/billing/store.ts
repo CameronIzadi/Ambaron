@@ -9,7 +9,7 @@ import { allowMessageToCustomer } from "../agent/policy.js";
 import { idempotencyKey } from "../core/ids.js";
 import type { Db, Tx } from "../db/client.js";
 import { lockCustomer, lockKey } from "../db/queries.js";
-import { billingAccounts, customers, type Plan } from "../db/schema.js";
+import { billingAccounts, customers, type Plan, searches } from "../db/schema.js";
 import { systemRun } from "../db/scope.js";
 import { isClosing, notClosing } from "../deletion/closing.js";
 import type { PlanSettings } from "./entitlements.js";
@@ -17,7 +17,7 @@ import { PaymentsError, type PresentState } from "./payments.js";
 import { type PlanTerm, readPlanTerm } from "./prices.js";
 import { readStoredStatus, type StoredStatus } from "./status.js";
 import type { BillingBuyer, ProviderChange } from "./types.js";
-import { backToFreeText, nowPaidText } from "./wording.js";
+import { backToFreeText, nowPaidText, type SearchesAtFree } from "./wording.js";
 
 /**
  * The key of the text that tells the buyer of one change of plan: the plan they were on and
@@ -140,6 +140,11 @@ export async function applyPlanChange(
     conversationId: string;
     /** What the plans allow, for the text that tells the buyer. */
     settings: PlanSettings;
+    /**
+     * Whether alerts can reach the buyer by email, asked in this transaction (BillingDeps.alertsByMail).
+     * Left out, the text that the plan ended promises no email.
+     */
+    alertsByMail?: ((tx: Tx, customerId: string) => Promise<boolean>) | undefined;
     now: Date;
   },
 ): Promise<PlanApplied> {
@@ -238,8 +243,11 @@ export async function applyPlanChange(
         conversationId: input.conversationId,
         body:
           present.plan === "free"
-            ? backToFreeText(input.settings)
-            : nowPaidText(present.plan, input.settings),
+            ? backToFreeText(
+                input.settings,
+                await searchesAtFree(tx, customerId, input.alertsByMail),
+              )
+            : nowPaidText(present.plan),
         notice: true,
       },
       status: "approved",
@@ -247,6 +255,33 @@ export async function applyPlanChange(
     });
     return { applied: true, text: action };
   });
+}
+
+/**
+ * The stored rows the text that a plan ended is written from: the buyer's active and paused
+ * searches, counted under the lock that changes the plan, and whether an email can reach them.
+ */
+async function searchesAtFree(
+  tx: Tx,
+  customerId: string,
+  alertsByMail: ((tx: Tx, customerId: string) => Promise<boolean>) | undefined,
+): Promise<SearchesAtFree> {
+  const rows = await tx
+    .select({ status: searches.status, count: sql<number>`count(*)::int` })
+    .from(searches)
+    .where(
+      and(
+        eq(searches.customerId, customerId),
+        or(eq(searches.status, "active"), eq(searches.status, "paused")),
+      ),
+    )
+    .groupBy(searches.status);
+  const of = (status: string) => Number(rows.find((row) => row.status === status)?.count ?? 0);
+  return {
+    active: of("active"),
+    paused: of("paused"),
+    byMail: alertsByMail ? await alertsByMail(tx, customerId) : false,
+  };
 }
 
 /** A buyer whose plan is due to be asked for again. */

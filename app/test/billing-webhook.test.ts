@@ -20,15 +20,17 @@ import { backToFreeText, nowPaidText } from "../src/billing/wording.js";
 import { loadConfig } from "../src/config.js";
 import type { Database } from "../src/db/client.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
-import { actions, billingAccounts, customers, events } from "../src/db/schema.js";
+import { actions, billingAccounts, customers, events, webAccounts } from "../src/db/schema.js";
 import { customerScope, systemRun } from "../src/db/scope.js";
 import { STALE_CLAIM_MINUTES } from "../src/events/router.js";
 import { freshDatabase, type Harness, harness, newPhone, replyOnce } from "./helpers.js";
+import { activeSearch } from "./watch-mail-fixtures.js";
 
 /** The fixed texts about a change of plan, under the default settings every harness here has. */
 const DEFAULTS = loadConfig({} as NodeJS.ProcessEnv);
-const NOW_PAID_TEXT = nowPaidText("owner_small", DEFAULTS);
-const BACK_TO_FREE_TEXT = backToFreeText(DEFAULTS);
+const NOW_PAID_TEXT = nowPaidText("owner_small");
+// These buyers keep no search, and the harness wires no email: the text is its first sentence.
+const BACK_TO_FREE_TEXT = backToFreeText(DEFAULTS, { active: 0, paused: 0, byMail: false });
 
 let database: Database;
 beforeEach(async () => {
@@ -208,8 +210,8 @@ describe("a verified delivery that changes a plan", () => {
     fake(h).present.set(ids.cus, { ...paid(ids.sub), plan: "owner_household", term: "year" });
     await deliver(h, paidCheckout(customerId, ids));
     expect((await account(h, customerId)).plan).toBe("owner_household");
-    expect(h.messaging.bodies(phone)).toEqual(["hi", nowPaidText("owner_household", DEFAULTS)]);
-    expect(nowPaidText("owner_household", DEFAULTS)).not.toBe(NOW_PAID_TEXT);
+    expect(h.messaging.bodies(phone)).toEqual(["hi", nowPaidText("owner_household")]);
+    expect(nowPaidText("owner_household")).not.toBe(NOW_PAID_TEXT);
   });
 
   it("changes the plan once and texts once when the same delivery comes again", async () => {
@@ -356,6 +358,35 @@ describe("a verified delivery that changes a plan", () => {
       expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PAID_TEXT, BACK_TO_FREE_TEXT]);
     });
   }
+
+  it("says in the back-to-free text what goes on, from the buyer's searches and address as stored then", async () => {
+    const h = harness(database, { script: replyOnce("hi"), env: { BUYER_MAIL: "stand-in" } });
+    const { phone, customerId } = await buyer(h);
+    const ids = await boundIds(h, customerId);
+    const present = fake(h).present;
+    present.set(ids.cus, paid(ids.sub));
+    await deliver(h, paidCheckout(customerId, ids));
+    // Two running searches and a paused one, and an address the web account proved.
+    await activeSearch(h.ambaron.db, customerId);
+    await activeSearch(h.ambaron.db, customerId);
+    await activeSearch(h.ambaron.db, customerId, { status: "paused" });
+    await systemRun(h.ambaron.db, (tx) =>
+      tx.insert(webAccounts).values({
+        provedEmail: "ends@example.test",
+        provedEmailKey: "ends@example.test",
+        emailProvedAt: new Date(),
+        customerId,
+      }),
+    );
+    present.set(ids.cus, free(ids.sub, "canceled"));
+    await deliver(
+      h,
+      subscriptionEvent(customerId, "customer.subscription.deleted", "canceled", ids),
+    );
+    expect(h.messaging.bodies(phone).at(-1)).toBe(
+      "Your plan has ended, so you're on Free, which doesn't include texting. Your first search keeps running once a day, with alerts by email. Your other searches are saved for when you choose a plan again on your account page.",
+    );
+  });
 
   it("moves a paying buyer back to free when the subscription ends or stops being paid, and texts each change once", async () => {
     const h = harness(database, { script: replyOnce("hi") });

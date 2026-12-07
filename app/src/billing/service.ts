@@ -8,7 +8,7 @@ import type { Outbox } from "../actions/outbox.js";
 import type { Clock } from "../core/clock.js";
 import { idempotencyKey } from "../core/ids.js";
 import { eachWithProgress } from "../core/progress.js";
-import type { Db } from "../db/client.js";
+import type { Db, Tx } from "../db/client.js";
 import { ensureCustomerConversation } from "../db/queries.js";
 import { customerScope } from "../db/scope.js";
 import type { Vault } from "../secrets/vault.js";
@@ -225,6 +225,12 @@ export interface BillingDeps {
   /** What the plans allow, for the texts that tell the buyer of a change of plan. */
   settings: PlanSettings;
   /**
+   * Whether alerts can reach a buyer by email, asked inside the transaction that changes their plan
+   * (mailAddressOf, src/account/service.ts, while email to customers is on): the text that a plan
+   * ended says alerts go on by email only then. Left out, it promises no email.
+   */
+  alertsByMail?: ((tx: Tx, customerId: string) => Promise<boolean>) | undefined;
+  /**
    * The provider's publishable key, which its own card fields on the card page need
    * (STRIPE_PUBLISHABLE_KEY). Left out, the card page is not offered.
    */
@@ -306,6 +312,7 @@ export class Billing implements BillingEvents, Omit<PlanLinks, "accountLink">, P
       eventId: input.eventId,
       conversationId,
       settings: this.deps.settings,
+      alertsByMail: this.deps.alertsByMail,
       now: this.deps.clock.now(),
     });
     if (!text) {
@@ -381,6 +388,7 @@ export class Billing implements BillingEvents, Omit<PlanLinks, "accountLink">, P
           lookupSeq,
           conversationId,
           settings: this.deps.settings,
+          alertsByMail: this.deps.alertsByMail,
           now: this.deps.clock.now(),
         });
         if (result.applied) {
@@ -1250,6 +1258,7 @@ export class Billing implements BillingEvents, Omit<PlanLinks, "accountLink">, P
         lookupSeq,
         conversationId,
         settings: this.deps.settings,
+        alertsByMail: this.deps.alertsByMail,
         now: this.deps.clock.now(),
       });
       if (result.text) {

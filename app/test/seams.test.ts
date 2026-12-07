@@ -274,7 +274,7 @@ describe("a billing.changed event", () => {
     expect(applied).toHaveBeenCalledTimes(1);
     expect(h.model.requests).toHaveLength(asked);
     expect(h.messaging.sent).toHaveLength(texts + 1);
-    expect(h.messaging.bodies(phone).at(-1)).toBe(nowPaidText("owner_small", h.ambaron.config));
+    expect(h.messaging.bodies(phone).at(-1)).toBe(nowPaidText("owner_small"));
     const [row] = await systemRun(h.ambaron.db, (tx) =>
       tx.select({ plan: customers.plan }).from(customers).where(eq(customers.id, customerId)),
     );

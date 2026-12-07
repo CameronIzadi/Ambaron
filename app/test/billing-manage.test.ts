@@ -29,8 +29,9 @@ import { freshDatabase, type Harness, harness, newPhone, replyOnce } from "./hel
 import { bought } from "./pass-helpers.js";
 
 const DEFAULTS = loadConfig({} as NodeJS.ProcessEnv);
-const NOW_PAID_TEXT = nowPaidText("owner_small", DEFAULTS);
-const BACK_TO_FREE_TEXT = backToFreeText(DEFAULTS);
+const NOW_PAID_TEXT = nowPaidText("owner_small");
+// These buyers keep no search, and the harness wires no email: the text is its first sentence.
+const BACK_TO_FREE_TEXT = backToFreeText(DEFAULTS, { active: 0, paused: 0, byMail: false });
 /** When the stand-in's paid period ends, unless a test says otherwise. */
 const PERIOD_END = new Date("2026-12-28T15:00:00.000Z");
 const KEY = "pk_test_standin";

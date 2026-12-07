@@ -13,12 +13,8 @@ import {
 } from "../src/agent/models/demo.js";
 import { ALERTS_OFF_TEXT, ALERTS_ON_TEXT, CANCEL_PLAN_LINE } from "../src/alerts/wording.js";
 import { nowPaidText } from "../src/billing/wording.js";
-import { loadConfig } from "../src/config.js";
 import { FULL_LEAVES_OUT, FULL_NOT_A_QUOTE } from "../src/estimate/wording.js";
 import { matchesText } from "../src/searches/wording.js";
-
-// The plan texts are built from the settings; the journey runs on the defaults.
-const PLAN_SETTINGS = loadConfig({ AMBARON_ENV: "development" } as NodeJS.ProcessEnv);
 
 let run: DemoRun;
 const printed: string[] = [];
@@ -146,8 +142,10 @@ describe("the demo's journey", () => {
   });
 
   it("7: makes the checkout from the account page, texts no link, moves to the paid plan on the payment, and checks twice the next day", () => {
-    expect(fromAmbaron(part(7))).toEqual([nowPaidText("owner_small", PLAN_SETTINGS)]);
-    expect(fromAmbaron(part(7))).toEqual(["Welcome to Plus! I now check more often."]);
+    expect(fromAmbaron(part(7))).toEqual([nowPaidText("owner_small")]);
+    expect(fromAmbaron(part(7))).toEqual([
+      "Welcome to Plus. Text me anytime about your vehicles, a quote, a repair or your car search.",
+    ]);
     expect(part(7)?.texts.filter((text) => text.who === "buyer")).toEqual([]);
     expect(part(7)?.notes).toContain(
       "the account page's button made a checkout at the stand-in payment provider",

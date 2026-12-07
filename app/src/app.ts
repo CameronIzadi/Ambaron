@@ -877,6 +877,9 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     clock,
     payments,
     settings: config,
+    alertsByMail: buyerMail
+      ? async (tx, customerId) => (await mailAddressOf(tx, customerId)) !== undefined
+      : undefined,
     onProgress: beat,
     // Stripe's own. The stand-in has none unless the picture script or a test gives it one.
     publishableKey:
