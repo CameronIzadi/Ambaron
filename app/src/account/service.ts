@@ -15,6 +15,7 @@
 
 import { timingSafeEqual } from "node:crypto";
 import {
+  type AnyColumn,
   and,
   count,
   desc,
@@ -26,6 +27,7 @@ import {
   lt,
   notExists,
   or,
+  type SQL,
   sql,
 } from "drizzle-orm";
 import type { ActionRow, Outbox } from "../actions/outbox.js";
@@ -2155,6 +2157,15 @@ export async function mailAddressOf(tx: Tx, customerId: string): Promise<string 
     }
   }
   return undefined;
+}
+
+/**
+ * The same test as mailAddressOf, as a condition on a query of the owner's: true where the customer
+ * in `customerId` has an address an email may go to. The idle pause filters on it before its limit
+ * (src/alerts/mail-housekeeping.ts), so that the web accounts' table is still named only here.
+ */
+export function mailAddressExists(customerId: AnyColumn): SQL {
+  return sql`exists (select 1 from ${webAccounts} where ${webAccounts.customerId} = ${customerId} and (${webAccounts.provedEmail} is not null or (${webAccounts.googleEmail} is not null and ${webAccounts.googleAuthoritative})))`;
 }
 
 /**

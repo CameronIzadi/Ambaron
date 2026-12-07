@@ -8,14 +8,14 @@
 // run role may make only from a texted run. Every statement names its customer.
 
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
-import { mailAddressOf } from "../account/service.js";
+import { mailAddressExists, mailAddressOf } from "../account/service.js";
 import type { Outbox } from "../actions/outbox.js";
 import { allowMessageToCustomer } from "../agent/policy.js";
 import { creditsDueReminder, markCreditReminded } from "../billing/pass-credit.js";
 import type { Clock } from "../core/clock.js";
 import type { Db } from "../db/client.js";
 import { lockCustomer } from "../db/queries.js";
-import { customers, searches, webAccounts } from "../db/schema.js";
+import { customers, searches } from "../db/schema.js";
 import { customerScope, systemRun } from "../db/scope.js";
 import type { ChannelOf } from "./channel.js";
 import { creditReminderLead, pausedLead } from "./mail.js";
@@ -87,7 +87,7 @@ export class MailHousekeeping {
               isNull(customers.closingAt),
               isNull(customers.mailOffAt),
               isNull(searches.mailOffAt),
-              sql`exists (select 1 from ${webAccounts} where ${webAccounts.customerId} = ${searches.customerId} and (${webAccounts.provedEmail} is not null or (${webAccounts.googleEmail} is not null and ${webAccounts.googleAuthoritative})))`,
+              mailAddressExists(searches.customerId),
               sql`${lastSign} <= ${cutoff.toISOString()}::timestamptz`,
               after
                 ? sql`(${searches.createdAt}, ${searches.id}) > (${after.createdAt.toISOString()}::timestamptz, ${after.id}::uuid)`
