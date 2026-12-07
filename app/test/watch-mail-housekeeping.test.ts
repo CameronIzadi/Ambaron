@@ -111,6 +111,31 @@ describe("the idle pause by email", () => {
     expect(sentTo(h, stopped.email)).toHaveLength(0);
   });
 
+  it("reaches a quiet email search behind a full batch of stopped and texted ones", async () => {
+    const h = mailHarness();
+    // A hundred older searches whose email is stopped, filtered out in SQL before the limit...
+    for (let n = 0; n < 100; n += 1) {
+      const stopped = await quietSearch(h, 300);
+      await stopSearchMail(h.ambaron.db, {
+        customerId: stopped.customerId,
+        searchId: stopped.searchId,
+        now: h.clock.now(),
+      });
+    }
+    // ...and a hundred more of customers Ambaron texts, which only channelOf tells and the pass
+    // pages past.
+    const texted = new Set<string>();
+    for (let n = 0; n < 100; n += 1) {
+      texted.add((await quietSearch(h, 200)).customerId);
+    }
+    const quiet = await quietSearch(h, 40);
+    const channelOf = async (customerId: string) =>
+      texted.has(customerId) ? ("text" as const) : h.ambaron.channelOf(customerId);
+    await housekeeping(h, channelOf).idlePause();
+    expect((await searchRow(h.ambaron.db, quiet.searchId))?.status).toBe("paused");
+    expect(sentTo(h, quiet.email)).toHaveLength(1);
+  });
+
   it("plans no texted question for a customer reached by email", async () => {
     const h = mailHarness();
     const quiet = await quietSearch(h, 40);

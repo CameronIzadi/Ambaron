@@ -1564,7 +1564,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       return "stopped";
     },
     // The idle pause's Resume (docs/alerts.md, "Alerts by email"): the button resumes the search
-    // the link names, as the search page's Resume does, and only for the customer it names.
+    // the link names, only for the customer it names and only while the one pause it names is the
+    // search's state, and leaves the search's email as it is (resumeIdle).
     resume: {
       read: (token) => readResumeToken(vault, token) !== undefined,
       press: async (token) => {
@@ -1572,7 +1573,11 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
         if (!named) {
           return undefined;
         }
-        const outcome = await webSearches.resume(named.customerId, named.searchId);
+        const outcome = await webSearches.resumeIdle(
+          named.customerId,
+          named.searchId,
+          named.pausedAt,
+        );
         switch (outcome) {
           case "done":
             return { status: "resumed" };

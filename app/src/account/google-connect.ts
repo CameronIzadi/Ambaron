@@ -260,7 +260,12 @@ export function googleConnectGate(deps: GateDeps & { db: Db }): MessageGate {
         }
         // A refused or unknown question is not sent again: the buyer loads the website's page
         // for a new code.
-        return asked.provisional || (await answerForCode(deps, input)) ? "handled" : "go_on";
+        // A YES that was asked the question again (answerYes) is settled by it on a second try too.
+        return asked.provisional ||
+          isGoogleYes(input.message.body) ||
+          (await answerForCode(deps, input))
+          ? "handled"
+          : "go_on";
       }
       if (!isGoogleYes(input.message.body)) {
         return "go_on";
@@ -523,6 +528,8 @@ async function answerYes(
         askedEventId: webAccounts.askedEventId,
         askedUntil: webAccounts.askedUntil,
         askedSessionId: webAccounts.askedSessionId,
+        provedEmail: webAccounts.provedEmail,
+        googleEmail: webAccounts.googleEmail,
       })
       .from(webAccounts)
       .where(
@@ -538,7 +545,7 @@ async function answerYes(
     }
     const question = await deps.outbox.findByKey(tx, googleQuestionKey(account.askedEventId));
     const [yes] = await tx
-      .select({ receivedAt: events.receivedAt })
+      .select({ receivedAt: events.receivedAt, payload: events.payload })
       .from(events)
       .where(and(eq(events.id, eventId), eq(events.customerId, input.customerId)))
       .limit(1);
@@ -556,6 +563,35 @@ async function answerYes(
     }
     if (await anotherTextBetween(tx, input.customerId, question.id, sentAt, yes.receivedAt)) {
       return undefined;
+    }
+    // Arriving after the question is not enough: Linq delivers a text it recovered up to
+    // LINQ_RECONCILED_MAX_AGE_MINUTES late as a live one, so a YES the buyer sent to something
+    // else before the question went out can arrive after it. The YES counts only when the
+    // provider's own sending time (MessageReceived.sentAt) is at or after the question's. One
+    // with no time that can be read, or sent before the question, ties nothing, and the question
+    // is asked again, keyed by this YES, which becomes the question the next YES answers.
+    if (!sentAfter(yes.payload, sentAt)) {
+      const email = accountAddress(account);
+
+      if (email === undefined) {
+        return undefined;
+      }
+      await tx
+        .update(webAccounts)
+        .set({
+          askedEventId: eventId,
+          askedUntil: new Date(now.getTime() + GOOGLE_QUESTION_LIFE_MS),
+        })
+        .where(
+          and(eq(webAccounts.id, account.id), eq(webAccounts.askedEventId, account.askedEventId)),
+        );
+      return recordLine(deps, tx, {
+        customerId: input.customerId,
+        conversationId: message.conversationId,
+        key: googleQuestionKey(eventId),
+        body: googleQuestionText(email),
+        why: "the fixed question asked again, since the YES was not sent after it by the provider's time",
+      });
     }
     if (await hasGoogle(tx, input.customerId)) {
       await tx.update(webAccounts).set(NO_QUESTION).where(eq(webAccounts.id, account.id));
@@ -654,6 +690,16 @@ async function answerYes(
       why: "the fixed line that the buyer's YES connected their Google account",
     });
   });
+}
+
+/**
+ * Whether a YES was sent at or after its question, by the provider's own sending time on the
+ * stored event (MessageReceived.sentAt). No time, or one that cannot be read, is not after.
+ */
+function sentAfter(payload: Record<string, unknown>, questionSentAt: Date): boolean {
+  const said = payload.sentAt;
+  const at = typeof said === "string" ? Date.parse(said) : Number.NaN;
+  return Number.isFinite(at) && at >= questionSentAt.getTime();
 }
 
 async function hasGoogle(tx: Tx, customerId: string): Promise<boolean> {

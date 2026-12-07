@@ -3173,6 +3173,28 @@ describe("a buyer's deletion (docs/deletion.md)", () => {
     );
   });
 
+  it("keeps the mail columns empty on a search the run role adds (finding L1)", async () => {
+    const scope = await newScope();
+    const values = { customerId: scope.customerId, makes: ["Honda"], postalCode: "33101" };
+    for (const attempt of [
+      () => scope.run((tx) => tx.insert(searches).values({ ...values, mailOffAt: new Date() })),
+      () =>
+        scope.run((tx) =>
+          tx.insert(searches).values({ ...values, status: "paused", idlePausedAt: new Date() }),
+        ),
+    ]) {
+      expect(await refusal(attempt())).toContain("mail_off_at and idle_paused_at empty");
+    }
+    expect(await addSearch(scope)).toMatch(/^[0-9a-f-]{36}$/);
+    const [owner] = await systemRun(database.db, (tx) =>
+      tx
+        .insert(searches)
+        .values({ ...values, mailOffAt: new Date() })
+        .returning({ off: searches.mailOffAt }),
+    );
+    expect(owner?.off).toBeInstanceOf(Date);
+  });
+
   it("lets the run role read customers.closing_at and never write it", async () => {
     const scope = await newScope();
     expect(

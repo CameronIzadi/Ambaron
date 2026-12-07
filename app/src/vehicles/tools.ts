@@ -15,6 +15,7 @@
 
 import { z } from "zod";
 import type { ToolDef, ToolKit, ToolOutput } from "../agent/tools.js";
+import { idempotencyKey } from "../core/ids.js";
 import { type AddOutcome, type Car, carName } from "./cars.js";
 import { FIELD_MAX } from "./desk.js";
 
@@ -29,6 +30,13 @@ const NOT_THE_BUYERS_WORDS: ToolOutput = {
   status: "not_in_buyers_words",
   error:
     "the buyer's own messages do not hold that VIN, or that year, make and model. Nothing was added. Ask the buyer for it, and pass it as they wrote it; never fill in a VIN, a year, a make or a model yourself.",
+};
+
+const NOT_IN_ONE_MESSAGE: ToolOutput = {
+  ok: false,
+  status: "not_in_one_message",
+  error:
+    "no one message of the buyer's holds that year, make and model together, as whole words. Nothing was added. Ask the buyer to say the car's year, make and model in one message, and pass them as they wrote them.",
 };
 
 const ONE_WAY: ToolOutput = {
@@ -69,12 +77,76 @@ export function inBuyersWords(words: readonly string[], value: string): boolean 
  * apostrophe ("'19").
  */
 export function yearInBuyersWords(words: readonly string[], year: number): boolean {
+  return words.some((said) => yearInMessage(said, year));
+}
+
+function yearInMessage(said: string, year: number): boolean {
   const four = String(year);
   const two = four.slice(2);
+  return (
+    new RegExp(`(^|\\D)${four}(\\D|$)`).test(said) || new RegExp(`['‘’]${two}(\\D|$)`).test(said)
+  );
+}
+
+/**
+ * Whether a name stands in one message as whole words: its letters and digits, without regard to
+ * case, spaces or marks, are those of a run of the message's own words. So "CR-V" stands in "my
+ * cr v" and "RAV4" in "rav 4", and "Civ" does not stand in "Civic" nor "Toyota" in "Toyotas".
+ */
+export function nameInMessage(said: string, value: string): boolean {
+  const wanted = squeezed(value);
+  if (wanted === "") {
+    return false;
+  }
+  const words = said.toLowerCase().match(/[a-z0-9]+/g) ?? [];
+  for (let start = 0; start < words.length; start += 1) {
+    let joined = "";
+    for (let at = start; at < words.length && joined.length < wanted.length; at += 1) {
+      joined += words[at];
+      if (joined === wanted) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Whether one of the buyer's recent messages holds the whole car: the year, the make and the model
+ * together, each as whole words. Facts from different messages are never put together ("I sold my
+ * 2019 Toyota" and "my 2024 Honda Civic" do not make a 2019 Honda Civic).
+ */
+export function carInOneMessage(
+  words: readonly string[],
+  car: { year: number; make: string; model: string },
+): boolean {
   return words.some(
     (said) =>
-      new RegExp(`(^|\\D)${four}(\\D|$)`).test(said) || new RegExp(`['‘’]${two}(\\D|$)`).test(said),
+      yearInMessage(said, car.year) &&
+      nameInMessage(said, car.make) &&
+      nameInMessage(said, car.model),
   );
+}
+
+/**
+ * The key a text's add is kept under (household_cars.added_key): the event and the car as the
+ * model named it, squeezed, so that a second try of the same event finds the car it added, and
+ * two cars named in one text are two keys.
+ */
+export function carAddedKey(
+  eventId: string,
+  car: { vin: string } | { year: number; make: string; model: string },
+): string {
+  return "vin" in car
+    ? idempotencyKey("car.added", eventId, "vin", squeezed(car.vin))
+    : idempotencyKey(
+        "car.added",
+        eventId,
+        "typed",
+        String(car.year),
+        squeezed(car.make),
+        squeezed(car.model),
+      );
 }
 
 /** What the model is told of a refused add. Every one says that nothing was added. */
@@ -185,19 +257,26 @@ export function carTools(_kit: ToolKit): ToolDef<any>[] {
         if (!inBuyersWords(ctx.buyerWords, vin)) {
           return NOT_THE_BUYERS_WORDS;
         }
-        return answered(await cars.addByVin(ctx.scope, vin));
+        return answered(await cars.addByVin(ctx.scope, vin, carAddedKey(ctx.eventId, { vin })));
       }
       if (year === undefined || make === undefined || model === undefined) {
         return ONE_WAY;
       }
-      if (
-        !yearInBuyersWords(ctx.buyerWords, year) ||
-        !inBuyersWords(ctx.buyerWords, make) ||
-        !inBuyersWords(ctx.buyerWords, model)
-      ) {
-        return NOT_THE_BUYERS_WORDS;
+      if (!carInOneMessage(ctx.buyerWords, { year, make, model })) {
+        return yearInBuyersWords(ctx.buyerWords, year) &&
+          ctx.buyerWords.some((said) => nameInMessage(said, make)) &&
+          ctx.buyerWords.some((said) => nameInMessage(said, model))
+          ? NOT_IN_ONE_MESSAGE
+          : NOT_THE_BUYERS_WORDS;
       }
-      return answered(await cars.addTyped(ctx.scope, { year: String(year), make, model }));
+      // Keyed to this text, so a second try of the event adds nothing (household_cars.added_key).
+      return answered(
+        await cars.addTyped(
+          ctx.scope,
+          { year: String(year), make, model },
+          carAddedKey(ctx.eventId, { year, make, model }),
+        ),
+      );
     },
   };
 

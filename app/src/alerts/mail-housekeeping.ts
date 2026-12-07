@@ -8,7 +8,7 @@
 // run role may make only from a texted run. Every statement names its customer.
 
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
-import { mailAddressOf } from "../account/service.js";
+import { mailAddressExists, mailAddressOf } from "../account/service.js";
 import type { Outbox } from "../actions/outbox.js";
 import { allowMessageToCustomer } from "../agent/policy.js";
 import { creditsDueReminder, markCreditReminded } from "../billing/pass-credit.js";
@@ -64,69 +64,104 @@ export class MailHousekeeping {
   async idlePause(): Promise<number> {
     const now = this.deps.clock.now();
     const cutoff = new Date(now.getTime() - this.deps.idleDays * DAY_MS);
-    const quiet = await systemRun(this.deps.db, (tx) =>
-      tx
-        .select({ id: searches.id, customerId: searches.customerId })
-        .from(searches)
-        .innerJoin(customers, eq(customers.id, searches.customerId))
-        .where(
-          and(
-            eq(searches.status, "active"),
-            isNull(customers.closingAt),
-            sql`${lastSign} <= ${cutoff.toISOString()}::timestamptz`,
-          ),
-        )
-        .orderBy(asc(searches.createdAt), asc(searches.id))
-        .limit(IDLE_PER_PASS),
-    );
     let paused = 0;
-    for (const search of quiet) {
-      // Asked outside the transaction, with the check's own function: a customer Ambaron texts
-      // keeps the texted question and pause (src/timers/sweep.ts).
-      if ((await this.deps.channelOf(search.customerId)) !== "mail") {
-        continue;
-      }
-      const recorded = await systemRun(this.deps.db, async (tx) => {
-        await lockCustomer(tx, search.customerId);
-        // Read again under the lock: a click or a visit may have come in since.
-        const [row] = await tx
-          .select({ status: searches.status, since: lastSign.mapWith(searches.createdAt) })
+    // Only searches that could be paused by email are read, filtered in SQL before the batch's
+    // limit: still running, quiet past the cutoff, the customer not closing, neither the customer's
+    // email nor the search's stopped, and an address to write to (as mailAddressOf finds one). And
+    // the pass pages on past what it skips (a customer Ambaron texts, which only channelOf can
+    // tell), so a hundred such searches at the head never keep it from the ones behind them.
+    let after: { createdAt: Date; id: string } | undefined;
+    for (;;) {
+      const page = await systemRun(this.deps.db, (tx) =>
+        tx
+          .select({
+            id: searches.id,
+            customerId: searches.customerId,
+            createdAt: searches.createdAt,
+          })
           .from(searches)
           .innerJoin(customers, eq(customers.id, searches.customerId))
-          .where(and(eq(searches.id, search.id), isNull(customers.closingAt)));
-        if (row?.status !== "active" || row.since.getTime() > cutoff.getTime()) {
-          return undefined;
+          .where(
+            and(
+              eq(searches.status, "active"),
+              isNull(customers.closingAt),
+              isNull(customers.mailOffAt),
+              isNull(searches.mailOffAt),
+              mailAddressExists(searches.customerId),
+              sql`${lastSign} <= ${cutoff.toISOString()}::timestamptz`,
+              after
+                ? sql`(${searches.createdAt}, ${searches.id}) > (${after.createdAt.toISOString()}::timestamptz, ${after.id}::uuid)`
+                : undefined,
+            ),
+          )
+          .orderBy(asc(searches.createdAt), asc(searches.id))
+          .limit(IDLE_PER_PASS),
+      );
+      for (const search of page) {
+        if (await this.pauseOne(search, cutoff, now)) {
+          paused += 1;
         }
-        if ((await mailStopOf(tx, search.customerId, search.id)) !== undefined) {
-          return undefined;
-        }
-        await tx
-          .update(searches)
-          .set({ status: "paused" })
-          .where(and(eq(searches.id, search.id), eq(searches.status, "active")));
-        const { action } = await this.deps.outbox.record(tx, {
-          customerId: search.customerId,
-          kind: "mail.send",
-          idempotencyKey: pausedMailKey(search.id, row.since),
-          payload: {
-            kind: "paused",
-            searchId: search.id,
-            lead: pausedLead(this.deps.idleDays),
-            unasked: true,
-          },
-          status: "approved",
-          grant: allowMessageToCustomer(
-            "the email that tells the customer their quiet search was paused, with its Resume link",
-          ),
-        });
-        return action.id;
-      });
-      if (recorded !== undefined) {
-        paused += 1;
-        await this.deps.outbox.dispatch(customerScope(this.deps.db, search.customerId), recorded);
       }
+      const last = page.at(-1);
+      if (page.length < IDLE_PER_PASS || !last) {
+        return paused;
+      }
+      after = { createdAt: last.createdAt, id: last.id };
     }
-    return paused;
+  }
+
+  /** Pauses one quiet search of a customer reached by email, with its email. True when it did. */
+  private async pauseOne(
+    search: { id: string; customerId: string },
+    cutoff: Date,
+    now: Date,
+  ): Promise<boolean> {
+    // Asked outside the transaction, with the check's own function: a customer Ambaron texts
+    // keeps the texted question and pause (src/timers/sweep.ts).
+    if ((await this.deps.channelOf(search.customerId)) !== "mail") {
+      return false;
+    }
+    const recorded = await systemRun(this.deps.db, async (tx) => {
+      await lockCustomer(tx, search.customerId);
+      // Read again under the lock: a click or a visit may have come in since.
+      const [row] = await tx
+        .select({ status: searches.status, since: lastSign.mapWith(searches.createdAt) })
+        .from(searches)
+        .innerJoin(customers, eq(customers.id, searches.customerId))
+        .where(and(eq(searches.id, search.id), isNull(customers.closingAt)));
+      if (row?.status !== "active" || row.since.getTime() > cutoff.getTime()) {
+        return undefined;
+      }
+      if ((await mailStopOf(tx, search.customerId, search.id)) !== undefined) {
+        return undefined;
+      }
+      await tx
+        .update(searches)
+        // The pause's moment, which its email's Resume link names (drizzle/0074).
+        .set({ status: "paused", idlePausedAt: now })
+        .where(and(eq(searches.id, search.id), eq(searches.status, "active")));
+      const { action } = await this.deps.outbox.record(tx, {
+        customerId: search.customerId,
+        kind: "mail.send",
+        idempotencyKey: pausedMailKey(search.id, row.since),
+        payload: {
+          kind: "paused",
+          searchId: search.id,
+          lead: pausedLead(this.deps.idleDays),
+          unasked: true,
+        },
+        status: "approved",
+        grant: allowMessageToCustomer(
+          "the email that tells the customer their quiet search was paused, with its Resume link",
+        ),
+      });
+      return action.id;
+    });
+    if (recorded === undefined) {
+      return false;
+    }
+    await this.deps.outbox.dispatch(customerScope(this.deps.db, search.customerId), recorded);
+    return true;
   }
 
   /**

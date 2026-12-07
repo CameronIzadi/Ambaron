@@ -496,6 +496,17 @@ export class WebSearches {
     return this.move(customerId, id, ["paused"], "active");
   }
 
+  /**
+   * Resumes a search from the Resume link of the idle pause's email (docs/alerts.md, "Alerts by
+   * email"): only while the pause that email told of is the search's state (idle_paused_at is
+   * the link's moment; any later change of status cleared it, drizzle/0074), inside the plan's
+   * limit. A link is not the customer's own form on the website, and it may have been forwarded,
+   * so it never turns a stopped search's email back on.
+   */
+  resumeIdle(customerId: string, id: string, pausedAt: Date): Promise<StatusOutcome> {
+    return this.move(customerId, id, ["paused"], "active", { idlePausedAt: pausedAt });
+  }
+
   /** Stops a search for good. */
   stop(customerId: string, id: string): Promise<StatusOutcome> {
     return this.move(customerId, id, ["active", "paused"], "ended");
@@ -510,6 +521,7 @@ export class WebSearches {
     id: string,
     from: readonly SearchStatus[],
     to: "active" | "paused" | "ended",
+    link?: { idlePausedAt: Date },
   ): Promise<StatusOutcome> {
     const now = this.deps.clock.now();
     return systemRun(this.deps.db, async (tx) => {
@@ -525,6 +537,10 @@ export class WebSearches {
         return "done";
       }
       if (!from.includes(row.status)) {
+        return "not_found";
+      }
+      // A Resume link works only for the one idle pause it was made for.
+      if (link && row.idlePausedAt?.getTime() !== link.idlePausedAt.getTime()) {
         return "not_found";
       }
       if (to === "active") {
@@ -543,7 +559,7 @@ export class WebSearches {
         })
         .where(and(eq(searches.id, row.id), inArray(searches.status, [...from])));
       await markMailActiveIn(tx, customerId, now);
-      if (to === "active") {
+      if (to === "active" && !link) {
         await searchMailOnIn(tx, customerId, row.id);
       }
       return "done";

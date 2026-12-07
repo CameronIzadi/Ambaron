@@ -15,6 +15,7 @@
 
 import { timingSafeEqual } from "node:crypto";
 import {
+  type AnyColumn,
   and,
   count,
   desc,
@@ -26,6 +27,7 @@ import {
   lt,
   notExists,
   or,
+  type SQL,
   sql,
 } from "drizzle-orm";
 import type { ActionRow, Outbox } from "../actions/outbox.js";
@@ -2129,23 +2131,41 @@ async function isBuyersLiveSession(
 
 /**
  * The address an email to the customer goes to: the address a mailed code proved on their web
- * account, or else the address Google gave for it; undefined when no web account of theirs has
- * either. Read by the owner, in the caller's transaction, when an email is sent and when the
- * channel is chosen; never stored on the email's action.
+ * account, or else the address Google gave for it only when Google is authoritative for it
+ * (`email_authoritative`: a Gmail address, or a Workspace account's, by its `hd` claim);
+ * undefined otherwise. Google's "Verify the Google ID token" page: "When email does not contain a
+ * @gmail.com suffix and hd is absent, Google is not authoritative", and email_verified may be true
+ * only because Google verified the address when the account was made, so the mailbox may since
+ * have changed hands, and an alert would carry the buyer's search and their stop and resume links
+ * to whoever holds it now. Read by the owner, in the caller's transaction, when an email is sent
+ * and when the channel is chosen; never stored on the email's action.
  */
 export async function mailAddressOf(tx: Tx, customerId: string): Promise<string | undefined> {
   const rows = await tx
-    .select({ proved: webAccounts.provedEmail, google: webAccounts.googleEmail })
+    .select({
+      proved: webAccounts.provedEmail,
+      google: webAccounts.googleEmail,
+      authoritative: webAccounts.googleAuthoritative,
+    })
     .from(webAccounts)
     .where(eq(webAccounts.customerId, customerId))
     .orderBy(webAccounts.createdAt);
   for (const row of rows) {
-    const address = row.proved ?? row.google;
+    const address = row.proved ?? (row.authoritative === true ? row.google : null);
     if (address) {
       return address;
     }
   }
   return undefined;
+}
+
+/**
+ * The same test as mailAddressOf, as a condition on a query of the owner's: true where the customer
+ * in `customerId` has an address an email may go to. The idle pause filters on it before its limit
+ * (src/alerts/mail-housekeeping.ts), so that the web accounts' table is still named only here.
+ */
+export function mailAddressExists(customerId: AnyColumn): SQL {
+  return sql`exists (select 1 from ${webAccounts} where ${webAccounts.customerId} = ${customerId} and (${webAccounts.provedEmail} is not null or (${webAccounts.googleEmail} is not null and ${webAccounts.googleAuthoritative})))`;
 }
 
 /**

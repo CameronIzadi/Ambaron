@@ -178,6 +178,11 @@ export interface Harness {
       health?: ChatHealth;
       /** Marks the text as recovered late by the provider, sent at `sentAt` when given. */
       late?: { sentAt?: Date };
+      /**
+       * When the provider says a live text was sent: the clock's time unless given, and none at
+       * all when null, as a delivery whose `sent_at` cannot be read.
+       */
+      sentAt?: Date | null;
     },
   ): Promise<IngestResult>;
   /** The scope of the customer who owns this phone number. */
@@ -300,7 +305,9 @@ export function harness(
               late: true,
               ...(textOptions.late.sentAt ? { sentAt: textOptions.late.sentAt.toISOString() } : {}),
             }
-          : {}),
+          : textOptions.sentAt === null
+            ? {}
+            : { sentAt: (textOptions.sentAt ?? clock.now()).toISOString() }),
       });
       if (textOptions.health && textOptions.chatId) {
         await ambaron.recordChatHealth({ chatId: textOptions.chatId, ...textOptions.health });

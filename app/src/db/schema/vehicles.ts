@@ -44,6 +44,12 @@ export const householdCars = pgTable(
     createdAt: ts("created_at").notNull().defaultNow(),
     /** When the decoder was asked (a cached answer keeps the time it was first asked). */
     decodedAt: ts("decoded_at"),
+    /**
+     * The key of the text that added the car (carAddedKey in src/vehicles/tools.ts: the event and
+     * the car as the model named it), so that a second try of that event finds the car it added and
+     * adds none. Null for a car added on the website, where a form is pressed once.
+     */
+    addedKey: text("added_key"),
   },
   (table) => [
     // A VIN is kept once by a customer. Typed cars have none, and any number may be alike.
@@ -51,5 +57,9 @@ export const householdCars = pgTable(
       .on(table.customerId, table.vin)
       .where(sql`${table.vin} is not null`),
     index("household_cars_customer").on(table.customerId, table.createdAt),
+    // One car for each text's key: a retry of the event adds nothing (drizzle/0074).
+    uniqueIndex("household_cars_customer_added_key")
+      .on(table.customerId, table.addedKey)
+      .where(sql`${table.addedKey} is not null`),
   ],
 );

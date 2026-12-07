@@ -7,7 +7,9 @@
 // - The stop link, /mail-stop/<customer id>.<search id or "all">.<mac>: one search's alert email,
 //   or (for an email that belongs to no search) all email but sign-in codes. It is also the
 //   List-Unsubscribe header's address, so it takes a one-click POST from a mail program.
-// - The resume link, /mail-resume/<customer id>.<search id>.<mac>: a search the idle pause paused.
+// - The resume link, /mail-resume/<customer id>.<search id>.<paused at>.<mac>: a search the idle
+//   pause paused, and the moment of that one pause (searches.idle_paused_at, in milliseconds), which
+//   the mac covers: the link resumes that pause and no later one (finding M8 of step 1's review).
 //
 // Each mac is the first 128 bits of the vault's keyed hash of the link's parts under a purpose of
 // its own, so a mac made for one kind of link never checks as another, and is compared in
@@ -32,7 +34,7 @@ const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const MAC_HEX = 32;
 const GO_TOKEN = new RegExp(`^(${UUID})\\.(${UUID})\\.([0-9a-f]{${MAC_HEX}})$`);
 const STOP_TOKEN = new RegExp(`^(${UUID})\\.(${UUID}|all)\\.([0-9a-f]{${MAC_HEX}})$`);
-const RESUME_TOKEN = GO_TOKEN;
+const RESUME_TOKEN = new RegExp(`^(${UUID})\\.(${UUID})\\.([0-9]{1,15})\\.([0-9a-f]{${MAC_HEX}})$`);
 
 function macOf(vault: Vault, kind: LinkKind, first: string, second: string): string {
   return vault
@@ -100,23 +102,44 @@ export function readStopToken(
   return read ? { customerId: read[0], searchId: read[1] === "all" ? null : read[1] } : undefined;
 }
 
-/** The link that resumes a search the idle pause paused. */
+/** The link that resumes a search the idle pause paused, at the moment it paused it. */
 export function resumeLink(
   baseUrl: string,
   vault: Vault,
   customerId: string,
   searchId: string,
+  pausedAt: Date,
 ): string {
-  return linkOn(baseUrl, MAIL_RESUME_PATH, tokenOf(vault, "resume", customerId, searchId));
+  const at = String(pausedAt.getTime());
+  const mac = macOf(vault, "resume", customerId, `${searchId.toLowerCase()}:${at}`);
+  return linkOn(
+    baseUrl,
+    MAIL_RESUME_PATH,
+    `${customerId.toLowerCase()}.${searchId.toLowerCase()}.${at}.${mac}`,
+  );
 }
 
-/** The customer and the search a resume link names, when its mac checks. */
+/** The customer, the search and the pause a resume link names, when its mac checks. */
 export function readResumeToken(
   vault: Vault,
   token: string,
-): { customerId: string; searchId: string } | undefined {
-  const read = readToken(vault, "resume", RESUME_TOKEN, token);
-  return read ? { customerId: read[0], searchId: read[1] } : undefined;
+): { customerId: string; searchId: string; pausedAt: Date } | undefined {
+  const match = RESUME_TOKEN.exec(token);
+  if (!match) {
+    return undefined;
+  }
+  const [, customerId, searchId, at, given] = match as unknown as [
+    string,
+    string,
+    string,
+    string,
+    string,
+  ];
+  const expected = Buffer.from(macOf(vault, "resume", customerId, `${searchId}:${at}`), "utf8");
+  const offered = Buffer.from(given, "utf8");
+  return expected.length === offered.length && timingSafeEqual(expected, offered)
+    ? { customerId, searchId, pausedAt: new Date(Number(at)) }
+    : undefined;
 }
 
 /**

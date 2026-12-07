@@ -9,7 +9,12 @@ import { executeTool, type ToolContext, toolsFor } from "../src/agent/tools.js";
 import { customers } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
 import { FAKE_VINS } from "../src/vehicles/fake.js";
-import { inBuyersWords, yearInBuyersWords } from "../src/vehicles/tools.js";
+import {
+  carInOneMessage,
+  inBuyersWords,
+  nameInMessage,
+  yearInBuyersWords,
+} from "../src/vehicles/tools.js";
 import {
   freshDatabase,
   type Harness,
@@ -111,6 +116,30 @@ describe("add_car", () => {
     );
   });
 
+  it("refuses a car put together from different messages, or from part of a word", async () => {
+    const { h, ctx } = await buyerRun([
+      "I sold my 2019 Toyota",
+      "My 2024 Honda Civic is still mine",
+    ]);
+    const before = h.ambaron.fakeVins?.calls;
+    expect(await call(ctx, "add_car", { year: 2019, make: "Honda", model: "Civ" })).toMatchObject({
+      ok: false,
+    });
+    const split = await call(ctx, "add_car", { year: 2019, make: "Honda", model: "Civic" });
+    expect(split).toMatchObject({ ok: false, status: "not_in_one_message" });
+    expect(String(split.error)).toContain("in one message");
+    expect(await call(ctx, "add_car", { year: 2024, make: "Hon", model: "Civic" })).toMatchObject({
+      ok: false,
+      status: "not_in_buyers_words",
+    });
+    expect(h.ambaron.fakeVins?.calls).toBe(before);
+    expect(await call(ctx, "list_cars", {})).toMatchObject({ cars: [] });
+    // The whole car in one message is the buyer's.
+    expect(await call(ctx, "add_car", { year: 2024, make: "Honda", model: "Civic" })).toMatchObject(
+      { ok: true, status: "added", car: { name: "2024 Honda Civic" } },
+    );
+  });
+
   it("takes a year written as '19, and a model written without its hyphen", async () => {
     const { ctx } = await buyerRun(["I have a '19 Honda CRV"]);
     expect(await call(ctx, "add_car", { year: 2019, make: "Honda", model: "CR-V" })).toMatchObject({
@@ -148,7 +177,10 @@ describe("add_car", () => {
       status: "lookup_unavailable",
     });
     expect(await call(ctx, "add_car", { vin: FAKE_VINS.rav4 })).toMatchObject({ status: "added" });
-    expect(await call(ctx, "add_car", { vin: FAKE_VINS.rav4 })).toMatchObject({
+    // The same VIN from another text (the same text's second try finds the car it added).
+    expect(
+      await call({ ...ctx, eventId: randomUUID() }, "add_car", { vin: FAKE_VINS.rav4 }),
+    ).toMatchObject({
       ok: true,
       status: "already_kept",
     });
@@ -168,6 +200,34 @@ describe("add_car", () => {
     ] as const) {
       expect(await call(ctx, name, args), name).toMatchObject({ ok: false });
     }
+  });
+
+  it("adds a car once for one text: a second try of the same event finds the car it added", async () => {
+    const { ctx } = await buyerRun([`my 2019 honda civic, and vin ${FAKE_VINS.accord}`], {
+      CARS_MAX_FREE: "2",
+    });
+    const typed = { year: 2019, make: "Honda", model: "Civic" };
+    const first = await call(ctx, "add_car", typed);
+    expect(first).toMatchObject({ ok: true, status: "added" });
+    // The run failed after the write and the event is tried again: the same car, nothing more.
+    const again = await call(ctx, "add_car", { year: 2019, make: "HONDA", model: "civic" });
+    expect(again).toMatchObject({ ok: true, status: "added", car: first.car });
+    const byVin = await call(ctx, "add_car", { vin: FAKE_VINS.accord });
+    expect(byVin).toMatchObject({ ok: true, status: "added" });
+    // At the limit now, and a second try of each add still answers as its first did.
+    expect(await call(ctx, "add_car", { vin: FAKE_VINS.accord })).toMatchObject({
+      status: "added",
+      car: byVin.car,
+    });
+    expect(await call(ctx, "add_car", typed)).toMatchObject({ status: "added", car: first.car });
+    const listed = (await call(ctx, "list_cars", {})) as { cars: { name: string }[] };
+    expect(listed.cars.map((car) => car.name).sort()).toEqual([
+      "2003 Honda Accord EX-V6",
+      "2019 Honda Civic",
+    ]);
+    // Another text that names the same car is another add: alike typed cars may be kept.
+    const later = { ...ctx, eventId: randomUUID() };
+    expect(await call(later, "add_car", typed)).toMatchObject({ ok: false, status: "at_limit" });
   });
 
   it("holds the buyer to the plan's own limit (Entitlements.carsMax)", async () => {
@@ -244,5 +304,24 @@ describe("the buyer's own words", () => {
     expect(yearInBuyersWords(["my ’19 civic"], 2019)).toBe(true);
     expect(yearInBuyersWords(["my 20190 civic"], 2019)).toBe(false);
     expect(yearInBuyersWords(["it has 19 inch wheels"], 2019)).toBe(false);
+  });
+
+  it("hold a make or model only as whole words of one message", () => {
+    expect(nameInMessage("it's a CR V", "cr-v")).toBe(true);
+    expect(nameInMessage("a rav 4", "RAV4")).toBe(true);
+    expect(nameInMessage("my land rover", "Land Rover")).toBe(true);
+    expect(nameInMessage("my Civic", "Civ")).toBe(false);
+    expect(nameInMessage("two Toyotas", "Toyota")).toBe(false);
+    expect(nameInMessage("honda", "")).toBe(false);
+    expect(
+      carInOneMessage(["I sold my 2019 Toyota", "My 2024 Honda Civic"], {
+        year: 2019,
+        make: "Honda",
+        model: "Civic",
+      }),
+    ).toBe(false);
+    expect(
+      carInOneMessage(["my '19 honda cr-v"], { year: 2019, make: "Honda", model: "CRV" }),
+    ).toBe(true);
   });
 });

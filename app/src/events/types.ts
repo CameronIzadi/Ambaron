@@ -24,7 +24,11 @@ export const MessageReceived = z.object({
    * answered, except a stop and the buyer's first text (handle in src/agent/runner.ts).
    */
   late: z.literal(true).optional(),
-  /** When the buyer sent a late text, as the provider says, when that can be read. */
+  /**
+   * When the buyer sent the text, as the provider says, when that can be read and believed; on a
+   * live text as on a late one. A gate that asks whether a reply was sent after its question reads
+   * this and never the arrival (src/account/google-connect.ts), and with no time it ties nothing.
+   */
   sentAt: z.iso.datetime().optional(),
 });
 

@@ -13,6 +13,7 @@ import { SEARCH_WORDS, searchLimitLine, searchProblemLine } from "../src/account
 import { MAIL_WORDS } from "../src/alerts/mail.js";
 import { resumeLink } from "../src/alerts/mail-links.js";
 import { MAIL_PAGE_WORDS } from "../src/alerts/mail-pages.js";
+import { stopSearchMail } from "../src/alerts/mail-store.js";
 import { actions, listingCalls, listings, searches, webSessions } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
 import { escapeHtml } from "../src/site/html.js";
@@ -31,6 +32,27 @@ afterAll(async () => {
 
 const COOKIE = "__Host-ambaron_session";
 const POSTAL = "100 Example Street, Miami, FL 33101";
+
+/**
+ * Pauses a running search as the idle pause does (src/alerts/mail-housekeeping.ts), at the clock's
+ * time, and gives its email's Resume link.
+ */
+async function idlePaused(h: Harness, customerId: string, searchId: string): Promise<string> {
+  const pausedAt = h.clock.now();
+  await systemRun(h.ambaron.db, (tx) =>
+    tx
+      .update(searches)
+      .set({ status: "paused", idlePausedAt: pausedAt })
+      .where(and(eq(searches.id, searchId), eq(searches.customerId, customerId))),
+  );
+  return resumeLink(
+    h.ambaron.config.PUBLIC_BASE_URL,
+    h.ambaron.vault,
+    customerId,
+    searchId,
+    pausedAt,
+  );
+}
 
 interface Customer {
   h: Harness;
@@ -319,15 +341,7 @@ describe("the search page", () => {
     const { h } = customer;
     await post(customer, "/account/search/save", CR_V);
     const [search] = await liveSearches(h, customer.customerId);
-    await post(customer, "/account/search/pause", { search: search?.id ?? "" });
-    const link = new URL(
-      resumeLink(
-        h.ambaron.config.PUBLIC_BASE_URL,
-        h.ambaron.vault,
-        customer.customerId,
-        search?.id ?? "",
-      ),
-    );
+    const link = new URL(await idlePaused(h, customer.customerId, search?.id ?? ""));
 
     const opened = await h.ambaron.http.request(link.pathname);
     expect(opened.status).toBe(200);
@@ -343,5 +357,50 @@ describe("the search page", () => {
 
     const dead = await h.ambaron.http.request(`${link.pathname}x`);
     expect(dead.status).toBe(404);
+  });
+
+  it("resumes only the one idle pause its link was made for, and never turns a stopped email back on", async () => {
+    const customer = await signedIn();
+    const { h } = customer;
+    await post(customer, "/account/search/save", CR_V);
+    const [search] = await liveSearches(h, customer.customerId);
+    const id = search?.id ?? "";
+    const press = (link: string) =>
+      h.ambaron.http.request(new URL(link).pathname, {
+        method: "POST",
+        headers: { origin: h.ambaron.config.PUBLIC_BASE_URL, "sec-fetch-site": "same-origin" },
+      });
+    const row = async () => {
+      const [stored] = await systemRun(h.ambaron.db, (tx) =>
+        tx.select().from(searches).where(eq(searches.id, id)),
+      );
+      return stored;
+    };
+
+    // An old idle pause's link, after the customer resumed and later paused the search themself.
+    const old = await idlePaused(h, customer.customerId, id);
+    await post(customer, "/account/search/resume", { search: id });
+    expect((await row())?.idlePausedAt).toBeNull();
+    await post(customer, "/account/search/pause", { search: id });
+    // Refused, as a search that is no longer the one paused (MAIL_PAGE_WORDS.notResumedEnded).
+    const refused = await press(old);
+    expect(refused.status).toBe(409);
+    expect(await refused.text()).toContain(escapeHtml(MAIL_PAGE_WORDS.notResumedEnded));
+    expect((await row())?.status).toBe("paused");
+
+    // A link made for this pause resumes it, and leaves the search's stopped email stopped.
+    h.clock.advanceMinutes(60);
+    await post(customer, "/account/search/resume", { search: id });
+    const current = await idlePaused(h, customer.customerId, id);
+    await stopSearchMail(h.ambaron.db, {
+      customerId: customer.customerId,
+      searchId: id,
+      now: h.clock.now(),
+    });
+    expect(await (await press(current)).text()).toContain(MAIL_PAGE_WORDS.resumedHeading);
+    const resumed = await row();
+    expect(resumed?.status).toBe("active");
+    expect(resumed?.mailOffAt).not.toBeNull();
+    expect(resumed?.idlePausedAt).toBeNull();
   });
 });

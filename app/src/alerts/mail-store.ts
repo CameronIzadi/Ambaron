@@ -135,6 +135,36 @@ export async function mailStopOf(
   return undefined;
 }
 
+/** Why an alert email may not go at its last moment though the mail switches are on. */
+export const TEXTED_STOP = "the customer texted STOP";
+
+/**
+ * Why an email may not go now, asked immediately before the mail provider is called (the outbox's
+ * sendMail), after the address and the cards were read: the mail switches again (mailStopOf), and
+ * for an alert the customer's own STOP by text (customers.unasked_off_at), which says they want
+ * nothing more unasked from Ambaron. Undefined when it may go.
+ */
+export async function lastMailStop(
+  tx: Tx,
+  customerId: string,
+  mail: { kind: string; searchId?: string | undefined },
+): Promise<MailStop | typeof TEXTED_STOP | undefined> {
+  const stop = await mailStopOf(tx, customerId, mail.searchId);
+  if (stop) {
+    return stop;
+  }
+  if (mail.kind === "alert") {
+    const [customer] = await tx
+      .select({ off: customers.unaskedOffAt })
+      .from(customers)
+      .where(eq(customers.id, customerId));
+    if (customer?.off != null) {
+      return TEXTED_STOP;
+    }
+  }
+  return undefined;
+}
+
 /**
  * How many emails to customers have been sent, or are being sent, since a moment, across every
  * customer: the ALERT_MAIL_DAILY_MAX cap, which holds the whole account's sending under the mail
