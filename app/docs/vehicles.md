@@ -20,7 +20,7 @@ The decoder is NHTSA's vPIC (`https://vpic.nhtsa.dot.gov/api`, keyless, read-onl
 
 ## The table
 
-`household_cars`: `id`, `customer_id`, `vin` (null for a typed car), `model_year`, `make`, `model`, `trim`, `body_class`, `fuel`, `entered` (`vin` or `typed`), `decode_codes`, `created_at`, `decoded_at`. A VIN is kept once by a customer (a unique index where it is not null); typed cars may be alike. The CHECK in `0061` holds a VIN to 17 characters with no I, O or Q, the year to 1900 to 2100, make and model to 1 to 60 characters with no control character, trim and fuel to 60, body class to 100, the codes to a short list of numbers, and each kind of row to what it carries: a VIN car has its VIN, codes and time of decoding; a typed car has none of them and no trim, body or fuel. The run role has SELECT, INSERT and DELETE, row security and the `customer_scope` policy. The rows are deleted with the customer (`src/deletion/rows.ts`).
+`household_cars`: `id`, `customer_id`, `vin` (null for a typed car), `model_year`, `make`, `model`, `trim`, `body_class`, `fuel`, `entered` (`vin` or `typed`), `decode_codes`, `created_at`, `decoded_at`, `added_key` (drizzle/0074: the key of the text that added the car, `carAddedKey` in `src/vehicles/tools.ts`, a 40-character hex digest of the event's id and the car as the model named it; null for a car added on the website). A VIN is kept once by a customer (a unique index where it is not null); typed cars may be alike; one text's key adds one car (a unique index on the customer and the key, where it is not null). The CHECK in `0061` holds a VIN to 17 characters with no I, O or Q, the year to 1900 to 2100, make and model to 1 to 60 characters with no control character, trim and fuel to 60, body class to 100, the codes to a short list of numbers, and each kind of row to what it carries: a VIN car has its VIN, codes and time of decoding; a typed car has none of them and no trim, body or fuel. The run role has SELECT, INSERT and DELETE, row security and the `customer_scope` policy. The rows are deleted with the customer (`src/deletion/rows.ts`).
 
 ## The decoder and the desk
 
@@ -55,7 +55,7 @@ The makes offered on the page are the three kinds' lists together: Jeep and Ram 
 
 ## The tools
 
-`add_car` (a VIN, or a year, make and model), `remove_car` (a `car_id` from `list_cars`) and `list_cars`, offered to a run the buyer's own message started (trust `customer`) and to no other. None texts anyone and none is marked `acts`. One rule line (`src/agent/rules/cars.ts`). The test conversations are `scripts/eval-scenarios/50-cars.json`.
+`add_car` (a VIN, or a year, make and model), `remove_car` (a `car_id` from `list_cars`) and `list_cars`, offered to a run the buyer's own message started (trust `customer`) and to no other. None texts anyone and none is marked `acts`. `add_car` keys each add to its text (`carAddedKey`: the event's id and the VIN, or the year and the squeezed make and model), and the service answers a key it has already added with that car, before anything is asked or counted and again under the lock: a second try of an event after a crash adds nothing and answers as the first try did, even at the limit (fix of 2026-12-07, finding M4 of the step 1 review). Another text that names the same typed car is another add. One rule line (`src/agent/rules/cars.ts`). The test conversations are `scripts/eval-scenarios/50-cars.json`.
 
 ## Tests this contract needs
 
@@ -70,7 +70,6 @@ The makes offered on the page are the three kinds' lists together: Jeep and Ram 
 
 ## Known limits
 
-- **A replayed run can add a typed car twice.** A typed car has no key, and an event run again after a crash may add it again; the buyer removes it. A VIN car is kept once.
 - **The buyer's-words check is a substring of letters and digits.** A make inside a longer word ("Ford" in "affordable") passes; the year and the model must pass too.
 - **The make field is a text field with suggestions, not a select,** because the makes of three kinds of vehicle together are expected to be too many to choose from (their number has not been seen: no list has been read from vPIC); any make can be typed.
 - **A make in capitals is shown with each word capitalised** ("HONDA" as "Honda", "KIA" as "Kia") except a short list of initials (BMW, GMC and a few others, ours): a maker's initials that are not on the list are shown as a word.

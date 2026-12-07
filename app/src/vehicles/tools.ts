@@ -15,6 +15,7 @@
 
 import { z } from "zod";
 import type { ToolDef, ToolKit, ToolOutput } from "../agent/tools.js";
+import { idempotencyKey } from "../core/ids.js";
 import { type AddOutcome, type Car, carName } from "./cars.js";
 import { FIELD_MAX } from "./desk.js";
 
@@ -69,12 +70,36 @@ export function inBuyersWords(words: readonly string[], value: string): boolean 
  * apostrophe ("'19").
  */
 export function yearInBuyersWords(words: readonly string[], year: number): boolean {
+  return words.some((said) => yearInMessage(said, year));
+}
+
+function yearInMessage(said: string, year: number): boolean {
   const four = String(year);
   const two = four.slice(2);
-  return words.some(
-    (said) =>
-      new RegExp(`(^|\\D)${four}(\\D|$)`).test(said) || new RegExp(`['‘’]${two}(\\D|$)`).test(said),
+  return (
+    new RegExp(`(^|\\D)${four}(\\D|$)`).test(said) || new RegExp(`['‘’]${two}(\\D|$)`).test(said)
   );
+}
+
+/**
+ * The key a text's add is kept under (household_cars.added_key): the event and the car as the
+ * model named it, squeezed, so that a second try of the same event finds the car it added, and
+ * two cars named in one text are two keys.
+ */
+export function carAddedKey(
+  eventId: string,
+  car: { vin: string } | { year: number; make: string; model: string },
+): string {
+  return "vin" in car
+    ? idempotencyKey("car.added", eventId, "vin", squeezed(car.vin))
+    : idempotencyKey(
+        "car.added",
+        eventId,
+        "typed",
+        String(car.year),
+        squeezed(car.make),
+        squeezed(car.model),
+      );
 }
 
 /** What the model is told of a refused add. Every one says that nothing was added. */
@@ -185,7 +210,7 @@ export function carTools(_kit: ToolKit): ToolDef<any>[] {
         if (!inBuyersWords(ctx.buyerWords, vin)) {
           return NOT_THE_BUYERS_WORDS;
         }
-        return answered(await cars.addByVin(ctx.scope, vin));
+        return answered(await cars.addByVin(ctx.scope, vin, carAddedKey(ctx.eventId, { vin })));
       }
       if (year === undefined || make === undefined || model === undefined) {
         return ONE_WAY;
@@ -197,7 +222,14 @@ export function carTools(_kit: ToolKit): ToolDef<any>[] {
       ) {
         return NOT_THE_BUYERS_WORDS;
       }
-      return answered(await cars.addTyped(ctx.scope, { year: String(year), make, model }));
+      // Keyed to this text, so a second try of the event adds nothing (household_cars.added_key).
+      return answered(
+        await cars.addTyped(
+          ctx.scope,
+          { year: String(year), make, model },
+          carAddedKey(ctx.eventId, { year, make, model }),
+        ),
+      );
     },
   };
 

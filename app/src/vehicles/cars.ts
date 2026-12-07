@@ -204,14 +204,21 @@ export class Cars {
     return { refused: "decoder_unavailable", reason: decoded.reason };
   }
 
-  /** Keeps a car by its VIN: looked up (a day's answer is cached), then written under the lock. */
-  async addByVin(scope: Scope, typedVin: unknown): Promise<AddOutcome> {
+  /**
+   * Keeps a car by its VIN: looked up (a day's answer is cached), then written under the lock. With
+   * a text's key (`addedKey`), a car that key already added is the answer, and nothing is asked.
+   */
+  async addByVin(scope: Scope, typedVin: unknown, addedKey?: string): Promise<AddOutcome> {
+    const before = addedKey ? await this.addedBy(scope, addedKey) : undefined;
+    if (before) {
+      return { added: before };
+    }
     const looked = await this.lookUp(scope, typedVin);
     if (!("found" in looked)) {
       return looked;
     }
     const car = looked.found;
-    return this.write(scope, car.vin, {
+    return this.write(scope, car.vin, addedKey, {
       vin: car.vin,
       modelYear: car.modelYear,
       make: car.make,
@@ -228,9 +235,14 @@ export class Cars {
   /**
    * Keeps a car by the year, make and model the customer gave. For a model year from 1996, a make
    * or model found in the decoder's lists takes the list's spelling; one not found, or a list that
-   * could not be read, keeps the customer's own words, cleaned.
+   * could not be read, keeps the customer's own words, cleaned. With a text's key (`addedKey`), a
+   * car that key already added is the answer.
    */
-  async addTyped(scope: Scope, typed: TypedCar): Promise<AddOutcome> {
+  async addTyped(scope: Scope, typed: TypedCar, addedKey?: string): Promise<AddOutcome> {
+    const before = addedKey ? await this.addedBy(scope, addedKey) : undefined;
+    if (before) {
+      return { added: before };
+    }
     const now = this.deps.clock.now();
     const year = readTypedYear(typed.year, now);
     if (year === undefined) {
@@ -258,7 +270,7 @@ export class Cars {
         }
       }
     }
-    return this.write(scope, null, {
+    return this.write(scope, null, addedKey, {
       vin: null,
       modelYear: year,
       make,
@@ -377,15 +389,35 @@ export class Cars {
     return undefined;
   }
 
+  /** The car one text's key added, if it added one: a second try of that text finds it. */
+  private async addedBy(scope: Scope, addedKey: string): Promise<Car | undefined> {
+    const [row] = await scope.run((tx) => this.keptBy(tx, scope.customerId, addedKey));
+    return row ? carOf(row) : undefined;
+  }
+
+  private keptBy(tx: Tx, customerId: string, addedKey: string): Promise<Row[]> {
+    return tx
+      .select()
+      .from(householdCars)
+      .where(and(eq(householdCars.customerId, customerId), eq(householdCars.addedKey, addedKey)))
+      .limit(1);
+  }
+
   private async write(
     scope: Scope,
     vin: string | null,
-    values: Omit<typeof householdCars.$inferInsert, "customerId" | "id" | "createdAt">,
+    addedKey: string | undefined,
+    values: Omit<typeof householdCars.$inferInsert, "customerId" | "id" | "createdAt" | "addedKey">,
   ): Promise<AddOutcome> {
     return scope.run(async (tx): Promise<AddOutcome> => {
       await lockCustomer(tx, scope.customerId);
       if ((await standingOf(tx, scope.customerId)) !== "open") {
         return { refused: "closing" };
+      }
+      // Asked again under the lock: two tries of one text at once take turns here.
+      const [kept] = addedKey ? await this.keptBy(tx, scope.customerId, addedKey) : [];
+      if (kept) {
+        return { added: carOf(kept) };
       }
       const max = await this.deps.carsMaxFor(tx, scope.customerId);
       const refusal = await this.refusalIn(tx, scope.customerId, vin, max);
@@ -394,7 +426,12 @@ export class Cars {
       }
       const [row] = await tx
         .insert(householdCars)
-        .values({ ...values, customerId: scope.customerId, createdAt: this.deps.clock.now() })
+        .values({
+          ...values,
+          customerId: scope.customerId,
+          createdAt: this.deps.clock.now(),
+          addedKey: addedKey ?? null,
+        })
         .returning();
       if (!row) {
         throw new Error("the car was not stored");

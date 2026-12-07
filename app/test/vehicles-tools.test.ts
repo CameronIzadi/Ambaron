@@ -148,7 +148,10 @@ describe("add_car", () => {
       status: "lookup_unavailable",
     });
     expect(await call(ctx, "add_car", { vin: FAKE_VINS.rav4 })).toMatchObject({ status: "added" });
-    expect(await call(ctx, "add_car", { vin: FAKE_VINS.rav4 })).toMatchObject({
+    // The same VIN from another text (the same text's second try finds the car it added).
+    expect(
+      await call({ ...ctx, eventId: randomUUID() }, "add_car", { vin: FAKE_VINS.rav4 }),
+    ).toMatchObject({
       ok: true,
       status: "already_kept",
     });
@@ -168,6 +171,34 @@ describe("add_car", () => {
     ] as const) {
       expect(await call(ctx, name, args), name).toMatchObject({ ok: false });
     }
+  });
+
+  it("adds a car once for one text: a second try of the same event finds the car it added", async () => {
+    const { ctx } = await buyerRun([`my 2019 honda civic, and vin ${FAKE_VINS.accord}`], {
+      CARS_MAX_FREE: "2",
+    });
+    const typed = { year: 2019, make: "Honda", model: "Civic" };
+    const first = await call(ctx, "add_car", typed);
+    expect(first).toMatchObject({ ok: true, status: "added" });
+    // The run failed after the write and the event is tried again: the same car, nothing more.
+    const again = await call(ctx, "add_car", { year: 2019, make: "HONDA", model: "civic" });
+    expect(again).toMatchObject({ ok: true, status: "added", car: first.car });
+    const byVin = await call(ctx, "add_car", { vin: FAKE_VINS.accord });
+    expect(byVin).toMatchObject({ ok: true, status: "added" });
+    // At the limit now, and a second try of each add still answers as its first did.
+    expect(await call(ctx, "add_car", { vin: FAKE_VINS.accord })).toMatchObject({
+      status: "added",
+      car: byVin.car,
+    });
+    expect(await call(ctx, "add_car", typed)).toMatchObject({ status: "added", car: first.car });
+    const listed = (await call(ctx, "list_cars", {})) as { cars: { name: string }[] };
+    expect(listed.cars.map((car) => car.name).sort()).toEqual([
+      "2003 Honda Accord EX-V6",
+      "2019 Honda Civic",
+    ]);
+    // Another text that names the same car is another add: alike typed cars may be kept.
+    const later = { ...ctx, eventId: randomUUID() };
+    expect(await call(later, "add_car", typed)).toMatchObject({ ok: false, status: "at_limit" });
   });
 
   it("holds the buyer to the plan's own limit (Entitlements.carsMax)", async () => {
