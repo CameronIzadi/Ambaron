@@ -9,6 +9,8 @@
 // lock, and hand the router at most one search.found event.
 
 import { and, asc, desc, eq, gt, inArray, isNull, lte, sql } from "drizzle-orm";
+import { type AlertChannel, type ChannelOf, TEXT_ALWAYS } from "../alerts/channel.js";
+import { mailStopOf } from "../alerts/mail-store.js";
 import type { Entitlements, PlanSettings } from "../billing/entitlements.js";
 import { entitlementsIn } from "../billing/standing.js";
 import type { Config } from "../config.js";
@@ -225,6 +227,12 @@ export interface SearchCheckDeps {
   pace?: RequestPace;
   /** Told after each search checked, that housekeeping has moved on (src/core/progress.ts). */
   onProgress?: (() => void) | undefined;
+  /**
+   * Which way the buyer's alerts go (src/alerts/channel.ts). A check for a buyer reached by
+   * email is held by email's own limits and not by a text's; one for a buyer reached by neither
+   * is held. Left out, every buyer is texted.
+   */
+  channelOf?: ChannelOf | undefined;
 }
 
 export interface CheckPass {
@@ -482,7 +490,16 @@ export class SearchCheck {
 
   /** One check, start to end. */
   private async checkOne(due: DueSearch): Promise<Outcome> {
-    const claim = await this.claim(due);
+    // Asked before the claim's transaction, which it does not need: a reading that fails moves
+    // nothing, and the next pass finds the search still due.
+    let channel: AlertChannel;
+    try {
+      channel = await (this.deps.channelOf ?? TEXT_ALWAYS)(due.row.customerId);
+    } catch {
+      this.log("searches: which way a buyer's alerts go could not be read, so the check waits");
+      return "lost";
+    }
+    const claim = await this.claim(due, channel);
     if (claim === "lost") {
       return "lost";
     }
@@ -535,6 +552,7 @@ export class SearchCheck {
    */
   private async claim(
     due: DueSearch,
+    channel: AlertChannel,
   ): Promise<{ row: SearchRow; held: boolean; allowed: Entitlements } | "lost"> {
     const now = this.deps.clock.now();
     return systemRun(this.deps.db, async (tx) => {
@@ -575,6 +593,10 @@ export class SearchCheck {
       if (buyer.unaskedOffAt) {
         return { row, held: true, allowed };
       }
+      // Nobody to tell: no phone Ambaron may text and no proved address (src/alerts/channel.ts).
+      if (channel === "none") {
+        return { row, held: true, allowed };
+      }
       // A check run long after its time is dropped, not run late: the next check on schedule
       // asks from the last kept check, so what this one would have found is found then. It
       // needs nothing more read, and every reason below holds the check the same way. Its time
@@ -606,7 +628,11 @@ export class SearchCheck {
       if (await overSearchLimit(tx, row, allowed.searchesMax)) {
         return { row, held: true, allowed };
       }
-      if (mustWait(now, buyer.timezone, timerSettingsFrom(this.deps.settings))) {
+      // Quiet hours are a text's: an email waits in the inbox until it is read.
+      if (
+        channel === "text" &&
+        mustWait(now, buyer.timezone, timerSettingsFrom(this.deps.settings))
+      ) {
         return { row, held: true, allowed };
       }
       const today = await unaskedTextsToday(tx, {
@@ -616,6 +642,11 @@ export class SearchCheck {
       });
       if (today >= this.deps.settings.UNASKED_TEXTS_PER_DAY) {
         return { row, held: true, allowed };
+      }
+      // By email (docs/alerts.md, "Alerts by email"): held while the buyer has stopped this
+      // search's emails, or all of them. Pacing is the texting provider's and does not apply.
+      if (channel === "mail") {
+        return { row, held: (await mailStopOf(tx, row.customerId, row.id)) !== undefined, allowed };
       }
       // Pacing (docs/alerts.md, rule 13): while the provider marks the chat as one-sided, an
       // alert waits its turn on the ladder, and so does the check, which would only find news

@@ -22,6 +22,11 @@ export interface AlertFacts {
   items: readonly AlertItem[];
   /** The limits code holds an alert to, from the settings. */
   limits: AlertLimits;
+  /**
+   * How the alert reaches the buyer, as the alert runner found it (src/alerts/channel.ts): by
+   * text, or by email (docs/alerts.md, "Alerts by email"). Left out, by text.
+   */
+  channel?: "text" | "mail" | undefined;
 }
 
 /** The settings an alert is checked against when it is decided and again when it is recorded. */

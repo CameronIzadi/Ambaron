@@ -1,4 +1,5 @@
 import type { Handler, Hono } from "hono";
+import { hasPhone } from "./account/account-customer.js";
 import { FakeBuyerMail } from "./account/buyer-mail-fake.js";
 import { SesBuyerMail } from "./account/buyer-mail-ses.js";
 import { registerDeleteCommands } from "./account/delete-command.js";
@@ -9,7 +10,7 @@ import { googleConnectGate } from "./account/google-connect.js";
 import type { GoogleDoor } from "./account/google-types.js";
 import { helpGate } from "./account/help.js";
 import { membersGate } from "./account/members-gate.js";
-import { Account, mailAddressOf } from "./account/service.js";
+import { Account, hasMailAddress, mailAddressOf } from "./account/service.js";
 import { welcomeGate } from "./account/welcome.js";
 import { Outbox } from "./actions/outbox.js";
 import type { MessageGate } from "./agent/gates.js";
@@ -18,6 +19,7 @@ import { DemoModel } from "./agent/models/demo.js";
 import { OpenAIModel } from "./agent/models/openai.js";
 import { RETRY_COOLDOWN_SECONDS, RETRY_TOO_SOON, Runner } from "./agent/runner.js";
 import { TraceSweep } from "./agent/trace-sweep.js";
+import { type ChannelOf, channelDecider } from "./alerts/channel.js";
 import { readCarToken, readStopToken } from "./alerts/mail-links.js";
 import { carTarget, markMailActive, stopAllMail, stopSearchMail } from "./alerts/mail-store.js";
 import { optOutGate } from "./alerts/opt-out.js";
@@ -378,6 +380,8 @@ export interface Ambaron {
   fakeOwnerMail: FakeOwnerMail | undefined;
   /** Sign-in mail's stand-in, when BUYER_MAIL is "stand-in". Never in production. */
   fakeBuyerMail: FakeBuyerMail | undefined;
+  /** Which way a buyer's alerts go (src/alerts/channel.ts), as the check and the alert run ask it. */
+  channelOf: ChannelOf;
   /**
    * The reader of a dealer's own site, when DEALER_SITE_READER names one (docs/dealers.md,
    * "Reading a dealer's own site"). The reach shown before paying reads dealers' sites with it.
@@ -823,9 +827,18 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     mail: buyerMail,
     dailyMax: config.BUYER_MAIL_DAILY_MAX,
   });
+  // Which way a buyer's alerts go, one answer for the check and the alert run
+  // (src/alerts/channel.ts): by text to a phone the plan lets Ambaron text, else by email to an
+  // address the web account proved, while email to customers is on.
+  const channelOf = channelDecider({
+    mayText: (customerId) => mayTextFor(customerId),
+    hasPhone: (customerId) => customerScope(db, customerId).run((tx) => hasPhone(tx, customerId)),
+    hasAddress: buyerMail ? (customerId) => hasMailAddress(db, customerId) : undefined,
+  });
   // What a search.found event does: code checks the event and the limits, and the alerts
   // model may send one alert or nothing.
   const alerts: AlertRunner = new Alerts({
+    channelOf,
     outbox,
     clock,
     limits: {
@@ -1137,6 +1150,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     recalls,
     settings: config,
     ingest,
+    channelOf,
     ...(overrides.checkPace ? { pace: new RequestPace(overrides.checkPace) } : {}),
   });
   const housekeeping = async () => {
@@ -1643,6 +1657,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     fakeDealerEmail,
     fakeOwnerMail,
     fakeBuyerMail,
+    channelOf,
     siteReader,
     housekeeping,
     timerSweep,

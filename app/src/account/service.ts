@@ -2147,3 +2147,11 @@ export async function mailAddressOf(tx: Tx, customerId: string): Promise<string 
   }
   return undefined;
 }
+
+/**
+ * Whether an email to the customer has an address to go to, for the choice of the way their alerts
+ * go (src/alerts/channel.ts). Read as the owner, since the web accounts' table is the owner's alone.
+ */
+export function hasMailAddress(db: Db, customerId: string): Promise<boolean> {
+  return systemRun(db, async (tx) => (await mailAddressOf(tx, customerId)) !== undefined);
+}
