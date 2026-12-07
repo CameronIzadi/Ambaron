@@ -1,5 +1,5 @@
 {
-  "id": "c3f3f53d-b25b-4161-a546-b583444d7b0d",
+  "id": "3270d40d-5601-4357-9817-261da8e5e02f",
   "prevId": "0960d7d6-8cf7-4756-81d1-d8ed412f0e1d",
   "version": "7",
   "dialect": "postgresql",
@@ -2348,6 +2348,12 @@
         },
         "mail_off_at": {
           "name": "mail_off_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "idle_paused_at": {
+          "name": "idle_paused_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false

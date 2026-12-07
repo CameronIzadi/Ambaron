@@ -921,6 +921,14 @@ export const searches = pgTable(
      * the owner role, from that page.
      */
     mailOffAt: ts("mail_off_at"),
+    /**
+     * When the idle pause by email paused this search (src/alerts/mail-housekeeping.ts), while that
+     * pause is the search's state: its Resume link names this moment and works only for it. Set
+     * only by the owner role with the pause, and cleared by the database whenever the search's
+     * status changes in any other statement (drizzle/0074), so a later resume, pause or end ends
+     * the link.
+     */
+    idlePausedAt: ts("idle_paused_at"),
     createdAt: createdAt(),
     endedAt: ts("ended_at"),
   },

@@ -102,8 +102,13 @@ describe("the tokens", () => {
     const all = path(stopLink(BASE, vault, a, null)).slice(MAIL_STOP_PATH.length);
     expect(all).toMatch(/\.all\./);
     expect(readStopToken(vault, all)).toEqual({ customerId: a, searchId: null });
-    const resume = path(resumeLink(BASE, vault, a, b)).slice("/mail-resume/".length);
-    expect(readResumeToken(vault, resume)).toEqual({ customerId: a, searchId: b });
+    const pausedAt = new Date("2026-12-01T09:30:00.123Z");
+    const resume = path(resumeLink(BASE, vault, a, b, pausedAt)).slice("/mail-resume/".length);
+    expect(readResumeToken(vault, resume)).toEqual({ customerId: a, searchId: b, pausedAt });
+    // The pause's moment is under the mac: another moment does not check.
+    const [, , at, mac] = resume.split(".");
+    expect(readResumeToken(vault, `${a}.${b}.${Number(at) + 1}.${mac}`)).toBeUndefined();
+    expect(readResumeToken(other, resume)).toBeUndefined();
     for (const bad of [`${car}0`, car.toUpperCase(), car.replace(/.$/, "0"), "", "x.y.z"]) {
       if (bad !== car) {
         expect(readCarToken(vault, bad), bad).toBeUndefined();
@@ -279,7 +284,7 @@ describe("the pages behind the links", () => {
       await ask("/go/nothing"),
       await ask(stop),
       await ask(stop, ONE_CLICK),
-      await ask(path(resumeLink(BASE, vault, customerId, searchId))),
+      await ask(path(resumeLink(BASE, vault, customerId, searchId, new Date()))),
     ];
     for (const { response, html } of pages) {
       expect(response.headers.get("content-security-policy")).toBe(PRIVATE_CSP);

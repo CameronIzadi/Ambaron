@@ -2546,9 +2546,17 @@ export class Outbox {
           lead: payload.lead,
           searchWords: search ? watchingWords(fieldsOf(search)) : undefined,
           cards,
+          // Only while the idle pause this email tells of is still the search's state: the link
+          // names that one pause (drizzle/0074), and a search resumed since gets none.
           resumeLink:
-            payload.kind === "paused" && payload.searchId
-              ? resumeLink(settings.baseUrl, this.deps.vault, action.customerId, payload.searchId)
+            payload.kind === "paused" && payload.searchId && search?.idlePausedAt
+              ? resumeLink(
+                  settings.baseUrl,
+                  this.deps.vault,
+                  action.customerId,
+                  payload.searchId,
+                  search.idlePausedAt,
+                )
               : undefined,
           accountLink: new URL("/account", settings.baseUrl).href,
           stopLink: stop,

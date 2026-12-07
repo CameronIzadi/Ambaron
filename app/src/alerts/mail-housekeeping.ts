@@ -102,7 +102,8 @@ export class MailHousekeeping {
         }
         await tx
           .update(searches)
-          .set({ status: "paused" })
+          // The pause's moment, which its email's Resume link names (drizzle/0074).
+          .set({ status: "paused", idlePausedAt: now })
           .where(and(eq(searches.id, search.id), eq(searches.status, "active")));
         const { action } = await this.deps.outbox.record(tx, {
           customerId: search.customerId,
