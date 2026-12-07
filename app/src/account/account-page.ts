@@ -10,33 +10,42 @@
 //
 // Private pages (src/site/policy.ts): no script, no inline style, nothing from another site.
 // Every word is fixed here, and every value that is not (the number, the email, the address of
-// the connected Google account and its id) goes through escapeHtml. Each page is a plain function
-// of its view (src/account/account-view.ts), of what billing stored of the buyer's Plus
+// the connected Google account and its id) goes through escapeHtml. The plans' names are
+// placeholders until Cameron names them (src/billing/plan-names.ts). Each page is a plain function
+// of its view (src/account/account-view.ts), of what billing stored of the buyer's plan
 // (PlanBilling) and of the buyer's Google account (GoogleAccountView). It changes nothing itself:
-// its forms are the switch, signing out, the plan's buttons (Get Plus, Cancel Plus, Keep Plus),
-// each a plain POST with the session's form token to a route that asks the payment provider
-// (src/http/account.ts), and Disconnect (src/http/google.ts), which names the Google account it
-// acts on. "Change card" is a link to the card page, and "Connect Google" a link to the start of
-// Google's flow, as the forms' "Continue with Google" is. The <details> that opens "Cancel Plus"
-// needs no script.
+// its forms are the switch, signing out, the plan's buttons (the four "Get" buttons, Cancel plan,
+// Keep plan), each a plain POST with the session's form token to a route that asks the payment
+// provider (src/http/account.ts), and Disconnect (src/http/google.ts), which names the Google
+// account it acts on. "Change card" is a link to the card page, and "Connect Google" a link to the
+// start of Google's flow, as the forms' "Continue with Google" is. The <details> that opens
+// "Cancel plan" needs no script.
 
 import type { PlanBilling } from "../billing/plan-management.js";
+import { PLAN_NAMES, planName } from "../billing/plan-names.js";
+import { OWNER_PLANS, PLAN_TERMS } from "../billing/prices.js";
 import { storedStatusMeaning } from "../billing/status.js";
+import type { Plan } from "../db/schema.js";
 import { escapeHtml } from "../site/html.js";
 import { sitePage } from "../site/layout.js";
-import { PAGE_PATHS } from "../site/parts.js";
 import { DEFAULT_TIMEZONE } from "../timers/settings.js";
 import { type AccountViewId, accountFrame, identityOf } from "./account-frame.js";
 import type { AccountFacts, PlanFacts } from "./account-view.js";
 import { deleteBlock } from "./delete-pages.js";
 import type { GoogleAccountView } from "./google-types.js";
 import { GOOGLE_MARK, GOOGLE_START } from "./pages.js";
+import { termWords } from "./plan-pages.js";
 
 export interface AccountView extends AccountFacts {
   /** What every form on the page carries back: the session's form token. */
   formToken: string;
-  /** What the payment provider said of the buyer's Plus when last asked, as stored. */
+  /** What the payment provider said of the buyer's plan when last asked, as stored. */
   billing: PlanBilling;
+  /**
+   * Whether the owner plan is on sale (OWNER_SALES on, with payments): the Plan view's four "Get"
+   * buttons are drawn only then. Off, nothing on the page offers it, and nothing says why.
+   */
+  ownerSales?: boolean | undefined;
   /**
    * The buyer's Google account, for the Sign-in row and the email's tag: "off" while Google
    * sign-in is off, or when it could not be read. The row is the same whichever way the session
@@ -72,33 +81,34 @@ export const BILLING_OFF: PlanBilling = {
   status: "none",
   endsAtPeriodEnd: false,
   periodEndsAt: undefined,
+  term: null,
   cardForm: false,
   checking: false,
 };
 
 /**
- * Said under Plus's line while Stripe retries a failed payment (past_due). The plan stays Plus; the
- * stored period is the unpaid one, so no renewal date is given. With the card form the line ends
- * by saying what fixes it.
+ * Said under the plan's line while Stripe retries a failed payment (past_due). The plan stays on;
+ * the stored period is the unpaid one, so no renewal date is given. With the card form the line
+ * ends by saying what fixes it.
  */
 export const RETRYING_LINE =
-  "Your last payment for Plus failed. Plus stays on while Stripe retries the card, and ends if the retries fail.";
+  "Your last payment failed. Your plan stays on while Stripe retries the card, and ends if the retries fail.";
 export const RETRYING_LINE_WITH_CARD = `${RETRYING_LINE} To fix it, change the card.`;
 
 /**
- * Said under the plan's line once Stripe has stopped retrying a payment for Plus (unpaid). It says
- * why the plan above reads Free while "Cancel Plus" is offered under it.
+ * Said under the plan's line once Stripe has stopped retrying a payment for a plan (unpaid). It
+ * says why the plan above reads Free while "Cancel plan" is offered under it.
  */
 export const PAST_DUE_LINE =
-  "A payment for Plus failed and Stripe has stopped retrying it, so your account is on Free.";
+  "A payment for your plan failed and Stripe has stopped retrying it, so your account is on Free.";
 
 /**
- * The sentence over "Cancel Plus" for a subscription whose payment is overdue. Stripe's page on
+ * The sentence over "Cancel plan" for a subscription whose payment is overdue. Stripe's page on
  * cancelling says a cancelled subscription's open invoices have their automatic collection paused,
  * so the buyer is told the payment stops being tried.
  */
 export const CANCEL_AT_ONCE_SENTENCE =
-  "Plus is cancelled at once, and Stripe stops trying the payment.";
+  "Your plan is cancelled at once, and Stripe stops trying the payment.";
 
 /** Said under the plan's lines while an ask of the provider is owed (PlanBilling.checking). */
 export const CHECKING_LINE =
@@ -121,13 +131,50 @@ export function renewsLine(date: string): string {
 
 export function endsLine(date: string | undefined): string {
   return date === undefined
-    ? "Plus ends at the end of the billing period. After that your account is on Free."
-    : `Plus ends on ${date}. After that your account is on Free.`;
+    ? "Your plan ends at the end of the billing period. After that your account is on Free."
+    : `Your plan ends on ${date}. After that your account is on Free.`;
 }
 
 export function cancelSentence(date: string | undefined): string {
-  return `Plus stays on until ${date ?? "the end of the billing period"}. After that your account is on Free. Searches past Free's limit are saved, not deleted.`;
+  return `Your plan stays on until ${date ?? "the end of the billing period"}. After that your account is on Free. Searches past Free's limit are saved, not deleted.`;
 }
+
+/** Under the name of a plan the Buying Pass's free quarter gave, with the day it ends. */
+export function grantLine(date: string): string {
+  return `Your free quarter from the Buying Pass, until ${date}.`;
+}
+
+/**
+ * Over the button that starts the Buying Pass's free quarter: on a free account, the quarter
+ * itself; for a buyer who pays, what comes off the next payment.
+ */
+export function creditLine(input: { date: string; paidCents: number | undefined }): string {
+  const offer = `Your Buying Pass comes with a free quarter of ${planName("owner_small")}. Start it any time until ${input.date}`;
+  return input.paidCents === undefined
+    ? `${offer}.`
+    : `${offer}, and $${(input.paidCents / 100).toLocaleString("en-US")} comes off your next payment.`;
+}
+
+/** For a buyer who pays and whose plan is set to end: the quarter waits. */
+export function creditWaitsLine(date: string): string {
+  return `Your Buying Pass comes with a free quarter of ${planName("owner_small")}, yours to start until ${date}. Keep your plan to take it off your next payment, or start it here once your plan has ended.`;
+}
+
+/** While a free quarter for a buyer who pays is being put on their next payment. */
+export const CREDIT_PENDING_LINE =
+  "Your free quarter from the Buying Pass is being taken off your next payment.";
+
+/**
+ * Over the four "Get" buttons for a buyer whose plan came with a Buying Pass and ends far enough off
+ * for the checkout to put the first payment there (CHECKOUT_TRIAL_MIN_HOURS in
+ * src/billing/service.ts): what was decided with Stripe's `trial_end`, said in one sentence.
+ */
+export function firstPaymentLine(date: string): string {
+  return `If you choose a plan now, your first payment is on ${date}, when your free quarter from the Buying Pass ends.`;
+}
+
+/** How far off a grant's end must be for the page to say the first payment falls there, in hours. */
+export const FIRST_PAYMENT_AT_GRANT_END_HOURS = 72;
 
 /**
  * A date as the buyer reads it: "December 28", on the buyer's own clock, with the year only when it
@@ -180,14 +227,26 @@ function checksADay(count: number): string {
   return count === 2 ? "Twice a day" : `${count.toLocaleString("en-US")} times a day`;
 }
 
-/** The plan's one line, from its own limits: "One saved search, checked once a day". */
-function planLine(plan: PlanFacts): string {
+/**
+ * The plan's one line, from its own limits and its price: "$29 every 3 months. Up to five saved
+ * searches, checked twice a day" for a plan paid for, the limits alone otherwise.
+ */
+function planLine(plan: PlanFacts, term: PlanBilling["term"]): string {
   const searches =
     plan.searchesMax === 1
       ? "One saved search"
       : `Up to ${inWords(plan.searchesMax)} saved searches`;
   const line = `${searches}, checked ${checksADay(plan.checksPerDay).toLowerCase()}`;
-  return plan.plan === "plus" ? `$${plan.plusPriceDollars} a month. ${line}` : line;
+  const paidFor = plan.stored === plan.plan && plan.plan !== "free" && plan.plan !== "fleet";
+  if (!paidFor || term === null || plan.plan === "free" || plan.plan === "fleet") {
+    return line;
+  }
+  return `$${plan.prices[plan.plan][term].toLocaleString("en-US")} ${termWords(term)}. ${line}`;
+}
+
+/** The plan's name as the card's heading: "Ambaron Free", or a paid plan's placeholder name. */
+export function planHeading(plan: Plan): string {
+  return plan === "free" ? `Ambaron ${PLAN_NAMES.plans.free}` : planName(plan);
 }
 
 /**
@@ -210,26 +269,91 @@ function figure(used: number, of: number): string {
   return `<b>${used.toLocaleString("en-US")}</b> of ${of.toLocaleString("en-US")}`;
 }
 
-/** Get Plus: a form of one button beside the plan's name. */
-function pillForm(action: string, words: string, token: string): string {
-  return `<form class="kt-account__pillform" method="post" action="${action}">
+/**
+ * The four "Get" buttons: one form each, which names its plan and term, posted with the session's
+ * form token to the route that makes the checkout. Drawn in the row under the tiles, the row the
+ * plan's other buttons are in, with a sentence over them when the first payment waits for the end
+ * of a plan that came with a Buying Pass.
+ */
+function getPlanForms(view: AccountView, token: string): string {
+  const plan = view.plan;
+  const grantEnd = plan.grantEndsAt;
+  const firstAtGrantEnd =
+    grantEnd !== undefined &&
+    grantEnd.getTime() - view.now.getTime() > FIRST_PAYMENT_AT_GRANT_END_HOURS * 3_600_000;
+  const sentence = firstAtGrantEnd
+    ? `<p class="kt-account__desc">${escapeHtml(firstPaymentLine(planDate(grantEnd, view.now, view.timezone)))}</p>
+`
+    : "";
+  const forms = OWNER_PLANS.flatMap((owner) =>
+    PLAN_TERMS.map(
+      (term) => `<form class="kt-account__actform" method="post" action="/account/plan/checkout">
 <input type="hidden" name="form" value="${token}">
-<button class="btn kt-account__pill" type="submit">${words}</button>
-</form>`;
+<input type="hidden" name="plan" value="${owner}">
+<input type="hidden" name="term" value="${term}">
+<button class="btn btn--sm" type="submit">${escapeHtml(`Get ${PLAN_NAMES.plans[owner]}, $${plan.prices[owner][term].toLocaleString("en-US")} ${termWords(term)}`)}</button>
+</form>`,
+    ),
+  );
+  return `<div class="kt-account__manage">
+${sentence}<div class="kt-account__acts">
+${forms.join("\n")}
+</div>
+</div>`;
 }
 
-/** "Keep Plus": a form of one button in the row under the tiles, the row's one filled button. */
-function keepPlusForm(token: string): string {
+/**
+ * The Buying Pass's free quarter: a sentence and one button that starts it, posted with the
+ * session's form token. A buyer who pays and whose plan is set to end is told the quarter waits,
+ * with no button; one being put on the next payment is told so. Nothing when there is none.
+ */
+function creditBlock(view: AccountView, token: string): string {
+  const credit = view.plan.credit;
+  if (credit.kind === "none") {
+    return "";
+  }
+  if (credit.kind === "pending") {
+    return `
+<div class="kt-account__manage">
+<p class="kt-account__desc">${escapeHtml(CREDIT_PENDING_LINE)}</p>
+</div>`;
+  }
+  const date = planDate(credit.lapsesAt, view.now, view.timezone);
+  const paying = view.plan.stored !== "free";
+  if (paying && view.billing.endsAtPeriodEnd) {
+    return `
+<div class="kt-account__manage">
+<p class="kt-account__desc">${escapeHtml(creditWaitsLine(date))}</p>
+</div>`;
+  }
+  const line = creditLine({
+    date,
+    paidCents: paying ? view.plan.prices.owner_small.quarter * 100 : undefined,
+  });
+  return `
+<div class="kt-account__manage">
+<p class="kt-account__desc">${escapeHtml(line)}</p>
+<div class="kt-account__acts">
+<form class="kt-account__actform" method="post" action="/account/plan/free-quarter">
+<input type="hidden" name="form" value="${token}">
+<button class="btn btn--sm" type="submit">Start free quarter</button>
+</form>
+</div>
+</div>`;
+}
+
+/** "Keep plan": a form of one button in the row under the tiles, the row's one filled button. */
+function keepPlanForm(token: string): string {
   return `<form class="kt-account__actform" method="post" action="/account/plan/resume">
 <input type="hidden" name="form" value="${token}">
-<button class="btn btn--sm" type="submit">Keep Plus</button>
+<button class="btn btn--sm" type="submit">Keep plan</button>
 </form>`;
 }
 
 /** The plan's controls: the button beside its name, its status lines, its banner, and the row under the tiles. */
 interface PlanControls {
   pill: string;
-  /** Quiet lines under the plan's line: "Renews on", "Plus ends on". */
+  /** Quiet lines under the plan's line: "Renews on", "Your plan ends on". */
   lines: string[];
   /** A failed payment: the sentence said in the band at the head of the card. */
   failed?: string;
@@ -269,17 +393,17 @@ ${inside}
 
   // What the stored state means comes first whatever plan is stored (src/billing/status.ts): a
   // payment the provider may still collect is changed by card or cancelled at once, and is offered
-  // neither Get Plus nor Keep Plus.
+  // neither a "Get" button nor Keep plan.
   const block = live ? storedStatusMeaning(billing.status).block : "by_plan";
   switch (block) {
     case "retrying":
-      // Plus while Stripe retries the card: no "Renews on" (the stored period is the unpaid one).
+      // A plan while Stripe retries the card: no "Renews on" (the stored period is the unpaid one).
       return {
         pill: "",
         lines: [],
         failed: changeCard === "" ? RETRYING_LINE : RETRYING_LINE_WITH_CARD,
-        // The row under the tiles is the one every state of Plus has: "Change card", then "Cancel
-        // Plus". The band's own link is the same way to the card page, beside the sentence.
+        // The row under the tiles is the one every state of a plan has: "Change card", then
+        // "Cancel plan". The band's own link is the same way to the card page, beside the sentence.
         below: cancelBlock(changeCard, CANCEL_AT_ONCE_SENTENCE, token, "/account/plan/cancel-now"),
       };
     case "stopped_retrying":
@@ -294,24 +418,28 @@ ${inside}
     default:
       return unhandledBlock(block);
   }
-  if (plan.plan !== "plus") {
+  // A plan that came with a Buying Pass, and no plan paid for: its end, and the "Get" buttons
+  // while the owner plan is on sale.
+  const grantLines =
+    plan.grantEndsAt === undefined
+      ? []
+      : [grantLine(planDate(plan.grantEndsAt, view.now, view.timezone))];
+  if (plan.stored === "free") {
     return {
-      pill: billing.connected
-        ? pillForm("/account/plus", "Get Plus", token)
-        : `<a class="btn kt-account__pill" href="${PAGE_PATHS.pricing}">See Plus</a>`,
-      lines: [],
-      below: "",
+      pill: "",
+      lines: grantLines,
+      below: billing.connected && view.ownerSales ? getPlanForms(view, token) : "",
     };
   }
   if (!live) {
-    // Plus with payments off, or with no customer of the provider on record: nothing to press.
+    // A plan with payments off, or with no customer of the provider on record: nothing to press.
     return { pill: "", lines: [], below: "" };
   }
   if (billing.endsAtPeriodEnd) {
     return {
       pill: "",
       lines: [endsLine(date)],
-      below: row(`${keepPlusForm(token)}${changeCard === "" ? "" : `\n${changeCard}`}`),
+      below: row(`${keepPlanForm(token)}${changeCard === "" ? "" : `\n${changeCard}`}`),
     };
   }
   // Renewing.
@@ -327,11 +455,11 @@ function unhandledBlock(block: never): never {
 }
 
 /**
- * The row under the tiles with "Change card" (when offered) and "Cancel Plus", which opens its
+ * The row under the tiles with "Change card" (when offered) and "Cancel plan", which opens its
  * confirmation in place, as the row action of Clerk's account component does (read from its public
  * demo and code on 2026-12-03: the section grows in 250 ms and its card fades in over 375 ms).
- * "Cancel Plus" is a <details> whose summary turns into "Not now" when open (it only closes the box;
- * "Keep Plus" is the resume button's alone), and the card with the sentence and the real button is
+ * "Cancel plan" is a <details> whose summary turns into "Not now" when open (it only closes the box;
+ * "Keep plan" is the resume button's alone), and the card with the sentence and the real button is
  * shown under the row, so it works with no script. Where a browser cannot read :has() the card
  * stays shown. `action` says which cancel the form was shown for: a renewing plan's
  * (/account/plan/cancel, at the period's end) or an overdue one's (/account/plan/cancel-now), so
@@ -346,16 +474,16 @@ function cancelBlock(
   return `<div class="kt-account__manage kt-account__end">
 <div class="kt-account__acts">
 ${changeCard}${changeCard === "" ? "" : "\n"}<details class="kt-account__cancel">
-<summary class="kt-account__textact"><span class="kt-account__when-closed">Cancel Plus</span><span class="kt-account__when-open">Not now</span></summary>
+<summary class="kt-account__textact"><span class="kt-account__when-closed">Cancel plan</span><span class="kt-account__when-open">Not now</span></summary>
 </details>
 </div>
 <div class="kt-account__confirm">
 <form class="kt-account__confirmin" method="post" action="${action}">
 <input type="hidden" name="form" value="${token}">
 <div class="kt-account__confirmbox">
-<p class="kt-account__name">Cancel Plus</p>
+<p class="kt-account__name">Cancel plan</p>
 <p class="kt-account__desc">${escapeHtml(sentence)}</p>
-<span class="kt-account__confirmacts"><button class="btn btn--sm kt-account__yes" type="submit">Cancel Plus</button></span>
+<span class="kt-account__confirmacts"><button class="btn btn--sm kt-account__yes" type="submit">Cancel plan</button></span>
 </div>
 </form>
 </div>
@@ -373,7 +501,6 @@ ${changeCard}${changeCard === "" ? "" : "\n"}<details class="kt-account__cancel"
  */
 function planGroup(view: AccountView, token: string): string {
   const plan = view.plan;
-  const plus = plan.plan === "plus";
   const controls = planControls(view, token);
   // While an ask of the provider is owed, what is stored may be behind, and the page says so.
   const lines =
@@ -382,6 +509,15 @@ function planGroup(view: AccountView, token: string): string {
       : controls.lines;
   const used = plan.textsUsed;
   const allowed = plan.textsAllowed;
+  // The texts' tile is for a buyer who may text: the free plan is on the website and by email.
+  const texts = plan.texting
+    ? `<div class="kt-account__tile">
+<p class="kt-account__tlabel">Texts this month</p>
+<p class="kt-account__fig">${figure(used, allowed)}</p>
+<div class="kt-account__bar" role="img" aria-label="${used.toLocaleString("en-US")} of ${allowed.toLocaleString("en-US")} texts used this month"><span class="kt-account__w${barStep(used, allowed)}"></span></div>
+</div>
+`
+    : "";
   const live = view.billing.connected && view.billing.hasProviderCustomer;
   const failed =
     controls.failed === undefined
@@ -398,18 +534,18 @@ ${live && view.billing.cardForm ? '<a class="kt-account__alertact" href="/accoun
   return `<div class="kt-account__card kt-account__plan" id="plan">
 ${failed}<div class="kt-account__planhead">
 <div class="kt-account__plantext">
-<h2 class="kt-account__planname">${plus ? "Ambaron Plus" : "Ambaron Free"}</h2>
-<p class="kt-account__plansub">${escapeHtml(planLine(plan))}</p>
+<h2 class="kt-account__planname">${escapeHtml(planHeading(plan.plan))}</h2>
+<p class="kt-account__plansub">${escapeHtml(planLine(plan, view.billing.term))}</p>
 ${lines.map((line) => `<p class="kt-account__planline">${escapeHtml(line)}</p>\n`).join("")}</div>
 ${controls.pill}
 </div>
 <div class="kt-account__tiles">
 <div class="kt-account__tile">
-<p class="kt-account__tlabel">Texts this month</p>
-<p class="kt-account__fig">${figure(used, allowed)}</p>
-<div class="kt-account__bar" role="img" aria-label="${used.toLocaleString("en-US")} of ${allowed.toLocaleString("en-US")} texts used this month"><span class="kt-account__w${barStep(used, allowed)}"></span></div>
+<p class="kt-account__tlabel">Cars</p>
+<p class="kt-account__fig">${figure(plan.carsUsed, plan.carsMax)}</p>
+<div class="kt-account__bar" role="img" aria-label="${plan.carsUsed.toLocaleString("en-US")} of ${plan.carsMax.toLocaleString("en-US")} cars kept"><span class="kt-account__w${barStep(plan.carsUsed, plan.carsMax)}"></span></div>
 </div>
-<div class="kt-account__tile">
+${texts}<div class="kt-account__tile">
 <p class="kt-account__tlabel">Running searches</p>
 <p class="kt-account__fig">${figure(plan.searchesRunning, plan.searchesMax)}</p>
 <div class="kt-account__bar" role="img" aria-label="${plan.searchesRunning.toLocaleString("en-US")} of ${plan.searchesMax.toLocaleString("en-US")} searches running"><span class="kt-account__w${barStep(plan.searchesRunning, plan.searchesMax)}"></span></div>
@@ -419,8 +555,7 @@ ${controls.pill}
 <p class="kt-account__fig kt-account__fig--plain"><b>${checksADay(plan.checksPerDay)}</b></p>
 </div>
 </div>
-<p class="kt-account__note">Alerts are not counted, and reaching the limit does not stop them.</p>
-${controls.below}
+${plan.texting ? '<p class="kt-account__note">Alerts are not counted, and reaching the limit does not stop them.</p>\n' : ""}${controls.below}${creditBlock(view, token)}
 </div>
 <p class="kt-account__under">${view.searchesKept === 0 ? NO_SEARCHES_LINE : CHANGE_SEARCH_LINE}</p>`;
 }

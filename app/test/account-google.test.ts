@@ -1682,9 +1682,10 @@ describe("the whole way through the HTTP app", () => {
       ["GET", "/account/details"],
       ["GET", "/account/privacy"],
       ["GET", "/account/card"],
-      ["GET", "/account/plus/done"],
+      ["GET", "/account/plan/done"],
       ["POST", "/account/improve"],
-      ["POST", "/account/plus"],
+      ["POST", "/account/plan/checkout"],
+      ["POST", "/account/plan/free-quarter"],
       ["POST", "/account/plan/cancel"],
       // "Delete my data" is a buyer's: a Google account with no phone has no buyer to delete, so
       // the page, its button (with the word typed) and its sign-in link all send it back.
@@ -1791,8 +1792,8 @@ describe("the whole way through the HTTP app", () => {
     const improve = await browser.post("/account/improve", { form: page.token, use: "off" });
     expect(improve.status).toBe(303);
     expect(improve.headers.get("location")).toBe("/account/privacy");
-    const plus = await browser.go("/account/plus/done");
-    expect(plus.headers.get("location")).toBe("/account");
+    const done = await browser.go("/account/plan/done");
+    expect(done.headers.get("location")).toBe("/account");
   });
 
   it("connects by the account page's link in one round trip, and Disconnect ends that account's sessions", async () => {

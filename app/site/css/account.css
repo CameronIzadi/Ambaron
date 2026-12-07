@@ -14,7 +14,7 @@
    - the plan card and its usage tiles: Dub's billing page (its public code; the bar slides in over
      0.4 s on the site's own easing, which is the curve Dub's code names, and keeps one colour);
    - the band for a failed payment: the "Payment failed" banner of Vercel's design documentation;
-   - "Cancel Plus", which opens its confirmation in place: Clerk's account component (the section
+   - "Cancel plan", which opens its confirmation in place: Clerk's account component (the section
      grows in 250 ms, ease-in-out, and its card fades in over 375 ms);
    - the switch, which says its state in a word beside it: the toggle of GitHub's design system
      (80 ms, cubic-bezier(0.5, 1, 0.89, 1));
@@ -428,7 +428,7 @@ html {
   text-decoration-color: var(--ink);
 }
 
-/* The row under the tiles: Change card, and "Cancel Plus", which opens its card in place. */
+/* The row under the tiles: Change card, and "Cancel plan", which opens its card in place. */
 .kt-account__manage {
   padding: 16px 24px;
   border-top: 1px solid var(--line);
@@ -500,7 +500,7 @@ html {
   height: 46px;
   font-size: 16px;
 }
-/* Closed until "Cancel Plus" is opened, where the browser can tell: the row grows over 250 ms and
+/* Closed until "Cancel plan" is opened, where the browser can tell: the row grows over 250 ms and
    the card fades in over 375 ms, Clerk's two figures. A browser that cannot read :has() shows the
    card from the start. */
 @supports selector(:has(a)) {

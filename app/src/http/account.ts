@@ -3,7 +3,7 @@
 // the database is in src/account/service.ts. The public pages (home, pricing) and the site's
 // files are in src/http/site.ts, and the headers of every class in src/site/policy.ts.
 //
-// The plan's routes (cancel, resume, Get Plus, the card) reach the payment provider only through
+// The plan's routes (cancel, resume, a plan's checkout, the card) reach the payment provider only through
 // PlanManagement (src/billing/plan-management.ts), always for the session's customer, and answer
 // with the account's Plan view (a redirect to PLAN_DONE) or a panel of src/account/plan-pages.ts.
 //
@@ -22,6 +22,8 @@ import {
   accountPrivacyPage,
   BILLING_OFF,
   EMAIL_VERIFY_PATH,
+  FIRST_PAYMENT_AT_GRANT_END_HOURS,
+  planDate,
 } from "../account/account-page.js";
 import {
   DELETE_FRESH_MINUTES,
@@ -78,7 +80,11 @@ import {
 } from "../account/service.js";
 import { signUpText } from "../account/signups.js";
 import { waitlistDocument, waitlistFullPage } from "../account/waitlist-pages.js";
+import type { PlanSettings } from "../billing/entitlements.js";
 import type { PlanChangeOutcome, PlanManagement } from "../billing/plan-management.js";
+import { planName } from "../billing/plan-names.js";
+import { planDollars, readOwnerPlan, readPlanTerm } from "../billing/prices.js";
+import type { Plan } from "../db/schema.js";
 import { CARD_CSP, fromThisSite, PRIVATE_CSP, registerPagePath } from "../site/policy.js";
 import { type EmailRoutes, registerEmail } from "./email.js";
 import {
@@ -93,10 +99,14 @@ import {
 export interface AccountHttpDeps {
   account: Account;
   /**
-   * The buyer's Plus, through billing (src/billing/plan-management.ts): what is stored of it for
+   * The buyer's plan, through billing (src/billing/plan-management.ts): what is stored of it for
    * the page, and every change, each of which asks the payment provider.
    */
   plans: PlanManagement;
+  /** Whether the owner plan is on sale: the Plan view's "Get" buttons and their route. */
+  ownerSales?: boolean | undefined;
+  /** The plans' dollars, for the checkout's panel (the settings kept the same as the prices). */
+  planSettings?: PlanSettings | undefined;
   /** Where the pages are served. The cookie is Secure exactly when this is https. */
   baseUrl: string;
   /** The number of the line the buyer texts. Absent when texting is a stand-in. */
@@ -138,8 +148,7 @@ export interface AccountDeletions {
   check(
     customerId: string,
   ): Promise<
-    | { allowed: true; plan: "free" | "plus" }
-    | { allowed: false; reason: "has_pass_rows" | "not_found" }
+    { allowed: true; plan: Plan } | { allowed: false; reason: "has_pass_rows" | "not_found" }
   >;
   /** Deletes the buyer. Throws only when it failed at its first step, with nothing changed. */
   deleteBuyer(
@@ -601,7 +610,7 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
   /**
    * What a view of the account is drawn from, for the session's customer: what the buyer's own
    * scope holds (Account.settings), and only what the view shows of the two things read as the
-   * owner. `billing` is what billing stored of the buyer's Plus, which the Plan view shows; it
+   * owner. `billing` is what billing stored of the buyer's plan, which the Plan view shows; it
    * reaches no provider, and if it cannot be read the view still shows the plan as stored, with
    * nothing to press that needs the provider. `google` is the buyer's Google account, which the
    * Account view shows; if it cannot be read the view offers only the texted link, which is always
@@ -647,6 +656,7 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
     return {
       ...facts,
       billing,
+      ownerSales: deps.ownerSales === true,
       google: googleAccount,
       // "This browser" names the Google account when Google signed this browser in.
       signedInByGoogle: session.via === "google",
@@ -795,22 +805,66 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
     ),
   );
 
+  // The Buying Pass's free quarter (docs/billing.md, "The free quarter with a Buying Pass"): one
+  // button, for the session's own customer. The Plan view shows what became of it, so every outcome
+  // that changed something, or found nothing to change, goes back there.
   app.post(
-    "/account/plus",
-    planPost("POST /account/plus", checkoutFailedPage, async (c, customerId) => {
-      const view = await deps.account.settings(customerId);
-      if (!view || view.plan.plan === "plus") {
+    "/account/plan/free-quarter",
+    planPost("POST /account/plan/free-quarter", notConfirmedPage, async (c, customerId) => {
+      const redeemed = await deps.plans.redeemCredit(customerId);
+      switch (redeemed.kind) {
+        case "granted":
+        case "credited":
+        case "none":
+        case "plan_ending":
+          return c.redirect(PLAN_DONE, 303);
+        case "not_reached":
+          return c.html(notReachedPage(), 502);
+        case "not_confirmed":
+          return c.html(notConfirmedPage(), 502);
+      }
+    }),
+  );
+
+  // A plan's checkout: the form names the plan and the term, read again here, and the customer is
+  // the session's. Only while the owner plan is on sale; otherwise the form is never drawn and a
+  // post is sent back to the Plan view.
+  app.post(
+    "/account/plan/checkout",
+    planPost("POST /account/plan/checkout", checkoutFailedPage, async (c, customerId) => {
+      const plan = readOwnerPlan(await formField(c, "plan"));
+      const term = readPlanTerm(await formField(c, "term"));
+      const settings = deps.planSettings;
+      if (!deps.ownerSales || !plan || !term || !settings) {
         return c.redirect(PLAN_DONE, 303);
       }
-      const checkout = await deps.plans.plusCheckout(customerId);
+      const view = await deps.account.settings(customerId);
+      if (view?.plan.stored !== "free") {
+        return c.redirect(PLAN_DONE, 303);
+      }
+      const checkout = await deps.plans.planCheckout(customerId, plan, term);
       switch (checkout.kind) {
-        case "page":
+        case "page": {
           // A link on a page of ours, never a redirect, and never logged: the address is Stripe's
-          // page for this one checkout.
-          return c.html(checkoutPage(checkout.url, view.plan.plusPriceDollars));
+          // page for this one checkout. The first payment's day is said as the Plan view says it.
+          const grantEnd = view.plan.grantEndsAt;
+          const firstPaymentOn =
+            grantEnd !== undefined &&
+            grantEnd.getTime() - view.now.getTime() > FIRST_PAYMENT_AT_GRANT_END_HOURS * 3_600_000
+              ? planDate(grantEnd, view.now, view.timezone)
+              : undefined;
+          return c.html(
+            checkoutPage(checkout.url, {
+              name: planName(plan),
+              priceDollars: planDollars(settings, plan, term),
+              term,
+              firstPaymentOn,
+            }),
+          );
+        }
         case "has_subscription":
         case "off":
-          // A subscription the provider can still collect (one that gives Plus, a payment being
+          // A subscription the provider can still collect (one that gives a plan, a payment being
           // retried included, or one Stripe stopped retrying) is never sold a second time: the
           // plan block shows it.
           return c.redirect(PLAN_DONE, 303);
@@ -821,9 +875,9 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
   );
 
   // Where Stripe sends the buyer back from its checkout page. The plan is asked of the provider
-  // now, so the account page shows Plus at once when it was paid for; the provider's own delivery
-  // does the same, so an ask that fails here loses nothing.
-  app.get("/account/plus/done", async (c) => {
+  // now, so the account page shows the plan at once when it was paid for; the provider's own
+  // delivery does the same, so an ask that fails here loses nothing.
+  app.get("/account/plan/done", async (c) => {
     const session = await buyerOr(c);
     if (session instanceof Response) {
       return session;
@@ -831,7 +885,7 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
     try {
       await deps.plans.refresh(session.customerId);
     } catch (error) {
-      console.error(planRouteFailedLine("GET /account/plus/done", error));
+      console.error(planRouteFailedLine("GET /account/plan/done", error));
     }
     return c.redirect(PLAN_DONE, 303);
   });
@@ -1007,7 +1061,7 @@ function registerDelete(
   const page = async (
     c: Context,
     session: Session,
-    plan: "free" | "plus",
+    plan: Plan,
     wrongWord: boolean,
   ): Promise<Response> => {
     const who = await deps.account.settings(session.customerId);

@@ -8,20 +8,28 @@
 
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
+import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { planDate } from "../src/account/account-page.js";
 import { CARD_NEEDS_SCRIPT } from "../src/account/plan-pages.js";
 import type { Account } from "../src/account/service.js";
+import type { CreditRedeemed } from "../src/billing/pass-credit.js";
 import type {
   CardApplied,
   CardSetup,
   PlanBilling,
   PlanChangeOutcome,
+  PlanCheckout,
   PlanManagement,
-  PlusCheckout,
 } from "../src/billing/plan-management.js";
+import { PLAN_NAMES, planName } from "../src/billing/plan-names.js";
+import type { OwnerPlan, PlanTerm } from "../src/billing/prices.js";
 import type { Database } from "../src/db/client.js";
-import { registerAccount } from "../src/http/account.js";
+import { passes, planGrants } from "../src/db/schema/pass.js";
+import { customers, type Plan } from "../src/db/schema.js";
+import { type Scope, systemRun } from "../src/db/scope.js";
+import { type AccountHttpDeps, registerAccount } from "../src/http/account.js";
 import { registerSite } from "../src/http/site.js";
 import { SITE_FOLDER } from "../src/site/assets.js";
 import {
@@ -31,14 +39,18 @@ import {
   STRIPE_JS,
 } from "../src/site/policy.js";
 import { freshDatabase, type Harness, harness } from "./helpers.js";
-import { says, searchScript, setPlan } from "./search-helpers.js";
+import { says, searchScript } from "./search-helpers.js";
 
 let database: Database;
 let h: Harness;
 beforeAll(async () => {
   database = await freshDatabase();
-  // A price other than the default, so a figure on a page is seen to come from the settings.
-  h = harness(database, { script: searchScript({}), settings: { PLUS_PRICE_DOLLARS: "25" } });
+  // A price other than the default, so a figure on a page is seen to come from the settings; and
+  // the owner plan on sale, so the app's own Plan view draws its "Get" buttons.
+  h = harness(database, {
+    script: searchScript({}),
+    settings: { OWNER_SALES: "on", OWNER_SMALL_QUARTER_DOLLARS: "31" },
+  });
 });
 afterAll(async () => {
   await database.close();
@@ -64,11 +76,13 @@ class FakePlans implements PlanManagement {
     status: "active",
     endsAtPeriodEnd: false,
     periodEndsAt: new Date("2026-12-28T15:00:00Z"),
+    term: "quarter",
     cardForm: true,
     checking: false,
   };
   change: PlanChangeOutcome = "done";
-  checkout: PlusCheckout = { kind: "page", url: "https://checkout.stripe.com/c/pay/cs_test_1" };
+  checkout: PlanCheckout = { kind: "page", url: "https://checkout.stripe.com/c/pay/cs_test_1" };
+  redeemed: CreditRedeemed = { kind: "none" };
   setup: CardSetup = {
     kind: "ready",
     setupId: SETUP_ID,
@@ -99,8 +113,11 @@ class FakePlans implements PlanManagement {
   refresh(customerId: string) {
     return this.answer("refresh", [customerId], true);
   }
-  plusCheckout(customerId: string) {
-    return this.answer("plusCheckout", [customerId], this.checkout);
+  planCheckout(customerId: string, plan: OwnerPlan, term: PlanTerm) {
+    return this.answer("planCheckout", [customerId, plan, term], this.checkout);
+  }
+  redeemCredit(customerId: string) {
+    return this.answer("redeemCredit", [customerId], this.redeemed);
   }
   cardSetup(customerId: string) {
     return this.answer("cardSetup", [customerId], this.setup);
@@ -114,13 +131,63 @@ class FakePlans implements PlanManagement {
   }
 }
 
-/** The website as the app builds it, with the hand-made plans in place of billing. */
-function site(plans: PlanManagement): Hono {
+/**
+ * The website as the app builds it, with the hand-made plans in place of billing: the owner plan on
+ * sale and the harness's settings for its dollars, unless the test says otherwise.
+ */
+function site(
+  plans: PlanManagement,
+  over: Pick<AccountHttpDeps, "ownerSales" | "planSettings"> = {},
+): Hono {
   const app = new Hono();
   registerEveryAnswersHeaders(app);
   registerSite(app, { baseUrl: BASE });
-  registerAccount(app, { account: h.ambaron.account, baseUrl: BASE, plans });
+  registerAccount(app, {
+    account: h.ambaron.account,
+    baseUrl: BASE,
+    plans,
+    ownerSales: true,
+    planSettings: h.ambaron.config,
+    ...over,
+  });
   return app;
+}
+
+/** Writes the buyer's stored plan as the owner, as billing would from the provider's answer. */
+async function setStoredPlan(scope: Scope, plan: Plan): Promise<void> {
+  await systemRun(h.ambaron.db, (tx) =>
+    tx.update(customers).set({ plan }).where(eq(customers.id, scope.customerId)),
+  );
+}
+
+/**
+ * A live grant of the owner plan for fewer cars, as the Buying Pass's free quarter writes one, ending
+ * `days` from now by the database's clock: with an ended pass of the buyer's for it to come from.
+ */
+async function grantFor(scope: Scope, days: number): Promise<Date> {
+  const endsAt = new Date(Date.now() + days * 86_400_000);
+  await systemRun(h.ambaron.db, async (tx) => {
+    const [pass] = await tx
+      .insert(passes)
+      .values({
+        customerId: scope.customerId,
+        provider: "stand-in",
+        providerSessionId: `cs_pass_grant_${scope.customerId}`,
+        offeredAt: new Date(),
+        status: "ended",
+        endReason: "checkout_expired",
+        endedAt: new Date(),
+      })
+      .returning({ id: passes.id });
+    await tx.insert(planGrants).values({
+      customerId: scope.customerId,
+      plan: "owner_small",
+      startsAt: new Date(Date.now() - 86_400_000),
+      endsAt,
+      sourcePassId: String(pass?.id),
+    });
+  });
+  return endsAt;
 }
 
 let phones = 0;
@@ -168,7 +235,8 @@ const POSTS: readonly (readonly [path: string, fields: Record<string, string>])[
   ["/account/plan/cancel", {}],
   ["/account/plan/cancel-now", {}],
   ["/account/plan/resume", {}],
-  ["/account/plus", {}],
+  ["/account/plan/checkout", { plan: "owner_small", term: "quarter" }],
+  ["/account/plan/free-quarter", {}],
   ["/account/card/done", { setup: SETUP_ID }],
 ];
 
@@ -213,7 +281,7 @@ describe("without a session", () => {
         expect(response.status, path).toBe(303);
         expect(response.headers.get("location"), path).toBe("/signin");
       }
-      for (const path of ["/account/plus/done", "/account/card", "/account"]) {
+      for (const path of ["/account/plan/done", "/account/card", "/account"]) {
         const response = await app.request(path, { headers });
         expect(response.status, path).toBe(303);
         expect(response.headers.get("location"), path).toBe("/signin");
@@ -286,13 +354,13 @@ describe("cancel and resume", () => {
     [
       "refused",
       409,
-      "Plus was not changed",
+      "Your plan was not changed",
       "Stripe, the payment provider, did not accept the change. Your account page shows your plan as Stripe last reported it.",
     ],
     [
       "not_reached",
       502,
-      "Plus was not changed",
+      "Your plan was not changed",
       "No change was sent to Stripe, the payment provider. Check your account page, and try again in a few minutes if it is not as you want it.",
     ],
     [
@@ -340,7 +408,7 @@ describe("cancel and resume", () => {
   });
 });
 
-describe("Get Plus", () => {
+describe("a plan's checkout", () => {
   it("answers with Stripe's page as one plain link, escaped, never in a redirect or a log", async () => {
     const plans = new FakePlans();
     const app = site(plans);
@@ -353,16 +421,20 @@ describe("Get Plus", () => {
       vi.spyOn(console, "error"),
       vi.spyOn(console, "warn"),
     ];
-    const response = await app.request("/account/plus", form({ form: token }, { cookie }));
+    const response = await app.request(
+      "/account/plan/checkout",
+      form({ form: token, plan: "owner_small", term: "quarter" }, { cookie }),
+    );
     expect(response.status).toBe(200);
     expectPrivate(response, "checkout");
     expect(response.headers.get("location")).toBe(null);
     const html = await response.text();
-    expect(plans.calls).toEqual([["plusCheckout", customerId]]);
-    expect(html).toContain("Ambaron Plus</h1>");
-    // The price is the setting's, 25 here.
+    expect(plans.calls).toEqual([["planCheckout", customerId, "owner_small", "quarter"]]);
+    expect(html).toContain(`<title>${planName("owner_small")} | Ambaron</title>`);
+    expect(html).toContain(`${planName("owner_small")}</h1>`);
+    // The price is the setting's, 31 here.
     expect(lead(html)).toBe(
-      "$25 a month. You pay on Stripe's page, and you can cancel on your account page.",
+      "$31 every 3 months. You pay on Stripe&#39;s page, and you can cancel on your account page.",
     );
     expect(html).toContain(
       '<a class="btn btn--lg btn--block" href="https://checkout.stripe.com/c/pay/cs_test_a1?x=1&amp;y=&quot;2&quot;&lt;b&gt;">Continue to payment</a>',
@@ -381,19 +453,122 @@ describe("Get Plus", () => {
     }
   });
 
-  it("sends a buyer whose stored plan is Plus back to the plan block without asking for a checkout", async () => {
+  it("asks for the plan and term the form names, and says each one's price and name", async () => {
     const plans = new FakePlans();
     const app = site(plans);
-    const { cookie, token, phone } = await buyer(app);
-    await setPlan(h, await h.scopeFor(phone), "plus");
+    const { cookie, token, customerId } = await buyer(app);
+    for (const [plan, term, words] of [
+      ["owner_small", "quarter", "$31 every 3 months."],
+      ["owner_small", "year", "$89 a year."],
+      ["owner_household", "quarter", "$49 every 3 months."],
+      ["owner_household", "year", "$149 a year."],
+    ] as const) {
+      plans.calls = [];
+      const response = await app.request(
+        "/account/plan/checkout",
+        // A field that names another customer is not read.
+        form({ form: token, plan, term, customer: "someone-else" }, { cookie }),
+      );
+      expect(response.status, `${plan} ${term}`).toBe(200);
+      expect(plans.calls).toEqual([["planCheckout", customerId, plan, term]]);
+      const html = await response.text();
+      expect(html).toContain(`<h1 class="kt-signin__cardh1">${planName(plan)}</h1>`);
+      expect(
+        lead(html)?.startsWith(`${words} You pay on Stripe&#39;s page`),
+        `${plan} ${term}`,
+      ).toBe(true);
+    }
+  });
+
+  it("sends the buyer back to the Plan view without asking for a checkout for a plan or term it does not know", async () => {
+    const plans = new FakePlans();
+    const app = site(plans);
+    const { cookie, token } = await buyer(app);
     plans.calls = [];
-    const response = await app.request("/account/plus", form({ form: token }, { cookie }));
-    expect(response.status).toBe(303);
-    expect(response.headers.get("location")).toBe("/account");
+    for (const fields of <Record<string, string>[]>[
+      {},
+      { plan: "owner_small" },
+      { term: "quarter" },
+      { plan: "plus", term: "quarter" },
+      { plan: "fleet", term: "quarter" },
+      { plan: "free", term: "quarter" },
+      { plan: "owner_small", term: "month" },
+      { plan: "OWNER_SMALL", term: "quarter" },
+      { plan: "owner_small ", term: "year" },
+    ]) {
+      const response = await app.request(
+        "/account/plan/checkout",
+        form({ form: token, ...fields }, { cookie }),
+      );
+      expect(response.status, JSON.stringify(fields)).toBe(303);
+      expect(response.headers.get("location")).toBe("/account");
+      expectPrivate(response, JSON.stringify(fields));
+    }
     expect(plans.changes()).toEqual([]);
   });
 
-  it("sends a buyer whose payment Stripe is retrying back to the plan block, which offers no Get Plus, and makes no checkout", async () => {
+  it("sends the buyer back to the Plan view without asking for a checkout while the owner plan is not on sale", async () => {
+    const plans = new FakePlans();
+    for (const over of [
+      { ownerSales: false },
+      { ownerSales: undefined },
+      { planSettings: undefined },
+    ]) {
+      const app = site(plans, over);
+      const { cookie, token } = await buyer(app);
+      plans.calls = [];
+      const response = await app.request(
+        "/account/plan/checkout",
+        form({ form: token, plan: "owner_small", term: "quarter" }, { cookie }),
+      );
+      expect(response.status, JSON.stringify(over)).toBe(303);
+      expect(response.headers.get("location")).toBe("/account");
+      expect(plans.changes()).toEqual([]);
+    }
+  });
+
+  it("sends a buyer whose stored plan is a paid one back to the plan block without asking for a checkout", async () => {
+    const plans = new FakePlans();
+    const app = site(plans);
+    const { cookie, token, phone } = await buyer(app);
+    for (const plan of ["owner_small", "owner_household", "fleet"] as const) {
+      await setStoredPlan(await h.scopeFor(phone), plan);
+      plans.calls = [];
+      const response = await app.request(
+        "/account/plan/checkout",
+        form({ form: token, plan: "owner_household", term: "year" }, { cookie }),
+      );
+      expect(response.status, plan).toBe(303);
+      expect(response.headers.get("location")).toBe("/account");
+      expect(plans.changes()).toEqual([]);
+    }
+  });
+
+  it("says on the checkout's panel that the first payment waits for the end of a plan that came with a Buying Pass", async () => {
+    const plans = new FakePlans();
+    const app = site(plans);
+    const { cookie, token, phone } = await buyer(app);
+    const scope = await h.scopeFor(phone);
+    const ends = await grantFor(scope, 60);
+    const [row] = await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .select({ timezone: customers.timezone })
+        .from(customers)
+        .where(eq(customers.id, scope.customerId)),
+    );
+    const date = planDate(ends, h.clock.now(), String(row?.timezone));
+    // The buyer is stored on Free and has the owner plan by the grant: the checkout is offered.
+    const response = await app.request(
+      "/account/plan/checkout",
+      form({ form: token, plan: "owner_small", term: "year" }, { cookie }),
+    );
+    expect(response.status).toBe(200);
+    expect(lead(await response.text())).toBe(
+      `$89 a year. Your first payment is on ${date}, when your free quarter from the Buying Pass ends. You pay on Stripe&#39;s page, and you can cancel on your account page.`,
+    );
+  });
+
+  it("sends a buyer whose payment Stripe is retrying back to the plan block, which offers no plan to buy, and makes no checkout", async () => {
     // The app's own billing and the stand-in provider, not the hand-made plans.
     const app = h.ambaron.http;
     const payments = h.ambaron.fakePayments;
@@ -405,33 +580,38 @@ describe("Get Plus", () => {
     // The buyer is still stored Free: only the provider knows of the subscription, so the stored
     // plan cannot answer for the route, which has to ask, apply the answer and make no checkout.
     payments.present.set(cus, {
-      plan: "plus",
+      plan: "owner_small",
+      term: "quarter",
       providerSubscriptionId: "sub_retry9",
       status: "past_due",
     });
     const made = payments.checkoutsAsked.length;
-    const response = await app.request("/account/plus", form({ form: token }, { cookie }));
+    const response = await app.request(
+      "/account/plan/checkout",
+      form({ form: token, plan: "owner_household", term: "quarter" }, { cookie }),
+    );
     expect(response.status).toBe(303);
     expect(response.headers.get("location")).toBe("/account");
     expect(payments.checkoutsAsked).toHaveLength(made);
     const page = await (await app.request("/account", { headers: { cookie } })).text();
-    expect(page).toContain('<h2 class="kt-account__planname">Ambaron Plus</h2>');
-    expect(page).toContain("Your last payment for Plus failed.");
-    expect(page).not.toMatch(/Get Plus|action="\/account\/plus"/);
+    expect(page).toContain(`<h2 class="kt-account__planname">${planName("owner_small")}</h2>`);
+    expect(page).toContain("Your last payment failed.");
+    expect(page).not.toMatch(/>Get |action="\/account\/plan\/checkout"/);
   });
 
   it("answers a subscription already held and payments off with the account page, and a failure with its panel", async () => {
     const plans = new FakePlans();
     const app = site(plans);
     const { cookie, token } = await buyer(app);
+    const fields = { form: token, plan: "owner_small", term: "quarter" };
     for (const checkout of [{ kind: "has_subscription" }, { kind: "off" }] as const) {
       plans.checkout = checkout;
-      const response = await app.request("/account/plus", form({ form: token }, { cookie }));
+      const response = await app.request("/account/plan/checkout", form(fields, { cookie }));
       expect(response.status, checkout.kind).toBe(303);
       expect(response.headers.get("location")).toBe("/account");
     }
     plans.checkout = { kind: "failed" };
-    const failed = await app.request("/account/plus", form({ form: token }, { cookie }));
+    const failed = await app.request("/account/plan/checkout", form(fields, { cookie }));
     expect(failed.status).toBe(502);
     const failedHtml = await failed.text();
     expect(failedHtml).toContain(
@@ -448,7 +628,7 @@ describe("Get Plus", () => {
     const app = site(plans);
     const { cookie, customerId } = await buyer(app);
     plans.calls = [];
-    const back = await app.request("/account/plus/done?session_id=cs_test_1", {
+    const back = await app.request("/account/plan/done?session_id=cs_test_1", {
       headers: { cookie },
     });
     expect(back.status).toBe(303);
@@ -456,13 +636,112 @@ describe("Get Plus", () => {
     expect(plans.calls).toEqual([["refresh", customerId]]);
     plans.throws.add("refresh");
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
-    const failed = await app.request("/account/plus/done", { headers: { cookie } });
+    const failed = await app.request("/account/plan/done", { headers: { cookie } });
     expect(failed.status).toBe(303);
     expect(failed.headers.get("location")).toBe("/account");
     expect(logged.mock.calls.map((call) => String(call[0]))).toEqual([
-      "account: GET /account/plus/done failed (Error)",
+      "account: GET /account/plan/done failed (Error)",
     ]);
     logged.mockRestore();
+    // The old paths of Plus are gone.
+    for (const [path, init] of [
+      ["/account/plus/done", { headers: { cookie } }],
+      ["/account/plus", form({ form: "f".repeat(64) }, { cookie })],
+    ] as const) {
+      expect((await app.request(path, init)).status, path).toBe(404);
+    }
+  });
+});
+
+describe("the Buying Pass's free quarter", () => {
+  const NOT_CONFIRMED_CHANGE =
+    "Ambaron could not confirm the change with Stripe, the payment provider. Your account page shows your plan as Stripe last reported it, and it is updated when Stripe answers.";
+  const OUTCOMES: readonly (readonly [
+    CreditRedeemed,
+    number,
+    heading: string | undefined,
+    words: string | undefined,
+  ])[] = [
+    [
+      {
+        kind: "granted",
+        startsAt: new Date("2026-12-01T15:00:00Z"),
+        endsAt: new Date("2027-03-01T15:00:00Z"),
+      },
+      303,
+      undefined,
+      undefined,
+    ],
+    [{ kind: "credited", cents: 2_900 }, 303, undefined, undefined],
+    [{ kind: "none" }, 303, undefined, undefined],
+    [{ kind: "plan_ending" }, 303, undefined, undefined],
+    [
+      { kind: "not_reached" },
+      502,
+      "Your plan was not changed",
+      "No change was sent to Stripe, the payment provider. Check your account page, and try again in a few minutes if it is not as you want it.",
+    ],
+    [{ kind: "not_confirmed" }, 502, "Not confirmed yet", NOT_CONFIRMED_CHANGE],
+  ];
+
+  it("answers each outcome with the Plan view or its panel, for the session's customer alone", async () => {
+    const plans = new FakePlans();
+    const app = site(plans);
+    const { cookie, token, customerId } = await buyer(app);
+    for (const [redeemed, status, heading, words] of OUTCOMES) {
+      plans.calls = [];
+      plans.redeemed = redeemed;
+      // A field that names another customer or credit is not read.
+      const response = await app.request(
+        "/account/plan/free-quarter",
+        form({ form: token, customer: "someone-else", credit: "cr_other" }, { cookie }),
+      );
+      expect(response.status, redeemed.kind).toBe(status);
+      expectPrivate(response, redeemed.kind);
+      expect(plans.calls).toEqual([["redeemCredit", customerId]]);
+      if (words === undefined) {
+        expect(response.headers.get("location"), redeemed.kind).toBe("/account");
+      } else {
+        const html = await response.text();
+        expect(response.headers.get("location")).toBe(null);
+        expect(lead(html), redeemed.kind).toBe(words);
+        expect(html).toContain(BACK);
+        expect(html).toContain(`<title>${heading} | Ambaron</title>`);
+        expect(html).toContain(`<h1 class="kt-signin__cardh1">${heading}</h1>`);
+        expectSignedInNav(html, redeemed.kind);
+        expect(html).not.toMatch(/<script/);
+      }
+    }
+  });
+
+  it("is redeemed whether or not the owner plan is on sale: a free account needs no payment", async () => {
+    const plans = new FakePlans();
+    const app = site(plans, { ownerSales: false, planSettings: undefined });
+    const { cookie, token, customerId } = await buyer(app);
+    plans.calls = [];
+    plans.redeemed = {
+      kind: "granted",
+      startsAt: new Date("2026-12-01T15:00:00Z"),
+      endsAt: new Date("2027-03-01T15:00:00Z"),
+    };
+    const response = await app.request(
+      "/account/plan/free-quarter",
+      form({ form: token }, { cookie }),
+    );
+    expect(response.status).toBe(303);
+    expect(response.headers.get("location")).toBe("/account");
+    expect(plans.calls).toEqual([["redeemCredit", customerId]]);
+  });
+
+  it("is asked of billing by POST alone", async () => {
+    const plans = new FakePlans();
+    const app = site(plans);
+    const { cookie } = await buyer(app);
+    plans.calls = [];
+    const got = await app.request("/account/plan/free-quarter", { headers: { cookie } });
+    expect(got.status).toBe(404);
+    expectPrivate(got, "GET");
+    expect(plans.calls).toEqual([]);
   });
 });
 
@@ -580,7 +859,7 @@ describe("the card page", () => {
         { kind: "saved" },
         200,
         "Card saved",
-        "Stripe saved the new card, and Plus is charged to it from now on.",
+        "Stripe saved the new card, and your plan is charged to it from now on.",
       ],
       [
         { kind: "pending" },
@@ -685,13 +964,13 @@ describe("the card page's form coming back", () => {
     const app = site(plans);
     const { cookie, token, customerId } = await buyer(app);
     const NOT_SAVED =
-      "This card was not saved for Plus. To change the card, open the card page again.";
+      "This card was not saved for your plan. To change the card, open the card page again.";
     const CASES: readonly (readonly [CardApplied, number, string, string | undefined])[] = [
       [
         "changed",
         200,
         "Card saved",
-        "Stripe saved the new card, and Plus is charged to it from now on.",
+        "Stripe saved the new card, and your plan is charged to it from now on.",
       ],
       ["not_finished", 409, "The card was not changed", NOT_SAVED],
       ["refused", 409, "The card was not changed", NOT_SAVED],
@@ -778,11 +1057,12 @@ describe("a call to billing that throws", () => {
       ["/account/plan/cancel-now", {}, "cancelNow", NOT_CONFIRMED_CHANGE],
       ["/account/plan/resume", {}, "resume", NOT_CONFIRMED_CHANGE],
       [
-        "/account/plus",
-        {},
-        "plusCheckout",
+        "/account/plan/checkout",
+        { plan: "owner_small", term: "quarter" },
+        "planCheckout",
         "Ambaron could not open the payment page just now. Please try again in a few minutes.",
       ],
+      ["/account/plan/free-quarter", {}, "redeemCredit", NOT_CONFIRMED_CHANGE],
       [
         "/account/card/done",
         { setup: SETUP_ID },
@@ -802,7 +1082,8 @@ describe("a call to billing that throws", () => {
       "account: POST /account/plan/cancel failed (Error)",
       "account: POST /account/plan/cancel-now failed (Error)",
       "account: POST /account/plan/resume failed (Error)",
-      "account: POST /account/plus failed (Error)",
+      "account: POST /account/plan/checkout failed (Error)",
+      "account: POST /account/plan/free-quarter failed (Error)",
       "account: POST /account/card/done failed (Error)",
     ]);
     // The account page itself still shows the plan as stored when the stored billing cannot be
@@ -811,8 +1092,8 @@ describe("a call to billing that throws", () => {
     const page = await app.request("/account", { headers: { cookie } });
     expect(page.status).toBe(200);
     const html = await page.text();
-    expect(html).toContain('<a class="btn kt-account__pill" href="/pricing">See Plus</a>');
-    expect(html).not.toMatch(/provider words|Get Plus|Change card/);
+    expect(html).toContain('<h2 class="kt-account__planname">Ambaron Free</h2>');
+    expect(html).not.toMatch(/provider words|>Get |action="\/account\/plan\/checkout"|Change card/);
     expect(logged.mock.calls.at(-1)?.[0]).toBe("account: GET /account failed (Error)");
     logged.mockRestore();
   });
@@ -826,9 +1107,21 @@ describe("the account page with the plan's stored billing", () => {
     plans.calls = [];
     const free = await (await app.request("/account", { headers: { cookie } })).text();
     expect(plans.calls).toEqual([["planBilling", customerId]]);
-    expect(free).toContain(
-      `<form class="kt-account__pillform" method="post" action="/account/plus">\n<input type="hidden" name="form" value="${token}">`,
-    );
+    // Free, with payments connected and the owner plan on sale: the four "Get" buttons, each a
+    // form with the session's token.
+    const gets = [
+      ...free.matchAll(
+        /<form class="kt-account__actform" method="post" action="\/account\/plan\/checkout">\n<input type="hidden" name="form" value="([0-9a-f]{64})">\n<input type="hidden" name="plan" value="([a-z_]+)">\n<input type="hidden" name="term" value="([a-z]+)">\n<button class="btn btn--sm" type="submit">([^<]*)<\/button>/g,
+      ),
+    ].map((m) => [m[1], m[2], m[3], m[4]]);
+    const small = PLAN_NAMES.plans.owner_small;
+    const household = PLAN_NAMES.plans.owner_household;
+    expect(gets).toEqual([
+      [token, "owner_small", "quarter", `Get ${small}, $31 every 3 months`],
+      [token, "owner_small", "year", `Get ${small}, $89 a year`],
+      [token, "owner_household", "quarter", `Get ${household}, $49 every 3 months`],
+      [token, "owner_household", "year", `Get ${household}, $149 a year`],
+    ]);
     expect(free).toContain('<div class="kt-account__card kt-account__plan" id="plan">');
     expect(free).not.toMatch(/<script/);
   });
