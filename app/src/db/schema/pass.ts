@@ -28,7 +28,7 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 import type { QuoteLineKind } from "../../dealers/quotes.js";
-import { actions, customers, events, listings } from "../schema.js";
+import { actions, customers, events, listings, type PaidPlan } from "../schema.js";
 
 const ts = (name: string) => timestamp(name, { withTimezone: true });
 
@@ -1394,5 +1394,86 @@ export const passWaitlist = pgTable(
     index("pass_waitlist_email").on(t.emailKey).where(sql`${t.emailKey} is not null`),
     index("pass_waitlist_state").on(t.state),
     index("pass_waitlist_address_created").on(t.addressHash, t.createdAt),
+  ],
+);
+
+// --- The Buying Pass's free quarter (docs/billing.md, "The free quarter with a Buying Pass"). ---
+
+/**
+ * The one credit each Buying Pass carries (Cameron, 2026-12-06: "She gets a quarter owner plan
+ * free (not the 49.99 one), and can redeem anytime within 6 months of getting the pass"): one
+ * free quarter of the owner plan for fewer cars, whether or not a car is bought. Written by the
+ * owner role when the pass goes live (`recordPassCredit` in src/billing/pass-credit.ts), with
+ * `lapses_at` PASS_CREDIT_MONTHS later; redeemed once, by the buyer's press on the account page or
+ * by the redeem_free_quarter tool, as a plan_grants row on a free account or as a credit on the
+ * payment provider's balance for a buyer who already pays. A pass refunded in full, or disputed,
+ * makes its credit unusable while unredeemed (read, never written: `openCreditIn`). The run role
+ * reads its own, all but the provider's id. drizzle/0059_plan_grants_rights.sql holds its values,
+ * links and rights.
+ */
+export const passCredits = pgTable(
+  "pass_credits",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    customerId: uuid("customer_id")
+      .notNull()
+      .references(() => customers.id, { onDelete: "cascade" }),
+    /** The pass that carries it. One credit for each pass. */
+    passId: uuid("pass_id")
+      .notNull()
+      .references(() => passes.id, { onDelete: "cascade" }),
+    /** When the pass went live, by the database's clock. */
+    grantedAt: ts("granted_at").notNull(),
+    /** After this it can no longer be redeemed. */
+    lapsesAt: ts("lapses_at").notNull(),
+    /**
+     * Set when a credit on the provider's balance has been asked for and its outcome is not yet
+     * recorded: the next redeem reads the provider for it before anything is asked again.
+     */
+    redeemStartedAt: ts("redeem_started_at"),
+    /** When it was redeemed, and as what: "grant" (a plan_grants row) or "balance". */
+    redeemedAt: ts("redeemed_at"),
+    redeemedAs: text("redeemed_as").$type<"grant" | "balance">(),
+    /** The provider's id of the balance credit, for one redeemed as "balance". */
+    providerRef: text("provider_ref"),
+    /** When the email that it lapses soon was recorded (the reminder is piece C's to send). */
+    remindedAt: ts("reminded_at"),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("pass_credits_pass").on(t.passId),
+    index("pass_credits_customer_lapses").on(t.customerId, t.lapsesAt),
+  ],
+);
+
+/**
+ * A period of a paid plan given with no payment of its own: today the free quarter of a Buying
+ * Pass redeemed on a free account (`passCredits`). Written only by the owner role, when the
+ * credit is redeemed (`redeemPassCredit` in src/billing/pass-credit.ts); the run role reads its
+ * own. A grant is live while the database's clock is inside it, and the plan a buyer has is the
+ * higher of customers.plan and a live grant's (`effectivePlan` in src/billing/entitlements.ts). It
+ * asks for no card and makes nothing at the payment provider: it ends by itself.
+ * drizzle/0059_plan_grants_rights.sql holds its values, links and rights.
+ */
+export const planGrants = pgTable(
+  "plan_grants",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    customerId: uuid("customer_id")
+      .notNull()
+      .references(() => customers.id, { onDelete: "cascade" }),
+    /** One of the paid plans (`PaidPlan` in src/db/schema.ts). */
+    plan: text("plan").$type<PaidPlan>().notNull(),
+    startsAt: ts("starts_at").notNull(),
+    endsAt: ts("ends_at").notNull(),
+    /** The pass whose credit gave it. One grant for each pass at most. */
+    sourcePassId: uuid("source_pass_id")
+      .notNull()
+      .references(() => passes.id, { onDelete: "cascade" }),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("plan_grants_source_pass").on(t.sourcePassId),
+    index("plan_grants_customer_ends").on(t.customerId, t.endsAt),
   ],
 );

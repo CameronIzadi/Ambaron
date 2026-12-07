@@ -43,7 +43,18 @@ export type Trust = "customer" | "third_party" | "system" | "alert" | "dealer";
  * "dealer", as the CHECKs say.
  */
 export type Source = Exclude<Trust, "alert" | "dealer">;
-export type Plan = "free" | "plus";
+/**
+ * What a customer pays for (docs/billing.md, "Plans"). "free" pays nothing; "owner_small" and
+ * "owner_household" are the owner plan for fewer cars and for more (each billed every three months
+ * or yearly, a Stripe price each); "fleet" is for a small business's vehicles, priced in a later
+ * step. A CHECK in drizzle/0057_owner_plans.sql holds the column to these words. The names a
+ * buyer or a visitor reads are in PLAN_NAMES (src/billing/plan-names.ts), never here.
+ */
+export type Plan = "free" | "owner_small" | "owner_household" | "fleet";
+/** Every plan, from the least to the most. */
+export const PLANS: readonly Plan[] = ["free", "owner_small", "owner_household", "fleet"];
+/** A plan that is paid for. */
+export type PaidPlan = Exclude<Plan, "free">;
 export type Channel = "imessage" | "sms";
 /**
  * The texting provider's own word on a conversation's health, as its webhooks and its answers to
@@ -1062,13 +1073,20 @@ export const billingAccounts = pgTable(
     /** When the subscription's paid period ends, as the provider said when last asked. */
     periodEndsAt: ts("period_ends_at"),
     /**
-     * The provider's id of the last checkout for Plus made for this buyer, and when the provider
-     * said it stops being payable. A new one is made only when this one can no longer be paid, so
-     * a buyer never holds two payable checkouts for Plus, from the page or the chat
-     * (docs/billing.md, "Managing Plus on the account page").
+     * How often the paid subscription is billed, from its item's price when last asked: "quarter"
+     * or "year" (`PlanTerm` in src/billing/prices.ts), or null when the plan is not a paid one.
      */
-    plusCheckoutId: text("plus_checkout_id"),
-    plusCheckoutExpiresAt: ts("plus_checkout_expires_at"),
+    planTerm: text("plan_term"),
+    /**
+     * The provider's id of the last checkout for a plan made for this buyer, when the provider
+     * said it stops being payable, and the provider's price it was made for. A new one is made
+     * only when this one can no longer be paid, or after it has been expired for another price,
+     * so a buyer never holds two payable checkouts for a plan (docs/billing.md, "Managing the plan
+     * on the account page").
+     */
+    planCheckoutId: text("plan_checkout_id"),
+    planCheckoutExpiresAt: ts("plan_checkout_expires_at"),
+    planCheckoutPrice: text("plan_checkout_price"),
     /**
      * The provider's id of the card set-up the card page last made for this buyer, and when its
      * card was given to the subscription. Only this set-up can be applied, once: an earlier one,
