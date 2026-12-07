@@ -14,15 +14,14 @@ import type { ModelClient, ModelRequest, ModelResponse } from "../src/agent/mode
 import { DemoModel } from "../src/agent/models/demo.js";
 import { type Ambaron, createAmbaron } from "../src/app.js";
 import { monthStartOnClock, textsRunSince } from "../src/billing/meter.js";
-import type { FakePayments } from "../src/billing/payments.js";
-import { comparisonOfferText, PLAN_LINK } from "../src/billing/wording.js";
+import { FakePayments } from "../src/billing/payments.js";
+import { planName } from "../src/billing/plan-names.js";
 import { loadConfig } from "../src/config.js";
 import { ManualClock } from "../src/core/clock.js";
 import { customers, searches } from "../src/db/schema.js";
 import { customerScope, type Scope } from "../src/db/scope.js";
 import type { FakeCar } from "../src/listings/fake.js";
 import type { CheckPass } from "../src/searches/check.js";
-import { secretPlaceholder } from "../src/secrets/vault.js";
 
 /** One text of the journey, as the buyer would see it. */
 export interface DemoText {
@@ -169,7 +168,7 @@ async function journey(
           ? [`[photo: ${piece.url}]`]
           : piece.type === "picture"
             ? [`[picture: ${piece.filename}]`]
-            : withoutLinks(payments, piece.value),
+            : piece.value.split("\n"),
       );
       show("ambaron", lines);
     }
@@ -374,7 +373,7 @@ async function journey(
 
   // 6. The month's allowance.
   later(60);
-  begin("The buyer reaches the month's 30 messages: the Plus offer, and alerts keep coming");
+  begin("The buyer reaches the month's 30 messages, and alerts keep coming");
   const counted = () =>
     buyer().run((tx) => textsRunSince(tx, { since: monthStartOnClock(clock.now(), TIMEZONE) }));
   const fillers = 29 - (await counted());
@@ -408,14 +407,27 @@ async function journey(
   await check();
   showSent();
 
-  // 7. Plus.
+  // 7. A paid plan, chosen on the account page.
   later(60);
-  begin("The buyer asks for Plus, pays at the stand-in, and the next day has two checks");
-  await buyerTexts("Can I get Plus?");
+  begin(
+    `The buyer chooses ${planName("owner_small")} on the account page, pays at the stand-in, and the next day has two checks`,
+  );
+  if (!scope) {
+    throw new Error("the demo expected the buyer to have signed up");
+  }
+  // The account page asks the provider for the buyer's plan before it makes a checkout: the
+  // stand-in answers that the buyer has no subscription, as Stripe would.
+  payments.present.set(FakePayments.customerIdFor(scope.customerId), {
+    plan: "free",
+    providerSubscriptionId: null,
+    status: "none",
+  });
+  const made = await ambaron.billing.planCheckout(scope.customerId, "owner_small", "quarter");
   const checkout = payments.checkouts.at(-1);
-  if (!checkout) {
+  if (made.kind !== "page" || !checkout) {
     throw new Error("the demo expected a checkout to have been made");
   }
+  note("the account page's button made a checkout at the stand-in payment provider");
   later(5);
   await deliverPaid(ambaron, payments, checkout.providerCustomerId, clock.now());
   note("the stand-in payment provider reports the payment, signed as Stripe signs a delivery");
@@ -524,34 +536,33 @@ async function journey(
   await buyerTexts("What would the 2019 CR-V cost out the door?");
   note(`the model called: ${answersSince(asked).join("; ")}; code texted every figure`);
 
-  // 10. Red flags on Plus: the same car's card, then and now.
+  // 10. Red flags on a paid plan: the same car's card, then and now.
   later(30);
-  begin("On Plus, a second search: each card ends with the flags code found");
+  begin("On a paid plan, a second search: each card ends with the flags code found");
   await buyerTexts("I'm also looking for a Honda CR-V under $27,000 near 33101.");
   note(
     "code looked up the recalls the US safety agency lists for each card's model year, make and model when the search was saved; a recall flag is about the model year, never this one car",
   );
   const name = "2019 Honda CR-V EX";
   const onFree = parts[1] ? cardOf(parts[1], name) : [];
-  const onPlus = part ? cardOf(part, name) : [];
+  const onPaid = part ? cardOf(part, name) : [];
   const flagsOf = (card: string[]) => card.find((line) => line.startsWith("Flags: "));
   note(
-    onFree.length > 0 && onPlus.length > 0 && !flagsOf(onFree) && flagsOf(onPlus)
+    onFree.length > 0 && onPaid.length > 0 && !flagsOf(onFree) && flagsOf(onPaid)
       ? `the same ${name}'s card in part 2, sent on the free plan, had no flags line`
       : "the demo expected the free plan's card to have no flags line and this one to have one",
   );
 
-  // 11. The side-by-side comparison, a Plus feature.
+  // 11. The side-by-side comparison, a paid plan's.
   later(10);
-  begin("On Plus, the buyer asks to compare two cars side by side");
+  begin("On a paid plan, the buyer asks to compare two cars side by side");
   asked = model.answers.length;
   await buyerTexts("Compare the 2023 CR-V and the 2019 CR-V side by side.");
   note(
     `the model called: ${answersSince(asked).join("; ")}; code wrote every line from the two cars' stored rows, each as its card has it`,
   );
-  // What the same question gets on the free plan, from the same function the tool texts it with.
   note(
-    `a buyer on the free plan who asks the same is texted, in place of the comparison: ${withoutLinks(payments, comparisonOfferText(ambaron.config)).join(" ")}`,
+    "a buyer on the free plan who asks the same is told by the model that comparisons are part of the paid plans; nothing is texted by code",
   );
 
   return { parts, modelAnswers: answersSince(0) };
@@ -575,8 +586,8 @@ function cardOf(part: DemoPart, name: string): string[] {
 
 /**
  * A paid checkout, delivered to the webhook route as Stripe would deliver it, for the provider
- * customer the checkout was made for. The stand-in is told first that the customer now has
- * Plus, as Stripe would say when asked.
+ * customer the checkout was made for. The stand-in is told first that the customer now has the
+ * plan, as Stripe would say when asked.
  */
 async function deliverPaid(
   ambaron: Ambaron,
@@ -585,12 +596,13 @@ async function deliverPaid(
   at: Date,
 ): Promise<void> {
   payments.present.set(providerCustomerId, {
-    plan: "plus",
+    plan: "owner_small",
+    term: "quarter",
     providerSubscriptionId: "sub_demo",
     status: "active",
   });
   const event = {
-    id: "evt_demo_plus",
+    id: "evt_demo_plan",
     type: "checkout.session.completed",
     data: {
       object: {
@@ -611,15 +623,6 @@ async function deliverPaid(
     throw new Error("the demo expected the delivery to be taken");
   }
   await ambaron.inlineQueue?.drain();
-}
-
-/** A text's lines, with every link the stand-in payment provider made put back to its placeholder. */
-function withoutLinks(payments: FakePayments, text: string): string[] {
-  let kept = text;
-  for (const made of payments.checkouts) {
-    kept = kept.replaceAll(made.url, secretPlaceholder(PLAN_LINK));
-  }
-  return kept.split("\n");
 }
 
 /** The time on the buyer's clock, in a fixed shape. */

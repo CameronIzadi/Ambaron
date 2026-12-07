@@ -16,6 +16,7 @@
 // the provider answered. It never says the plan is as it was, since billing asks the provider
 // again after every request and the account page shows what it last reported.
 
+import type { PlanTerm } from "../billing/prices.js";
 import { escapeHtml } from "../site/html.js";
 import { sitePage } from "../site/layout.js";
 import { STRIPE_JS } from "../site/policy.js";
@@ -46,14 +47,45 @@ ${actions(BACK)}`,
 }
 
 /**
- * Stripe's checkout page for Plus, offered as a plain link and never as a redirect: Chrome applies
- * the page's form-action to a redirect that follows a form's POST, and the address is Stripe's.
+ * What the checkout panel says of the plan and its price: "$29 every 3 months" or "$89 a year",
+ * then, for a buyer whose granted plan ends far enough off, when the first payment is taken.
  */
-export function checkoutPage(url: string, priceDollars: number): string {
+export function checkoutLead(input: {
+  priceDollars: number;
+  term: PlanTerm;
+  firstPaymentOn?: string | undefined;
+}): string {
+  const price = `$${input.priceDollars.toLocaleString("en-US")} ${termWords(input.term)}`;
+  const first =
+    input.firstPaymentOn === undefined
+      ? ""
+      : ` Your first payment is on ${input.firstPaymentOn}, when your free quarter from the Buying Pass ends.`;
+  return `${price}.${first} You pay on Stripe's page, and you can cancel on your account page.`;
+}
+
+/** "every 3 months" or "a year": a quarterly plan renews every 3 calendar months. */
+export function termWords(term: PlanTerm): string {
+  return term === "quarter" ? "every 3 months" : "a year";
+}
+
+/**
+ * Stripe's checkout page for a plan, offered as a plain link and never as a redirect: Chrome
+ * applies the page's form-action to a redirect that follows a form's POST, and the address is
+ * Stripe's.
+ */
+export function checkoutPage(
+  url: string,
+  input: {
+    name: string;
+    priceDollars: number;
+    term: PlanTerm;
+    firstPaymentOn?: string | undefined;
+  },
+): string {
   return signedInPanel(
-    "Ambaron Plus | Ambaron",
-    "Ambaron Plus",
-    `<p class="kt-signin__lead">$${priceDollars.toLocaleString("en-US")} a month. You pay on Stripe's page, and you can cancel on your account page.</p>
+    `${input.name} | Ambaron`,
+    input.name,
+    `<p class="kt-signin__lead">${escapeHtml(checkoutLead(input))}</p>
 ${actions(
   `<a class="btn btn--lg btn--block" href="${escapeHtml(url)}">Continue to payment</a>`,
   '<a class="btn btn--line btn--lg btn--block" href="/account">Back to your account</a>',
@@ -64,7 +96,7 @@ ${actions(
 /** The provider answered a cancel or a resume and refused it ("refused"). */
 export function refusedChangePage(): string {
   return panel(
-    "Plus was not changed",
+    "Your plan was not changed",
     "Stripe, the payment provider, did not accept the change. Your account page shows your plan as Stripe last reported it.",
   );
 }
@@ -76,7 +108,7 @@ export function refusedChangePage(): string {
  */
 export function notReachedPage(): string {
   return panel(
-    "Plus was not changed",
+    "Your plan was not changed",
     "No change was sent to Stripe, the payment provider. Check your account page, and try again in a few minutes if it is not as you want it.",
   );
 }
@@ -92,7 +124,7 @@ export function notConfirmedPage(): string {
   );
 }
 
-/** Get Plus made no page the buyer can be sent to. It says nothing of what the provider holds. */
+/** A plan's checkout made no page the buyer can be sent to. It says nothing of what the provider holds. */
 export function checkoutFailedPage(): string {
   return panel(
     "The payment page did not open",
@@ -114,14 +146,17 @@ export function cardSetupFailedPage(): string {
  * that an overdue payment was paid, is not known here, and is not said.
  */
 export function cardChangedPage(): string {
-  return panel("Card saved", "Stripe saved the new card, and Plus is charged to it from now on.");
+  return panel(
+    "Card saved",
+    "Stripe saved the new card, and your plan is charged to it from now on.",
+  );
 }
 
-/** The set-up was not finished, or was refused: this request saved nothing for Plus. */
+/** The set-up was not finished, or was refused: this request saved nothing for the plan. */
 export function cardNotChangedPage(): string {
   return panel(
     "The card was not changed",
-    "This card was not saved for Plus. To change the card, open the card page again.",
+    "This card was not saved for your plan. To change the card, open the card page again.",
   );
 }
 

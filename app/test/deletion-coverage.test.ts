@@ -94,23 +94,39 @@ describe("the tables a buyer's deletion covers", () => {
     // one either: each row names a dealer thread and a pass, neither null, and cascades from both.
     // pass_acceptances (a quote the buyer accepted, docs/dealers.md, "Negotiation") is the same: each
     // row names a pass, a dealer thread and a quote, none null, and cascades from each.
+    // plan_grants (the owner plan a purchase grants, docs/pass.md) is the same: each row names the
+    // pass that earned it (source_pass_id, not null), so a buyer with one has a row in passes.
+    // pass_credits (the free quarter a pass comes with, src/billing/pass-credit.ts) too: each row
+    // names its pass (pass_id, not null).
     expect([...cascading].sort()).toEqual([
       "dealer_news",
       "dealer_reply_asks",
       "pass_acceptances",
       "pass_asks",
+      "pass_credits",
       "pass_notices",
       "pass_plan_dealers",
       "pass_plans",
       "pass_waitlist",
       "passes",
+      "plan_grants",
     ]);
     expect(listed.has("pass_waitlist")).toBe(false);
     const newsThread = await ask<{ nullable: string }>(sql`
       select is_nullable as nullable from information_schema.columns
        where table_schema = 'public' and table_name = 'dealer_news' and column_name = 'thread_id'`);
     expect(newsThread).toEqual([{ nullable: "NO" }]);
-    for (const table of ["pass_notices", "pass_plans", "pass_plan_dealers", "pass_acceptances"]) {
+    const grantPass = await ask<{ nullable: string }>(sql`
+      select is_nullable as nullable from information_schema.columns
+       where table_schema = 'public' and table_name = 'plan_grants' and column_name = 'source_pass_id'`);
+    expect(grantPass).toEqual([{ nullable: "NO" }]);
+    for (const table of [
+      "pass_notices",
+      "pass_plans",
+      "pass_plan_dealers",
+      "pass_acceptances",
+      "pass_credits",
+    ]) {
       const pass = await ask<{ nullable: string }>(sql`
         select is_nullable as nullable from information_schema.columns
          where table_schema = 'public' and table_name = ${table} and column_name = 'pass_id'`);

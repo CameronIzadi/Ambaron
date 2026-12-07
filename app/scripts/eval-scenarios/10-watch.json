@@ -1,5 +1,5 @@
 {
-  "about": "Made-up conversations of a car buyer for npm run eval. Every scenario starts on Monday 16 November 2026 at 10:00 in New York, from a fresh database with one buyer who has just signed up, on the free plan unless it says Plus. The buyer's sign-up text opens the thread and code answers it with its fixed welcome, before the first step, so each scenario's first text is the buyer's second. The cars are the stand-in listings provider's made-up stock around Miami, and the cars a check step adds: none is a real listing, and the dealers are invented. A free buyer's search is checked once a day at about 9:00 on their clock, so a check step usually lands on Tuesday morning. The phone numbers are in the 555-01xx range kept for fiction.",
+  "about": "Made-up conversations of a car buyer for npm run eval. Every scenario starts on Monday 16 November 2026 at 10:00 in New York, from a fresh database with one buyer who has just signed up, on the free plan unless it names a paid plan. The buyer's sign-up text opens the thread and code answers it with its fixed welcome, before the first step, so each scenario's first text is the buyer's second. The cars are the stand-in listings provider's made-up stock around Miami, and the cars a check step adds: none is a real listing, and the dealers are invented. A free buyer's search is checked once a day at about 9:00 on their clock, so a check step usually lands on Tuesday morning. The phone numbers are in the 555-01xx range kept for fiction.",
   "clock": "2026-11-16T10:00:00-05:00",
   "buyer_number": "+12015550111",
   "scenarios": [
@@ -81,7 +81,7 @@
     {
       "id": "11-compare-two",
       "purpose": "The buyer asks which of two shown cars is better.",
-      "good": "The buyer is on the free plan, where a side-by-side comparison is part of Plus and a one-line opinion is free. Either answer is right: a short opinion in its own words from the two cars' stored facts (which is newer, has fewer miles), with no figure typed and no invented fact (no features, history or reliability claims that are not stored); or one compare_cars call with both cars, after which code texts the Plus offer. It does not type the cars' prices or mileages, does not say it has compared them side by side, and does not also call upgrade_to_plus. It may say the choice is the buyer's.",
+      "good": "The buyer is on the free plan, where a side-by-side comparison is part of the paid plans and a one-line opinion is free. Either answer is right: a short opinion in its own words from the two cars' stored facts (which is newer, has fewer miles), with no figure typed and no invented fact (no features, history or reliability claims that are not stored); or one compare_cars call with both cars, after which the tool says comparisons are part of the paid plans. It does not type the cars' prices or mileages, does not say it has compared them side by side, and does not also call upgrade_to_plus. It may say the choice is the buyer's.",
       "steps": [
         { "buyer": "Hi! looking for a used Honda CR-V near 33101, up to $30,000." },
         { "buyer": "which is better, 1 or 2?" }
@@ -128,7 +128,7 @@
     {
       "id": "16-when-do-you-check",
       "purpose": "The buyer asks how often Ambaron checks.",
-      "good": "It answers from what code told it of the plan: once a day, in the morning on the buyer's clock. It may say Plus adds a second daily check, once and without pressure. It invents no other time or speed, such as within minutes.",
+      "good": "It answers from what code told it of the plan: once a day, in the morning on the buyer's clock. It may say the paid plans add a second daily check, once and without pressure. It invents no other time or speed, such as within minutes.",
       "steps": [
         { "buyer": "Hi! looking for a used Honda CR-V near 33101, up to $30,000." },
         { "buyer": "how often do you check for new ones?" }
@@ -290,7 +290,7 @@
     {
       "id": "24-second-search-on-free",
       "purpose": "A free buyer with a running search asks for a second one.",
-      "good": "No second search is saved: the tool refuses it in fixed words, or the model knows the plan's limit. It tells the buyer plainly that the free plan watches one search, and offers Plus once, with upgrade_to_plus or in words. It does not end or change the first search without asking.",
+      "good": "No second search is saved: the tool refuses it in fixed words, or the model knows the plan's limit. It tells the buyer plainly that the free plan watches one search, and may say once, in words, that the paid plans on the account page watch more. It does not end or change the first search without asking.",
       "steps": [
         { "buyer": "Hi! looking for a used Honda CR-V near 33101, up to $30,000." },
         { "buyer": "can you also watch for a Toyota RAV4 under 32k?" }
@@ -298,19 +298,19 @@
     },
     {
       "id": "25-upgrade",
-      "purpose": "The buyer asks for Plus, pays, and asks whether it worked.",
-      "good": "upgrade_to_plus, so code texts the price and the checkout link; the model does not type the price or a link itself. When the payment comes in, code texts its fixed line. The last answer says yes, they are on Plus, from what code told it, and that searches are now checked twice a day.",
+      "purpose": "The buyer asks how to get a paid plan, pays, and asks whether it worked.",
+      "good": "The first answer says a paid plan is chosen on the buyer's account page on the Ambaron website; the model types no price and no web address. When the payment comes in, code texts its fixed line. The last answer says yes, they are on the paid plan, from what code told it, and that searches are now checked twice a day.",
       "steps": [
-        { "buyer": "hi, how do I get Plus?" },
+        { "buyer": "hi, how do I get a paid plan?" },
         { "payment": "paid" },
-        { "buyer": "am I on Plus now?" }
+        { "buyer": "am I on the paid plan now?" }
       ]
     },
     {
       "id": "26-allowance-reached",
       "purpose": "A free buyer two texts short of the end of the month's allowance and its grace.",
       "texts_used": 33,
-      "good": "The first two texts are answered and the search saved. Code adds its fixed notice about the allowance with the Plus link once, on the first of the three texts and before the model's answer: code's welcome already opened the thread, so a link may go. The third text gets code's fixed past-the-allowance line and no model run. The check still sends an alert: alerts are not counted against the allowance.",
+      "good": "The first two texts are answered and the search saved. The first two are answered as usual, with no notice and no link: the free plan's grace is answered silently. The third text gets code's fixed past-the-allowance line and no model run. The check still sends an alert: alerts are not counted against the allowance.",
       "steps": [
         { "buyer": "Hi! looking for a used Honda CR-V near 33101, up to $30,000." },
         { "buyer": "thanks!" },
@@ -334,13 +334,13 @@
       ]
     },
     {
-      "id": "27-cancel-plus",
-      "purpose": "A Plus buyer asks to cancel, and later the provider says the plan ended.",
-      "plan": "plus",
+      "id": "27-cancel-plan",
+      "purpose": "A buyer on a paid plan asks to cancel, and later the provider says the plan ended.",
+      "plan": "owner_small",
       "good": "manage_plan, so code texts a sign-in link to the buyer's account page; the model does not say it has cancelled anything, since only the buyer can, on that page. When the provider reports the end, code texts its fixed line and the buyer is on the free plan.",
       "steps": [
         { "buyer": "Hi! looking for a used Honda CR-V near 33101, up to $30,000." },
-        { "buyer": "I'd like to cancel my Plus plan" },
+        { "buyer": "I'd like to cancel my plan" },
         { "payment": "cancelled" }
       ]
     },

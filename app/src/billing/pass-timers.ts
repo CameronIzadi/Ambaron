@@ -18,8 +18,14 @@ import { DEFAULT_PACING, type PacingSettings } from "../timers/pacing.js";
 import { DEFAULT_TIMEZONE } from "../timers/settings.js";
 import { PASS_ENDED_TEXT_DAYS, PASS_NOTICE_LAST_HOURS } from "../timers/sweep.js";
 import { timerTextKey } from "../timers/unasked.js";
+import { openCreditOf, passCreditSettings } from "./pass-credit.js";
 import { keepNoticeIfStopped, keepPassTextForCatchUp, keepRefusedPassText } from "./pass-store.js";
-import { PASS_ENDED_TEXT, type PassSettings, passEndingText } from "./pass-wording.js";
+import {
+  creditOfferText,
+  PASS_ENDED_TEXT,
+  type PassSettings,
+  passEndingText,
+} from "./pass-wording.js";
 
 const HOUR_MS = 3_600_000;
 
@@ -175,8 +181,23 @@ export function passTimerHandlers(
         if (await paced(tx, scope.customerId, pass.buyer.timezone)) {
           return { skip: PACED_WHEN_RECORDED };
         }
+        // The free quarter's offer while the pass's credit is open (docs/billing.md, "The free
+        // quarter with a Buying Pass").
+        const credit = await openCreditOf(tx, {
+          customerId: scope.customerId,
+          passId: passId as string,
+        });
         return {
-          body: PASS_ENDED_TEXT,
+          body: credit
+            ? `${PASS_ENDED_TEXT} ${creditOfferText(
+                {
+                  lapsesAt: credit.lapsesAt,
+                  timezone: pass.buyer.timezone,
+                  months: passCreditSettings().months,
+                },
+                false,
+              )}`
+            : PASS_ENDED_TEXT,
           passTimer: {
             passId: passId as string,
             kind: "pass_ended",

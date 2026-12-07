@@ -409,7 +409,7 @@ describe("a checkout the provider made", () => {
   it("is not offered, and is expired at the provider, when its price, its currency, its customer or its mode is not the pass's", async () => {
     const cases: [(fake: FakePayments) => void, string][] = [
       [
-        (f) => (f.passPriceCents = 9_900),
+        (f) => (f.passPriceCents = 19_900),
         "the pass checkout's price is not the price the offer states",
       ],
       [(f) => (f.passCurrency = "eur"), "the pass checkout is not in US dollars"],
@@ -628,10 +628,10 @@ describe("a verified delivery about a pass's checkout", () => {
     const h = harness(database, { script: passScript });
     const { customerId } = await offered(h);
     const bound = FakePayments.customerIdFor(customerId);
-    // A Plus checkout of the same bound customer: a prompt to ask for the plan, as before.
-    const plus = checkoutEvent("checkout.session.completed", "cs_test_plus1", bound);
-    plus.data.object.mode = "subscription";
-    expect(await (await deliver(h, plus)).json()).toEqual({ status: "received" });
+    // A plan checkout of the same bound customer: a prompt to ask for the plan, as before.
+    const plan = checkoutEvent("checkout.session.completed", "cs_test_plan1", bound);
+    plan.data.object.mode = "subscription";
+    expect(await (await deliver(h, plan)).json()).toEqual({ status: "received" });
     expect(await eventTypes(h)).toContain("billing.changed");
     expect(await eventTypes(h)).not.toContain("pass.changed");
     // An expiry of a checkout no pass names is no prompt for a plan, and is acknowledged.
@@ -717,8 +717,8 @@ describe("a pass through the Stripe adapter, with a fetch of the test's own", ()
             status: "open",
             payment_status: "unpaid",
             payment_intent: null,
-            amount_subtotal: 19_900,
-            amount_total: 19_900,
+            amount_subtotal: 9_900,
+            amount_total: 9_900,
             currency: "usd",
             url: `https://checkout.stripe.com/c/pay/${sessionId}`,
           }),
@@ -734,14 +734,14 @@ describe("a pass through the Stripe adapter, with a fetch of the test's own", ()
               id: "pi_Flow1",
               latest_charge: {
                 id: "ch_Flow1",
-                amount: 14_900,
-                amount_captured: 14_900,
+                amount: 4_900,
+                amount_captured: 4_900,
                 amount_refunded: 0,
                 refunded: false,
                 disputed: false,
               },
             },
-            amount_total: 14_900,
+            amount_total: 4_900,
             total_details: {
               breakdown: { discounts: [{ discount: { promotion_code: "promo_Flow1" } }] },
             },
@@ -770,7 +770,6 @@ describe("a pass through the Stripe adapter, with a fetch of the test's own", ()
         PAYMENTS: "stripe",
         STRIPE_SECRET_KEY: "sk_test_abcdefghijklmnop",
         STRIPE_WEBHOOK_SECRET: secret,
-        STRIPE_PRICE_PLUS: "price_Plus1",
         STRIPE_PUBLISHABLE_KEY: "pk_test_abcdefghijklmnop",
         STRIPE_PRICE_PASS: "price_Pass1",
         PASS_SALES: "on",
@@ -805,7 +804,7 @@ describe("a pass through the Stripe adapter, with a fetch of the test's own", ()
       status: "live",
       provider: "stripe",
       providerPaymentId: "pi_Flow1",
-      amountPaidCents: 14_900,
+      amountPaidCents: 4_900,
       // Stripe's id for the code, cleaned as every label is, so the sale can be attributed by hand.
       promotionCode: "promo Flow1",
       // This app runs on the real clock: asked once more, later.
@@ -1068,7 +1067,7 @@ describe("the one place that says whether a buyer has a pass", () => {
       const pass = await read();
       expect(pass.kind).toBe("live");
       expect(entitlementsFor("free", settings, pass).outreach).toBe("pass");
-      expect(entitlementsFor("plus", settings, pass).outreach).toBe("pass");
+      expect(entitlementsFor("owner_small", settings, pass).outreach).toBe("pass");
     }
     // Read at its very end: the end set to the transaction's own start, and read in it. The
     // clock is read at the statement (clock_timestamp()), not at the transaction's start, so a

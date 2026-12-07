@@ -155,7 +155,7 @@ async function everyKindOfRow(h: Harness, phone: string, email: string): Promise
       .update(billingAccounts)
       .set({ providerSubscriptionId: `sub_${randomUUID().slice(0, 12)}`, status: "active" })
       .where(eq(billingAccounts.customerId, customerId));
-    await tx.update(customers).set({ plan: "plus" }).where(eq(customers.id, customerId));
+    await tx.update(customers).set({ plan: "owner_small" }).where(eq(customers.id, customerId));
     const action = (status: "approved" | "failed" | "awaiting_approval") =>
       tx
         .insert(actions)

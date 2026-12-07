@@ -1,7 +1,8 @@
-// The compare_cars tool (docs/listings.md, "The side-by-side comparison"): on Plus, code texts the
-// buyer two or three of their cars side by side, each line the card's own, worked out from the
-// stored rows; on the free plan code texts the Plus offer instead and reads no car. The model is
-// handed no amount. The figures below were worked out by hand.
+// The compare_cars tool (docs/listings.md, "The side-by-side comparison"): on a paid plan or with
+// a Buying Pass, code texts the buyer two or three of their cars side by side, each line the
+// card's own, worked out from the stored rows; a buyer who pays nothing is told nothing was
+// compared, and code reads no car and texts nothing. The model is handed no amount. The figures
+// below were worked out by hand.
 
 import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
@@ -17,18 +18,16 @@ import {
   toolsFor,
 } from "../src/agent/tools.js";
 import type { FakePayments } from "../src/billing/payments.js";
-import { LINK_REPLY_FIRST } from "../src/billing/tools.js";
-import { comparisonOfferText, upgradeText } from "../src/billing/wording.js";
 import type { Database } from "../src/db/client.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
-import { actions, customers, listings, runs, searches } from "../src/db/schema.js";
+import { actions, customers, listings, type Plan, runs, searches } from "../src/db/schema.js";
 import { type Scope, systemRun } from "../src/db/scope.js";
 import { COMPARISON_CLOSING } from "../src/listings/compare.js";
-import { comparisonKey, comparisonOfferKey } from "../src/listings/compare-tool.js";
+import { comparisonKey } from "../src/listings/compare-tool.js";
 import { cleanListing } from "../src/listings/desk.js";
 import { storeListings } from "../src/listings/store.js";
 import { REPLY_FIRST } from "../src/searches/tools.js";
-import { secretPlaceholder } from "../src/secrets/vault.js";
+import { livePass } from "./dealer-list-fixtures.js";
 import {
   byBuyerText,
   freshDatabase,
@@ -49,7 +48,6 @@ afterAll(async () => {
 });
 
 const ZERO = "00000000-0000-0000-0000-000000000000";
-const LINK = secretPlaceholder("plan_link");
 /** The middle dot of a card's lines, written as an escape so this file stays ASCII. */
 const DOT = " \u00b7 ";
 
@@ -86,7 +84,7 @@ const HONDA = {
  * The Mazda's block, worked by hand for ZIP 33101 (Miami-Dade, a 1% surtax on the first $5,000:
  * $50), the dealer's fee the typical $1,000 to $1,300, the plate not known ($80 to $391): $30,000
  * + fee + 6% of $31,000 to $31,300 ($1,860 to $1,878) + $50 + state fees, so $32,990 to $33,619,
- * which the card rounds to $33,000 and $33,600. The dealer lists no fee: the one flag on Plus.
+ * which the card rounds to $33,000 and $33,600. The dealer lists no fee: the one flag on a paid plan.
  */
 const MAZDA_LINES = [
   "2025 Mazda CX-5 2.5 S Select",
@@ -120,7 +118,7 @@ type Buyer = Awaited<ReturnType<typeof buyerWithCars>>;
 /** A greeted buyer with one running search from ZIP 33101 and these stored cars. */
 async function buyerWithCars(
   h: Harness,
-  plan: "free" | "plus",
+  plan: Plan,
   cars: Record<string, unknown>[] = [MAZDA, TOYOTA, HONDA],
   greet = true,
 ) {
@@ -153,7 +151,7 @@ async function buyerWithCars(
   return { phone, scope, conversationId, run, ids: rows.map((row) => row.id) };
 }
 
-async function setPlan(h: Harness, scope: Scope, plan: "free" | "plus"): Promise<void> {
+async function setPlan(h: Harness, scope: Scope, plan: Plan): Promise<void> {
   await systemRun(h.ambaron.db, (tx) =>
     tx.update(customers).set({ plan }).where(eq(customers.id, scope.customerId)),
   );
@@ -211,15 +209,6 @@ async function comparisonsOf(buyer: Buyer) {
   );
 }
 
-/** The texts recorded for the buyer that carry the Plus offer, from either tool. */
-async function offersOf(h: Harness, buyer: Buyer) {
-  const recorded = await buyer.scope.run((tx) => tx.select().from(actions));
-  return recorded.filter((action) => {
-    const body = (action.payload as { body?: string }).body;
-    return body === comparisonOfferText(h.ambaron.config) || body === upgradeText(h.ambaron.config);
-  });
-}
-
 /**
  * A second row of one of the buyer's cars, under a second search of theirs: what a changed
  * search keeps for a car the old one held, with the same VIN.
@@ -256,10 +245,10 @@ const ALREADY = {
   note: "Code has already texted the buyer the comparison of these cars in this turn. Do not repeat it, do not type any figure of these cars yourself, and do not call compare_cars again for them now.",
 };
 
-describe("a Plus buyer's comparison", () => {
+describe("a paying buyer's comparison", () => {
   it("texts both cars' blocks as their cards have them, the differences and the closing", async () => {
     const h = harness(database, { script: replyOnce("Hello.") });
-    const buyer = await buyerWithCars(h, "plus");
+    const buyer = await buyerWithCars(h, "owner_small");
     const [mazda = "", toyota = ""] = buyer.ids;
     const answer = await compare(contextFor(h, buyer), [mazda, toyota]);
     expect(sent(h, buyer).at(-1)).toBe(
@@ -291,7 +280,7 @@ describe("a Plus buyer's comparison", () => {
 
   it("texts three cars, with a tax-only car among them and so no out-the-door difference", async () => {
     const h = harness(database, { script: replyOnce("Hello.") });
-    const buyer = await buyerWithCars(h, "plus");
+    const buyer = await buyerWithCars(h, "owner_small");
     await compare(contextFor(h, buyer), buyer.ids);
     expect(sent(h, buyer).at(-1)).toBe(
       [
@@ -314,7 +303,7 @@ describe("a Plus buyer's comparison", () => {
 
   it("carries the number a car was last shown with while it carries on, and none after", async () => {
     const h = harness(database, { script: replyOnce("Hello.") });
-    const buyer = await buyerWithCars(h, "plus");
+    const buyer = await buyerWithCars(h, "owner_small");
     const [mazda = "", toyota = ""] = buyer.ids;
     const now = h.clock.now();
     await systemRun(h.ambaron.db, async (tx) => {
@@ -336,7 +325,7 @@ describe("a Plus buyer's comparison", () => {
 
   it("tells two cars of one name apart by their dealers in the differences", async () => {
     const h = harness(database, { script: replyOnce("Hello.") });
-    const buyer = await buyerWithCars(h, "plus", [
+    const buyer = await buyerWithCars(h, "owner_small", [
       MAZDA,
       { ...MAZDA, price: 29_000, price_with_fees: 29_000, dealer_name: "Bayside Motors" },
     ]);
@@ -348,7 +337,7 @@ describe("a Plus buyer's comparison", () => {
 
   it("reads a price of 0 as no price, as the card does: no $0, no estimate and no price difference", async () => {
     const h = harness(database, { script: replyOnce("Hello.") });
-    const buyer = await buyerWithCars(h, "plus", [
+    const buyer = await buyerWithCars(h, "owner_small", [
       // A price with fees above the price of 0 is no fee of $29,000: the flag says the fee is not
       // listed, not that it is above the usual range.
       { ...MAZDA, price: 0, price_with_fees: 29_000 },
@@ -376,7 +365,7 @@ describe("a Plus buyer's comparison", () => {
 
   it("reads a stored median of 0 as no median, as the card does, and shows a real one", async () => {
     const h = harness(database, { script: replyOnce("Hello.") });
-    const buyer = await buyerWithCars(h, "plus");
+    const buyer = await buyerWithCars(h, "owner_small");
     const [mazda = "", toyota = ""] = buyer.ids;
     await systemRun(h.ambaron.db, async (tx) => {
       await tx
@@ -404,14 +393,14 @@ describe("a Plus buyer's comparison", () => {
 
   it("gives no line of flags when the run has no thresholds, as a card gets none", async () => {
     const h = harness(database, { script: replyOnce("Hello.") });
-    const buyer = await buyerWithCars(h, "plus");
+    const buyer = await buyerWithCars(h, "owner_small");
     await compare(contextFor(h, buyer, { flagSettings: undefined }), buyer.ids.slice(0, 2));
     expect(sent(h, buyer).at(-1)).not.toContain("Flags:");
   });
 
   it("hands the model no amount: nothing but the ids and the names has a digit", async () => {
     const h = harness(database, { script: replyOnce("Hello.") });
-    const buyer = await buyerWithCars(h, "plus");
+    const buyer = await buyerWithCars(h, "owner_small");
     const answer = await compare(contextFor(h, buyer), buyer.ids);
     expect(answer).toMatchObject({ ok: true, status: "texted" });
     let told = JSON.stringify(answer);
@@ -436,7 +425,7 @@ describe("a Plus buyer's comparison", () => {
             : undefined,
       ),
     });
-    const buyer = await buyerWithCars(h, "plus");
+    const buyer = await buyerWithCars(h, "owner_small");
     ids.push(...buyer.ids.slice(0, 2));
     const before = sent(h, buyer).length;
     await h.text(buyer.phone, ask);
@@ -466,7 +455,7 @@ describe("a comparison with a far-away car (long distance)", () => {
 
   it("shows the far car's all-in line, as its card does, and calls the lowest total all in", async () => {
     const h = harness(database, { script: replyOnce("Hello.") });
-    const buyer = await buyerWithCars(h, "plus", [MAZDA, FAR]);
+    const buyer = await buyerWithCars(h, "owner_small", [MAZDA, FAR]);
     await compare(withShipping(h, buyer), buyer.ids);
     // The RAV4 by hand: $26,000 + the typical $1,000 to $1,300 + 6% of $27,000 to $27,300
     // ($1,620 to $1,638) + $50 + $80 to $391, and $450 to $850 for a haul of 251 to 450 miles:
@@ -496,7 +485,7 @@ describe("a comparison with a far-away car (long distance)", () => {
 
   it("compares two near cars as before, out the door, with the setting given", async () => {
     const h = harness(database, { script: replyOnce("Hello.") });
-    const buyer = await buyerWithCars(h, "plus");
+    const buyer = await buyerWithCars(h, "owner_small");
     await compare(withShipping(h, buyer), buyer.ids.slice(0, 2));
     const text = sent(h, buyer).at(-1) ?? "";
     expect(text).toContain("\nLowest out the door: the 2023 Toyota RAV4 XLE.\n");
@@ -505,12 +494,12 @@ describe("a comparison with a far-away car (long distance)", () => {
 
   it("gives a far car at a Georgia dealer no shipping, and the three-car comparison is unchanged", async () => {
     const h = harness(database, { script: replyOnce("Hello.") });
-    const buyer = await buyerWithCars(h, "plus");
+    const buyer = await buyerWithCars(h, "owner_small");
     await compare(contextFor(h, buyer), buyer.ids);
     const without = sent(h, buyer).at(-1);
     // The same cars for another buyer, with the setting: the same text, the Georgia CR-V's two
     // tax-only lines in it, 352 miles away and no shipping.
-    const second = await buyerWithCars(h, "plus");
+    const second = await buyerWithCars(h, "owner_small");
     await compare(withShipping(h, second), second.ids);
     expect(sent(h, second).at(-1)).toBe(without);
     expect(without).toContain(HONDA_LINES.join("\n"));
@@ -518,7 +507,7 @@ describe("a comparison with a far-away car (long distance)", () => {
 
   it("counts no shipping for a run whose context has no long-distance settings, as a card", async () => {
     const h = harness(database, { script: replyOnce("Hello.") });
-    const buyer = await buyerWithCars(h, "plus", [MAZDA, FAR]);
+    const buyer = await buyerWithCars(h, "owner_small", [MAZDA, FAR]);
     await compare(contextFor(h, buyer), buyer.ids);
     const text = sent(h, buyer).at(-1) ?? "";
     // $29,200 to $30,229 less the $450 to $850 of shipping: $28,750 to $29,379.
@@ -557,7 +546,7 @@ describe("a comparison with a far-away car (long distance)", () => {
       });
       // 180 miles, under the setting: the RAV4 is $26,000 + the typical $1,000 to $1,300 +
       // $1,620 to $1,638 + $50 + $80 to $391, so $28,750 to $29,379, out the door, on both.
-      const near = await buyerWithCars(h, "plus", [MAZDA, { ...FAR, distance_miles: 180 }]);
+      const near = await buyerWithCars(h, "owner_small", [MAZDA, { ...FAR, distance_miles: 180 }]);
       const nearCard = await cardOf(h, near, near.ids[1] ?? "");
       await compare(withShipping(h, near), near.ids);
       const nearComparison = sent(h, near).at(-1) ?? "";
@@ -568,7 +557,7 @@ describe("a comparison with a far-away car (long distance)", () => {
       ]);
       // 220 miles, past the setting, in the first band: plus $350 to $625, so $29,100 to
       // $30,004, the same all-in line on both.
-      const far = await buyerWithCars(h, "plus", [MAZDA, { ...FAR, distance_miles: 220 }]);
+      const far = await buyerWithCars(h, "owner_small", [MAZDA, { ...FAR, distance_miles: 220 }]);
       const farCard = await cardOf(h, far, far.ids[1] ?? "");
       await compare(withShipping(h, far), far.ids);
       const farComparison = sent(h, far).at(-1) ?? "";
@@ -604,7 +593,7 @@ describe("a comparison with a far-away car (long distance)", () => {
 
     it("names no lowest total when shipping is counted, since its shipping cannot be known", async () => {
       const h = harness(database, { script: replyOnce("Hello.") });
-      const buyer = await buyerWithCars(h, "plus", [NO_DISTANCE, AT_150]);
+      const buyer = await buyerWithCars(h, "owner_small", [NO_DISTANCE, AT_150]);
       await compare(withShipping(h, buyer), buyer.ids);
       const text = sent(h, buyer).at(-1) ?? "";
       expect(text).toContain("\nOut the door: about $27,200 to $27,500\n");
@@ -617,13 +606,19 @@ describe("a comparison with a far-away car (long distance)", () => {
       const h = harness(database, { script: replyOnce("Hello.") });
       // 500 miles away: $27,160 to $27,471 and $600 to $1,000, so $27,760 to $28,471, which
       // overlaps the Mazda's $28,040 to $28,626: no lowest total.
-      const far = await buyerWithCars(h, "plus", [{ ...NO_DISTANCE, distance_miles: 500 }, AT_150]);
+      const far = await buyerWithCars(h, "owner_small", [
+        { ...NO_DISTANCE, distance_miles: 500 },
+        AT_150,
+      ]);
       await compare(withShipping(h, far), far.ids);
       expect(lowestOf(sent(h, far).at(-1) ?? "")).toEqual([
         "Lowest price: the 2023 Toyota RAV4 XLE, by $500.",
       ]);
       // 20 miles away: no shipping, $27,471 is more than $100 under $28,040, all in.
-      const near = await buyerWithCars(h, "plus", [{ ...NO_DISTANCE, distance_miles: 20 }, AT_150]);
+      const near = await buyerWithCars(h, "owner_small", [
+        { ...NO_DISTANCE, distance_miles: 20 },
+        AT_150,
+      ]);
       await compare(withShipping(h, near), near.ids);
       expect(lowestOf(sent(h, near).at(-1) ?? "")).toEqual([
         "Lowest price: the 2023 Toyota RAV4 XLE, by $500.",
@@ -631,7 +626,7 @@ describe("a comparison with a far-away car (long distance)", () => {
       ]);
       // No long-distance settings: nothing changes for the distance that is not stored. The
       // Mazda is $27,690 to $28,001 without shipping, more than $100 above $27,471.
-      const plain = await buyerWithCars(h, "plus", [NO_DISTANCE, AT_150]);
+      const plain = await buyerWithCars(h, "owner_small", [NO_DISTANCE, AT_150]);
       await compare(contextFor(h, plain), plain.ids);
       expect(lowestOf(sent(h, plain).at(-1) ?? "")).toEqual([
         "Lowest price: the 2023 Toyota RAV4 XLE, by $500.",
@@ -650,8 +645,8 @@ describe("what the tool refuses", () => {
 
   it("refuses another buyer's car, a car that has run out and one no longer listed, and texts nothing", async () => {
     const h = harness(database, { script: replyOnce("Hello.") });
-    const first = await buyerWithCars(h, "plus");
-    const second = await buyerWithCars(h, "plus");
+    const first = await buyerWithCars(h, "owner_small");
+    const second = await buyerWithCars(h, "owner_small");
     const texts = sent(h, second).length;
     const [mine = "", other = ""] = second.ids;
     expect(await compare(contextFor(h, second), [mine, first.ids[0]])).toEqual(notTheBuyers);
@@ -681,7 +676,7 @@ describe("what the tool refuses", () => {
 
   it("refuses a shown car the provider has reported sold, before the gone alert has settled it", async () => {
     const h = harness(database, { script: replyOnce("Hello.") });
-    const buyer = await buyerWithCars(h, "plus");
+    const buyer = await buyerWithCars(h, "owner_small");
     const [a = "", b = ""] = buyer.ids;
     const texts = sent(h, buyer).length;
     for (const [word, refused] of [
@@ -713,7 +708,7 @@ describe("what the tool refuses", () => {
 
   it("refuses one id, four ids, a repeated id and the all-zeros id among them, as the real model sends them", async () => {
     const h = harness(database, { script: replyOnce("Hello.") });
-    const buyer = await buyerWithCars(h, "plus", [MAZDA, TOYOTA, HONDA, MAZDA]);
+    const buyer = await buyerWithCars(h, "owner_small", [MAZDA, TOYOTA, HONDA, MAZDA]);
     const ctx = contextFor(h, buyer);
     const [a = "", b = ""] = buyer.ids;
     expect((await compare(ctx, [a])).error).toMatch(/^invalid arguments: /);
@@ -741,7 +736,7 @@ describe("what the tool refuses", () => {
 
   it("refuses two rows of the one car as one car named twice", async () => {
     const h = harness(database, { script: replyOnce("Hello.") });
-    const buyer = await buyerWithCars(h, "plus");
+    const buyer = await buyerWithCars(h, "owner_small");
     const [mazda = ""] = buyer.ids;
     const twin = await twinRow(h, buyer, mazda);
     expect(await compare(contextFor(h, buyer), [mazda, twin])).toEqual({
@@ -752,7 +747,7 @@ describe("what the tool refuses", () => {
 
   it("is never the first text of the buyer's thread", async () => {
     const h = harness(database, { script: byBuyerText({}) });
-    const buyer = await buyerWithCars(h, "plus", [MAZDA, TOYOTA], false);
+    const buyer = await buyerWithCars(h, "owner_small", [MAZDA, TOYOTA], false);
     expect(sent(h, buyer)).toEqual([]);
     expect(await compare(contextFor(h, buyer), buyer.ids)).toEqual(REPLY_FIRST);
     expect(sent(h, buyer)).toEqual([]);
@@ -761,7 +756,7 @@ describe("what the tool refuses", () => {
   it("is offered only to a run the buyer's own text started, and refused to any other", async () => {
     expect(toolsFor("customer").map((tool) => tool.name)).toContain("compare_cars");
     const h = harness(database, { script: replyOnce("Hello.") });
-    const buyer = await buyerWithCars(h, "plus");
+    const buyer = await buyerWithCars(h, "owner_small");
     const texts = sent(h, buyer).length;
     for (const trust of ["third_party", "system", "alert", "dealer"] as const) {
       expect(
@@ -787,12 +782,11 @@ describe("one comparison of the same cars per event", () => {
     expect(comparisonKey(event, [a, c])).not.toBe(comparisonKey(event, [a, b]));
     expect(comparisonKey(event, [a, b, c])).not.toBe(comparisonKey(event, [a, b]));
     expect(comparisonKey(randomUUID(), [a, b])).not.toBe(comparisonKey(event, [a, b]));
-    expect(comparisonOfferKey(event)).not.toBe(comparisonKey(event, [a, b]));
   });
 
   it("sends one text for two calls in one run, in either order, and sends another set of cars", async () => {
     const h = harness(database, { script: replyOnce("Hello.") });
-    const buyer = await buyerWithCars(h, "plus");
+    const buyer = await buyerWithCars(h, "owner_small");
     const [a = "", b = "", c = ""] = buyer.ids;
     const ctx = contextFor(h, buyer);
     const before = sent(h, buyer).length;
@@ -807,7 +801,7 @@ describe("one comparison of the same cars per event", () => {
 
   it("sends nothing when the event is replayed, and refuses a replay after a row ran out", async () => {
     const h = harness(database, { script: replyOnce("Hello.") });
-    const buyer = await buyerWithCars(h, "plus");
+    const buyer = await buyerWithCars(h, "owner_small");
     const [a = "", b = ""] = buyer.ids;
     await compare(contextFor(h, buyer), [a, b]);
     const texts = sent(h, buyer).length;
@@ -826,7 +820,7 @@ describe("one comparison of the same cars per event", () => {
 
   it("is one comparison for two rows of one car under two searches", async () => {
     const h = harness(database, { script: replyOnce("Hello.") });
-    const buyer = await buyerWithCars(h, "plus");
+    const buyer = await buyerWithCars(h, "owner_small");
     const [a = "", b = ""] = buyer.ids;
     const twin = await twinRow(h, buyer, a);
     const ctx = contextFor(h, buyer);
@@ -839,7 +833,7 @@ describe("one comparison of the same cars per event", () => {
 
   it("reports a comparison that failed, on a replay, as not sent, and sends nothing", async () => {
     const h = harness(database, { script: replyOnce("Hello.") });
-    const buyer = await buyerWithCars(h, "plus");
+    const buyer = await buyerWithCars(h, "owner_small");
     h.messaging.mode = "refuse";
     expect(await compare(contextFor(h, buyer), buyer.ids)).toMatchObject({
       ok: false,
@@ -874,7 +868,7 @@ describe("one comparison of the same cars per event", () => {
             : undefined,
       ),
     });
-    const buyer = await buyerWithCars(h, "plus");
+    const buyer = await buyerWithCars(h, "owner_small");
     ids.push(...buyer.ids.slice(0, 2));
     const before = sent(h, buyer).length;
     await h.text(buyer.phone, ask);
@@ -908,7 +902,7 @@ describe("one comparison of the same cars per event", () => {
             : undefined,
       ),
     });
-    const buyer = await buyerWithCars(h, "plus");
+    const buyer = await buyerWithCars(h, "owner_small");
     ids.push(...buyer.ids.slice(0, 2));
     const before = sent(h, buyer).length;
     await h.text(buyer.phone, ask);
@@ -936,7 +930,7 @@ describe("one comparison of the same cars per event", () => {
             : undefined,
       ),
     });
-    const buyer = await buyerWithCars(h, "plus");
+    const buyer = await buyerWithCars(h, "owner_small");
     ids.push(...buyer.ids.slice(0, 2));
     const before = sent(h, buyer).length;
     await h.text(buyer.phone, ask);
@@ -947,54 +941,49 @@ describe("one comparison of the same cars per event", () => {
   });
 });
 
-describe("a free buyer", () => {
-  const OFFERED = {
-    ok: true,
-    status: "plus_offered",
-    note: "Side-by-side comparisons are part of Plus, and the buyer is on the free plan, so nothing was compared. Code has texted the buyer that, with the Plus offer and its link. Do not repeat it, do not write a web address, and do not call upgrade_to_plus as well. You may still give a one-line opinion on the cars in your own words, with no figure of either.",
+describe("a buyer who pays nothing", () => {
+  const NOT_ON_PLAN = {
+    ok: false,
+    status: "not_on_plan",
+    error:
+      "side-by-side comparisons come with a paid plan or a Buying Pass, and the buyer has neither, so nothing was compared and nothing was texted. You may still give a one-line opinion on the cars in your own words, with no figure of either.",
   };
 
-  it("is texted the Plus offer with a checkout made for them, and nothing is compared", async () => {
+  it("is told nothing was compared, and nothing is texted, recorded or sold", async () => {
     const h = harness(database, { script: replyOnce("Hello.") });
     const buyer = await buyerWithCars(h, "free");
+    const texts = sent(h, buyer).length;
     const answer = await compare(contextFor(h, buyer), buyer.ids.slice(0, 2));
-    expect(answer).toEqual(OFFERED);
-    const checkout = fake(h).checkouts.at(-1);
-    expect(checkout?.customerRef).toBe(buyer.scope.customerId);
-    expect(sent(h, buyer).at(-1)).toBe(
-      comparisonOfferText(h.ambaron.config).replace(LINK, checkout?.url ?? ""),
-    );
-    // The words, as the buyer reads them with the default settings.
-    expect(comparisonOfferText(h.ambaron.config)).toBe(
-      `Side-by-side comparisons of your cars are part of Plus. With Plus you get two checks a day instead of one, up to five searches at once, and five times the messages. It's $20 a month, and you can cancel anytime by texting "manage plan". Start here: ${LINK}`,
-    );
+    expect(answer).toEqual(NOT_ON_PLAN);
+    expect(sent(h, buyer)).toHaveLength(texts);
     expect(await comparisonsOf(buyer)).toEqual([]);
+    expect(fake(h).checkouts).toEqual([]);
     expect(JSON.stringify(answer)).not.toMatch(/\d|\$/);
   });
 
-  it("reads no car: ids that are nobody's, or another buyer's, get the same offer", async () => {
+  it("reads no car: ids that are nobody's, or another buyer's, get the same answer", async () => {
     const h = harness(database, { script: replyOnce("Hello.") });
-    const someone = await buyerWithCars(h, "plus");
+    const someone = await buyerWithCars(h, "owner_small");
     const buyer = await buyerWithCars(h, "free");
-    expect(await compare(contextFor(h, buyer), [randomUUID(), randomUUID()])).toEqual(OFFERED);
+    expect(await compare(contextFor(h, buyer), [randomUUID(), randomUUID()])).toEqual(NOT_ON_PLAN);
     const again = contextFor(h, buyer, {}, randomUUID());
-    expect(await compare(again, someone.ids.slice(0, 2))).toEqual(OFFERED);
+    expect(await compare(again, someone.ids.slice(0, 2))).toEqual(NOT_ON_PLAN);
     expect(sent(h, someone).filter((body) => body.startsWith("Side"))).toEqual([]);
   });
 
-  it("makes no query of the listings at all: the run role may not read them, and the offer still goes", async () => {
+  it("makes no query of the listings at all: the run role may not read them, and the answer is the same", async () => {
     // A database of its own, since the run role's right to read the listings is taken away.
     const own = await freshDatabase();
     try {
       const h = harness(own, { script: replyOnce("Hello.") });
       const free = await buyerWithCars(h, "free");
-      const plus = await buyerWithCars(h, "plus");
+      const paying = await buyerWithCars(h, "owner_small");
       await systemRun(h.ambaron.db, (tx) =>
         tx.execute(sql`REVOKE SELECT ON listings FROM ambaron_app`),
       );
-      expect(await compare(contextFor(h, free), free.ids.slice(0, 2))).toEqual(OFFERED);
-      // The control: a Plus buyer's comparison reads the listings, and so now fails.
-      expect(await compare(contextFor(h, plus), plus.ids.slice(0, 2))).toEqual({
+      expect(await compare(contextFor(h, free), free.ids.slice(0, 2))).toEqual(NOT_ON_PLAN);
+      // The control: a paying buyer's comparison reads the listings, and so now fails.
+      expect(await compare(contextFor(h, paying), paying.ids.slice(0, 2))).toEqual({
         ok: false,
         error: "the tool failed. Do not try it again in this run.",
       });
@@ -1003,97 +992,38 @@ describe("a free buyer", () => {
     }
   });
 
-  it("is sent the comparison's offer once in an event, however many calls, and again in a later one", async () => {
+  it("gets the same answer for every call, in one event and a later one, and nothing is texted", async () => {
     const h = harness(database, { script: replyOnce("Hello.") });
     const buyer = await buyerWithCars(h, "free");
     const [a = "", b = "", c = ""] = buyer.ids;
     const ctx = contextFor(h, buyer);
     const before = sent(h, buyer).length;
-    expect(await compare(ctx, [a, b])).toEqual(OFFERED);
-    expect(await compare(ctx, [a, c])).toEqual(OFFERED);
-    // A replay of the event sends nothing either.
-    expect(await compare(contextFor(h, buyer), [b, c])).toEqual(OFFERED);
-    expect(sent(h, buyer).length - before).toBe(1);
-    expect(await offersOf(h, buyer)).toHaveLength(1);
-    expect(fake(h).checkouts).toHaveLength(1);
-    const later = contextFor(h, buyer, {}, randomUUID());
-    expect(await compare(later, [a, b])).toEqual(OFFERED);
-    expect(sent(h, buyer).length - before).toBe(2);
+    expect(await compare(ctx, [a, b])).toEqual(NOT_ON_PLAN);
+    expect(await compare(ctx, [a, c])).toEqual(NOT_ON_PLAN);
+    expect(await compare(contextFor(h, buyer), [b, c])).toEqual(NOT_ON_PLAN);
+    expect(await compare(contextFor(h, buyer, {}, randomUUID()), [a, b])).toEqual(NOT_ON_PLAN);
+    // A run that has used up its texts is told the same: the plan is read before anything else.
+    expect(await compare(contextFor(h, buyer, { textsTried: MAX_TEXTS_PER_RUN }), [a, b])).toEqual(
+      NOT_ON_PLAN,
+    );
+    expect(sent(h, buyer)).toHaveLength(before);
+    expect(await comparisonsOf(buyer)).toEqual([]);
   });
 
-  it("answers a replay from what became of the offer, and sends a failed one nothing more", async () => {
-    const h = harness(database, { script: replyOnce("Hello.") });
-    const buyer = await buyerWithCars(h, "free");
-    const pair = buyer.ids.slice(0, 2);
-    h.messaging.mode = "refuse";
-    expect(await compare(contextFor(h, buyer), pair)).toMatchObject({
-      ok: false,
-      status: "not_sent",
-    });
-    h.messaging.mode = "ok";
-    const texts = sent(h, buyer).length;
-    expect(await compare(contextFor(h, buyer), pair)).toMatchObject({
-      ok: false,
-      status: "not_sent",
-    });
-    expect(sent(h, buyer)).toHaveLength(texts);
-  });
-
-  it("answers a later call from the offer already sent, even once the run has used up its texts", async () => {
-    const h = harness(database, { script: replyOnce("Hello.") });
-    const buyer = await buyerWithCars(h, "free");
-    const ctx = contextFor(h, buyer);
-    expect(await compare(ctx, buyer.ids.slice(0, 2))).toEqual(OFFERED);
-    ctx.textsTried = MAX_TEXTS_PER_RUN;
-    const texts = sent(h, buyer).length;
-    expect(await compare(ctx, buyer.ids.slice(1, 3))).toEqual(OFFERED);
-    expect(sent(h, buyer)).toHaveLength(texts);
-    // A recorded offer still waiting is left to housekeeping when the run may not text, and is
-    // reported as going out, not as never sent.
-    const other = await buyerWithCars(h, "free");
-    const held = Object.create(h.ambaron.outbox) as ToolContext["outbox"];
-    held.dispatch = async () => ({ status: "skipped" });
-    expect(
-      await compare(contextFor(h, other, { outbox: held }), other.ids.slice(0, 2)),
-    ).toMatchObject({ ok: true, status: "in_progress" });
-    const capped = contextFor(h, other, { textsTried: MAX_TEXTS_PER_RUN });
-    expect(await compare(capped, other.ids.slice(0, 2))).toMatchObject({
-      ok: true,
-      status: "in_progress",
-    });
-  });
-
-  it("leaves upgrade_to_plus as it was: a model that calls both tools sends both, and is told not to", async () => {
-    const h = harness(database, { script: replyOnce("Hello.") });
-    const buyer = await buyerWithCars(h, "free");
-    const ctx = contextFor(h, buyer);
-    const answer = await compare(ctx, buyer.ids.slice(0, 2));
-    expect(String(answer.note)).toContain("do not call upgrade_to_plus as well");
-    expect(await executeTool(ctx, "upgrade_to_plus", "{}")).toMatchObject({
-      ok: true,
-      status: "sent",
-    });
-    expect(await offersOf(h, buyer)).toHaveLength(2);
-  });
-
-  it("says why no offer went out when payments are not connected, and as the first text of a thread", async () => {
+  it("is told the same with payments not connected, and as the first text of a thread", async () => {
     const h = harness(database, { script: replyOnce("Hello.") });
     const buyer = await buyerWithCars(h, "free");
     expect(
       await compare(contextFor(h, buyer, { plans: undefined }), buyer.ids.slice(0, 2)),
-    ).toEqual({
-      ok: false,
-      error:
-        "Side-by-side comparisons are part of Plus, and the buyer is on the free plan, so nothing was compared. No offer was texted: payments are not connected, so Plus cannot be bought or changed yet. Tell the buyer.",
-    });
+    ).toEqual(NOT_ON_PLAN);
     const quiet = harness(database, { script: byBuyerText({}) });
     const first = await buyerWithCars(quiet, "free", [MAZDA, TOYOTA], false);
-    expect(await compare(contextFor(quiet, first), first.ids)).toEqual(LINK_REPLY_FIRST);
+    expect(await compare(contextFor(quiet, first), first.ids)).toEqual(NOT_ON_PLAN);
     expect(sent(quiet, first)).toEqual([]);
     expect(fake(quiet).checkouts).toEqual([]);
   });
 
-  it("is offered no Plus beside a subscription whose payment is overdue: no checkout and no text", async () => {
+  it("is told the same beside a subscription whose payment is overdue: no checkout and no text", async () => {
     const h = harness(database, { script: replyOnce("Hello.") });
     const buyer = await buyerWithCars(h, "free");
     const cus = await h.ambaron.billing.providerCustomerFor(buyer.scope.customerId);
@@ -1104,28 +1034,25 @@ describe("a free buyer", () => {
     });
     expect(await h.ambaron.billing.refresh(buyer.scope.customerId)).toBe(true);
     const texts = sent(h, buyer).length;
-    expect(await compare(contextFor(h, buyer), buyer.ids.slice(0, 2))).toEqual({
-      ok: false,
-      error:
-        "Side-by-side comparisons are part of Plus, and the buyer is on the free plan, so nothing was compared. No offer was texted: the buyer has a Plus subscription whose payment is overdue, so no new one is sold. Use manage_plan: on their account page they can change the card or cancel it.",
-    });
+    expect(await compare(contextFor(h, buyer), buyer.ids.slice(0, 2))).toEqual(NOT_ON_PLAN);
     expect(fake(h).checkouts).toEqual([]);
     expect(sent(h, buyer)).toHaveLength(texts);
-    expect(await offersOf(h, buyer)).toEqual([]);
   });
 
-  it("compares for a buyer whose payment Stripe is retrying, as for any Plus buyer, with no offer and no checkout", async () => {
+  it("compares for a buyer whose payment Stripe is retrying, as for any paying buyer, with no checkout", async () => {
     const h = harness(database, { script: replyOnce("Hello.") });
     const buyer = await buyerWithCars(h, "free");
     const cus = await h.ambaron.billing.providerCustomerFor(buyer.scope.customerId);
     fake(h).present.set(cus, {
-      plan: "plus",
+      plan: "owner_small",
+      term: "quarter",
       providerSubscriptionId: "sub_retry1",
       status: "active",
     });
     expect(await h.ambaron.billing.refresh(buyer.scope.customerId)).toBe(true);
     fake(h).present.set(cus, {
-      plan: "plus",
+      plan: "owner_small",
+      term: "quarter",
       providerSubscriptionId: "sub_retry1",
       status: "past_due",
     });
@@ -1136,18 +1063,41 @@ describe("a free buyer", () => {
     });
     expect(sent(h, buyer).at(-1)?.startsWith("Side by side:\n\n")).toBe(true);
     expect(fake(h).checkouts).toEqual([]);
-    expect(await offersOf(h, buyer)).toEqual([]);
   });
 
-  it("gets the comparison in the next event once they are on Plus", async () => {
+  it("gets the comparison in the next event once they are on a paid plan", async () => {
     const h = harness(database, { script: replyOnce("Hello.") });
     const buyer = await buyerWithCars(h, "free");
     const pair = buyer.ids.slice(0, 2);
-    expect(await compare(contextFor(h, buyer), pair)).toEqual(OFFERED);
-    await setPlan(h, buyer.scope, "plus");
+    expect(await compare(contextFor(h, buyer), pair)).toEqual(NOT_ON_PLAN);
+    await setPlan(h, buyer.scope, "owner_small");
     const later = contextFor(h, buyer, {}, randomUUID());
     expect(await compare(later, pair)).toMatchObject({ ok: true, status: "texted" });
     expect(sent(h, buyer).at(-1)?.startsWith("Side by side:\n\n")).toBe(true);
+  });
+
+  it("gets the comparison, with its flags, on the free plan with a live Buying Pass", async () => {
+    const h = harness(database, { script: replyOnce("Hello.") });
+    const buyer = await buyerWithCars(h, "free");
+    await livePass(h, buyer.scope);
+    expect(await compare(contextFor(h, buyer), buyer.ids.slice(0, 2))).toMatchObject({
+      ok: true,
+      status: "texted",
+    });
+    const text = sent(h, buyer).at(-1) ?? "";
+    expect(text.startsWith("Side by side:\n\n")).toBe(true);
+    expect(text).toContain("Flags: dealer fee not listed");
+  });
+
+  it("compares on each paid plan", async () => {
+    const h = harness(database, { script: replyOnce("Hello.") });
+    for (const plan of ["owner_small", "owner_household", "fleet"] as const) {
+      const buyer = await buyerWithCars(h, plan);
+      expect(await compare(contextFor(h, buyer), buyer.ids.slice(0, 2)), plan).toMatchObject({
+        ok: true,
+        status: "texted",
+      });
+    }
   });
 });
 
@@ -1178,9 +1128,9 @@ describe("a comparison held to the buyer's plan when it is sent", () => {
     return row;
   };
 
-  it("is never sent to a buyer who left Plus after it was recorded, when the event is tried again", async () => {
+  it("is never sent to a buyer who stopped paying after it was recorded, when the event is tried again", async () => {
     const h = harness(database, { script: replyOnce("Hello.") });
-    const buyer = await buyerWithCars(h, "plus");
+    const buyer = await buyerWithCars(h, "owner_small");
     const pair = buyer.ids.slice(0, 2);
     const held = await compare(contextFor(h, buyer, { outbox: paused(h) }), pair);
     expect(held).toMatchObject({ ok: true, status: "in_progress" });
@@ -1189,14 +1139,13 @@ describe("a comparison held to the buyer's plan when it is sent", () => {
     await setPlan(h, buyer.scope, "free");
     const texts = sent(h, buyer).length;
     // The same event again: the plan is read under the lock before the recorded text is
-    // found, so it is not sent and the buyer is offered Plus instead.
+    // found, so it is not sent, and nothing else is texted or sold in its place.
     expect(await compare(contextFor(h, buyer), pair)).toMatchObject({
-      ok: true,
-      status: "plus_offered",
+      ok: false,
+      status: "not_on_plan",
     });
-    expect(sent(h, buyer).slice(texts)).toEqual([
-      comparisonOfferText(h.ambaron.config).replace(LINK, fake(h).checkouts.at(-1)?.url ?? ""),
-    ]);
+    expect(sent(h, buyer).slice(texts)).toEqual([]);
+    expect(fake(h).checkouts).toEqual([]);
     // Housekeeping's sweep then finds it waiting, and the outbox refuses it from the plan.
     h.clock.advanceMinutes(5);
     await h.ambaron.outbox.sweepApproved();
@@ -1207,9 +1156,9 @@ describe("a comparison held to the buyer's plan when it is sent", () => {
     expect(sent(h, buyer).some((body) => body.startsWith("Side by side:"))).toBe(false);
   });
 
-  it("is refused by the outbox itself, whoever sends it, and goes out while the buyer is still on Plus", async () => {
+  it("is refused by the outbox itself, whoever sends it, and goes out while the buyer still pays", async () => {
     const h = harness(database, { script: replyOnce("Hello.") });
-    const buyer = await buyerWithCars(h, "plus");
+    const buyer = await buyerWithCars(h, "owner_small");
     await compare(contextFor(h, buyer, { outbox: paused(h) }), buyer.ids.slice(0, 2));
     const first = await onlyComparison(buyer);
     await setPlan(h, buyer.scope, "free");
@@ -1218,8 +1167,8 @@ describe("a comparison held to the buyer's plan when it is sent", () => {
     });
     expect(await statusOf(buyer, first.id)).toMatchObject({ error: PLAN_LACKS_FEATURE });
 
-    // On Plus, a comparison held back and sent later by the sweep goes out with its flags.
-    const other = await buyerWithCars(h, "plus");
+    // On a paid plan, a comparison held back and sent later by the sweep goes out with its flags.
+    const other = await buyerWithCars(h, "owner_small");
     await compare(contextFor(h, other, { outbox: paused(h) }), other.ids.slice(0, 2));
     const second = await onlyComparison(other);
     h.clock.advanceMinutes(5);
@@ -1230,7 +1179,7 @@ describe("a comparison held to the buyer's plan when it is sent", () => {
 
   it("fails closed in an outbox given no plan settings", async () => {
     const h = harness(database, { script: replyOnce("Hello.") });
-    const buyer = await buyerWithCars(h, "plus");
+    const buyer = await buyerWithCars(h, "owner_small");
     await compare(contextFor(h, buyer, { outbox: paused(h) }), buyer.ids.slice(0, 2));
     const comparison = await onlyComparison(buyer);
     const deps = (h.ambaron.outbox as unknown as { deps: OutboxDeps }).deps;

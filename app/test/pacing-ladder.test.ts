@@ -535,10 +535,10 @@ describe("the owner's count", () => {
  * entry is the unasked text and when it went, with the day of silence counted in calendar days
  * from the buyer's last text (Friday 13 November).
  */
-async function silentBuyer(plan: "free" | "plus"): Promise<string[]> {
+async function silentBuyer(plan: "free" | "owner_small"): Promise<string[]> {
   const { h, phone, scope } = await setup();
-  if (plan === "plus") {
-    await setPlan(h, scope, "plus");
+  if (plan === "owner_small") {
+    await setPlan(h, scope, "owner_small");
   }
   const unaskedAt: Date[] = [];
   h.messaging.chatHealthFor = (to) => {
@@ -620,8 +620,8 @@ describe("a buyer who reads every alert and never answers", () => {
     // suite. The limit is there to end a hang, not to measure speed.
   }, 300_000);
 
-  it("on Plus hears on these days of silence, and is asked once, then nothing", async () => {
-    const timeline = await silentBuyer("plus");
+  it("on a paid plan hears on these days of silence, and is asked once, then nothing", async () => {
+    const timeline = await silentBuyer("owner_small");
     // Two checks a day reach three unasked texts within a day of silence, so the question comes
     // sooner than on Free.
     expect(timeline).toEqual([

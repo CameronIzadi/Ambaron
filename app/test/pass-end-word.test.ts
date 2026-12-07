@@ -25,7 +25,7 @@ import { dealerThreads } from "../src/db/schema/pass.js";
 import { type ActionStatus, actions, customers, events, messages } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
 import { byBuyerText, freshDatabase, type Harness, harness } from "./helpers.js";
-import { type Buyer, bought, fake, passRow, passThread } from "./pass-helpers.js";
+import { type Buyer, bought, fake, passRow, passThread, withCreditOffer } from "./pass-helpers.js";
 
 let database: Database;
 beforeEach(async () => {
@@ -337,7 +337,7 @@ describe("the buyer's YES or NO", () => {
     const h = harness(database, {
       script,
       // "hello" uses the allowance up and the cancel the grace: the YES is past both.
-      settings: { TEXTS_PER_MONTH_FREE: "1", TEXTS_GRACE_FREE: "1" },
+      settings: { TEXTS_PER_MONTH_PAID: "1", TEXTS_GRACE_PAID: "1" },
     });
     const who = await bought(h);
     await h.text(who.phone, CANCEL);
@@ -376,7 +376,10 @@ describe("the buyer's YES or NO", () => {
     await h.text(who.phone, BOUGHT);
     const from = h.messaging.bodies(who.phone).length;
     await h.text(who.phone, "y");
-    expect(since(h, who, from)).toEqual([PASS_ENDED_ON_WORD_TEXT]);
+    // With the free quarter's offer for the new car, since the pass's credit is still open.
+    expect(since(h, who, from)).toEqual([
+      await withCreditOffer(h, who, PASS_ENDED_ON_WORD_TEXT, true),
+    ]);
     expect(await passRow(h, who.passId)).toMatchObject({
       status: "ended",
       endReason: "purchased",
@@ -396,7 +399,7 @@ describe("the buyer's YES or NO", () => {
       await h.text(who.phone, "yes");
       expect(since(h, who, from), status).toEqual([
         endQuestionText("cancel", true, 19_900),
-        PASS_ENDED_ON_WORD_TEXT,
+        await withCreditOffer(h, who, PASS_ENDED_ON_WORD_TEXT, false),
       ]);
       expect(await passRow(h, who.passId), status).toMatchObject({
         status: "ended",
@@ -414,7 +417,9 @@ describe("the buyer's YES or NO", () => {
     await dealerEmail(h, who, "sent");
     const from = h.messaging.bodies(who.phone).length;
     await h.text(who.phone, "yes");
-    expect(since(h, who, from)).toEqual([PASS_ENDED_SINCE_CONTACTED_TEXT]);
+    expect(since(h, who, from)).toEqual([
+      await withCreditOffer(h, who, PASS_ENDED_SINCE_CONTACTED_TEXT, false),
+    ]);
     expect((await passRow(h, who.passId)).endReason).toBe("cancelled");
     expect(fake(h).refunds).toEqual([]);
   });

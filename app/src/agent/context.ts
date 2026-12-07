@@ -2,6 +2,8 @@ import { and, desc, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
 import { entitlementsFor, type PlanSettings } from "../billing/entitlements.js";
 import { passForModel } from "../billing/pass-note.js";
 import type { PassSettings } from "../billing/pass-wording.js";
+import { planName } from "../billing/plan-names.js";
+import { readStanding, type Standing } from "../billing/standing.js";
 import type { ClockTime } from "../config.js";
 import type { Clock } from "../core/clock.js";
 import {
@@ -12,7 +14,6 @@ import {
   customers,
   messages,
   observations,
-  type Plan,
   type Trust,
   tasks,
 } from "../db/schema.js";
@@ -120,7 +121,7 @@ export const TRUST_NOTE: Record<Trust, string> = {
  * by code.
  */
 export const FIRST_MESSAGE_NOTE =
-  "This is the buyer's first message to you. Answer what the buyer said, and say in one line who you are: Ambaron is the AI advocate for car buyers. If the buyer's message is only the sign-up text from the website, welcome them and ask what they would like done first. Signing up does not give you their name: do not guess one. Do not mention the sign-up code. Cars and links cannot be in the first text a buyer gets. So when their message needs save_search, show_matches, upgrade_to_plus or manage_plan, send your one-line reply first with finished false, and call the tool after it.";
+  "This is the buyer's first message to you. Answer what the buyer said, and say in one line who you are: Ambaron is the AI advocate for car buyers. If the buyer's message is only the sign-up text from the website, welcome them and ask what they would like done first. Signing up does not give you their name: do not guess one. Do not mention the sign-up code. Cars and links cannot be in the first text a buyer gets. So when their message needs save_search, show_matches or manage_plan, send your one-line reply first with finished false, and call the tool after it.";
 
 /**
  * Said in place of FIRST_MESSAGE_NOTE when this event's own welcome was sent, or may have been:
@@ -150,13 +151,19 @@ function clockWords(time: ClockTime): string {
 /**
  * The buyer's plan as code holds it, with the limits that come from it. Without it the model
  * could not tell a buyer what plan they are on, and disowned code's own text about a payment.
+ * The plan is named by its placeholder name (src/billing/plan-names.ts), and a plan granted by a
+ * purchase carries the day it ends.
  */
-function planForModel(stored: Plan | undefined, settings: PlanSettings) {
-  // The same reading as entitlementsFor: anything but "plus" is the free plan.
-  const plan = stored === "plus" ? "plus" : "free";
-  const allowed = entitlementsFor(plan, settings);
+function planForModel(standing: Standing | undefined, settings: PlanSettings) {
+  const plan = standing?.plan ?? "free";
+  const allowed = entitlementsFor(plan, settings, standing?.pass);
+  const granted =
+    standing && standing.grant.kind === "live" && standing.plan === standing.grant.plan
+      ? { granted_until: standing.grant.endsAt.toISOString().slice(0, 10) }
+      : {};
   return {
-    plan,
+    plan: planName(plan),
+    ...granted,
     searches_allowed: allowed.searchesMax,
     checks_a_day: allowed.checkTimes.length,
     check_times: allowed.checkTimes.map(clockWords),
@@ -308,8 +315,11 @@ export async function buildContext(
             now,
           })
         : undefined;
+    // What the buyer has (the stored plan, a live grant and the pass), read in this scope.
+    const standing = customer ? await readStanding(tx, customer.id) : undefined;
     return {
       pass,
+      standing,
       searchRows,
       cars,
       customer,
@@ -326,9 +336,7 @@ export async function buildContext(
   const othersTasks = state.openTasks.filter((task) => task.source !== "customer");
   const known = {
     buyer_card: state.card?.data ?? {},
-    ...(input.planSettings
-      ? { buyer_plan: planForModel(state.customer?.plan, input.planSettings) }
-      : {}),
+    ...(input.planSettings ? { buyer_plan: planForModel(state.standing, input.planSettings) } : {}),
     buyer_open_tasks: buyerTasks.map((task) => ({
       title: task.title,
       due: task.dueAt?.toISOString() ?? null,

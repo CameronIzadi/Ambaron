@@ -58,7 +58,7 @@ PRIVATE_GETS.push(`/dealer-stop/${"x".repeat(43)}`);
 PRIVATE_GETS.push("/waitlist", "/waitlist/leave");
 // The plan's two GETs. Without a session the card page is an ordinary private answer (a redirect
 // to sign in): only the card page itself, behind a session, carries the card class's header.
-PRIVATE_GETS.push("/account/plus/done", "/account/card");
+PRIVATE_GETS.push("/account/plan/done", "/account/card");
 // "Delete my data": without a session, a redirect to sign in, with the private class's headers.
 PRIVATE_GETS.push("/account/delete");
 // The Cars view (docs/vehicles.md, "The page") and its model step: without a session, a redirect to
@@ -86,7 +86,8 @@ const PRIVATE_POSTS = [
   "/account/plan/cancel",
   "/account/plan/cancel-now",
   "/account/plan/resume",
-  "/account/plus",
+  "/account/plan/checkout",
+  "/account/plan/free-quarter",
   "/account/card/done",
   // Google sign-in's one form of the account page, Disconnect: with Google off (as here), the
   // ordinary 404. Connect Google is a link to the start route, a GET.
@@ -114,7 +115,8 @@ const NO_SESSION_STATUS: Record<string, number> = {
   "/account/plan/cancel": 303,
   "/account/plan/cancel-now": 303,
   "/account/plan/resume": 303,
-  "/account/plus": 303,
+  "/account/plan/checkout": 303,
+  "/account/plan/free-quarter": 303,
   "/account/card/done": 303,
   "/account/delete": 303,
   "/account/delete/sign-in": 303,
@@ -132,7 +134,8 @@ const NO_SESSION_GOES: Record<string, string> = {
   "/account/plan/cancel": "/signin",
   "/account/plan/cancel-now": "/signin",
   "/account/plan/resume": "/signin",
-  "/account/plus": "/signin",
+  "/account/plan/checkout": "/signin",
+  "/account/plan/free-quarter": "/signin",
   "/account/card/done": "/signin",
   "/account/delete": "/signin",
   "/account/delete/sign-in": "/signin",
@@ -625,7 +628,8 @@ describe("a form refused as from another site", () => {
     "/account/plan/cancel": "/account",
     "/account/plan/cancel-now": "/account",
     "/account/plan/resume": "/account",
-    "/account/plus": "/account",
+    "/account/plan/checkout": "/account",
+    "/account/plan/free-quarter": "/account",
     "/account/card/done": "/account",
     "/account/google/disconnect": "/account/details",
     "/account/delete": "/account/details",
@@ -867,6 +871,7 @@ describe("the home page's words", () => {
       "average saved",
       'method="dialog"',
       "With Plus, at $20 a month",
+      "Ambaron Plus",
     ]) {
       expect(html, word).not.toContain(word);
     }
@@ -888,11 +893,18 @@ describe("the home page's words", () => {
 });
 
 describe("the pricing page", () => {
-  it("states the three prices and the pass as a product, with no not-on-sale line", async () => {
+  it("states the plans' prices and the pass as a product, with no not-on-sale line", async () => {
     const { html } = await page("/pricing");
     expect(html).toContain('<span class="kt-pricing__fig">$0</span>');
-    expect(html).toContain('<span class="kt-pricing__fig">$20</span>');
-    expect(html).toContain('<span class="kt-pricing__fig">$199</span>');
+    expect(html).toContain(
+      '<span class="kt-pricing__fig">$29</span> <span class="kt-pricing__unit">every 3 months</span> <span class="kt-pricing__alt">or $89 a year</span>',
+    );
+    expect(html).toContain(
+      '<span class="kt-pricing__fig">$49</span> <span class="kt-pricing__unit">every 3 months</span> <span class="kt-pricing__alt">or $149 a year</span>',
+    );
+    expect(html).toContain('<span class="kt-pricing__fig">$99</span>');
+    // Plus is retired: no page names it.
+    expect(html).not.toMatch(/\bPlus\b|\$20\b|\$199\b/);
     // The owner, 2 December 2026: the pricing page too is written for the product as designed.
     expect(html).not.toMatch(
       /not on sale|opens first|as planned|is planned for|would then|It would be/i,
@@ -920,8 +932,10 @@ describe("the pricing page", () => {
       '<a class="kt-nav__top" href="/pricing" aria-current="page">Pricing</a>',
     );
     expect(html).toContain('<a class="btn btn--sm" href="/signup">Get started</a>');
+    // The bar's, Free's, the Buying Pass's and the closing's: the owner plan's cards draw none while
+    // it is not on sale (OWNER_SALES, off here), and say nothing of why.
     const buttons = html.match(/<a class="btn [^"]*" href="[^"]*">/g) ?? [];
-    expect(buttons.length).toBeGreaterThanOrEqual(5);
+    expect(buttons.length).toBeGreaterThanOrEqual(4);
     for (const button of buttons) {
       expect(button).toMatch(/href="\/signup">$/);
     }
@@ -1142,6 +1156,7 @@ describe("the card page", () => {
       status: "active",
       endsAtPeriodEnd: false,
       periodEndsAt: new Date("2026-12-28T15:00:00Z"),
+      term: "quarter",
       cardForm: true,
       checking: false,
     }),
@@ -1149,7 +1164,8 @@ describe("the card page", () => {
     cancelNow: async () => "refused",
     resume: async () => "not_confirmed",
     refresh: async () => true,
-    plusCheckout: async () => ({ kind: "failed" }),
+    planCheckout: async () => ({ kind: "failed" }),
+    redeemCredit: async () => ({ kind: "none" }),
     cardSetup: async () => ({
       kind: "ready",
       setupId: SETUP,
@@ -1204,13 +1220,19 @@ describe("the card page", () => {
     }
     // The plan says in one line how a search is changed, since the buyer has one.
     expect(views["/account"]).toContain("To change or stop a search, text Ambaron.");
-    const token = String(/name="form" value="([0-9a-f]{64})"/.exec(String(views["/account"]))?.[1]);
+    // The Plan view of a buyer on Free draws no form while the owner plan is not on sale: the
+    // session's form token is read from the Privacy view's switch.
+    const token = String(
+      /name="form" value="([0-9a-f]{64})"/.exec(String(views["/account/privacy"]))?.[1],
+    );
+    expect(token).toMatch(/^[0-9a-f]{64}$/);
 
     // Every answer of the plan's forms, signed in, is a private page with no script.
     for (const [path, fields] of [
       ["/account/plan/cancel", {}],
       ["/account/plan/resume", {}],
-      ["/account/plus", {}],
+      ["/account/plan/checkout", { plan: "owner_small", term: "quarter" }],
+      ["/account/plan/free-quarter", {}],
       ["/account/card/done", { setup: SETUP }],
     ] as const) {
       const response = await app.request(path, {
@@ -1245,7 +1267,7 @@ describe("the card page", () => {
     // Nothing of the buyer's: no phone digits, no email, no search, no plan line.
     expect(html).not.toContain(phone.slice(-4));
     expect(html).not.toMatch(
-      /card-page@example\.com|Honda|CR-V|33101|saved search|Ambaron Free|Ambaron Plus/,
+      /card-page@example\.com|Honda|CR-V|33101|saved search|Ambaron Free|Ambaron Plus|Garage/,
     );
     // The only values written into it are the session's form token and the set-up's id, secret
     // and the publishable key.
@@ -1279,6 +1301,7 @@ describe("the Google sign-in pages", () => {
       status: "none",
       endsAtPeriodEnd: false,
       periodEndsAt: undefined,
+      term: null,
       cardForm: false,
       checking: false,
     }),
@@ -1286,7 +1309,8 @@ describe("the Google sign-in pages", () => {
     cancelNow: async () => "off",
     resume: async () => "off",
     refresh: async () => true,
-    plusCheckout: async () => ({ kind: "off" }),
+    planCheckout: async () => ({ kind: "off" }),
+    redeemCredit: async () => ({ kind: "none" }),
     cardSetup: async () => ({ kind: "off" }),
     applyCard: async () => "off",
   };

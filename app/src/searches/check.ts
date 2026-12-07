@@ -9,13 +9,14 @@
 // lock, and hand the router at most one search.found event.
 
 import { and, asc, desc, eq, gt, inArray, isNull, lte, sql } from "drizzle-orm";
-import { type Entitlements, entitlementsFor, type PlanSettings } from "../billing/entitlements.js";
+import type { Entitlements, PlanSettings } from "../billing/entitlements.js";
+import { entitlementsIn } from "../billing/standing.js";
 import type { Config } from "../config.js";
 import type { Clock } from "../core/clock.js";
 import { eachWithProgress } from "../core/progress.js";
 import type { Db, Tx } from "../db/client.js";
 import { lockCustomer } from "../db/queries.js";
-import { customers, listings, type Plan, searches } from "../db/schema.js";
+import { customers, listings, searches } from "../db/schema.js";
 import { systemRun } from "../db/scope.js";
 import type { IngestResult } from "../events/router.js";
 import { type InboundEvent, MOST_FOUND_ITEMS, type SearchFound } from "../events/types.js";
@@ -409,9 +410,12 @@ export class SearchCheck {
     return pass;
   }
 
-  /** The times of a buyer's plan, read at this moment. */
-  private allowed(plan: Plan): Entitlements {
-    return entitlementsFor(plan, this.deps.settings);
+  /**
+   * What a buyer's plan allows, read at this moment in this transaction: the stored plan, a live
+   * grant and a live Buying Pass (src/billing/standing.ts).
+   */
+  private allowed(tx: Tx, customerId: string): Promise<Entitlements> {
+    return entitlementsIn(tx, customerId, this.deps.settings);
   }
 
   /**
@@ -423,7 +427,11 @@ export class SearchCheck {
     const now = this.deps.clock.now();
     return systemRun(this.deps.db, async (tx) => {
       const fresh = await tx
-        .select({ id: searches.id, plan: customers.plan, timezone: customers.timezone })
+        .select({
+          id: searches.id,
+          customerId: searches.customerId,
+          timezone: customers.timezone,
+        })
         .from(searches)
         .innerJoin(customers, eq(customers.id, searches.customerId))
         .where(and(eq(searches.status, "active"), isNull(searches.nextCheckAt)))
@@ -431,7 +439,7 @@ export class SearchCheck {
       let scheduled = 0;
       for (const search of fresh) {
         const next = nextCheckAt(now, {
-          times: this.allowed(search.plan).checkTimes,
+          times: (await this.allowed(tx, search.customerId)).checkTimes,
           timezone: search.timezone,
           searchId: search.id,
         });
@@ -544,7 +552,7 @@ export class SearchCheck {
       if (!buyer || buyer.closingAt) {
         return "lost";
       }
-      const allowed = this.allowed(buyer.plan);
+      const allowed = await this.allowed(tx, due.row.customerId);
       const next = nextCheckAt(now, {
         times: allowed.checkTimes,
         timezone: buyer.timezone,
@@ -869,7 +877,6 @@ export class SearchCheck {
       const [buyer] = await tx
         .select({
           unaskedOffAt: customers.unaskedOffAt,
-          plan: customers.plan,
           closingAt: customers.closingAt,
         })
         .from(customers)
@@ -908,8 +915,8 @@ export class SearchCheck {
       // After the fresh cars are stored, so that they take the answer too. Only rows with no
       // answer are written: one stored is never replaced.
       // And only for a buyer whose plan, read here in the write, still has red flags: one who
-      // left Plus while the provider was asked keeps no answer looked up for them.
-      if (buyer && this.allowed(buyer.plan).redFlags) {
+      // stopped paying while the provider was asked keeps no answer looked up for them.
+      if (buyer && (await this.allowed(tx, search.customerId)).redFlags) {
         for (const { group, answer } of asked.recalls.values()) {
           await recordRecalls(tx, search.id, group, answer);
         }

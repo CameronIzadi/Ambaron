@@ -1,33 +1,23 @@
-// The tools for the buyer's plan: upgrade_to_plus and manage_plan. docs/billing.md is the
-// contract.
+// The tool for the buyer's plan: manage_plan. docs/billing.md is the contract.
 //
-// Both are for a run the buyer's own message started (trust ["customer"]), and neither is
-// marked `acts`: each texts the buyer a link and reaches nobody else. upgrade_to_plus's link
-// is a checkout, made by code and sealed before this file sees it; manage_plan's is a sign-in
-// link to the buyer's account page, made, sealed and written into its text by the account
-// service (src/account/service.ts) before this file sees the text. The outbox puts either into
-// the text at send time, so the address never reaches a tool's output, the trace or the model
-// (rule 5). Nothing here imports the code of src/agent/tools.ts, only its types.
+// It is for a run the buyer's own message started (trust ["customer"]), and is not marked `acts`:
+// it texts the buyer a link and reaches nobody else. The link is a sign-in link to the buyer's
+// account page, made, sealed and written into its text by the account service
+// (src/account/service.ts) before this file sees the text. The outbox puts it into the text at
+// send time, so the address never reaches a tool's output, the trace or the model (rule 5).
+// upgrade_to_plus, which texted a checkout for Plus, was removed with Plus on 2026-12-06: a plan
+// is bought on the account page only. Nothing here imports the code of src/agent/tools.ts, only
+// its types.
 
 import { z } from "zod";
 import type { ActionRow } from "../actions/outbox.js";
 import type { TextStatus, ToolContext, ToolDef, ToolKit, ToolOutput } from "../agent/tools.js";
-import type { Tx } from "../db/client.js";
 import { threadHasOurText } from "../db/queries.js";
-import { customers, type Plan } from "../db/schema.js";
 // managePlanKey is shared with the whole-message command, so it is made in one place.
 import { accountLinkHeld, managePlanKey, refreshOrGoOn } from "./allowance.js";
-import {
-  MANAGE_PLAN_LIMIT_TEXT,
-  NO_PLAN_TO_MANAGE_TEXT,
-  PLAN_LINK,
-  upgradeText,
-} from "./wording.js";
-
-async function planOf(tx: Tx): Promise<Plan> {
-  const [customer] = await tx.select({ plan: customers.plan }).from(customers).limit(1);
-  return customer?.plan === "plus" ? "plus" : "free";
-}
+import type { CreditRedeemed } from "./pass-credit.js";
+import { planName } from "./plan-names.js";
+import { MANAGE_PLAN_LIMIT_TEXT, NO_PLAN_TO_MANAGE_TEXT } from "./wording.js";
 
 /**
  * The backstop for a plan tool called before Ambaron's first text (the first-message note asks
@@ -63,73 +53,18 @@ export function reportSent(status: TextStatus): ToolOutput {
   }
 }
 
-/**
- * Why no text about the plan can go out in this run, if there is a reason. Asked before a key
- * is taken, by manage_plan directly and by every path that makes a checkout through `whyNoLink`.
- */
+/** Why no text about the plan can go out in this run, if there is a reason. */
 function whyNoPlanText(ctx: ToolContext, kit: ToolKit): ToolOutput | undefined {
   if (!ctx.plans?.connected) {
     return {
       ok: false,
-      error: "payments are not connected, so Plus cannot be bought or changed yet. Tell the buyer.",
+      error: "payments are not connected, so a plan cannot be changed yet. Tell the buyer.",
     };
   }
   if (!kit.mayText(ctx)) {
     return { ok: false, error: "no more texts can go to the buyer in this run. Stop here." };
   }
   return undefined;
-}
-
-/**
- * Why no checkout link can be texted in this run, if there is a reason: upgrade_to_plus asks it,
- * and compare_cars before it texts a free buyer the Plus offer. Never asked by manage_plan, which
- * is how a buyer whose payment failed reaches the page that changes the card or cancels. One
- * whose subscription Stripe stopped retrying (unpaid) is stored Free while it may still be
- * collected, so no second subscription is sold beside the first (docs/billing.md, rule 11); one
- * whose payment Stripe is retrying (past_due) is stored Plus, and is refused as Plus.
- */
-export async function whyNoLink(ctx: ToolContext, kit: ToolKit): Promise<ToolOutput | undefined> {
-  const refused = whyNoPlanText(ctx, kit);
-  if (refused) {
-    return refused;
-  }
-  if (await ctx.plans?.overdue(ctx.scope.customerId)) {
-    return {
-      ok: false,
-      error:
-        "the buyer has a Plus subscription whose payment is overdue, so no new one is sold. Use manage_plan: on their account page they can change the card or cancel it.",
-    };
-  }
-  return undefined;
-}
-
-/**
- * Texts the buyer one fixed text with a sealed link. A second try of the event finds the text
- * by its key and only sends it, so no second link is asked for.
- */
-async function textLink(
-  ctx: ToolContext,
-  kit: ToolKit,
-  key: string,
-  body: string,
-  sealedLink: () => Promise<string | undefined>,
-): Promise<ToolOutput> {
-  const earlier = await ctx.scope.run((tx) => ctx.outbox.findByKey(tx, key));
-  if (earlier) {
-    return reportSent(await kit.dispatchText(ctx, earlier));
-  }
-  const sealed = await sealedLink();
-  if (!sealed) {
-    return {
-      ok: false,
-      error:
-        "no payment account is on record for the buyer, so the page cannot be made. Tell the buyer.",
-    };
-  }
-  const { action } = await ctx.scope.run((tx) =>
-    kit.recordText(ctx, tx, key, body, { sealed: { [PLAN_LINK]: sealed } }),
-  );
-  return reportSent(await kit.dispatchText(ctx, action));
 }
 
 /**
@@ -145,7 +80,7 @@ async function textNoPlan(ctx: ToolContext, kit: ToolKit, key: string): Promise<
 }
 
 /**
- * Texts the buyer a sign-in link to their account page, where Plus is managed, once the
+ * Texts the buyer a sign-in link to their account page, where a plan is managed, once the
  * provider has been asked for the plan. The account service makes the link and records its
  * text under this key; a second call or a second try of the event finds that text, or the
  * limit's words recorded under the same key, and only sends it, so no second link is made. The
@@ -218,55 +153,13 @@ function reportManagePlan(action: ActionRow, status: TextStatus): ToolOutput {
   }
 }
 
-/** The tools for the buyer's plan. */
+/** The tool for the buyer's plan. */
 // biome-ignore lint/suspicious/noExplicitAny: the registry holds tools with different argument types.
 export function billingTools(kit: ToolKit): ToolDef<any>[] {
-  const upgradeToPlus: ToolDef<Record<string, never>> = {
-    name: "upgrade_to_plus",
-    description:
-      "Text the buyer the link to pay for Plus, with its price, in words code writes. Use when the buyer asks for Plus, for more messages, or for more searches or checks than their plan allows.",
-    args: z.strictObject({}),
-    trust: ["customer"],
-    label: "plan",
-    async run(ctx) {
-      const refused = await whyNoLink(ctx, kit);
-      if (refused) {
-        return refused;
-      }
-      const settings = ctx.planSettings;
-      if (!settings) {
-        // The text states the price and the limits, and they come from the settings alone.
-        return {
-          ok: false,
-          error:
-            "the plan's settings are not known in this run, so Plus cannot be offered. Tell the buyer.",
-        };
-      }
-      const state = await ctx.scope.run(async (tx) => ({
-        plan: await planOf(tx),
-        linkable: await threadHasOurText(tx, ctx.conversationId),
-      }));
-      if (state.plan === "plus") {
-        return {
-          ok: false,
-          error: "the buyer is already on Plus. To change the card or cancel, use manage_plan.",
-        };
-      }
-      if (!state.linkable) {
-        return LINK_REPLY_FIRST;
-      }
-      const key = ctx.nextKey("upgrade_to_plus");
-      const plans = ctx.plans;
-      return textLink(ctx, kit, key, upgradeText(settings), async () =>
-        plans?.sealedCheckout(ctx.scope.customerId, key),
-      );
-    },
-  };
-
   const managePlan: ToolDef<Record<string, never>> = {
     name: "manage_plan",
     description:
-      "Text the buyer a sign-in link to their account page on the Ambaron website, where they can cancel Plus, keep it after cancelling, or change their card. Use when the buyer asks to cancel Plus, to keep it after cancelling, or to change their card.",
+      "Text the buyer a sign-in link to their account page on the Ambaron website, where they can cancel their plan, keep it after cancelling, or change their card. Use when the buyer asks to cancel their plan, to keep it after cancelling, or to change their card.",
     args: z.strictObject({}),
     trust: ["customer"],
     label: "plan",
@@ -293,5 +186,67 @@ export function billingTools(kit: ToolKit): ToolDef<any>[] {
     },
   };
 
-  return [upgradeToPlus, managePlan];
+  // The Buying Pass's free quarter (docs/billing.md, "The free quarter with a Buying Pass"). The
+  // model proposes; code checks the credit and writes the grant or asks the provider for the
+  // balance credit, and the model is told what happened, in notes it tells the buyer in its own
+  // words. Nothing is texted by the tool itself.
+  const redeemFreeQuarter: ToolDef<Record<string, never>> = {
+    name: "redeem_free_quarter",
+    description: `Start the free quarter of ${planName("owner_small")} that comes with the buyer's Buying Pass. Use only when the buyer asks to start it or to use it. Code checks whether they have one to start.`,
+    args: z.strictObject({}),
+    trust: ["customer"],
+    label: "plan",
+    async run(ctx) {
+      const redeem = ctx.plans?.redeemCredit;
+      if (!redeem) {
+        return { ok: false, error: "the free quarter cannot be started here. Tell the buyer." };
+      }
+      return reportRedeemed(await redeem(ctx.scope.customerId));
+    },
+  };
+
+  return [managePlan, redeemFreeQuarter];
+}
+
+/** What the model is told after redeem_free_quarter, by how the redeem ended. */
+export function reportRedeemed(result: CreditRedeemed): ToolOutput {
+  switch (result.kind) {
+    case "granted":
+      return {
+        ok: true,
+        status: "started",
+        until: result.endsAt.toISOString(),
+        note: `The buyer's free quarter of ${planName("owner_small")} is on until the time given. Tell them it is started and until when, as a day.`,
+      };
+    case "credited":
+      return {
+        ok: true,
+        status: "credited",
+        note: `The buyer already pays for a plan, so the free quarter was put on their account as $${(result.cents / 100).toFixed(0)} off their next payment. Tell them so.`,
+      };
+    case "none":
+      return {
+        ok: false,
+        status: "none",
+        note: "The buyer has no free quarter to start: it was already used, it lapsed, or their Buying Pass was refunded. Tell them so, without guessing which.",
+      };
+    case "plan_ending":
+      return {
+        ok: false,
+        status: "plan_ending",
+        note: "The buyer's paid plan is set to end, so the free quarter was not used. It can be started once the plan has ended, or after they keep their plan on the account page. Tell them so.",
+      };
+    case "not_reached":
+      return {
+        ok: false,
+        status: "not_reached",
+        note: "The free quarter could not be started just now, and nothing was changed. Tell the buyer to try again from their account page later.",
+      };
+    default:
+      return {
+        ok: false,
+        status: "not_confirmed",
+        note: "Starting the free quarter could not be confirmed. Do not call this again in this run. Tell the buyer it will show on their account page once it is confirmed.",
+      };
+  }
 }

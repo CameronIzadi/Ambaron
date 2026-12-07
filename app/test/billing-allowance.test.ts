@@ -14,26 +14,25 @@ import {
   WholeMessageCommands,
   wholeMessage,
 } from "../src/billing/allowance.js";
+import { entitlementsFor } from "../src/billing/entitlements.js";
 import { monthStartOnClock, textsRunSince } from "../src/billing/meter.js";
 import type { FakePayments } from "../src/billing/payments.js";
 import type { PlanLinks } from "../src/billing/types.js";
 import {
-  allowanceNoticeFree,
   MANAGE_PLAN_LIMIT_TEXT,
   MANAGE_PLAN_TEXT,
   NO_PLAN_TO_MANAGE_TEXT,
   PAST_GRACE_FREE,
   PAST_GRACE_LINES,
-  PAST_GRACE_NO_LINK,
-  PAST_GRACE_PLUS,
+  PAST_GRACE_PAID,
   PAST_GRACE_STOP,
-  upgradeText,
 } from "../src/billing/wording.js";
 import type { Database } from "../src/db/client.js";
 import {
   customers,
   events,
   messages,
+  type Plan,
   runSteps,
   runs,
   searches,
@@ -103,7 +102,6 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const LINK = secretPlaceholder("plan_link");
 const SIGNIN_LINK = secretPlaceholder("signin_link");
 
 /** The tokens of the sign-in links texted to one number, oldest first. */
@@ -132,8 +130,8 @@ async function linksMadeFor(h: Harness, phone: string): Promise<number> {
     tx.$count(signinLinks, eq(signinLinks.customerId, customerId)),
   );
 }
-/** Three texts a month and two of grace, so that a test does not need thirty-five texts. */
-const SMALL = { TEXTS_PER_MONTH_FREE: "3", TEXTS_GRACE_FREE: "2" };
+/** Three texts a month and two of grace, so that a test does not need a hundred and seventy texts. */
+const SMALL = { TEXTS_PER_MONTH_PAID: "3", TEXTS_GRACE_PAID: "2" };
 const DAY_MINUTES = 24 * 60;
 
 function fake(h: Harness): FakePayments {
@@ -141,15 +139,6 @@ function fake(h: Harness): FakePayments {
     throw new Error("the harness should have the stand-in payment provider");
   }
   return h.ambaron.fakePayments;
-}
-
-/** A fixed text as the buyer receives it: the latest checkout's address in place of the link. */
-function withLink(h: Harness, body: string, checkout = -1): string {
-  const url = fake(h).checkouts.at(checkout)?.url;
-  if (!url) {
-    throw new Error("no checkout was made");
-  }
-  return body.replace(LINK, url);
 }
 
 /** Texts from one buyer, one after another, the first of which makes them a customer. */
@@ -165,10 +154,11 @@ async function texts(h: Harness, phone: string, bodies: string[]): Promise<void>
 const numbered = (from: number, to: number) =>
   Array.from({ length: to - from + 1 }, (_, at) => `text ${from + at}`);
 
-async function setPlus(h: Harness, phone: string): Promise<void> {
+/** Stores a paid plan for the buyer, as a verified delivery from the provider would. */
+async function setPaid(h: Harness, phone: string, plan: Plan = "owner_small"): Promise<void> {
   const { customerId } = await h.scopeFor(phone);
   await systemRun(h.ambaron.db, (tx) =>
-    tx.update(customers).set({ plan: "plus" }).where(eq(customers.id, customerId)),
+    tx.update(customers).set({ plan }).where(eq(customers.id, customerId)),
   );
 }
 
@@ -177,21 +167,21 @@ async function runCount(h: Harness, phone: string): Promise<number> {
   return (await scope.run((tx) => tx.select({ id: runs.id }).from(runs))).length;
 }
 
-describe("the allowance on the free plan, as the contract sets it", () => {
-  it("answers the thirtieth text and adds the notice with the Plus link once, just before the answer", async () => {
+describe("the allowance, as the contract sets it", () => {
+  it("gives every buyer who texts the same allowance and grace, the paid plan's, by default", () => {
     const h = harness(database, { script: replyOnce("ok") });
+    const free = entitlementsFor("free", h.ambaron.config);
+    const paid = entitlementsFor("owner_small", h.ambaron.config);
+    expect([free.textsPerMonth, free.textsGrace]).toEqual([150, 20]);
+    expect([paid.textsPerMonth, paid.textsGrace]).toEqual([150, 20]);
+  });
+
+  it("answers the text that reaches the allowance and every text of the grace with nothing added, and makes no checkout", async () => {
+    const h = harness(database, { script: replyOnce("ok"), settings: SMALL });
     const phone = newPhone();
-    await texts(h, phone, numbered(1, 29));
-    expect(h.messaging.bodies(phone)).toEqual(Array(29).fill("ok"));
-    await texts(h, phone, ["text 30"]);
-    expect(h.messaging.bodies(phone).slice(29)).toEqual([
-      withLink(h, allowanceNoticeFree(h.ambaron.config)),
-      "ok",
-    ]);
-    await texts(h, phone, ["text 31", "text 32"]);
-    expect(h.messaging.bodies(phone).slice(31)).toEqual(["ok", "ok"]);
-    expect(fake(h).checkouts).toHaveLength(1);
-    expect(fake(h).checkouts[0]?.customerRef).toBe((await h.scopeFor(phone)).customerId);
+    await texts(h, phone, numbered(1, 5));
+    expect(h.messaging.bodies(phone)).toEqual(["ok", "ok", "ok", "ok", "ok"]);
+    expect(fake(h).checkouts).toEqual([]);
   });
 });
 
@@ -200,24 +190,22 @@ describe("the allowance, its grace and past it", () => {
     const h = harness(database, { script: replyOnce("ok"), settings: SMALL });
     const phone = newPhone();
     await texts(h, phone, numbered(1, 5));
-    const notice = withLink(h, allowanceNoticeFree(h.ambaron.config));
-    expect(h.messaging.bodies(phone)).toEqual(["ok", "ok", notice, "ok", "ok", "ok"]);
+    expect(h.messaging.bodies(phone)).toEqual(["ok", "ok", "ok", "ok", "ok"]);
     const asked = h.model.requests.length;
     const ran = await runCount(h, phone);
 
     await texts(h, phone, ["text 6"]);
     expect(h.model.requests).toHaveLength(asked);
     expect(await runCount(h, phone)).toBe(ran);
-    const line = withLink(h, PAST_GRACE_FREE);
-    expect(h.messaging.bodies(phone).slice(6)).toEqual([line]);
+    expect(h.messaging.bodies(phone).slice(5)).toEqual([PAST_GRACE_FREE]);
 
     // Inside the 24 hours: nothing at all, and still no model run.
     h.clock.advanceMinutes(DAY_MINUTES - 1);
     await texts(h, phone, ["text 7", "text 8"]);
-    expect(h.messaging.bodies(phone)).toHaveLength(7);
+    expect(h.messaging.bodies(phone)).toHaveLength(6);
     h.clock.advanceMinutes(2);
     await texts(h, phone, ["text 9"]);
-    expect(h.messaging.bodies(phone).slice(7)).toEqual([withLink(h, PAST_GRACE_FREE)]);
+    expect(h.messaging.bodies(phone).slice(6)).toEqual([PAST_GRACE_FREE]);
     expect(h.model.requests).toHaveLength(asked);
     expect(await runCount(h, phone)).toBe(ran);
 
@@ -242,7 +230,7 @@ describe("the allowance, its grace and past it", () => {
     expect(h.messaging.bodies(refused)).toHaveLength(sent);
     // Inside the 24 hours, and the line is sent: the one before it never reached the buyer.
     await texts(h, refused, ["text 7"]);
-    expect(h.messaging.bodies(refused).slice(sent)).toEqual([withLink(h, PAST_GRACE_FREE)]);
+    expect(h.messaging.bodies(refused).slice(sent)).toEqual([PAST_GRACE_FREE]);
     await texts(h, refused, ["text 8"]);
     expect(h.messaging.bodies(refused)).toHaveLength(sent + 1);
 
@@ -257,24 +245,20 @@ describe("the allowance, its grace and past it", () => {
     expect(h.messaging.bodies(unknown)).toHaveLength(before);
   });
 
-  it("keeps every link out of the stored messages, the trace and the model's context", async () => {
+  it("texts no link to a checkout and asks the provider for none, at the allowance or past it", async () => {
     const h = harness(database, { script: replyOnce("ok"), settings: SMALL });
     const phone = newPhone();
     await texts(h, phone, numbered(1, 6));
     const host = fake(h).host;
-    expect(fake(h).checkouts.length).toBeGreaterThan(0);
-    expect(h.messaging.bodies(phone).filter((body) => body.includes(host))).toHaveLength(2);
+    expect(fake(h).checkouts).toEqual([]);
+    expect(h.messaging.bodies(phone).filter((body) => body.includes(host))).toEqual([]);
     const scope = await h.scopeFor(phone);
     const stored = await scope.run((tx) =>
       tx.select({ body: messages.body }).from(messages).where(eq(messages.direction, "out")),
     );
-    expect(stored.map((row) => row.body)).toContain(allowanceNoticeFree(h.ambaron.config));
     expect(stored.map((row) => row.body)).toContain(PAST_GRACE_FREE);
     expect(JSON.stringify(stored)).not.toContain(host);
-    const steps = await scope.run((tx) => tx.select().from(runSteps));
-    expect(steps.length).toBeGreaterThan(0);
-    expect(JSON.stringify(steps)).not.toContain(host);
-    expect(everythingTheModelSaw(h.model)).not.toContain(host);
+    expect(JSON.stringify(stored)).not.toContain(secretPlaceholder("plan_link"));
     expect(everythingTheModelSaw(h.model)).not.toContain("cs_test_");
   });
 
@@ -294,7 +278,7 @@ describe("the allowance, its grace and past it", () => {
       expect(await scope.run((tx) => textsRunSince(tx, { since }))).toBe(5);
       // Past the grace: the buyer's last text got nothing at all.
       const sent = h.messaging.bodies(phone).length;
-      expect(h.messaging.bodies(phone).at(-1)).toBe(withLink(h, PAST_GRACE_FREE));
+      expect(h.messaging.bodies(phone).at(-1)).toBe(PAST_GRACE_FREE);
 
       // The stand-in lists its made-up cars when it is made; an hour past the check's overlap,
       // none is new to a search made now, so the car added next is the one the check finds.
@@ -322,38 +306,16 @@ describe("the allowance, its grace and past it", () => {
     }
   });
 
-  it("acts by itself on plus or upgrade as the whole message past the grace, and not on a longer message", async () => {
+  it("takes plus and upgrade past the grace as any other text: no offer, and nothing more inside the 24 hours", async () => {
     const h = harness(database, { script: replyOnce("ok"), settings: SMALL });
     const phone = newPhone();
-    await texts(h, phone, numbered(1, 6));
+    await texts(h, phone, numbered(1, 5));
     const asked = h.model.requests.length;
-    const sent = h.messaging.bodies(phone).length;
-    const checkouts = fake(h).checkouts.length;
-
-    // Not a command: inside the 24 hours, so nothing at all is sent for it.
-    await texts(h, phone, ["plus please, and a truck"]);
-    expect(h.messaging.bodies(phone)).toHaveLength(sent);
-    expect(fake(h).checkouts).toHaveLength(checkouts);
-
     await texts(h, phone, ["  PLUS "]);
-    expect(h.messaging.bodies(phone).slice(sent)).toEqual([
-      withLink(h, upgradeText(h.ambaron.config)),
-    ]);
-    await texts(h, phone, ["Upgrade"]);
-    expect(h.messaging.bodies(phone).slice(sent + 1)).toEqual([
-      withLink(h, upgradeText(h.ambaron.config)),
-    ]);
-    // One payable checkout for a buyer at a time (docs/billing.md): the one the allowance's notice
-    // made is still open, so both texts carry it and no new one is made.
-    expect(fake(h).checkouts).toHaveLength(checkouts);
+    expect(h.messaging.bodies(phone).slice(5)).toEqual([PAST_GRACE_FREE]);
+    await texts(h, phone, ["Upgrade", "plus"]);
+    expect(h.messaging.bodies(phone)).toHaveLength(6);
     expect(h.model.requests).toHaveLength(asked);
-  });
-
-  it("does not take plus as a command inside the allowance: the model answers it", async () => {
-    const h = harness(database, { script: replyOnce("ok"), settings: SMALL });
-    const phone = newPhone();
-    await texts(h, phone, ["hello", "plus"]);
-    expect(h.messaging.bodies(phone)).toEqual(["ok", "ok"]);
     expect(fake(h).checkouts).toEqual([]);
   });
 
@@ -361,22 +323,19 @@ describe("the allowance, its grace and past it", () => {
     const h = harness(database, { script: replyOnce("ok"), settings: SMALL });
     // The searches slice registers "pause", "resume" and "end my search" (src/searches/commands.ts),
     // and the account's deletion "delete my data" and "delete my account"
-    // (src/account/delete-command.ts).
+    // (src/account/delete-command.ts). No word sells a plan.
     expect(h.ambaron.commands.words()).toEqual([
       "billing",
       "cancel my plan",
-      "cancel my plus",
-      "cancel my plus subscription",
       "cancel my subscription",
-      "cancel plus",
+      "cancel plan",
       "delete my account",
       "delete my data",
       "end my search",
+      "manage my plan",
       "manage plan",
       "pause",
-      "plus",
       "resume",
-      "upgrade",
     ]);
     expect(() => h.ambaron.commands.register(" Pause", async () => "done")).toThrow(
       'the command "pause" is registered already',
@@ -389,7 +348,7 @@ describe("the allowance, its grace and past it", () => {
     expect(h.messaging.bodies(phone)).not.toContain(NO_SEARCH_TO_PAUSE);
 
     await texts(h, phone, ["pause please, and also find me a truck"]);
-    expect(h.messaging.bodies(phone).slice(sent)).toEqual([withLink(h, PAST_GRACE_FREE)]);
+    expect(h.messaging.bodies(phone).slice(sent)).toEqual([PAST_GRACE_FREE]);
     await texts(h, phone, ["Pause", "end my search ", "RESUME"]);
     // Each command answered in its own fixed words, and the past-the-grace line is not sent again.
     expect(h.messaging.bodies(phone).slice(sent + 1)).toEqual([
@@ -400,28 +359,29 @@ describe("the allowance, its grace and past it", () => {
     expect(h.model.requests).toHaveLength(asked);
   });
 
-  it("gives a Plus buyer an allowance and grace too, with its own line that offers no link", async () => {
-    const h = harness(database, {
-      script: replyOnce("ok"),
-      settings: { TEXTS_PER_MONTH_PLUS: "2", TEXTS_GRACE_PLUS: "1" },
-    });
-    const phone = newPhone();
-    await texts(h, phone, ["hello"]);
-    await setPlus(h, phone);
-    await texts(h, phone, ["text 2", "text 3"]);
-    expect(h.messaging.bodies(phone)).toEqual(["ok", "ok", "ok"]);
-    const asked = h.model.requests.length;
-    // "plus" from a buyer who has it is any other text past the grace.
-    await texts(h, phone, ["plus", "text 5"]);
-    expect(h.messaging.bodies(phone).slice(3)).toEqual([PAST_GRACE_PLUS]);
-    expect(h.model.requests).toHaveLength(asked);
-    expect(fake(h).checkouts).toEqual([]);
+  it("gives a buyer on each paid plan the allowance and grace too, with the line that names manage plan", async () => {
+    for (const plan of ["owner_small", "owner_household", "fleet"] as const) {
+      const h = harness(database, {
+        script: replyOnce("ok"),
+        settings: { TEXTS_PER_MONTH_PAID: "2", TEXTS_GRACE_PAID: "1" },
+      });
+      const phone = newPhone();
+      await texts(h, phone, ["hello"]);
+      await setPaid(h, phone, plan);
+      await texts(h, phone, ["text 2", "text 3"]);
+      expect(h.messaging.bodies(phone), plan).toEqual(["ok", "ok", "ok"]);
+      const asked = h.model.requests.length;
+      await texts(h, phone, ["plus", "text 5"]);
+      expect(h.messaging.bodies(phone).slice(3), plan).toEqual([PAST_GRACE_PAID]);
+      expect(h.model.requests).toHaveLength(asked);
+      expect(fake(h).checkouts).toEqual([]);
+    }
   });
 
   it("turns the month on the buyer's own clock", async () => {
     const h = harness(database, {
       script: replyOnce("ok"),
-      settings: { TEXTS_PER_MONTH_FREE: "2", TEXTS_GRACE_FREE: "0" },
+      settings: { TEXTS_PER_MONTH_PAID: "2", TEXTS_GRACE_PAID: "0" },
     });
     // From 13 November 15:00 to 30 November 10:00, UTC: 23:00 that day in Auckland.
     h.clock.advanceMinutes(16 * DAY_MINUTES + 19 * 60);
@@ -442,10 +402,7 @@ describe("the allowance, its grace and past it", () => {
     h.clock.advanceMinutes(90);
     await texts(h, newYork, ["text 3"]);
     await texts(h, auckland, ["text 3"]);
-    // Each buyer's own checkout: one payable checkout for each, so not merely the latest made.
-    const { customerId: newYorkId } = await h.scopeFor(newYork);
-    const ownUrl = fake(h).checkouts.find((made) => made.customerRef === newYorkId)?.url ?? "";
-    expect(h.messaging.bodies(newYork).at(-1)).toBe(PAST_GRACE_FREE.replace(LINK, ownUrl));
+    expect(h.messaging.bodies(newYork).at(-1)).toBe(PAST_GRACE_FREE);
     expect(h.messaging.bodies(auckland).at(-1)).toBe("ok");
     expect(h.messaging.bodies(auckland).filter((body) => body === "ok")).toHaveLength(3);
   });
@@ -472,111 +429,45 @@ describe("the allowance, its grace and past it", () => {
     h = harness(database, { script: replyOnce("ok"), settings: SMALL, gates: [twice] });
     const phone = newPhone();
     await texts(h, phone, numbered(1, 6));
-    expect(h.messaging.bodies(phone)).toEqual([
-      "ok",
-      "ok",
-      withLink(h, allowanceNoticeFree(h.ambaron.config), 0),
-      "ok",
-      "ok",
-      "ok",
-      withLink(h, PAST_GRACE_FREE, 0),
-    ]);
-    await texts(h, phone, ["plus"]);
-    expect(h.messaging.bodies(phone).slice(7)).toEqual([
-      withLink(h, upgradeText(h.ambaron.config)),
-    ]);
-    // One checkout, however often the gate was asked: each text with a link carries the buyer's one
-    // payable checkout while it is open.
-    expect(fake(h).checkouts).toHaveLength(1);
-  });
-
-  it("leaves the notice for the next text when no link can be made, and sends the line without one past the grace", async () => {
-    const h = harness(database, { script: replyOnce("ok"), settings: SMALL });
-    const phone = newPhone();
-    await texts(h, phone, ["text 1", "text 2"]);
-    fake(h).failing = true;
-    await texts(h, phone, ["text 3"]);
-    expect(h.messaging.bodies(phone)).toEqual(["ok", "ok", "ok"]);
-    fake(h).failing = false;
-    await texts(h, phone, ["text 4", "text 5"]);
-    expect(h.messaging.bodies(phone).slice(3)).toEqual([
-      withLink(h, allowanceNoticeFree(h.ambaron.config)),
-      "ok",
-      "ok",
-    ]);
-    fake(h).failing = true;
-    await texts(h, phone, ["text 6"]);
-    expect(h.messaging.bodies(phone).at(-1)).toBe(PAST_GRACE_NO_LINK);
-  });
-
-  it("takes a stored status that cannot be read as no link: the text is answered at the allowance, and past the grace gets the line without one", async () => {
-    const h = harness(database, { script: replyOnce("ok"), settings: SMALL });
-    const phone = newPhone();
-    await texts(h, phone, ["text 1", "text 2"]);
-    const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const overdue = vi
-      .spyOn(h.ambaron.plans, "overdue")
-      .mockRejectedValue(new Error("the database failed"));
-    const sealed = vi.spyOn(h.ambaron.plans, "sealedCheckout");
-    // The text that reaches the allowance: answered, with no notice, and the turn not failed.
-    await texts(h, phone, ["text 3"]);
-    expect(h.messaging.bodies(phone)).toEqual(["ok", "ok", "ok"]);
-    await texts(h, phone, ["text 4", "text 5"]);
-    // Past the grace: the line without a link.
-    await texts(h, phone, ["text 6"]);
-    expect(h.messaging.bodies(phone).at(-1)).toBe(PAST_GRACE_NO_LINK);
-    expect(overdue).toHaveBeenCalled();
-    expect(sealed).not.toHaveBeenCalled();
+    expect(h.messaging.bodies(phone)).toEqual(["ok", "ok", "ok", "ok", "ok", PAST_GRACE_FREE]);
     expect(fake(h).checkouts).toEqual([]);
-    expect(warned.mock.calls.map((call) => String(call[0]))).toContain(
-      "billing: no Plus link could be made for a fixed text (Error)",
-    );
   });
 
-  it("treats a buyer whose payment Stripe is retrying as Plus: no free notice, the Plus line past the grace, and no checkout by plus or upgrade", async () => {
+  it("treats a buyer whose payment Stripe is retrying as on the plan: the paid line past the grace", async () => {
     const h = harness(database, {
       script: replyOnce("ok"),
-      settings: { TEXTS_PER_MONTH_PLUS: "2", TEXTS_GRACE_PLUS: "1" },
+      settings: { TEXTS_PER_MONTH_PAID: "2", TEXTS_GRACE_PAID: "1" },
     });
     const phone = newPhone();
     await texts(h, phone, ["hello"]);
     const { customerId } = await h.scopeFor(phone);
     const cus = await h.ambaron.billing.providerCustomerFor(customerId);
     fake(h).present.set(cus, {
-      plan: "plus",
+      plan: "owner_small",
       providerSubscriptionId: "sub_retry1",
       status: "active",
     });
     expect(await h.ambaron.billing.refresh(customerId)).toBe(true);
     fake(h).present.set(cus, {
-      plan: "plus",
+      plan: "owner_small",
       providerSubscriptionId: "sub_retry1",
       status: "past_due",
     });
     expect(await h.ambaron.billing.refresh(customerId)).toBe(true);
-    expect(await h.ambaron.plans.overdue(customerId)).toBe(false);
     const sent = h.messaging.bodies(phone).length;
-    const sealed = vi.spyOn(h.ambaron.plans, "sealedCheckout");
 
-    // Inside the allowance and its grace "plus" and "upgrade" reach the model, as any Plus buyer's.
-    await texts(h, phone, ["plus", "upgrade"]);
+    await texts(h, phone, ["text 2", "text 3"]);
     expect(h.messaging.bodies(phone).slice(sent)).toEqual(["ok", "ok"]);
-    // Past the grace: Plus's own line, which names "manage plan", and no free notice anywhere.
+    // Past the grace: the paid plan's own line, which names "manage plan".
     await texts(h, phone, ["text 4"]);
-    expect(h.messaging.bodies(phone).at(-1)).toBe(PAST_GRACE_PLUS);
-    const asked = h.model.requests.length;
-    await texts(h, phone, ["plus", "upgrade"]);
-    expect(h.messaging.bodies(phone).slice(sent)).toEqual(["ok", "ok", PAST_GRACE_PLUS]);
-    expect(h.model.requests).toHaveLength(asked);
+    expect(h.messaging.bodies(phone).at(-1)).toBe(PAST_GRACE_PAID);
     for (const body of h.messaging.bodies(phone)) {
-      expect(body).not.toBe(allowanceNoticeFree(h.ambaron.config));
       expect(body).not.toContain(fake(h).host);
     }
-    expect(sealed).not.toHaveBeenCalled();
     expect(fake(h).checkouts).toEqual([]);
   });
 
-  it("sells no Plus beside a subscription Stripe stopped retrying: the notice waits, plus is any other text, and no checkout is made", async () => {
+  it("gives a buyer whose subscription Stripe stopped retrying the free line, and manage plan still reaches the page", async () => {
     const h = harness(database, { script: replyOnce("ok"), settings: SMALL });
     const phone = newPhone();
     await texts(h, phone, ["text 1", "text 2"]);
@@ -588,19 +479,12 @@ describe("the allowance, its grace and past it", () => {
       status: "unpaid",
     });
     expect(await h.ambaron.billing.refresh(customerId)).toBe(true);
-    const sealed = vi.spyOn(h.ambaron.plans, "sealedCheckout");
 
-    // The text that reaches the allowance: answered, with no notice and no link.
     await texts(h, phone, ["text 3", "text 4", "text 5"]);
     expect(h.messaging.bodies(phone)).toEqual(["ok", "ok", "ok", "ok", "ok"]);
-    // Past the grace: the line without a link.
+    // Past the grace: the line that offers nothing.
     await texts(h, phone, ["text 6"]);
-    expect(h.messaging.bodies(phone).at(-1)).toBe(PAST_GRACE_NO_LINK);
-    // "plus" is handed back, and inside the 24 hours nothing more is sent for it.
-    const sent = h.messaging.bodies(phone).length;
-    await texts(h, phone, ["plus", "upgrade"]);
-    expect(h.messaging.bodies(phone)).toHaveLength(sent);
-    expect(sealed).not.toHaveBeenCalled();
+    expect(h.messaging.bodies(phone).at(-1)).toBe(PAST_GRACE_FREE);
     expect(fake(h).checkouts).toEqual([]);
 
     // "manage plan" still texts the page that changes the card or cancels.
@@ -609,14 +493,10 @@ describe("the allowance, its grace and past it", () => {
     expect(fake(h).checkouts).toEqual([]);
   });
 
-  it("sends no link and offers nothing that cannot be given when payments are off", async () => {
+  it("offers nothing that cannot be given when payments are off", async () => {
     const off: PlanLinks = {
       connected: false,
-      sealedCheckout: async () => {
-        throw new Error("payments are off");
-      },
       hasProviderCustomer: async () => false,
-      overdue: async () => false,
       refresh: async () => false,
       accountLink: async () => {
         throw new Error("payments are off, so no link is asked for");
@@ -647,13 +527,13 @@ describe("the allowance, its grace and past it", () => {
     h = harness(database, { script: replyOnce("ok"), settings: SMALL, gates: [gate] });
     const phone = newPhone();
     await texts(h, phone, numbered(1, 6));
-    expect(h.messaging.bodies(phone)).toEqual(["ok", "ok", "ok", "ok", "ok", PAST_GRACE_NO_LINK]);
+    expect(h.messaging.bodies(phone)).toEqual(["ok", "ok", "ok", "ok", "ok", PAST_GRACE_FREE]);
     // Found again by its words inside the 24 hours, so nothing more.
     await texts(h, phone, ["text 7"]);
     expect(h.messaging.bodies(phone)).toHaveLength(6);
     h.clock.advanceMinutes(DAY_MINUTES + 1);
     await texts(h, phone, ["plus"]);
-    expect(h.messaging.bodies(phone).at(-1)).toBe(PAST_GRACE_NO_LINK);
+    expect(h.messaging.bodies(phone).at(-1)).toBe(PAST_GRACE_FREE);
     // "manage plan" is any other text while payments are off: inside the 24 hours, nothing.
     const sent = h.messaging.bodies(phone).length;
     await texts(h, phone, ["manage plan"]);
@@ -661,36 +541,33 @@ describe("the allowance, its grace and past it", () => {
     expect(await linksMadeFor(h, phone)).toBe(0);
   });
 
-  it("ends each past-the-grace line with the word that turns unasked texts off", () => {
+  it("ends each past-the-grace line with the word that turns unasked texts off, and names no plan", () => {
     expect(PAST_GRACE_STOP).toBe("Text STOP to stop the texts I send first.");
     expect(PAST_GRACE_FREE).toBe(
-      `I can answer again when the month turns, or right away on Plus: ${LINK} Your matches keep coming either way. Text STOP to stop the texts I send first.`,
-    );
-    expect(PAST_GRACE_NO_LINK).toBe(
       "You've reached this month's messages. Your matches keep coming, and I can answer again when the month turns. Text STOP to stop the texts I send first.",
     );
-    expect(PAST_GRACE_PLUS).toBe(
-      `You've reached this month's messages. Your matches keep coming, and I can answer again when the month turns. To change or cancel Plus, text "manage plan". Text STOP to stop the texts I send first.`,
+    expect(PAST_GRACE_PAID).toBe(
+      `You've reached this month's messages. Your matches keep coming, and I can answer again when the month turns. To change or cancel your plan, text "manage plan". Text STOP to stop the texts I send first.`,
     );
-    // The once-in-24-hours rule finds any of the three by these same words.
-    expect([...PAST_GRACE_LINES].sort()).toEqual(
-      [PAST_GRACE_FREE, PAST_GRACE_NO_LINK, PAST_GRACE_PLUS].sort(),
-    );
+    // The once-in-24-hours rule finds either by these same words.
+    expect([...PAST_GRACE_LINES].sort()).toEqual([PAST_GRACE_FREE, PAST_GRACE_PAID].sort());
     for (const line of PAST_GRACE_LINES) {
       expect(line.endsWith(` ${PAST_GRACE_STOP}`)).toBe(true);
+      expect(line).not.toMatch(/plus/i);
+      expect(line).not.toContain("{{");
     }
   });
 });
 
-describe("the way to the page that cancels Plus", () => {
-  /** A Plus buyer with a provider customer on record, as a verified delivery leaves them. */
-  async function plusOnRecord(h: Harness, phone: string): Promise<void> {
+describe("the way to the page that cancels a plan", () => {
+  /** A paying buyer with a provider customer on record, as a verified delivery leaves them. */
+  async function paidOnRecord(h: Harness, phone: string): Promise<void> {
     const { customerId } = await h.scopeFor(phone);
     const tail = randomUUID().replaceAll("-", "").slice(0, 16);
-    // Bound as before a checkout link, and Plus by the provider's present word.
+    // Bound as before a checkout, and on the plan by the provider's present word.
     const providerCustomerId = await h.ambaron.billing.providerCustomerFor(customerId);
     fake(h).present.set(providerCustomerId, {
-      plan: "plus",
+      plan: "owner_small",
       providerSubscriptionId: `sub_${tail}`,
       status: "active",
     });
@@ -735,14 +612,14 @@ describe("the way to the page that cancels Plus", () => {
     };
   }
 
-  it("is texted to a Plus buyer at any point in the month, inside the allowance and past the grace, with no model run, once the provider has been asked for the plan", async () => {
+  it("is texted to a paying buyer at any point in the month, inside the allowance and past the grace, with no model run, once the provider has been asked for the plan", async () => {
     const h = harness(database, {
       script: replyOnce("ok"),
-      settings: { TEXTS_PER_MONTH_PLUS: "2", TEXTS_GRACE_PLUS: "1" },
+      settings: { TEXTS_PER_MONTH_PAID: "2", TEXTS_GRACE_PAID: "1" },
     });
     const phone = newPhone();
     await texts(h, phone, ["hello"]);
-    await plusOnRecord(h, phone);
+    await paidOnRecord(h, phone);
     const { customerId } = await h.scopeFor(phone);
     const asked = h.model.requests.length;
     const sent = h.messaging.bodies(phone).length;
@@ -758,14 +635,14 @@ describe("the way to the page that cancels Plus", () => {
     );
     // Past the grace: the line names the words, and the words still work.
     await texts(h, phone, ["text 3", "text 4", "text 5"]);
-    expect(h.messaging.bodies(phone).at(-1)).toBe(PAST_GRACE_PLUS);
-    expect(PAST_GRACE_PLUS).toContain('To change or cancel Plus, text "manage plan".');
+    expect(h.messaging.bodies(phone).at(-1)).toBe(PAST_GRACE_PAID);
+    expect(PAST_GRACE_PAID).toContain('To change or cancel your plan, text "manage plan".');
     const askedBefore = h.model.requests.length;
     for (const words of [
       "MANAGE PLAN",
-      "cancel plus",
-      "Cancel my Plus",
-      "cancel my plus subscription ",
+      "manage my plan",
+      "Cancel Plan",
+      "cancel my subscription ",
       "cancel my plan",
       "billing",
     ]) {
@@ -788,15 +665,15 @@ describe("the way to the page that cancels Plus", () => {
     const providerCustomerId = await h.ambaron.billing.providerCustomerFor(customerId);
     const asked = h.model.requests.length;
     const seen = watch(h);
-    await texts(h, phone, ["cancel my plus"]);
+    await texts(h, phone, ["cancel my plan"]);
     expect(h.messaging.bodies(phone)).toEqual(["ok", withSignInLink(h, phone)]);
     expect(seen.refresh.mock.calls).toEqual([[customerId]]);
     expect(h.model.requests).toHaveLength(asked);
 
     // The provider still charges: the ask before the link puts the stored plan right, so the
-    // page the link opens shows Plus.
+    // page the link opens shows the plan.
     fake(h).present.set(providerCustomerId, {
-      plan: "plus",
+      plan: "owner_household",
       providerSubscriptionId: `sub_${randomUUID().replaceAll("-", "").slice(0, 16)}`,
       status: "active",
     });
@@ -806,7 +683,7 @@ describe("the way to the page that cancels Plus", () => {
     const [stored] = await systemRun(h.ambaron.db, (tx) =>
       tx.select({ plan: customers.plan }).from(customers).where(eq(customers.id, customerId)),
     );
-    expect(stored?.plan).toBe("plus");
+    expect(stored?.plan).toBe("owner_household");
     expect(h.messaging.bodies(phone).at(-1)).toBe(withSignInLink(h, phone));
   });
 
@@ -830,7 +707,7 @@ describe("the way to the page that cancels Plus", () => {
     ]);
   });
 
-  it("lets the words of a buyer with no provider customer on record, free or Plus, through to the model: they are a command only for a buyer who has paid", async () => {
+  it("lets the words of a buyer with no provider customer on record, free or paid, through to the model: they are a command only for a buyer who has paid", async () => {
     const h = harness(database, { script: replyOnce("ok"), settings: SMALL });
     const free = newPhone();
     await texts(h, free, ["hello"]);
@@ -841,7 +718,7 @@ describe("the way to the page that cancels Plus", () => {
     expect(h.model.requests).toHaveLength(asked + 1);
     const unrecorded = newPhone();
     await texts(h, unrecorded, ["hello"]);
-    await setPlus(h, unrecorded);
+    await setPaid(h, unrecorded);
     await texts(h, unrecorded, ["manage plan"]);
     expect(h.messaging.bodies(unrecorded)).toEqual(["ok", "ok"]);
     expect(h.model.requests).toHaveLength(asked + 3);
@@ -858,7 +735,7 @@ describe("the way to the page that cancels Plus", () => {
     const h = harness(database, { script: replyOnce("ok"), settings: SMALL });
     const phone = newPhone();
     await texts(h, phone, ["hello"]);
-    await plusOnRecord(h, phone);
+    await paidOnRecord(h, phone);
     const asked = h.model.requests.length;
     // The buyer's first text on SMS, where Ambaron has not texted yet.
     const result = await h.text(phone, "manage plan", { channel: "sms" });
@@ -873,7 +750,7 @@ describe("the way to the page that cancels Plus", () => {
     h = harness(database, { script: replyOnce("ok"), gates: [askedTwice(() => h)] });
     const phone = newPhone();
     await texts(h, phone, ["hello"]);
-    await plusOnRecord(h, phone);
+    await paidOnRecord(h, phone);
     await texts(h, phone, ["manage plan"]);
     expect(linkTokens(h, phone)).toHaveLength(1);
     expect(await linksMadeFor(h, phone)).toBe(1);
@@ -887,8 +764,8 @@ describe("the way to the page that cancels Plus", () => {
     h = harness(database, { script: replyOnce("ok"), gates: [askedTwice(() => h)] });
     const phone = newPhone();
     await texts(h, phone, ["hello"]);
-    await plusOnRecord(h, phone);
-    for (const words of ["manage plan", "billing", "cancel plus"]) {
+    await paidOnRecord(h, phone);
+    for (const words of ["manage plan", "billing", "cancel plan"]) {
       await texts(h, phone, [words]);
     }
     expect(linkTokens(h, phone)).toHaveLength(LINKS_PER_HOUR);
@@ -906,7 +783,7 @@ describe("the way to the page that cancels Plus", () => {
     const h = harness(database, { script: replyOnce("ok") });
     const phone = newPhone();
     await texts(h, phone, ["hello"]);
-    await plusOnRecord(h, phone);
+    await paidOnRecord(h, phone);
     const { customerId } = await h.scopeFor(phone);
     // The buyer's latest text, held by this worker: processing, at its attempt.
     const [event] = await systemRun(h.ambaron.db, (tx) =>
@@ -963,7 +840,7 @@ describe("the way to the page that cancels Plus", () => {
           body: "manage plan",
           createdAt: message.createdAt,
         },
-        plan: "plus",
+        plan: "owner_small",
       }),
     ).rejects.toBeInstanceOf(ClaimLost);
     expect(accountLink).not.toHaveBeenCalled();
@@ -975,7 +852,7 @@ describe("the way to the page that cancels Plus", () => {
     const h = harness(database, { script: replyOnce("ok") });
     const phone = newPhone();
     await texts(h, phone, ["hello"]);
-    await plusOnRecord(h, phone);
+    await paidOnRecord(h, phone);
     const { customerId } = await h.scopeFor(phone);
     await texts(h, phone, ["manage plan"]);
     const token = linkTokens(h, phone).at(-1) ?? "";

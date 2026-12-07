@@ -7,7 +7,7 @@ import type { ModelRequest } from "../src/agent/model.js";
 import { call } from "../src/agent/models/scripted.js";
 import { allowMessageToCustomer } from "../src/agent/policy.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
-import { actions, customers, events, listings, searches } from "../src/db/schema.js";
+import { actions, customers, events, listings, type Plan, searches } from "../src/db/schema.js";
 import { type Scope, systemRun } from "../src/db/scope.js";
 import { SearchFound } from "../src/events/types.js";
 import type { FakeListings } from "../src/listings/fake.js";
@@ -166,7 +166,7 @@ export async function runningSearch(
 }
 
 /** Sets the buyer's plan, as a verified delivery from the payment provider would. */
-export async function setPlan(h: Harness, scope: Scope, plan: "free" | "plus"): Promise<void> {
+export async function setPlan(h: Harness, scope: Scope, plan: Plan): Promise<void> {
   await systemRun(h.ambaron.db, (tx) =>
     tx.update(customers).set({ plan }).where(eq(customers.id, scope.customerId)),
   );

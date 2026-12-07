@@ -12,8 +12,6 @@
 // Every switch here ends in a `never` check, so a state added to the list and not given a meaning
 // is a type error, never a silent default.
 
-import type { Plan } from "../db/schema.js";
-
 /** Stripe's eight states of a subscription, the only words the adapters answer with. */
 export const SUBSCRIPTION_STATUSES = [
   "incomplete",
@@ -42,9 +40,10 @@ export type StoredStatus = BillingStatus | "unrecognised";
 /**
  * What the account page's plan block draws for a state, with payments connected and a provider
  * customer on record:
- * - "by_plan": as the stored plan says (Plus renewing or set to end; or Free with Get Plus);
- * - "retrying": Plus, whose last payment failed while Stripe retries it: the retry line, no
- *   renewal date, "Change card" and the cancel at once;
+ * - "by_plan": as the stored plan says (a paid plan renewing or set to end; or Free, with the
+ *   owner plan's prices while it is sold);
+ * - "retrying": the paid plan, whose last payment failed while Stripe retries it: the retry line,
+ *   no renewal date, "Change card" and the cancel at once;
  * - "stopped_retrying": Free, a payment Stripe has stopped retrying and may still be collected:
  *   the unpaid line, "Change card" and the cancel at once.
  */
@@ -52,27 +51,30 @@ export type PlanBlock = "by_plan" | "retrying" | "stopped_retrying";
 
 /** What one state means. */
 export interface StatusMeaning {
-  /** The plan the state gives. */
-  plan: Plan;
+  /**
+   * Whether the state gives the plan its price names (`PresentState.plan` in
+   * src/billing/payments.ts): true, the subscription's plan; false, free whatever it was for.
+   */
+  paid: boolean;
   /** What the account page draws for it. */
   block: PlanBlock;
   /**
-   * A second subscription must not be sold beside one in this state: it gives Plus, or the
-   * provider may still collect it. No checkout is made, from the page or the chat.
+   * A second subscription must not be sold beside one in this state: it gives its plan, or the
+   * provider may still collect it. No checkout is made.
    */
   blocksCheckout: boolean;
   /** Its card can be changed on the card page. */
   cardChange: boolean;
-  /** "Cancel Plus" at the period's end and "Keep Plus" act on it (a paid plan). */
+  /** "Cancel plan" at the period's end and "Keep plan" act on it (a paid plan). */
   periodEndChange: boolean;
-  /** "Cancel Plus" at once acts on it (a payment failed, and the provider may still collect). */
+  /** "Cancel plan" at once acts on it (a payment failed, and the provider may still collect). */
   cancelAtOnce: boolean;
   /**
-   * The chat's question (`Billing.overdue`): it gives no Plus and a payment may still be owed, so
-   * the chat sells nothing and says the payment is overdue. Only "unpaid": a past_due buyer is on
-   * Plus and is treated as Plus everywhere.
+   * It gives no plan and a payment may still be owed, so nothing is sold beside it and the page
+   * says the payment is overdue. Only "unpaid": a past_due buyer keeps the plan and is treated as
+   * paying everywhere.
    */
-  owedWithoutPlus: boolean;
+  owedWithoutPlan: boolean;
   /**
    * Which subscription the present state names, of several on one customer: the lowest rank,
    * newest first within a rank. Paid first, then one being retried, then one the provider stopped
@@ -82,25 +84,25 @@ export interface StatusMeaning {
 }
 
 const PAID: StatusMeaning = {
-  plan: "plus",
+  paid: true,
   block: "by_plan",
   blocksCheckout: true,
   cardChange: true,
   periodEndChange: true,
   cancelAtOnce: false,
-  owedWithoutPlus: false,
+  owedWithoutPlan: false,
   rank: 0,
 };
 
 /** Free, billing nothing and owed nothing: no sub, one never paid for, one ended or paused. */
 const FREE: StatusMeaning = {
-  plan: "free",
+  paid: false,
   block: "by_plan",
   blocksCheckout: false,
   cardChange: false,
   periodEndChange: false,
   cancelAtOnce: false,
-  owedWithoutPlus: false,
+  owedWithoutPlan: false,
   rank: 3,
 };
 
@@ -116,31 +118,31 @@ export function statusMeaning(status: BillingStatus): StatusMeaning {
       return PAID;
     case "past_due":
       // A renewal's payment failed and Stripe is retrying it under the dashboard's retry rules
-      // (new accounts: "up to 8 retries within 2 weeks"). Plus stays on meanwhile, as
+      // (new accounts: "up to 8 retries within 2 weeks"). The plan stays on meanwhile, as
       // Stripe's webhook guide says (revoke access on canceled or unpaid, not on past_due); when
       // the last retry fails the dashboard's setting moves it to canceled (docs/billing.md,
       // "Settings in Stripe's dashboard that this code relies on").
       return {
-        plan: "plus",
+        paid: true,
         block: "retrying",
         blocksCheckout: true,
         cardChange: true,
         periodEndChange: false,
         cancelAtOnce: true,
-        owedWithoutPlus: false,
+        owedWithoutPlan: false,
         rank: 1,
       };
     case "unpaid":
       // Stripe has stopped retrying and leaves the invoice open: "revoke access to your product".
       // The payment may still be collected if the buyer pays it, so no second one is sold.
       return {
-        plan: "free",
+        paid: false,
         block: "stopped_retrying",
         blocksCheckout: true,
         cardChange: true,
         periodEndChange: false,
         cancelAtOnce: true,
-        owedWithoutPlus: true,
+        owedWithoutPlan: true,
         rank: 2,
       };
     case "incomplete":
@@ -165,13 +167,12 @@ export function statusMeaning(status: BillingStatus): StatusMeaning {
 }
 
 /**
- * What a stored state means for the account page and the chat. A stored "unrecognised" word is
- * read as nothing the provider said: no Plus and nothing owed by its own account, so the page
- * draws the plan block by the stored plan, each of whose buttons asks the provider first and acts
- * only on its fresh answer; and the chat's question is false, so the chat goes by the stored plan,
- * as before any answer was stored. The next applied answer writes a word from the list.
+ * What a stored state means for the account page. A stored "unrecognised" word is read as nothing
+ * the provider said: no plan and nothing owed by its own account, so the page draws the plan block
+ * by the stored plan, each of whose buttons asks the provider first and acts only on its fresh
+ * answer. The next applied answer writes a word from the list.
  */
-export function storedStatusMeaning(status: StoredStatus): Omit<StatusMeaning, "plan" | "rank"> {
+export function storedStatusMeaning(status: StoredStatus): Omit<StatusMeaning, "paid" | "rank"> {
   switch (status) {
     case "unrecognised":
       return {
@@ -180,7 +181,7 @@ export function storedStatusMeaning(status: StoredStatus): Omit<StatusMeaning, "
         cardChange: false,
         periodEndChange: false,
         cancelAtOnce: false,
-        owedWithoutPlus: false,
+        owedWithoutPlan: false,
       };
     default:
       return statusMeaning(status);

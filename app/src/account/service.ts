@@ -143,13 +143,13 @@ export const SIGNIN_TEXT = `Your Ambaron sign-in link: ${secretPlaceholder(SIGNI
 
 /**
  * The text that carries a sign-in link to the account page when the buyer asks in the chat to
- * cancel Plus or change their card (docs/billing.md, rule 11). Billing's texts are in
+ * cancel their plan or change their card (docs/billing.md, rule 11). Billing's texts are in
  * src/billing/wording.ts, which exports this one too. It is written here, beside SIGNIN_TEXT,
  * because it is a sign-in text like that one, with the same placeholder and the same minutes:
  * this file uses it, so were it written there, each file would import the other, and the
  * minutes could be read before they were set.
  */
-export const MANAGE_PLAN_TEXT = `You can change your card or cancel Plus on your account page. Sign in here: ${secretPlaceholder(SIGNIN_LINK)} The link works once and expires in ${LINK_LIFE_MINUTES} minutes.`;
+export const MANAGE_PLAN_TEXT = `You can change your card or cancel your plan on your account page. Sign in here: ${secretPlaceholder(SIGNIN_LINK)} The link works once and expires in ${LINK_LIFE_MINUTES} minutes.`;
 
 /**
  * The text that carries a sign-in link to the account page when the buyer texts "delete my data"
@@ -158,7 +158,7 @@ export const MANAGE_PLAN_TEXT = `You can change your card or cancel Plus on your
  */
 export const DELETE_DATA_TEXT = `You can delete your data on your account page. Sign in here: ${secretPlaceholder(SIGNIN_LINK)} The link works once and expires in ${LINK_LIFE_MINUTES} minutes.`;
 
-/** Which of the chat's two sign-in texts `accountLink` records: managing Plus, or deleting. */
+/** Which of the chat's two sign-in texts `accountLink` records: managing a plan, or deleting. */
 export type AccountLinkText = "plan" | "delete";
 
 /**
@@ -520,7 +520,7 @@ export class Account {
 
   /**
    * Makes a sign-in link to the buyer's account page and writes down the text that carries it,
-   * when the buyer asked in the chat to cancel Plus or change their card (docs/billing.md, rule
+   * when the buyer asked in the chat to cancel their plan or change their card (docs/billing.md, rule
    * 11). It is the form's link in all but its words and its count: the same limits, but counted
    * from the chat's own links (`via = "chat"`), so the form, where anyone can type a buyer's
    * number, cannot use up the links the buyer's own text may ask for; the same ten minutes, the
@@ -549,7 +549,7 @@ export class Account {
     key: string;
     runId?: string | undefined;
     claim?: Claim | undefined;
-    /** Which text carries the link: managing Plus (the default), or "delete my data". */
+    /** Which text carries the link: managing a plan (the default), or "delete my data". */
     text?: AccountLinkText | undefined;
   }): Promise<AccountLinkAnswer> {
     const now = this.deps.clock.now();

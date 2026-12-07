@@ -11,8 +11,8 @@ import {
   DEMO_NOTHING_REASON,
   DEMO_WELCOME,
 } from "../src/agent/models/demo.js";
-import { ALERTS_OFF_TEXT, ALERTS_ON_TEXT, CANCEL_PLUS_LINE } from "../src/alerts/wording.js";
-import { allowanceNoticeFree, nowPlusText, upgradeText } from "../src/billing/wording.js";
+import { ALERTS_OFF_TEXT, ALERTS_ON_TEXT, CANCEL_PLAN_LINE } from "../src/alerts/wording.js";
+import { nowPaidText } from "../src/billing/wording.js";
 import { loadConfig } from "../src/config.js";
 import { FULL_LEAVES_OUT, FULL_NOT_A_QUOTE } from "../src/estimate/wording.js";
 import { matchesText } from "../src/searches/wording.js";
@@ -136,18 +136,23 @@ describe("the demo's journey", () => {
     );
   });
 
-  it("6: adds the fixed notice with the Plus offer at the thirtieth text, and an alert still comes", () => {
-    const [notice, answer, alert, ...rest] = fromAmbaron(part(6));
+  it("6: sends no notice and sells nothing at the thirtieth text, and an alert still comes", () => {
+    // Every buyer has the paid allowance now, so the thirtieth text is answered as any other.
+    const [answer, alert, ...rest] = fromAmbaron(part(6));
     expect(rest).toEqual([]);
-    expect(notice).toBe(allowanceNoticeFree(PLAN_SETTINGS));
     expect(answer).toBe(DEMO_NO_NEWS);
     expect(alert?.endsWith(DEMO_ALERT_WORDS.oneNew)).toBe(true);
     expect(photosIn(alert ?? "")).toHaveLength(1);
   });
 
-  it("7: texts the Checkout link as its placeholder, moves to Plus on the payment, and checks twice the next day", () => {
-    expect(fromAmbaron(part(7))).toEqual([upgradeText(PLAN_SETTINGS), nowPlusText(PLAN_SETTINGS)]);
-    expect(part(7)?.notes).toContain("the buyer's plan is now plus");
+  it("7: makes the checkout from the account page, texts no link, moves to the paid plan on the payment, and checks twice the next day", () => {
+    expect(fromAmbaron(part(7))).toEqual([nowPaidText("owner_small", PLAN_SETTINGS)]);
+    expect(fromAmbaron(part(7))).toEqual(["Welcome to Garage Individual! I now check more often."]);
+    expect(part(7)?.texts.filter((text) => text.who === "buyer")).toEqual([]);
+    expect(part(7)?.notes).toContain(
+      "the account page's button made a checkout at the stand-in payment provider",
+    );
+    expect(part(7)?.notes).toContain("the buyer's plan is now owner_small");
     const checks = (part(7)?.notes ?? []).filter((line) => line.startsWith("check at "));
     expect(checks).toHaveLength(2);
     const days = checks.map((line) => /^check at (\w+, \w+ \d+),/.exec(line)?.[1]);
@@ -158,9 +163,9 @@ describe("the demo's journey", () => {
   });
 
   it("8: turns alerts off and on with no model run, and the check in between sends nothing", () => {
-    // The buyer is on Plus by now, so the confirmation says how to cancel the plan.
+    // The buyer is on a paid plan by now, so the confirmation says how to cancel the plan.
     expect(fromAmbaron(part(8))).toEqual([
-      `${ALERTS_OFF_TEXT} ${CANCEL_PLUS_LINE}`,
+      `${ALERTS_OFF_TEXT} ${CANCEL_PLAN_LINE}`,
       ALERTS_ON_TEXT,
     ]);
     expect(part(8)?.notes).toContain("the check skipped the buyer: nothing was sent");
@@ -209,7 +214,7 @@ describe("the demo's journey", () => {
             : /\nOut the door: about /,
       );
     }
-    // The buyer is on Plus now, so a card whose car code flags ends its facts with the line. The
+    // The buyer is on a paid plan now, so a card whose car code flags ends its facts with the line. The
     // Georgia dealer's fee is not held to Florida's typical range, and the stand-in lists no
     // recall for a RAV4, so that card has none. The far-away CR-V's dealer lists its fee, and
     // the stand-in's three campaigns for a 2022 CR-V carry no park warning, so under
@@ -238,7 +243,7 @@ describe("the demo's journey", () => {
     );
   });
 
-  it("10: ends each card of a Plus buyer's new search with the flags code found, where the free plan's had none", () => {
+  it("10: ends each card of a paying buyer's new search with the flags code found, where the free plan's had none", () => {
     const [readBack, ...rest] = fromAmbaron(part(10));
     expect(rest).toEqual([]);
     expect(readBack).toMatch(
@@ -288,7 +293,7 @@ describe("the demo's journey", () => {
     );
   });
 
-  it("11: texts two cars side by side on Plus, each block as its card has it, and says what a free buyer gets", () => {
+  it("11: texts two cars side by side on a paid plan, each block as its card has it, and says what a free buyer gets", () => {
     const [comparison, ...rest] = fromAmbaron(part(11));
     expect(rest).toEqual([]);
     // Worked by hand from part 10's cards, which the buyer read as 4 and 5 a few minutes before,
@@ -324,7 +329,7 @@ describe("the demo's journey", () => {
       "the model called: compare_cars; (no call); code wrote every line from the two cars' stored rows, each as its card has it",
     );
     expect(part(11)?.notes).toContain(
-      `a buyer on the free plan who asks the same is texted, in place of the comparison: Side-by-side comparisons of your cars are part of Plus. With Plus you get two checks a day instead of one, up to five searches at once, and five times the messages. It's $20 a month, and you can cancel anytime by texting "manage plan". Start here: {{secret:plan_link}}`,
+      "a buyer on the free plan who asks the same is told by the model that comparisons are part of the paid plans; nothing is texted by code",
     );
   });
 

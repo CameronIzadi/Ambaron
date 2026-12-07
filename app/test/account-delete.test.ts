@@ -15,7 +15,7 @@ import {
   DELETE_FAILED_SENTENCE,
   DELETE_HAPPENS_CLOSED,
   DELETE_HAPPENS_FREE,
-  DELETE_HAPPENS_PLUS,
+  DELETE_HAPPENS_PAID,
   DELETE_HAPPENS_ROWS,
   DELETE_STAYS,
   DELETE_WRONG_WORD,
@@ -113,7 +113,11 @@ async function buyer(): Promise<Buyer> {
   await h.ambaron.http.request("/signin", form({ phone }));
   await h.ambaron.account.settled();
   const cookie = await tap(lastLink(h, phone));
-  const page = await (await h.ambaron.http.request("/account", { headers: { cookie } })).text();
+  // The session's form token, from the delete page's own form: the Plan view of a free buyer
+  // draws no form while no plan is on sale.
+  const page = await (
+    await h.ambaron.http.request("/account/delete", { headers: { cookie } })
+  ).text();
   const token = String(/name="form" value="([0-9a-f]{64})"/.exec(page)?.[1]);
   return { phone, customerId: (await h.scopeFor(phone)).customerId, cookie, token };
 }
@@ -295,24 +299,24 @@ describe("without a session", () => {
 });
 
 describe("the page before the button", () => {
-  it("names Plus and no refund for a Plus buyer, and Free with any open Plus cancelled for a Free one", async () => {
+  it("names the plan and no refund for a buyer who pays, and Free with any open subscription cancelled for a Free one", async () => {
     const free = await buyer();
     const freeHtml = await (
       await h.ambaron.http.request("/account/delete", { headers: { cookie: free.cookie } })
     ).text();
     expect(freeHtml).toContain(DELETE_HAPPENS_FREE);
-    expect(freeHtml).not.toContain(DELETE_HAPPENS_PLUS);
+    expect(freeHtml).not.toContain(DELETE_HAPPENS_PAID);
     // Deleting the provider's customer cancels every subscription it has (docs/deletion.md).
     expect(DELETE_HAPPENS_FREE).toContain("still open with the payment provider");
     expect(freeHtml).not.toMatch(/no plan to cancel/i);
 
-    const plus = await buyer();
-    await setPlan(h, await h.scopeFor(plus.phone), "plus");
-    const plusHtml = await (
-      await h.ambaron.http.request("/account/delete", { headers: { cookie: plus.cookie } })
+    const paid = await buyer();
+    await setPlan(h, await h.scopeFor(paid.phone), "owner_small");
+    const paidHtml = await (
+      await h.ambaron.http.request("/account/delete", { headers: { cookie: paid.cookie } })
     ).text();
-    expect(plusHtml).toContain(DELETE_HAPPENS_PLUS);
-    expect(plusHtml).not.toContain(DELETE_HAPPENS_FREE);
+    expect(paidHtml).toContain(DELETE_HAPPENS_PAID);
+    expect(paidHtml).not.toContain(DELETE_HAPPENS_FREE);
   });
 
   it("says only what the deletion does: closed at once, then deleted once the provider answers", async () => {

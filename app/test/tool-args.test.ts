@@ -83,6 +83,7 @@ describe("how an optional argument is declared to the model", () => {
       "out_the_door",
       "pause_search",
       "propose_payment",
+      "redeem_free_quarter",
       "remember_observation",
       "remove_car",
       "reply_to_customer",
@@ -96,7 +97,6 @@ describe("how an optional argument is declared to the model", () => {
       "start_buying_pass",
       "turn_off_texts",
       "update_card",
-      "upgrade_to_plus",
     ]);
     for (const spec of ALL) {
       // One flat object of plain values. A tool with an object or a list inside its

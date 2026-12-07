@@ -2,9 +2,11 @@
 // questions, with the closing's email field at the end. Its one form of its own posts a price and a
 // ZIP code to the calculator. It holds nothing of anyone's and is built once, when the server starts,
 // from the settings the server runs with (src/site/settings.ts): every price and every plan's
-// number is filled in from them, and while payments are off the Plus card says it is not on sale
-// and the page does not say how to move to it.
+// number is filled in from them, and every plan's name from the one wording constant
+// (src/billing/plan-names.ts), whose names are placeholders until Cameron names the plans. While the
+// owner plan is not on sale (OWNER_SALES), its cards draw no button and nothing says why.
 
+import { PLAN_NAMES } from "../billing/plan-names.js";
 import { sitePage } from "./layout.js";
 import { fillPart } from "./parts.js";
 import { chooseBlocks, fillWords } from "./policies.js";
@@ -13,6 +15,7 @@ import {
   defaultSiteSettings,
   dollars,
   inWords,
+  ownerSalesOn,
   paymentsOn,
   type SiteSettings,
   timesADay,
@@ -42,26 +45,52 @@ function timesCell(count: number): string {
   return `${words.charAt(0).toUpperCase()}${words.slice(1)}`;
 }
 
+/** "up to two cars", "one car". */
+function carsWords(count: number): string {
+  return count === 1 ? "one car" : `up to ${inWords(count)} cars`;
+}
+
+/** A number of days as the page says it: "90 days". */
+function daysWords(days: number): string {
+  return `${days.toLocaleString("en-US")} ${days === 1 ? "day" : "days"}`;
+}
+
+/** A number of months as the page says it: "6 months". */
+function monthsWords(months: number): string {
+  return `${months.toLocaleString("en-US")} ${months === 1 ? "month" : "months"}`;
+}
+
 /** Every word the part takes from code, by the name it writes as {{name}}. */
 export function pricingWords(settings: SiteSettings): Readonly<Record<string, string>> {
   const freeChecks = settings.CHECK_TIMES_FREE.length;
-  const plusChecks = settings.CHECK_TIMES_PLUS.length;
+  const paidChecks = settings.CHECK_TIMES_PAID.length;
   return {
-    "plus-price": dollars(settings.PLUS_PRICE_DOLLARS),
+    "owner-name": PLAN_NAMES.owner,
+    "small-name": PLAN_NAMES.plans.owner_small,
+    "household-name": PLAN_NAMES.plans.owner_household,
+    "small-quarter": dollars(settings.OWNER_SMALL_QUARTER_DOLLARS),
+    "small-year": dollars(settings.OWNER_SMALL_YEAR_DOLLARS),
+    "household-quarter": dollars(settings.OWNER_HOUSEHOLD_QUARTER_DOLLARS),
+    "household-year": dollars(settings.OWNER_HOUSEHOLD_YEAR_DOLLARS),
+    "small-cars": carsWords(settings.CARS_MAX_OWNER_SMALL),
+    "household-cars": carsWords(settings.CARS_MAX_OWNER_HOUSEHOLD),
+    "small-cars-cell": settings.CARS_MAX_OWNER_SMALL.toLocaleString("en-US"),
+    "household-cars-cell": settings.CARS_MAX_OWNER_HOUSEHOLD.toLocaleString("en-US"),
+    "free-cars-cell": `Up to ${settings.CARS_MAX_FREE.toLocaleString("en-US")}`,
     "pass-price": dollars(settings.PASS_PRICE_DOLLARS),
-    "pass-days": `${settings.PASS_DAYS.toLocaleString("en-US")} ${settings.PASS_DAYS === 1 ? "day" : "days"}`,
+    "pass-days": daysWords(settings.PASS_DAYS),
+    "credit-days": daysWords(settings.PASS_CREDIT_DAYS),
+    "credit-months": monthsWords(settings.PASS_CREDIT_MONTHS),
     "free-searches": searchesLine(settings.SEARCHES_MAX_FREE),
-    "plus-searches": searchesLine(settings.SEARCHES_MAX_PLUS),
+    "paid-searches": searchesLine(settings.SEARCHES_MAX_PAID),
     "free-searches-cell": searchesCell(settings.SEARCHES_MAX_FREE),
-    "plus-searches-cell": searchesCell(settings.SEARCHES_MAX_PLUS),
+    "paid-searches-cell": searchesCell(settings.SEARCHES_MAX_PAID),
     "free-checks": timesADay(freeChecks),
-    "plus-checks": timesADay(plusChecks),
+    "paid-checks": timesADay(paidChecks),
     "free-checks-cell": timesCell(freeChecks),
-    "plus-checks-cell": timesCell(plusChecks),
-    "free-texts": aboutTexts(settings.TEXTS_PER_MONTH_FREE),
-    "plus-texts": aboutTexts(settings.TEXTS_PER_MONTH_PLUS),
-    "free-texts-cell": aboutCell(settings.TEXTS_PER_MONTH_FREE),
-    "plus-texts-cell": aboutCell(settings.TEXTS_PER_MONTH_PLUS),
+    "paid-checks-cell": timesCell(paidChecks),
+    "paid-texts": aboutTexts(settings.TEXTS_PER_MONTH_PAID),
+    "paid-texts-cell": aboutCell(settings.TEXTS_PER_MONTH_PAID),
   };
 }
 
@@ -78,7 +107,10 @@ export function pricingPage(settings: SiteSettings = defaultSiteSettings()): str
     closing: true,
     body: fillWords(
       PART,
-      chooseBlocks(PART, filled, { payments: paymentsOn(settings) }),
+      chooseBlocks(PART, filled, {
+        payments: paymentsOn(settings),
+        "owner-sales": ownerSalesOn(settings),
+      }),
       pricingWords(settings),
     ),
     styles: ["css/pricing.css"],

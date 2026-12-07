@@ -1,16 +1,23 @@
 // The website's words that the settings decide, and the words the review of 30 November took out
 // or put in: the pricing and policy pages state the settings the server runs with, not the
-// defaults; the Plus card says it is not on sale while payments are off; the home page labels the
+// defaults; the owner plan's cards draw no button while it is not on sale, and say nothing of why;
+// the home page labels the
 // Buying Pass's work wherever it shows it, and none of the lines that said the product does what it
 // cannot is back.
 
 import { Hono } from "hono";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { PLAN_NAMES, planName } from "../src/billing/plan-names.js";
 import { type Config, loadConfig, paymentsFrom } from "../src/config.js";
 import type { Database } from "../src/db/client.js";
 import { registerSite } from "../src/http/site.js";
 import { chooseBlocks } from "../src/site/policies.js";
-import { defaultSiteSettings, paymentsOn, type SiteSettings } from "../src/site/settings.js";
+import {
+  defaultSiteSettings,
+  ownerSalesOn,
+  paymentsOn,
+  type SiteSettings,
+} from "../src/site/settings.js";
 import { freshDatabase, harness } from "./helpers.js";
 
 let database: Database;
@@ -42,15 +49,22 @@ async function siteWith(settings: SiteSettings | undefined) {
 }
 
 const CHANGED: Record<string, string> = {
-  PLUS_PRICE_DOLLARS: "25",
-  PASS_PRICE_DOLLARS: "149",
+  OWNER_SMALL_QUARTER_DOLLARS: "31",
+  OWNER_SMALL_YEAR_DOLLARS: "95",
+  OWNER_HOUSEHOLD_QUARTER_DOLLARS: "55",
+  OWNER_HOUSEHOLD_YEAR_DOLLARS: "160",
+  CARS_MAX_FREE: "4",
+  CARS_MAX_OWNER_SMALL: "3",
+  CARS_MAX_OWNER_HOUSEHOLD: "7",
+  PASS_PRICE_DOLLARS: "129",
   PASS_DAYS: "60",
+  PASS_CREDIT_DAYS: "80",
+  PASS_CREDIT_MONTHS: "4",
   SEARCHES_MAX_FREE: "2",
-  SEARCHES_MAX_PLUS: "4",
+  SEARCHES_MAX_PAID: "4",
   CHECK_TIMES_FREE: "09:00,15:00",
-  CHECK_TIMES_PLUS: "08:00,13:00,18:00",
-  TEXTS_PER_MONTH_FREE: "12",
-  TEXTS_PER_MONTH_PLUS: "90",
+  CHECK_TIMES_PAID: "08:00,13:00,18:00",
+  TEXTS_PER_MONTH_PAID: "90",
   QUIET_HOURS_START: "22",
   QUIET_HOURS_END: "7",
   UNASKED_TEXTS_PER_DAY: "2",
@@ -67,106 +81,217 @@ describe("the figures a setting decides", () => {
 
     const pricing = await read("/pricing");
     for (const figure of [
-      "$25 per month",
-      "$149 once",
+      `${planName("owner_small")} For your own car $31 every 3 months or $95 a year`,
+      `${planName("owner_household")} For the whole household's cars $55 every 3 months or $160 a year`,
+      "$129 once",
       "It lasts 60 days or until you buy",
       "The pass then lasts 60 days",
       "Up to two saved searches",
-      "Up to four saved searches",
+      "Up to four saved searches, checked 3 times a day",
       "Listings checked twice a day",
-      "Listings checked 3 times a day",
-      "Answers to about 12 of your texts a month",
-      "Answers to about 90 of your texts a month",
-      "Saved searches Up to 2 Up to 4",
-      "Listing checks Twice a day 3 times a day",
-      "Your texts answered a month About 12 About 90",
-      "Free answers about 12 of your texts a month, and Plus about 90.",
+      "Covers up to three cars",
+      "Covers up to seven cars",
+      "Text Ambaron, with about 90 of your texts answered a month",
+      "Cars covered Up to 4 3 7",
+      "Saved searches Up to 2 Up to 4 Up to 4",
+      "Listing checks Twice a day 3 times a day 3 times a day",
+      "Your texts answered a month Not included About 90 About 90",
+      "Buying Pass, for dealer outreach, written quotes and negotiation $129 once $129 once $129 once",
+      `includes a free quarter of ${PLAN_NAMES.owner} (the ${PLAN_NAMES.plans.owner_small} size), yours to start within 4 months.`,
+      `Every Buying Pass includes 80 days of ${planName("owner_small")}, whether or not you buy a car.`,
+      "any time within 4 months of buying the pass. If you already pay for a plan, $31 comes off your next payment instead.",
+      "Ambaron answers about 90 of your texts a month",
     ]) {
       expect(pricing, figure).toContain(figure);
     }
     for (const stale of [
       "$20",
+      "$29",
+      "$49",
+      "$89",
+      "$99",
+      "$149",
       "$199",
       "90 days",
+      "6 months",
       "about 30",
       "about 150",
       "five saved",
       "once a day",
+      "Plus ",
     ]) {
       expect(pricing, stale).not.toContain(stale);
     }
 
     // The home page's one price is the pass's, from the same setting.
     const home = await read("/");
-    expect(home).toContain("$149 once.");
-    expect(home).not.toContain("$199");
+    expect(home).toContain("$129 once.");
+    expect(home).not.toMatch(/\$99\b|\$199\b/);
 
     const terms = await read("/terms");
     for (const figure of [
-      "Free: two saved searches, two checks a day, answers to about 12 of your texts a month",
-      "Plus, $25 a month: up to four saved searches, three checks a day, answers to about 90",
-      "The Buying Pass, $149 once:",
+      "Free: two saved searches, two checks a day, alerts by email",
+      `${planName("owner_small")}, $31 every 3 months or $95 a year: four saved searches, three checks a day, texting with Ambaron with answers to about 90 of your texts a month`,
+      `${planName("owner_household")}, $55 every 3 months or $160 a year:`,
+      "The Buying Pass, $129 once:",
+      "The Buying Pass is one payment of $129",
       "It lasts 60 days, or until you buy a car.",
+      `Every Buying Pass includes a free quarter of ${planName("owner_small")}, 80 days, whether or not you buy a car.`,
+      "any time within four months of buying the pass",
+      "$31 comes off your next payment instead.",
       "only between 7 a.m. and 10 p.m.",
       "no more than two of them a day",
-      "Plus is billed at $25 a month",
     ]) {
       expect(terms, figure).toContain(figure);
     }
-    expect(terms).not.toMatch(/\$20\b|\$199\b|90 days|about 30\b|about 150\b|9 p\.m\./);
+    expect(terms).not.toMatch(
+      /\$20\b|\$29\b|\$49\b|\$89\b|\$99\b|\$149\b|\$199\b|90 days|about 30\b|about 150\b|9 p\.m\.|\bPlus\b/,
+    );
   });
 
   it("are the loader's defaults when the website is built without settings", async () => {
     const defaults = defaultSiteSettings();
     const site = await siteWith(undefined);
     const pricing = words(await site.read("/pricing"));
-    expect(pricing).toContain(`$${defaults.PLUS_PRICE_DOLLARS} per month`);
+    expect(pricing).toContain(
+      `$${defaults.OWNER_SMALL_QUARTER_DOLLARS} every 3 months or $${defaults.OWNER_SMALL_YEAR_DOLLARS} a year`,
+    );
+    expect(pricing).toContain(
+      `$${defaults.OWNER_HOUSEHOLD_QUARTER_DOLLARS} every 3 months or $${defaults.OWNER_HOUSEHOLD_YEAR_DOLLARS} a year`,
+    );
     expect(pricing).toContain(`$${defaults.PASS_PRICE_DOLLARS} once`);
-    expect(pricing).toContain(`about ${defaults.TEXTS_PER_MONTH_FREE} of your texts`);
+    expect(pricing).toContain(`about ${defaults.TEXTS_PER_MONTH_PAID} of your texts`);
+    expect(pricing).toContain(`yours to start within ${defaults.PASS_CREDIT_MONTHS} months.`);
   });
 });
 
-describe("Plus while payments are off", () => {
-  // Inside the price's own paragraph: the card is a grid of exactly four rows, and a fifth child
-  // broke it (the button then lay over the list).
-  const PLUS_SOON = '<span class="kt-pricing__soon">Not on sale yet.</span></p>';
-  const MOVE = "To move to Plus, ask Ambaron in a text.";
+/** One plan's card on the pricing page, by the id of its name. */
+function planCard(html: string, id: string): string {
+  const start = html.indexOf(`<article class="kt-pricing__plan`);
+  const at = html.indexOf(`aria-labelledby="${id}"`, start);
+  expect(at, id).toBeGreaterThan(-1);
+  return html.slice(at, html.indexOf("</article>", at));
+}
 
-  it("is marked not on sale, and the page does not say how to move to it or manage it", async () => {
+/** The card's button cell, where a buy button stands. */
+function actCell(card: string): string {
+  const match = card.match(/<div class="kt-pricing__act">([\s\S]*?)<\/div>/);
+  expect(match).not.toBeNull();
+  return String(match?.[1]);
+}
+
+describe("the owner plan while it is not on sale", () => {
+  // OWNER_SALES (src/site/settings.ts, ownerSalesOn): off by default. Off, the owner plan's cards
+  // draw no button, and nothing on the page says why: no "not on sale" hedge (the owner, 2 and 4
+  // December 2026, of every page a visitor reads).
+  const CHOOSE = "Choose a plan on your account page.";
+
+  it("draws no buy button on the owner plan's cards and says nothing of a sale, with payments off", async () => {
     const off: SiteSettings = { ...defaultSiteSettings(), AMBARON_ENV: "production" };
     delete (off as Partial<SiteSettings>).PAYMENTS;
     expect(paymentsOn(off)).toBe(false);
+    expect(ownerSalesOn(off)).toBe(false);
     const html = await (await siteWith(off)).read("/pricing");
-    expect(html).toContain(PLUS_SOON);
-    expect(html).not.toContain(MOVE);
-    expect(html).not.toContain("manage plan");
-    expect(html).not.toContain("offers you Plus");
+    for (const id of ["plan-small", "plan-household"]) {
+      expect(actCell(planCard(html, id)), id).toBe("");
+    }
+    // Free's own button stays: every account starts there.
+    expect(actCell(planCard(html, "plan-free"))).toContain("Get started");
     expect(html).toContain('<p class="kt-pricing__note">Every account starts on Free.</p>');
-    // The pass is presented as a product whatever the payments setting: it has no such line.
-    expect(html).not.toContain("opens first in Florida");
-    expect(html.match(/Not on sale yet/g)).toHaveLength(1);
+    expect(html).not.toContain(CHOOSE);
+    expect(words(html)).not.toMatch(/not on sale|on sale yet|coming soon|opens first in/i);
+    // With payments off the page does not say how to cancel a plan.
+    expect(html).not.toContain("How do I change or cancel my plan?");
   });
 
-  it("is on sale when payments are on, and the page says how to move to it and manage it", async () => {
+  it("draws no buy button while OWNER_SALES is off, though payments are on", async () => {
     const on: SiteSettings = {
       ...defaultSiteSettings(),
       AMBARON_ENV: "production",
       PAYMENTS: "stripe",
     };
+    expect(on.OWNER_SALES).toBe("off");
     expect(paymentsOn(on)).toBe(true);
+    expect(ownerSalesOn(on)).toBe(false);
     const html = await (await siteWith(on)).read("/pricing");
-    expect(html).not.toContain(PLUS_SOON);
-    expect(html).toContain(MOVE);
-    expect(html).toContain("manage plan");
-    expect(html).toContain("On Free, it offers you Plus when you reach it.");
+    for (const id of ["plan-small", "plan-household"]) {
+      expect(actCell(planCard(html, id)), id).toBe("");
+    }
+    expect(html).not.toContain(CHOOSE);
+    expect(words(html)).not.toMatch(/not on sale|on sale yet|coming soon/i);
+    // Payments on: how to change or cancel a plan is said.
+    expect(html).toContain("How do I change or cancel my plan?");
   });
 
-  it("is decided as paymentsFrom decides it, for every environment and every PAYMENTS", () => {
+  it("draws the owner plan's buttons, and says where a plan is chosen, with OWNER_SALES on", async () => {
+    const on: SiteSettings = {
+      ...defaultSiteSettings(),
+      AMBARON_ENV: "development",
+      PAYMENTS: "stand-in",
+      OWNER_SALES: "on",
+    };
+    expect(ownerSalesOn(on)).toBe(true);
+    const html = await (await siteWith(on)).read("/pricing");
+    for (const id of ["plan-small", "plan-household"]) {
+      expect(actCell(planCard(html, id)), id).toMatch(
+        /^<a class="btn[^"]*" href="\/signup">Get started<\/a>$/,
+      );
+    }
+    expect(html).toContain(
+      `<p class="kt-pricing__note">Every account starts on Free. ${CHOOSE}</p>`,
+    );
+    expect(words(html)).not.toMatch(/not on sale|on sale yet/i);
+  });
+
+  it("is on sale only with OWNER_SALES on and payments connected", () => {
+    for (const env of ["development", "test", "production"] as const) {
+      for (const payments of [undefined, "stripe", "stand-in"] as const) {
+        for (const sales of ["off", "on"] as const) {
+          const settings = {
+            ...defaultSiteSettings(),
+            AMBARON_ENV: env,
+            PAYMENTS: payments,
+            OWNER_SALES: sales,
+          } as SiteSettings;
+          expect(ownerSalesOn(settings), `${env} ${payments} ${sales}`).toBe(
+            sales === "on" && paymentsOn(settings),
+          );
+        }
+      }
+    }
+  });
+
+  it("decides payments as paymentsFrom decides it, for every environment and every PAYMENTS", () => {
     for (const env of ["development", "test", "production"] as const) {
       for (const payments of [undefined, "stripe", "stand-in"] as const) {
         const config = { ...loadConfig({}), AMBARON_ENV: env, PAYMENTS: payments } as Config;
         expect(paymentsOn(config), `${env} ${payments}`).toBe(paymentsFrom(config) !== "off");
       }
+    }
+  });
+});
+
+describe("the Buying Pass's free quarter on the pricing page", () => {
+  it("follows PASS_CREDIT_MONTHS and PASS_CREDIT_DAYS", async () => {
+    for (const [months, days] of [
+      [1, 30],
+      [6, 90],
+      [12, 120],
+    ] as const) {
+      const settings: SiteSettings = {
+        ...defaultSiteSettings(),
+        PASS_CREDIT_MONTHS: months,
+        PASS_CREDIT_DAYS: days,
+      };
+      const text = words(await (await siteWith(settings)).read("/pricing"));
+      const monthWords = `${months} ${months === 1 ? "month" : "months"}`;
+      expect(text, monthWords).toContain(
+        `includes a free quarter of ${PLAN_NAMES.owner} (the ${PLAN_NAMES.plans.owner_small} size), yours to start within ${monthWords}.`,
+      );
+      expect(text, monthWords).toContain(
+        `Every Buying Pass includes ${days} days of ${planName("owner_small")}`,
+      );
+      expect(text, monthWords).toContain(`any time within ${monthWords} of buying the pass`);
     }
   });
 });

@@ -24,6 +24,7 @@ import {
   customers,
   events,
   messages,
+  type Plan,
 } from "../db/schema.js";
 import { customerScope, systemRun } from "../db/scope.js";
 import { tellOwner } from "../owner/tell.js";
@@ -49,7 +50,7 @@ export type DeletionAnswer =
 
 /** What `check` answers, for the page before its button. Read only. */
 export type DeletionCheck =
-  | { allowed: true; plan: "free" | "plus" }
+  | { allowed: true; plan: Plan }
   | { allowed: false; reason: "has_pass_rows" | "not_found" };
 
 export interface DeletionsDeps {

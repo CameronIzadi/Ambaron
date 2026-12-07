@@ -58,6 +58,12 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+/* Three plans: Free and the owner plan's two sizes side by side from a laptop's width. */
+@media (min-width: 1000px) {
+  .kt-pricing__row {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
 .kt-pricing__plan {
   display: grid;
   grid-row: span 5;
@@ -221,6 +227,13 @@
 .kt-pricing__price .kt-pricing__soon {
   flex-basis: 100%;
 }
+/* The yearly price, on a quiet line of its own inside the price's row. */
+.kt-pricing__alt {
+  flex-basis: 100%;
+  font-size: 16px;
+  line-height: 1.45;
+  color: var(--ink-3);
+}
 .kt-pricing__pass {
   position: relative;
   isolation: isolate;
@@ -357,6 +370,12 @@
 .kt-pricing__table col.kt-pricing__cv {
   width: 24%;
 }
+.kt-pricing__table--three col.kt-pricing__c1 {
+  width: 40%;
+}
+.kt-pricing__table--three col.kt-pricing__cv {
+  width: 20%;
+}
 .kt-pricing__table th,
 .kt-pricing__table td {
   padding: 16px 16px 16px 0;
@@ -413,6 +432,12 @@
   }
   .kt-pricing__table col.kt-pricing__cv {
     width: 28%;
+  }
+  .kt-pricing__table--three col.kt-pricing__c1 {
+    width: 34%;
+  }
+  .kt-pricing__table--three col.kt-pricing__cv {
+    width: 22%;
   }
   .kt-pricing__table th,
   .kt-pricing__table td {

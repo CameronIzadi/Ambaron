@@ -875,21 +875,38 @@ describe("the settings of listings, searches and plans", () => {
     expect(config.LISTINGS_DAILY_BUDGET_CENTS).toBe(200);
     expect(config.PHOTOS_MIN_FOR_REAL).toBe(4);
     expect(config.CHECK_TIMES_FREE).toEqual([{ hour: 9, minute: 0 }]);
-    expect(config.CHECK_TIMES_PLUS).toEqual([
+    expect(config.CHECK_TIMES_PAID).toEqual([
       { hour: 9, minute: 0 },
       { hour: 18, minute: 0 },
     ]);
     expect(config.SEARCHES_MAX_FREE).toBe(1);
-    expect(config.SEARCHES_MAX_PLUS).toBe(5);
+    expect(config.SEARCHES_MAX_PAID).toBe(5);
     expect(config.IDLE_ASK_DAYS).toBe(21);
     expect(config.IDLE_PAUSE_DAYS).toBe(7);
     expect(config.PRICE_DROP_MIN_DOLLARS).toBe(250);
     expect(config.PRICE_DROP_MIN_PERCENT).toBe(1);
     expect(config.PAYMENTS).toBeUndefined();
-    expect(config.TEXTS_PER_MONTH_FREE).toBe(30);
-    expect(config.TEXTS_PER_MONTH_PLUS).toBe(150);
-    expect(config.TEXTS_GRACE_FREE).toBe(5);
-    expect(config.TEXTS_GRACE_PLUS).toBe(20);
+    expect(config.TEXTS_PER_MONTH_PAID).toBe(150);
+    expect(config.TEXTS_GRACE_PAID).toBe(20);
+    // The plans of 6 December: both sold only when switched on, the fleet plan not at all yet.
+    expect([config.OWNER_SALES, config.FLEET_SALES]).toEqual(["off", "off"]);
+    expect([
+      config.STRIPE_PRICE_OWNER_SMALL_QUARTER,
+      config.STRIPE_PRICE_OWNER_SMALL_YEAR,
+      config.STRIPE_PRICE_OWNER_HOUSEHOLD_QUARTER,
+      config.STRIPE_PRICE_OWNER_HOUSEHOLD_YEAR,
+    ]).toEqual([undefined, undefined, undefined, undefined]);
+    expect([config.FLEET_PRICE_DOLLARS, config.FLEET_VEHICLES_MAX]).toEqual([299, 40]);
+    expect([
+      config.CARS_MAX_FREE,
+      config.CARS_MAX_OWNER_SMALL,
+      config.CARS_MAX_OWNER_HOUSEHOLD,
+    ]).toEqual([5, 2, 5]);
+    expect([
+      config.PASS_CREDIT_DAYS,
+      config.PASS_CREDIT_MONTHS,
+      config.PASS_CREDIT_REMINDER_DAYS,
+    ]).toEqual([90, 6, 14]);
     for (const name of [
       "LISTINGS",
       "VISOR_API_KEY",
@@ -897,15 +914,58 @@ describe("the settings of listings, searches and plans", () => {
       "PAYMENTS",
       "STRIPE_SECRET_KEY",
       "STRIPE_WEBHOOK_SECRET",
-      "STRIPE_PRICE_PLUS",
       "STRIPE_PUBLISHABLE_KEY",
+      "STRIPE_PRICE_OWNER_SMALL_QUARTER",
+      "STRIPE_PRICE_OWNER_SMALL_YEAR",
+      "STRIPE_PRICE_OWNER_HOUSEHOLD_QUARTER",
+      "STRIPE_PRICE_OWNER_HOUSEHOLD_YEAR",
+      "OWNER_SALES",
+      "FLEET_SALES",
+      "PASS_CREDIT_DAYS",
+      "PASS_CREDIT_MONTHS",
+      "PASS_CREDIT_REMINDER_DAYS",
     ]) {
       expect(SETTING_NAMES, name).toContain(name);
     }
+    for (const name of [
+      "STRIPE_PRICE_PLUS",
+      "PLUS_PRICE_DOLLARS",
+      "SEARCHES_MAX_PLUS",
+      "CHECK_TIMES_PLUS",
+      "TEXTS_PER_MONTH_PLUS",
+      "TEXTS_GRACE_PLUS",
+      "TEXTS_PER_MONTH_FREE",
+      "TEXTS_GRACE_FREE",
+    ]) {
+      expect(SETTING_NAMES, name).not.toContain(name);
+    }
+  });
+
+  it("refuses each of Plus's retired settings by name, saying what takes its place, and prints no value", () => {
+    const cases: [string, string][] = [
+      ["STRIPE_PRICE_PLUS", "Use the four STRIPE_PRICE_OWNER_ settings"],
+      ["PLUS_PRICE_DOLLARS", "Use the four OWNER_ dollar settings"],
+      ["SEARCHES_MAX_PLUS", "Use SEARCHES_MAX_PAID"],
+      ["CHECK_TIMES_PLUS", "Use CHECK_TIMES_PAID"],
+      ["TEXTS_PER_MONTH_PLUS", "Use TEXTS_PER_MONTH_PAID"],
+      ["TEXTS_GRACE_PLUS", "Use TEXTS_GRACE_PAID"],
+      ["TEXTS_PER_MONTH_FREE", "The free plan does not text: leave it out"],
+      ["TEXTS_GRACE_FREE", "The free plan does not text: leave it out"],
+    ];
+    for (const [name, instead] of cases) {
+      for (const value of ["20", "price_1AbC", LOOKS_SECRET]) {
+        expect(() => loadConfig(env({ [name]: value })), `${name}=${value}`).toThrow(
+          new SettingsError(`${name}: Plus was retired. ${instead}`),
+        );
+        expect(whatItSays(() => loadConfig(env({ [name]: value })))).not.toContain(LOOKS_SECRET);
+      }
+    }
+    // An empty value is no setting at all, as with the renamed ones.
+    expect(loadConfig(env({ STRIPE_PRICE_PLUS: "" })).SEARCHES_MAX_PAID).toBe(5);
   });
 
   it("reads check times in order, each once, from HH:MM times separated by commas", () => {
-    expect(loadConfig(env({ CHECK_TIMES_PLUS: "18:30, 07:05" })).CHECK_TIMES_PLUS).toEqual([
+    expect(loadConfig(env({ CHECK_TIMES_PAID: "18:30, 07:05" })).CHECK_TIMES_PAID).toEqual([
       { hour: 7, minute: 5 },
       { hour: 18, minute: 30 },
     ]);
@@ -932,7 +992,7 @@ describe("the settings of listings, searches and plans", () => {
         (_, i) => `${String(i % 24).padStart(2, "0")}:${i < 24 ? "00" : "30"}`,
       ).join(","),
     ];
-    for (const name of ["CHECK_TIMES_FREE", "CHECK_TIMES_PLUS"]) {
+    for (const name of ["CHECK_TIMES_FREE", "CHECK_TIMES_PAID"]) {
       for (const value of bad) {
         const said = whatItSays(() => loadConfig(env({ [name]: value })));
         expect(said, `${name}=${value}`).toContain(`these settings are not valid: ${name}`);
@@ -946,15 +1006,21 @@ describe("the settings of listings, searches and plans", () => {
       ["LISTINGS_DAILY_BUDGET_CENTS", ["-1", "100001", "1.5", "abc"]],
       ["PHOTOS_MIN_FOR_REAL", ["0", "101", "2.5"]],
       ["SEARCHES_MAX_FREE", ["0", "51"]],
-      ["SEARCHES_MAX_PLUS", ["0", "51"]],
+      ["SEARCHES_MAX_PAID", ["0", "51"]],
       ["IDLE_ASK_DAYS", ["0", "366"]],
       ["IDLE_PAUSE_DAYS", ["0", "366"]],
       ["PRICE_DROP_MIN_DOLLARS", ["-1", "100001", "2.5"]],
       ["PRICE_DROP_MIN_PERCENT", ["-1", "101", "abc"]],
-      ["TEXTS_PER_MONTH_FREE", ["0", "1.5"]],
-      ["TEXTS_PER_MONTH_PLUS", ["0", "100001"]],
-      ["TEXTS_GRACE_FREE", ["-1", "1.5"]],
-      ["TEXTS_GRACE_PLUS", ["-1", "100001"]],
+      ["TEXTS_PER_MONTH_PAID", ["0", "100001", "1.5"]],
+      ["TEXTS_GRACE_PAID", ["-1", "100001", "1.5"]],
+      ["CARS_MAX_FREE", ["-1", "101", "1.5"]],
+      ["CARS_MAX_OWNER_SMALL", ["0", "101"]],
+      ["CARS_MAX_OWNER_HOUSEHOLD", ["0", "101"]],
+      ["FLEET_VEHICLES_MAX", ["0", "1001"]],
+      ["FLEET_PRICE_DOLLARS", ["0", "100001"]],
+      ["PASS_CREDIT_DAYS", ["0", "366"]],
+      ["PASS_CREDIT_MONTHS", ["0", "25"]],
+      ["PASS_CREDIT_REMINDER_DAYS", ["0", "61"]],
     ];
     for (const [name, values] of cases) {
       for (const value of [...values, LOOKS_SECRET]) {
@@ -964,7 +1030,8 @@ describe("the settings of listings, searches and plans", () => {
       }
     }
     expect(loadConfig(env({ PRICE_DROP_MIN_PERCENT: "0.5" })).PRICE_DROP_MIN_PERCENT).toBe(0.5);
-    expect(loadConfig(env({ TEXTS_GRACE_FREE: "0" })).TEXTS_GRACE_FREE).toBe(0);
+    expect(loadConfig(env({ TEXTS_GRACE_PAID: "0" })).TEXTS_GRACE_PAID).toBe(0);
+    expect(loadConfig(env({ CARS_MAX_FREE: "0" })).CARS_MAX_FREE).toBe(0);
   });
 
   it("caps a save's statistics calls at 3 unless told otherwise, from 0 to 5, by name", () => {
@@ -1023,11 +1090,10 @@ describe("the settings of listings, searches and plans", () => {
     const stripe = {
       STRIPE_SECRET_KEY: LOOKS_SECRET,
       STRIPE_WEBHOOK_SECRET: SIGNING,
-      STRIPE_PRICE_PLUS: "price_1AbC",
       STRIPE_PUBLISHABLE_KEY: PUBLISHABLE,
     };
     const config = loadConfig(env({ PAYMENTS: "stripe", ...stripe }));
-    expect(config.STRIPE_PRICE_PLUS).toBe("price_1AbC");
+    expect(config.STRIPE_SECRET_KEY).toBe(LOOKS_SECRET);
     expect(paymentsFrom(config)).toBe("stripe");
     for (const left of Object.keys(stripe)) {
       const part = Object.fromEntries(Object.entries(stripe).filter(([name]) => name !== left));
@@ -1040,7 +1106,7 @@ describe("the settings of listings, searches and plans", () => {
     }
     expect(() => loadConfig(env({ PAYMENTS: "stripe" }))).toThrow(
       new SettingsError(
-        "PAYMENTS=stripe needs these settings: STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, STRIPE_PRICE_PLUS, STRIPE_PUBLISHABLE_KEY",
+        "PAYMENTS=stripe needs these settings: STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, STRIPE_PUBLISHABLE_KEY",
       ),
     );
     for (const payments of [{}, { PAYMENTS: "stand-in" }] as Record<string, string>[]) {
@@ -1048,13 +1114,131 @@ describe("the settings of listings, searches and plans", () => {
       expect(said).toContain("the STRIPE_ settings are given, but PAYMENTS is not stripe");
       expect(said).not.toContain(LOOKS_SECRET);
     }
-    for (const value of ["price 1", "price-1", ""]) {
+  });
+
+  describe("the owner plan's prices and switches", () => {
+    const stripe = {
+      PAYMENTS: "stripe",
+      STRIPE_SECRET_KEY: LOOKS_SECRET,
+      STRIPE_WEBHOOK_SECRET: SIGNING,
+      STRIPE_PUBLISHABLE_KEY: PUBLISHABLE,
+    };
+    const prices = {
+      STRIPE_PRICE_OWNER_SMALL_QUARTER: "price_SmallQ",
+      STRIPE_PRICE_OWNER_SMALL_YEAR: "price_SmallY",
+      STRIPE_PRICE_OWNER_HOUSEHOLD_QUARTER: "price_HouseQ",
+      STRIPE_PRICE_OWNER_HOUSEHOLD_YEAR: "price_HouseY",
+    };
+
+    it("takes the four prices together with Stripe, and sells the plan only when switched on", () => {
+      const config = loadConfig(env({ ...stripe, ...prices }));
+      expect(config.STRIPE_PRICE_OWNER_HOUSEHOLD_YEAR).toBe("price_HouseY");
+      expect(config.OWNER_SALES).toBe("off");
+      expect(loadConfig(env({ ...stripe, ...prices, OWNER_SALES: "on" })).OWNER_SALES).toBe("on");
+      // The stand-in sells the plan with no Stripe price at all.
+      expect(loadConfig(env({ OWNER_SALES: "on" })).OWNER_SALES).toBe("on");
+      // Stripe without the prices is valid while the plan is not sold.
+      expect(loadConfig(env(stripe)).OWNER_SALES).toBe("off");
+    });
+
+    it("refuses every bad combination in fixed words that name settings and print no value", () => {
+      const allBut = (left: string) =>
+        Object.fromEntries(Object.entries(prices).filter(([name]) => name !== left));
+      const cases: [Record<string, string>, string][] = [
+        ...Object.keys(prices).map((left): [Record<string, string>, string] => [
+          { ...stripe, ...allBut(left) },
+          `the owner plan's prices are given together. Missing: ${left}`,
+        ]),
+        [
+          { ...stripe, STRIPE_PRICE_OWNER_SMALL_QUARTER: "price_SmallQ" },
+          "the owner plan's prices are given together. Missing: STRIPE_PRICE_OWNER_SMALL_YEAR, STRIPE_PRICE_OWNER_HOUSEHOLD_QUARTER, STRIPE_PRICE_OWNER_HOUSEHOLD_YEAR",
+        ],
+        [prices, "the STRIPE_PRICE_OWNER_ settings are given, but PAYMENTS is not stripe"],
+        [
+          { PAYMENTS: "stand-in", ...prices },
+          "the STRIPE_PRICE_OWNER_ settings are given, but PAYMENTS is not stripe",
+        ],
+        [
+          { ...stripe, ...prices, STRIPE_PRICE_OWNER_SMALL_YEAR: "price_SmallQ" },
+          "the four STRIPE_PRICE_OWNER_ settings must be four different prices",
+        ],
+        [
+          { ...stripe, ...prices, STRIPE_PRICE_PASS: "price_HouseQ" },
+          "STRIPE_PRICE_PASS must not be one of the owner plan's prices",
+        ],
+        // The four prices are needed with Stripe once the plan is sold.
+        [
+          { ...stripe, OWNER_SALES: "on" },
+          "OWNER_SALES=on with PAYMENTS=stripe needs: STRIPE_PRICE_OWNER_SMALL_QUARTER, STRIPE_PRICE_OWNER_SMALL_YEAR, STRIPE_PRICE_OWNER_HOUSEHOLD_QUARTER, STRIPE_PRICE_OWNER_HOUSEHOLD_YEAR",
+        ],
+        // Production sells none of it until what the plan does is built, whatever else is set.
+        [
+          { ...PRODUCTION, OWNER_SALES: "on" },
+          "production needs OWNER_SALES to be off until the owner plan is built",
+        ],
+        [
+          { ...PRODUCTION, ...stripe, ...prices, OWNER_SALES: "on" },
+          "production needs OWNER_SALES to be off until the owner plan is built",
+        ],
+        // The fleet plan has no price, so nothing can sell it, anywhere.
+        [
+          { FLEET_SALES: "on" },
+          "FLEET_SALES=on needs the fleet plan's price, which is not built yet",
+        ],
+        [
+          { ...stripe, ...prices, OWNER_SALES: "on", FLEET_SALES: "on" },
+          "FLEET_SALES=on needs the fleet plan's price, which is not built yet",
+        ],
+      ];
+      for (const [values, words] of cases) {
+        const said = whatItSays(() => loadConfig(env(values)));
+        expect(said, words).toContain(words);
+        expect(said).not.toContain(LOOKS_SECRET);
+        expect(said).not.toContain(SIGNING);
+        expect(said).not.toContain("price_Small");
+      }
+      expect(() => loadConfig(env({ ...PRODUCTION, OWNER_SALES: "off" }))).not.toThrow();
+      for (const [name, value] of [
+        ["OWNER_SALES", "yes"],
+        ["FLEET_SALES", "true"],
+        ["STRIPE_PRICE_OWNER_SMALL_QUARTER", "price 1"],
+        ["STRIPE_PRICE_OWNER_SMALL_YEAR", "price-1"],
+        ["STRIPE_PRICE_OWNER_HOUSEHOLD_QUARTER", ""],
+        ["STRIPE_PRICE_OWNER_HOUSEHOLD_YEAR", "x".repeat(201)],
+      ] as const) {
+        expect(
+          whatItSays(() => loadConfig(env({ ...stripe, ...prices, [name]: value }))),
+          `${name}=${value}`,
+        ).toContain(`these settings are not valid: ${name}`);
+      }
+    });
+
+    it("needs the free quarter's reminder to fall inside the months it can be redeemed in", () => {
+      // Six months hold at least 168 days.
+      expect(loadConfig(env({ PASS_CREDIT_REMINDER_DAYS: "60" })).PASS_CREDIT_REMINDER_DAYS).toBe(
+        60,
+      );
       expect(
-        whatItSays(() =>
-          loadConfig(env({ PAYMENTS: "stripe", ...stripe, STRIPE_PRICE_PLUS: value })),
-        ),
-      ).toContain("these settings are not valid: STRIPE_PRICE_PLUS");
-    }
+        loadConfig(env({ PASS_CREDIT_MONTHS: "1", PASS_CREDIT_REMINDER_DAYS: "27" }))
+          .PASS_CREDIT_REMINDER_DAYS,
+      ).toBe(27);
+      for (const reminder of ["28", "60"]) {
+        expect(() =>
+          loadConfig(env({ PASS_CREDIT_MONTHS: "1", PASS_CREDIT_REMINDER_DAYS: reminder })),
+        ).toThrow(
+          new SettingsError(
+            "PASS_CREDIT_REMINDER_DAYS must be fewer than the days PASS_CREDIT_MONTHS holds",
+          ),
+        );
+      }
+      expect(() =>
+        loadConfig(env({ PASS_CREDIT_MONTHS: "2", PASS_CREDIT_REMINDER_DAYS: "56" })),
+      ).toThrow("PASS_CREDIT_REMINDER_DAYS must be fewer than the days PASS_CREDIT_MONTHS holds");
+      expect(
+        loadConfig(env({ PASS_CREDIT_MONTHS: "2", PASS_CREDIT_REMINDER_DAYS: "55" }))
+          .PASS_CREDIT_MONTHS,
+      ).toBe(2);
+    });
   });
 
   it("takes a publishable key only in Stripe's shape, and only of the secret key's mode, naming both settings and no value", () => {
@@ -1063,7 +1247,6 @@ describe("the settings of listings, searches and plans", () => {
         PAYMENTS: "stripe",
         STRIPE_SECRET_KEY: secret,
         STRIPE_WEBHOOK_SECRET: SIGNING,
-        STRIPE_PRICE_PLUS: "price_1AbC",
         STRIPE_PUBLISHABLE_KEY: publishable,
       });
     const secretTest = "sk_test_51AbCdEfGhIjKlMnOp";
@@ -1132,9 +1315,9 @@ describe("the settings of listings, searches and plans", () => {
       "LISTINGS_DAILY_BUDGET_CENTS",
       "PHOTOS_MIN_FOR_REAL",
       "CHECK_TIMES_FREE",
-      "CHECK_TIMES_PLUS",
+      "CHECK_TIMES_PAID",
       "SEARCHES_MAX_FREE",
-      "SEARCHES_MAX_PLUS",
+      "SEARCHES_MAX_PAID",
       "IDLE_ASK_DAYS",
       "IDLE_PAUSE_DAYS",
       "PRICE_DROP_MIN_DOLLARS",
@@ -1142,12 +1325,27 @@ describe("the settings of listings, searches and plans", () => {
       "PAYMENTS",
       "STRIPE_SECRET_KEY",
       "STRIPE_WEBHOOK_SECRET",
-      "STRIPE_PRICE_PLUS",
       "STRIPE_PUBLISHABLE_KEY",
-      "TEXTS_PER_MONTH_FREE",
-      "TEXTS_PER_MONTH_PLUS",
-      "TEXTS_GRACE_FREE",
-      "TEXTS_GRACE_PLUS",
+      "TEXTS_PER_MONTH_PAID",
+      "TEXTS_GRACE_PAID",
+      "OWNER_SALES",
+      "FLEET_SALES",
+      "STRIPE_PRICE_OWNER_SMALL_QUARTER",
+      "STRIPE_PRICE_OWNER_SMALL_YEAR",
+      "STRIPE_PRICE_OWNER_HOUSEHOLD_QUARTER",
+      "STRIPE_PRICE_OWNER_HOUSEHOLD_YEAR",
+      "OWNER_SMALL_QUARTER_DOLLARS",
+      "OWNER_SMALL_YEAR_DOLLARS",
+      "OWNER_HOUSEHOLD_QUARTER_DOLLARS",
+      "OWNER_HOUSEHOLD_YEAR_DOLLARS",
+      "FLEET_PRICE_DOLLARS",
+      "FLEET_VEHICLES_MAX",
+      "CARS_MAX_FREE",
+      "CARS_MAX_OWNER_SMALL",
+      "CARS_MAX_OWNER_HOUSEHOLD",
+      "PASS_CREDIT_DAYS",
+      "PASS_CREDIT_MONTHS",
+      "PASS_CREDIT_REMINDER_DAYS",
       "DEALER_EMAIL",
       "PASS_SALES",
       "STRIPE_PRICE_PASS",
@@ -1189,6 +1387,19 @@ describe("the settings of listings, searches and plans", () => {
       expect(SETTING_NAMES, name).toContain(name);
       expect(example, name).toMatch(new RegExp(`^#? ?${name}=`, "m"));
     }
+    // A copy of the example would not start with one of Plus's retired settings in it.
+    for (const name of [
+      "STRIPE_PRICE_PLUS",
+      "PLUS_PRICE_DOLLARS",
+      "SEARCHES_MAX_PLUS",
+      "CHECK_TIMES_PLUS",
+      "TEXTS_PER_MONTH_PLUS",
+      "TEXTS_GRACE_PLUS",
+      "TEXTS_PER_MONTH_FREE",
+      "TEXTS_GRACE_FREE",
+    ]) {
+      expect(example, name).not.toMatch(new RegExp(`^#? ?${name}=`, "m"));
+    }
   });
 });
 
@@ -1197,15 +1408,14 @@ describe("the settings of the Buying Pass", () => {
     PAYMENTS: "stripe",
     STRIPE_SECRET_KEY: LOOKS_SECRET,
     STRIPE_WEBHOOK_SECRET: SIGNING,
-    STRIPE_PRICE_PLUS: "price_1AbC",
     STRIPE_PUBLISHABLE_KEY: PUBLISHABLE,
   };
 
-  it("has the pass off, at $199 for 90 days, unless set", () => {
+  it("has the pass off, at $99 for 90 days, unless set", () => {
     const config = loadConfig(env({}));
     expect([config.PASS_SALES, config.PASS_PRICE_DOLLARS, config.PASS_DAYS]).toEqual([
       "off",
-      199,
+      99,
       90,
     ]);
     expect(config.STRIPE_PRICE_PASS).toBeUndefined();
@@ -1226,7 +1436,7 @@ describe("the settings of the Buying Pass", () => {
       config.DEALER_MODEL_CALLS,
       config.PASS_NEWS_PER_DAY,
     ]).toEqual([6, 6, 6]);
-    // Off is valid in production, where Free and Plus run before the pass is switched on.
+    // Off is valid in production, where the free plan runs before the pass is switched on.
     expect(loadConfig(env(PRODUCTION)).PASS_SALES).toBe("off");
   });
 

@@ -1,7 +1,7 @@
 // The line of red flags on a card (docs/listings.md, "Red flags"): for a buyer whose plan has
 // them, every card that shows a car ends its facts with the line, worked out by the outbox from
 // the stored row when it writes the card; a Free buyer's cards never carry it, nor any word of
-// Plus; and nothing of it is stored. The check looks across customers, so each test has a
+// a plan; and nothing of it is stored. The check looks across customers, so each test has a
 // database of its own.
 
 import { eq } from "drizzle-orm";
@@ -74,7 +74,7 @@ function alertOrTalk(talk: ReturnType<typeof searchScript>) {
 }
 
 /** A greeted buyer with one running search from 33101, on the plan given. */
-async function buyerOn(h: Harness, plan: "free" | "plus") {
+async function buyerOn(h: Harness, plan: "free" | "owner_small") {
   const phone = newPhone();
   await h.text(phone, "hi");
   const scope = await h.scopeFor(phone);
@@ -144,9 +144,9 @@ const PLAIN = {
 };
 
 describe("the line on a card the outbox writes", () => {
-  it("goes last among a Plus buyer's car's facts: after where and when, before the address", async () => {
+  it("goes last among a paying buyer's car's facts: after where and when, before the address", async () => {
     const h = harness(database, { script: searchScript({}) });
-    const buyer = await buyerOn(h, "plus");
+    const buyer = await buyerOn(h, "owner_small");
     const id = await storedCar(h, buyer, { ...PLAIN, previous_use: "rental", days_on_market: 97 });
     const [card] = await cardsSent(h, buyer, [{ listing: id }], true);
     const at = card?.findIndex(isFlags) ?? -1;
@@ -158,7 +158,7 @@ describe("the line on a card the outbox writes", () => {
 
   it("comes before the line that says the dealer has no photos", async () => {
     const h = harness(database, { script: searchScript({}) });
-    const buyer = await buyerOn(h, "plus");
+    const buyer = await buyerOn(h, "owner_small");
     const id = await storedCar(h, buyer, { ...PLAIN, previous_use: "fleet", photo_urls: [] });
     const [card] = await cardsSent(h, buyer, [{ listing: id }]);
     expect(card?.slice(-2)).toEqual(["Flags: former fleet car", NO_PHOTOS_LINE]);
@@ -166,7 +166,7 @@ describe("the line on a card the outbox writes", () => {
 
   it("flags each brand word and each use as the provider writes it, through the desk's cleaning to the card", async () => {
     const h = harness(database, { script: searchScript({}) });
-    const buyer = await buyerOn(h, "plus");
+    const buyer = await buyerOn(h, "owner_small");
     const words = [
       ["salvage", "salvage title"],
       ["rebuilt", "rebuilt title"],
@@ -217,7 +217,7 @@ describe("the line on a card the outbox writes", () => {
 
   it("names one, three, and three and how many more", async () => {
     const h = harness(database, { script: searchScript({}) });
-    const buyer = await buyerOn(h, "plus");
+    const buyer = await buyerOn(h, "owner_small");
     const one = await storedCar(h, buyer, { ...PLAIN, title_status: "unknown" });
     const three = await storedCar(h, buyer, {
       ...PLAIN,
@@ -253,7 +253,7 @@ describe("the line on a card the outbox writes", () => {
     ]);
   });
 
-  it("is on no card of a Free buyer's, and no card of theirs mentions Plus", async () => {
+  it("is on no card of a Free buyer's, and no card of theirs mentions a plan", async () => {
     const h = harness(database, { script: searchScript({}) });
     const buyer = await buyerOn(h, "free");
     const id = await storedCar(h, buyer, {
@@ -270,7 +270,7 @@ describe("the line on a card the outbox writes", () => {
 
   it("is decided when the card is written, by the plan then, not when the text was recorded", async () => {
     const h = harness(database, { script: searchScript({}) });
-    const buyer = await buyerOn(h, "plus");
+    const buyer = await buyerOn(h, "owner_small");
     const id = await storedCar(h, buyer, { ...PLAIN, previous_use: "rental" });
     const record = async () => {
       const { action } = await buyer.scope.run((tx) =>
@@ -293,24 +293,24 @@ describe("the line on a card the outbox writes", () => {
       expect((await h.ambaron.outbox.dispatch(buyer.scope, actionId)).status).toBe("sent");
       return h.messaging.bodies(buyer.phone).at(-1) ?? "";
     };
-    // Recorded on Plus, sent once the buyer is on the free plan: no line.
+    // Recorded on a paid plan, sent once the buyer is on the free plan: no line.
     const onPlus = await record();
     await setPlan(h, buyer.scope, "free");
     expect(await send(onPlus)).not.toContain("Flags:");
-    // Recorded on the free plan, sent once the buyer is on Plus: the line.
+    // Recorded on the free plan, sent once the buyer is on a paid plan: the line.
     const onFree = await record();
-    await setPlan(h, buyer.scope, "plus");
+    await setPlan(h, buyer.scope, "owner_small");
     expect((await send(onFree)).split("\n").filter(isFlags)).toEqual(["Flags: former rental"]);
   });
 
-  it("is on the next card once the buyer is on Plus, and off once they leave it, with no stored row changed", async () => {
+  it("is on the next card once the buyer is on a paid plan, and off once they leave it, with no stored row changed", async () => {
     const h = harness(database, { script: searchScript({}) });
     const buyer = await buyerOn(h, "free");
     const id = await storedCar(h, buyer, { ...PLAIN, previous_use: "rental" });
     const before = await carsOf(h, buyer.searchId);
     const [free] = await cardsSent(h, buyer, [{ listing: id }]);
     expect(free?.some(isFlags)).toBe(false);
-    await setPlan(h, buyer.scope, "plus");
+    await setPlan(h, buyer.scope, "owner_small");
     const [plus] = await cardsSent(h, buyer, [{ listing: id }]);
     expect(plus?.filter(isFlags)).toEqual(["Flags: former rental"]);
     await setPlan(h, buyer.scope, "free");
@@ -324,7 +324,7 @@ describe("the line on a card the outbox writes", () => {
 
   it("says the price went up from the last price settled, which may be one the buyer was not told of", async () => {
     const h = harness(database, { script: searchScript({}) });
-    const buyer = await buyerOn(h, "plus");
+    const buyer = await buyerOn(h, "owner_small");
     const id = await storedCar(h, buyer, { ...PLAIN, price: 28_618, price_with_fees: 28_618 });
     await buyer.scope.run((tx) =>
       markListingsShown(tx, [{ id, price: 28_618, seq: 1 }], h.clock.now()),
@@ -343,9 +343,9 @@ describe("the line on a card the outbox writes", () => {
     expect(card?.join("\n")).not.toMatch(/since I showed/);
   });
 
-  it("is on a Plus buyer's price-drop card, and never on the card of a car no longer listed", async () => {
+  it("is on a paying buyer's price-drop card, and never on the card of a car no longer listed", async () => {
     const h = harness(database, { script: searchScript({}) });
-    const buyer = await buyerOn(h, "plus");
+    const buyer = await buyerOn(h, "owner_small");
     const dropped = await storedCar(h, buyer, { ...PLAIN, previous_use: "rental", price: 24_000 });
     const gone = await storedCar(h, buyer, { ...PLAIN, previous_use: "rental" });
     await buyer.scope.run((tx) =>
@@ -370,7 +370,7 @@ describe("the line on a card the outbox writes", () => {
 
   it("is left off when the outbox is given no plan settings or no thresholds", async () => {
     const h = harness(database, { script: searchScript({}) });
-    const buyer = await buyerOn(h, "plus");
+    const buyer = await buyerOn(h, "owner_small");
     const id = await storedCar(h, buyer, { ...PLAIN, previous_use: "rental" });
     const { Outbox } = await import("../src/actions/outbox.js");
     for (const extra of [{}, { planSettings: h.ambaron.config }, { flags: h.ambaron.config }]) {
@@ -403,8 +403,8 @@ describe("the line on a card the outbox writes", () => {
   });
 });
 
-describe("every card that shows a car to a Plus buyer", () => {
-  it.each(["plus", "free"] as const)(
+describe("every card that shows a car to a paying buyer", () => {
+  it.each(["owner_small", "free"] as const)(
     "carries the line on a read-back and on show_matches for a %s buyer only",
     async (plan) => {
       {
@@ -453,7 +453,7 @@ describe("every card that shows a car to a Plus buyer", () => {
   it("carries the line on an alert's new car and on its price-drop card", async () => {
     const h = harness(database, { script: alertOrTalk(searchScript({})) });
     const { phone, scope } = await greetedBuyer(h);
-    await setPlan(h, scope, "plus");
+    await setPlan(h, scope, "owner_small");
     h.clock.advanceMinutes(PAST_OVERLAP_MINUTES);
     const id = await runningSearch(h, scope);
     const car = fakeListings(h).add({
@@ -491,7 +491,7 @@ describe("every card that shows a car to a Plus buyer", () => {
   it("carries no recall flag on an alert's car whose model year lists recalls with no park warning", async () => {
     const h = harness(database, { script: alertOrTalk(searchScript({})) });
     const { phone, scope } = await greetedBuyer(h);
-    await setPlan(h, scope, "plus");
+    await setPlan(h, scope, "owner_small");
     h.clock.advanceMinutes(PAST_OVERLAP_MINUTES);
     const id = await runningSearch(h, scope);
     fakeListings(h).add({
@@ -519,7 +519,7 @@ describe("every card that shows a car to a Plus buyer", () => {
 
   it("carries the recall flag with no warning when FLAG_RECALLS is listed", async () => {
     const h = harness(database, { script: searchScript({}), settings: { FLAG_RECALLS: "listed" } });
-    const buyer = await buyerOn(h, "plus");
+    const buyer = await buyerOn(h, "owner_small");
     const id = await storedCar(h, buyer, PLAIN);
     await systemRun(h.ambaron.db, (tx) =>
       tx
