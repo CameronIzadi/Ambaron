@@ -919,8 +919,8 @@ describe("the pricing page", () => {
       '<span class="kt-pricing__fig">$49</span> <span class="kt-pricing__unit">every 3 months</span> <span class="kt-pricing__alt">or $149 a year</span>',
     );
     expect(html).toContain('<span class="kt-pricing__fig">$99</span>');
-    // Plus is retired: no page names it.
-    expect(html).not.toMatch(/\bPlus\b|\$20\b|\$199\b/);
+    // The $20-a-month Plus of November is retired, and the placeholder names of 6 December are gone.
+    expect(html).not.toMatch(/\$20 a month|\$199\b|Garage|Individual/);
     // The owner, 2 December 2026: the pricing page too is written for the product as designed.
     expect(html).not.toMatch(
       /not on sale|opens first|as planned|is planned for|would then|It would be/i,

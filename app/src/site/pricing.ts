@@ -3,10 +3,10 @@
 // ZIP code to the calculator. It holds nothing of anyone's and is built once, when the server starts,
 // from the settings the server runs with (src/site/settings.ts): every price and every plan's
 // number is filled in from them, and every plan's name from the one wording constant
-// (src/billing/plan-names.ts), whose names are placeholders until Cameron names the plans. While the
-// owner plan is not on sale (OWNER_SALES), its cards draw no button and nothing says why.
+// (src/billing/plan-names.ts). While the owner plan is not on sale (OWNER_SALES), its cards draw
+// no button and nothing says why.
 
-import { PLAN_NAMES } from "../billing/plan-names.js";
+import { ownerPlanNames, PLAN_NAMES } from "../billing/plan-names.js";
 import { sitePage } from "./layout.js";
 import { fillPart } from "./parts.js";
 import { chooseBlocks, fillWords } from "./policies.js";
@@ -65,7 +65,7 @@ export function pricingWords(settings: SiteSettings): Readonly<Record<string, st
   const freeChecks = settings.CHECK_TIMES_FREE.length;
   const paidChecks = settings.CHECK_TIMES_PAID.length;
   return {
-    "owner-name": PLAN_NAMES.owner,
+    "owner-names": ownerPlanNames("and"),
     "small-name": PLAN_NAMES.plans.owner_small,
     "household-name": PLAN_NAMES.plans.owner_household,
     "small-quarter": dollars(settings.OWNER_SMALL_QUARTER_DOLLARS),

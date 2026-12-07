@@ -534,23 +534,23 @@ describe("the buyer's plan in the note", () => {
 
     await setPlan(h, scope, "owner_small");
     expect((await planOf()).buyer_plan).toEqual({
-      plan: "Garage Individual",
+      plan: "Plus",
       searches_allowed: 5,
       checks_a_day: 2,
       check_times: ["09:00", "18:00"],
       texts_a_month: 150,
     });
     await setPlan(h, scope, "owner_household");
-    expect((await planOf()).buyer_plan).toMatchObject({ plan: "Garage Family" });
+    expect((await planOf()).buyer_plan).toMatchObject({ plan: "Family" });
     await setPlan(h, scope, "fleet");
-    expect((await planOf()).buyer_plan).toMatchObject({ plan: "Fleet" });
+    expect((await planOf()).buyer_plan).toMatchObject({ plan: "Business" });
     await setPlan(h, scope, "owner_small");
 
     // A run the buyer's text starts is given it too: the runner hands the settings on.
     await h.text(phone, "am I on a paid plan now?");
     const asked = h.model.requests.at(-1);
     expect(knownOf(stateNoteOf(asked ?? { messages: [] })).buyer_plan).toMatchObject({
-      plan: "Garage Individual",
+      plan: "Plus",
     });
   });
 
@@ -587,7 +587,7 @@ describe("the buyer's plan in the note", () => {
         .returning({ endsAt: planGrants.endsAt }),
     );
     expect(await planOf()).toEqual({
-      plan: "Garage Individual",
+      plan: "Plus",
       granted_until: grant?.endsAt.toISOString().slice(0, 10),
       searches_allowed: 5,
       checks_a_day: 2,
@@ -597,7 +597,7 @@ describe("the buyer's plan in the note", () => {
     // A stored paid plan above the grant is named without the grant's end.
     await setPlan(h, scope, "owner_household");
     expect(await planOf()).not.toHaveProperty("granted_until");
-    expect(await planOf()).toMatchObject({ plan: "Garage Family" });
+    expect(await planOf()).toMatchObject({ plan: "Family" });
   });
 
   it("holds the paid plan while Stripe retries a failed payment, and Free once it stops retrying", async () => {
@@ -635,7 +635,7 @@ describe("the buyer's plan in the note", () => {
       expect(await h.ambaron.billing.refresh(scope.customerId)).toBe(true);
       expect((await h.ambaron.billing.planBilling(scope.customerId)).status).toBe(status);
       expect(await planOf(), status).toMatchObject({
-        plan: plan === "free" ? "Free" : "Garage Individual",
+        plan: plan === "free" ? "Free" : "Plus",
         searches_allowed: plan === "free" ? 1 : 5,
         texts_a_month: 150,
       });
@@ -714,12 +714,12 @@ describe("the buyer's plan in the note", () => {
     );
     expect(forFree?.system).not.toContain("and they are true");
     expect(forFree?.system).not.toContain('"plan": "Free"');
-    expect(forPaying?.system).not.toContain('"plan": "Garage Individual"');
+    expect(forPaying?.system).not.toContain('"plan": "Plus"');
     expect(knownOf(stateNoteOf(forFree ?? { messages: [] })).buyer_plan).toMatchObject({
       plan: "Free",
     });
     expect(knownOf(stateNoteOf(forPaying ?? { messages: [] })).buyer_plan).toMatchObject({
-      plan: "Garage Individual",
+      plan: "Plus",
     });
   });
 });

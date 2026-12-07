@@ -275,7 +275,7 @@ function planLine(plan: PlanFacts, term: PlanBilling["term"]): string {
   return `$${plan.prices[plan.plan][term].toLocaleString("en-US")} ${termWords(term)}. ${line}`;
 }
 
-/** The plan's name as the card's heading: "Ambaron Free", or a paid plan's placeholder name. */
+/** The plan's name as the card's heading: "Ambaron Free", or a paid plan's own name ("Plus"). */
 export function planHeading(plan: Plan): string {
   return plan === "free" ? `Ambaron ${PLAN_NAMES.plans.free}` : planName(plan);
 }

@@ -14,7 +14,7 @@ import {
   NO_PASS,
   planRank,
 } from "../src/billing/entitlements.js";
-import { PLAN_NAMES, planName } from "../src/billing/plan-names.js";
+import { ownerPlanNames, PLAN_NAMES, planName } from "../src/billing/plan-names.js";
 import { carsMaxFor, readStanding, textingIn } from "../src/billing/standing.js";
 import { backToFreeText, nowPaidText } from "../src/billing/wording.js";
 import { loadConfig, SETTING_NAMES } from "../src/config.js";
@@ -140,13 +140,11 @@ describe("what a plan allows", () => {
 
   it("states the plans in their texts from the same settings, so a changed setting cannot make a text false", () => {
     const defaults = loadConfig(env({}));
-    expect(nowPaidText("owner_small", defaults)).toBe(
-      "Welcome to Garage Individual! I now check more often.",
-    );
+    expect(nowPaidText("owner_small", defaults)).toBe("Welcome to Plus! I now check more often.");
     expect(nowPaidText("owner_household", defaults)).toBe(
-      "Welcome to Garage Family! I now check more often.",
+      "Welcome to Family! I now check more often.",
     );
-    expect(nowPaidText("fleet", defaults)).toBe("Welcome to Fleet! I now check more often.");
+    expect(nowPaidText("fleet", defaults)).toBe("Welcome to Business! I now check more often.");
     expect(backToFreeText(defaults)).toBe(
       "Your plan has ended, so you're on the free plan. I'm still watching your first search once a day. Any other searches are saved, and I'll pick them back up if you choose a plan again on your account page.",
     );
@@ -155,29 +153,34 @@ describe("what a plan allows", () => {
       env({ SEARCHES_MAX_FREE: "2", CHECK_TIMES_PAID: "07:00,12:00,18:00" }),
     );
     // No count in the welcome, so three checks a day read the same as two.
-    expect(nowPaidText("owner_small", changed)).toBe(
-      "Welcome to Garage Individual! I now check more often.",
-    );
+    expect(nowPaidText("owner_small", changed)).toBe("Welcome to Plus! I now check more often.");
     expect(backToFreeText(changed)).toBe(
       "Your plan has ended, so you're on the free plan. I'm still watching your first two searches once a day. Any other searches are saved, and I'll pick them back up if you choose a plan again on your account page.",
     );
 
     // A paid plan that checks no more often than the free one: the welcome does not say it does.
     const same = loadConfig(env({ CHECK_TIMES_PAID: "09:00" }));
-    expect(nowPaidText("owner_household", same)).toBe("Welcome to Garage Family!");
-    // And no text of these says Plus.
+    expect(nowPaidText("owner_household", same)).toBe("Welcome to Family!");
+    // "Plus" is the plan for one or two cars since 7 December: only its own welcome names it, and
+    // none of these speaks of the $20-a-month Plus retired on 6 December.
+    expect(nowPaidText("owner_small", defaults)).toMatch(/^Welcome to Plus!/);
+    for (const text of [nowPaidText("fleet", same), backToFreeText(changed)]) {
+      expect(text).not.toMatch(/plus/i);
+    }
     for (const text of [
       nowPaidText("owner_small", defaults),
       nowPaidText("fleet", same),
       backToFreeText(changed),
     ]) {
-      expect(text).not.toMatch(/plus/i);
+      expect(text).not.toMatch(/\$20|a month/);
     }
   });
 
   it("names each plan from one place", () => {
-    expect(PLANS.map(planName)).toEqual(["Free", "Garage Individual", "Garage Family", "Fleet"]);
-    expect(PLAN_NAMES.owner).toBe("Garage");
+    expect(PLANS.map(planName)).toEqual(["Free", "Plus", "Family", "Business"]);
+    expect(PLANS.map((plan) => PLAN_NAMES.plans[plan])).toEqual(PLANS.map(planName));
+    expect(ownerPlanNames("or")).toBe("Plus or Family");
+    expect(ownerPlanNames("and")).toBe("Plus and Family");
   });
 
   it("takes the four owner prices as whole numbers of dollars, by name, with the plan's defaults", () => {

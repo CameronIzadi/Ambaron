@@ -2,7 +2,7 @@
 
 What a free buyer and a paying buyer may use, how use is counted, and how a buyer pays. The code is in `src/billing/`. The payment provider is Stripe, behind an interface with a stand-in, like every other provider. **The Stripe adapter met Stripe in test mode on 2026-11-29, in part, for the Plus plan that is now retired, and nothing of the plans of 2026-12-06 has met Stripe** ("What has met Stripe" below).
 
-**Plus was retired on 2026-12-06** (the restructure: `output/strategy/restructure-plan-2026-12-06.md`, not committed). In its place are the owner plan in two sizes, each billed every 3 months or every year, and a fleet plan that is in the type and the entitlements and has no price yet ("Plans and prices"). The paid plans are chosen and paid for on the account page only: the chat sells nothing. Sections below written for Plus ("Managing a plan on the account page", "Known limits", "Tests this contract needs") hold for whichever paid plan the buyer has; where they say "Plus" they mean a paid plan, and where they name the chat's checkout, `upgrade_to_plus` or the Plus offer, those were removed with Plus.
+**The $20-a-month Plus was retired on 2026-12-06**; since 2026-12-07 "Plus" names the owner plan for one or two cars ("Plans and prices"). (the restructure: `output/strategy/restructure-plan-2026-12-06.md`, not committed). In its place are the owner plan in two sizes, each billed every 3 months or every year, and a fleet plan that is in the type and the entitlements and has no price yet ("Plans and prices"). The paid plans are chosen and paid for on the account page only: the chat sells nothing. Sections below written for Plus ("Managing a plan on the account page", "Known limits", "Tests this contract needs") hold for whichever paid plan the buyer has; where they say "Plus" they mean a paid plan, and where they name the chat's checkout, `upgrade_to_plus` or the Plus offer, those were removed with Plus.
 
 This contract does not pay anyone on the buyer's behalf. The Buying Pass, $99 paid once when the buyer asks Ambaron to contact dealers and not a fee on a car bought, has its own contract, `docs/pass.md`: its one-time payment follows the rules below for a pass in place of a plan, through the same webhook route and the same binding of a buyer to a provider customer. A delivery about a checkout a stored pass names is the pass's, and raises no `billing.changed`. Every pass carries a free quarter of the owner plan ("The free quarter with a Buying Pass").
 
@@ -32,14 +32,14 @@ This contract does not pay anyone on the buyer's behalf. The Buying Pass, $99 pa
 
 ## Plans and prices
 
-Decided in the restructure of 2026-12-06. The plan names are placeholders until Cameron names them (`PLAN_NAMES` in `src/billing/plan-names.ts`, the one place they are written; every page and text reads them from there).
+Decided in the restructure of 2026-12-06, and named by Cameron on 2026-12-07: Free, Plus, Family and Business (`PLAN_NAMES` in `src/billing/plan-names.ts`, the one place they are written; every page and text reads them from there). A sentence that speaks of either owner plan says "Plus or Family" (`ownerPlanNames`) or "a paid plan". The $20-a-month Plus of 2026-11-28 stays retired: "Plus" now names the owner plan for one or two cars.
 
-| Plan              | Placeholder name  | Price                                                           | Sold when                          |
-| ----------------- | ----------------- | --------------------------------------------------------------- | ---------------------------------- |
-| `free`            | Free              | none                                                            | always                             |
-| `owner_small`     | Garage Individual | $29 every 3 months or $89 a year (`OWNER_SMALL_*_DOLLARS`)      | `OWNER_SALES=on`                   |
-| `owner_household` | Garage Family     | $49 every 3 months or $149 a year (`OWNER_HOUSEHOLD_*_DOLLARS`) | `OWNER_SALES=on`                   |
-| `fleet`           | Fleet             | about $299 a month (`FLEET_PRICE_DOLLARS`), no Stripe price yet | never: `FLEET_SALES=on` is refused |
+| Plan              | Name     | Price                                                           | Sold when                          |
+| ----------------- | -------- | --------------------------------------------------------------- | ---------------------------------- |
+| `free`            | Free     | none                                                            | always                             |
+| `owner_small`     | Plus     | $29 every 3 months or $89 a year (`OWNER_SMALL_*_DOLLARS`)      | `OWNER_SALES=on`                   |
+| `owner_household` | Family   | $49 every 3 months or $149 a year (`OWNER_HOUSEHOLD_*_DOLLARS`) | `OWNER_SALES=on`                   |
+| `fleet`           | Business | about $299 a month (`FLEET_PRICE_DOLLARS`), no Stripe price yet | never: `FLEET_SALES=on` is refused |
 
 - **"Every 3 months", never "90 days".** A quarterly price is a Stripe price with `interval=month` and `interval_count=3`, so it renews on the same day of the month three calendar months on. The words on every page and text say "every 3 months" (`termWords`).
 - **Four prices, two products.** `STRIPE_PRICE_OWNER_SMALL_QUARTER`, `_SMALL_YEAR`, `_HOUSEHOLD_QUARTER` and `_HOUSEHOLD_YEAR`, given together and only with `PAYMENTS=stripe` (Stripe's "How products and prices work", read 2026-12-06: a product for each tier, a price for each interval). The dollar settings are only what the pages and texts say: Stripe charges what the price object says, and the two are kept the same by hand (`docs/deploy.md`).
@@ -49,17 +49,17 @@ Decided in the restructure of 2026-12-06. The plan names are placeholders until 
 
 ## What each plan allows
 
-|                             | Free               | Owner, fewer cars | Owner, more cars | Fleet |
-| --------------------------- | ------------------ | ----------------- | ---------------- | ----- |
-| Active searches             | 1                  | 5                 | 5                | 5     |
-| Listing checks a day        | 1                  | 2                 | 2                | 2     |
-| Texts Ambaron               | no (web and email) | yes               | yes              | yes   |
-| Texts a month               | none               | 150               | 150              | 150   |
-| Grace before the fixed line | none               | 20                | 20               | 20    |
-| Side-by-side comparisons    | no                 | yes               | yes              | yes   |
-| Red flags and dealer fees   | no                 | yes               | yes              | yes   |
-| Cars kept (`carsMax`)       | 5                  | 5                 | 5                | 40    |
-| Cars covered                | none               | 2                 | 5                | 40    |
+|                             | Free               | Plus | Family | Business |
+| --------------------------- | ------------------ | ---- | ------ | -------- |
+| Active searches             | 1                  | 5    | 5      | 5        |
+| Listing checks a day        | 1                  | 2    | 2      | 2        |
+| Texts Ambaron               | no (web and email) | yes  | yes    | yes      |
+| Texts a month               | none               | 150  | 150    | 150      |
+| Grace before the fixed line | none               | 20   | 20     | 20       |
+| Side-by-side comparisons    | no                 | yes  | yes    | yes      |
+| Red flags and dealer fees   | no                 | yes  | yes    | yes      |
+| Cars kept (`carsMax`)       | 5                  | 5    | 5      | 40       |
+| Cars covered                | none               | 2    | 5      | 40       |
 
 A live Buying Pass gives the paid column's searches, checks, texts, comparisons and red flags on any plan, and dealer outreach. The settings are `SEARCHES_MAX_FREE`, `SEARCHES_MAX_PAID`, `CHECK_TIMES_FREE`, `CHECK_TIMES_PAID`, `TEXTS_PER_MONTH_PAID`, `TEXTS_GRACE_PAID`, `CARS_MAX_FREE`, `CARS_MAX_OWNER_SMALL`, `CARS_MAX_OWNER_HOUSEHOLD` and `FLEET_VEHICLES_MAX`. The comparison is decided by `entitlementsFor(...).comparisons` and nothing else: `compare_cars` (`docs/listings.md`) compares only where that is true, and to any other buyer answers `not_on_plan` and texts nothing; the model tells the buyer comparisons are part of the paid plans.
 

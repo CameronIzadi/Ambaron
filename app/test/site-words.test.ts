@@ -97,7 +97,7 @@ describe("the figures a setting decides", () => {
       "Listing checks Twice a day 3 times a day 3 times a day",
       "Your texts answered a month Not included About 90 About 90",
       "Buying Pass, for dealer outreach, written quotes and negotiation $129 once $129 once $129 once",
-      `includes a free quarter of ${PLAN_NAMES.owner} (the ${PLAN_NAMES.plans.owner_small} size), yours to start within 4 months.`,
+      `includes a free quarter of ${PLAN_NAMES.plans.owner_small}, yours to start within 4 months.`,
       `Every Buying Pass includes 80 days of ${planName("owner_small")}, whether or not you buy a car.`,
       "any time within 4 months of buying the pass. If you already pay for a plan, $31 comes off your next payment instead.",
       "Ambaron answers about 90 of your texts a month",
@@ -118,7 +118,7 @@ describe("the figures a setting decides", () => {
       "about 150",
       "five saved",
       "once a day",
-      "Plus ",
+      "Garage ",
     ]) {
       expect(pricing, stale).not.toContain(stale);
     }
@@ -145,7 +145,7 @@ describe("the figures a setting decides", () => {
       expect(terms, figure).toContain(figure);
     }
     expect(terms).not.toMatch(
-      /\$20\b|\$29\b|\$49\b|\$89\b|\$99\b|\$149\b|\$199\b|90 days|about 30\b|about 150\b|9 p\.m\.|\bPlus\b/,
+      /\$20\b|\$29\b|\$49\b|\$89\b|\$99\b|\$149\b|\$199\b|90 days|about 30\b|about 150\b|9 p\.m\.|Garage|Individual/,
     );
   });
 
@@ -286,7 +286,7 @@ describe("the Buying Pass's free quarter on the pricing page", () => {
       const text = words(await (await siteWith(settings)).read("/pricing"));
       const monthWords = `${months} ${months === 1 ? "month" : "months"}`;
       expect(text, monthWords).toContain(
-        `includes a free quarter of ${PLAN_NAMES.owner} (the ${PLAN_NAMES.plans.owner_small} size), yours to start within ${monthWords}.`,
+        `includes a free quarter of ${PLAN_NAMES.plans.owner_small}, yours to start within ${monthWords}.`,
       );
       expect(text, monthWords).toContain(
         `Every Buying Pass includes ${days} days of ${planName("owner_small")}`,

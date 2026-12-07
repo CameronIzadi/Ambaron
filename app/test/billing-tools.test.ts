@@ -544,8 +544,8 @@ describe("redeem_free_quarter", () => {
   it("is offered only to a run the buyer's own text started, acts for nobody else, and names the plan from one place", () => {
     const tool = toolsFor("customer").find((entry) => entry.name === "redeem_free_quarter");
     expect(toolsFor("third_party").map((entry) => entry.name)).not.toContain("redeem_free_quarter");
-    expect(tool?.description).toContain("free quarter of Garage Individual");
-    expect(tool?.description).not.toMatch(/plus/i);
+    expect(tool?.description).toContain("free quarter of Plus");
+    expect(tool?.description).not.toMatch(/Garage|Individual/);
     expect(toolMarks().find((mark) => mark.name === "redeem_free_quarter")?.acts).toBe(false);
   });
 
@@ -558,7 +558,7 @@ describe("redeem_free_quarter", () => {
           ok: true,
           status: "started",
           until: "2027-03-06T15:00:00.000Z",
-          note: "The buyer's free quarter of Garage Individual is on until the time given. Tell them it is started and until when, as a day.",
+          note: "The buyer's free quarter of Plus is on until the time given. Tell them it is started and until when, as a day.",
         },
       ],
       [

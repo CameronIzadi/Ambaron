@@ -967,7 +967,7 @@ describe("the settings of listings, searches and plans", () => {
     for (const [name, instead] of cases) {
       for (const value of ["20", "price_1AbC", LOOKS_SECRET]) {
         expect(() => loadConfig(env({ [name]: value })), `${name}=${value}`).toThrow(
-          new SettingsError(`${name}: Plus was retired. ${instead}`),
+          new SettingsError(`${name}: the $20-a-month Plus of 2026-11-28 was retired. ${instead}`),
         );
         expect(whatItSays(() => loadConfig(env({ [name]: value })))).not.toContain(LOOKS_SECRET);
       }

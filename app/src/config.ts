@@ -165,8 +165,9 @@ const RETIRED_PRODUCT_SETTINGS: Readonly<Record<string, string>> = {
 };
 
 /**
- * The settings of the Plus plan, retired on 2026-12-06 (docs/billing.md, "Plans"), with what
- * takes each one's place, in fixed words.
+ * The settings of the $20-a-month Plus plan of 2026-11-28, retired on 2026-12-06 (docs/billing.md,
+ * "Plans"), with what takes each one's place, in fixed words. "Plus" has named the owner plan for
+ * one or two cars since 2026-12-07; these settings are not its.
  */
 const RETIRED_PLAN_SETTINGS: Readonly<Record<string, string>> = {
   STRIPE_PRICE_PLUS: "Use the four STRIPE_PRICE_OWNER_ settings",
@@ -1225,7 +1226,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     if (env[retired]) {
       // A settings file from before the plans of 6 December would otherwise be read with these
       // ignored in silence: a Plus price nothing charges any more, or limits that moved.
-      throw new SettingsError(`${retired}: Plus was retired. ${instead}`);
+      throw new SettingsError(
+        `${retired}: the $20-a-month Plus of 2026-11-28 was retired. ${instead}`,
+      );
     }
   }
   // Hosts set NODE_ENV=production as a matter of course, and an unset AMBARON_ENV means
