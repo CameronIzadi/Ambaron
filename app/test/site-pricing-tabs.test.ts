@@ -167,16 +167,16 @@ describe("the page's words", () => {
   it("name the plans Free, Plus, Family, Business and Enterprise, and list Plus's features", () => {
     const text = words(mainOf(pricingPage()));
     for (const line of [
-      "Free For checking a quote and keeping your cars $0",
-      "Plus For one or two cars $10 /month",
-      "Family For three to five cars $17 /month",
+      "Free For checking a quote and keeping your vehicles $0",
+      "Plus For one or two vehicles $10 /month",
+      "Family For three to five vehicles $17 /month",
       "Blue-bubble texting with Ambaron, with about 150 of your texts answered a month",
       "Autonomous calls to repair shops for competing quotes",
       "Recall parts checks and booking",
       "Loan and insurance checks",
-      "Everything in Plus, for three to five cars",
+      "Everything in Plus, for three to five vehicles",
       "Dealer quote and repair estimate checks on the web",
-      "A basic garage for up to five cars, with recall and renewal alerts by email",
+      "Up to five vehicles, with recall and renewal alerts by email",
       "includes 90 days of Plus, yours to start within 6 months.",
     ]) {
       expect(text, line).toContain(line);
@@ -203,16 +203,16 @@ describe("the figures worked out from the settings", () => {
   });
 
   it("say the cars a plan is for from the first it covers to the most", () => {
-    expect(carsRange(1, 2)).toBe("one or two cars");
-    expect(carsRange(3, 5)).toBe("three to five cars");
-    expect(carsRange(1, 1)).toBe("one car");
-    expect(carsRange(6, 5)).toBe("up to five cars");
-    expect(carsRange(9, 12)).toBe("nine to 12 cars");
+    expect(carsRange(1, 2)).toBe("one or two vehicles");
+    expect(carsRange(3, 5)).toBe("three to five vehicles");
+    expect(carsRange(1, 1)).toBe("one vehicle");
+    expect(carsRange(6, 5)).toBe("up to five vehicles");
+    expect(carsRange(9, 12)).toBe("nine to 12 vehicles");
   });
 
   it("leave the garage line out when a free account keeps no car", () => {
     const html = pricingPage({ ...defaultSiteSettings(), CARS_MAX_FREE: 0 });
-    expect(html).not.toContain("A basic garage");
+    expect(html).not.toContain("with recall and renewal alerts by email");
     expect(pricingFlags({ ...defaultSiteSettings(), CARS_MAX_FREE: 0 })["free-garage"]).toBe(false);
   });
 });

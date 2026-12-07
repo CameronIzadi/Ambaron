@@ -2047,10 +2047,9 @@ describe('the account\'s three views (docs/account.md, "The account page")', () 
       // The list has the four views in its order (Cars, docs/vehicles.md, has a test file of its
       // own), and only the open one is marked.
       expect(listItems(html), path).toEqual(
-        [PLAN_VIEW, "/account/cars", DETAILS_VIEW, PRIVACY_VIEW].map((one): [string, boolean] => [
-          one,
-          one === path,
-        ]),
+        [PLAN_VIEW, "/account/vehicles", DETAILS_VIEW, PRIVACY_VIEW].map(
+          (one): [string, boolean] => [one, one === path],
+        ),
       );
       expect(html.match(/<nav class="kt-account__nav"/g), path).toHaveLength(1);
     }

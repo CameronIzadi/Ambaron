@@ -22,7 +22,7 @@ import { FIELD_MAX } from "./desk.js";
 const NOT_CONNECTED: ToolOutput = {
   ok: false,
   error:
-    "the buyer's cars cannot be reached from here. Nothing was changed. Tell the buyer they can add and remove cars on the Cars page of their account.",
+    "the buyer's cars cannot be reached from here. Nothing was changed. Tell the buyer they can add and remove vehicles on the Vehicles page of their account.",
 };
 
 const NOT_THE_BUYERS_WORDS: ToolOutput = {
@@ -157,7 +157,7 @@ function refusedAdd(outcome: Exclude<AddOutcome, { added: Car }>): ToolOutput {
         ok: false,
         status: "at_limit",
         limit: outcome.max,
-        error: `the buyer's plan holds ${outcome.max} cars and they keep that many. Nothing was added. Tell them to remove one first, by text or on the Cars page of their account.`,
+        error: `the buyer's plan holds ${outcome.max} vehicles and they keep that many. Nothing was added. Tell them to remove one first, by text or on the Vehicles page of their account.`,
       };
     case "vin_invalid":
       return {

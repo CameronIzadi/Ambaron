@@ -4,7 +4,7 @@
     <div class="wrap">
       <div class="kt-pricing__in kt-pricing__intro rv">
         <h1 class="h1" id="pricing-h">Free to start. No card needed.</h1>
-        <p class="lead">Quote and repair checks, a garage for your cars and a car search, free. {{owner-names}} add blue-bubble texting, calls to shops and checks on your loan and insurance.</p>
+        <p class="lead">Quote and repair checks, alerts for your vehicles and a car search, free. {{owner-names}} add blue-bubble texting, calls to shops and checks on your loan and insurance.</p>
       </div>
       <div class="kt-pricing__in kt-pricing__switch">
         <div class="kt-pricing__tabs" role="tablist" aria-label="Plans for">
@@ -26,13 +26,13 @@
             <svg class="kt-pricing__mark" viewBox="0 0 48 48" width="48" height="48" aria-hidden="true" focusable="false"><path d="M6 34h36M15 34a9 9 0 0 1 18 0"/></svg>
             <div class="kt-pricing__plan-top">
               <h2 class="kt-pricing__plan-name" id="plan-free">Free</h2>
-              <p class="kt-pricing__plan-who">For checking a quote and keeping your cars</p>
+              <p class="kt-pricing__plan-who">For checking a quote and keeping your vehicles</p>
             </div>
             <p class="kt-pricing__price"><span class="kt-pricing__fig">$0</span></p>
             <div class="kt-pricing__act"><a class="btn btn--line btn--lg btn--block" href="@@href:signup@@">Get started</a></div>
             <ul class="kt-pricing__list">
               <li><span class="kt-pricing__tick" aria-hidden="true"></span><span>Dealer quote and repair estimate checks on the web</span></li>
-              {{#free-garage}}<li><span class="kt-pricing__tick" aria-hidden="true"></span><span>A basic garage for {{free-cars}}, with recall and renewal alerts by email</span></li>{{/free-garage}}
+              {{#free-garage}}<li><span class="kt-pricing__tick" aria-hidden="true"></span><span>{{free-cars}}, with recall and renewal alerts by email</span></li>{{/free-garage}}
               <li><span class="kt-pricing__tick" aria-hidden="true"></span><span>{{free-searches}}, checked {{free-checks}}, with alerts by email</span></li>
               <li><span class="kt-pricing__tick" aria-hidden="true"></span><span>An out-the-door estimate on every car card</span></li>
               <li><span class="kt-pricing__tick" aria-hidden="true"></span><span>Car cards compared with similar cars</span></li>
@@ -67,7 +67,7 @@
             <div class="kt-pricing__act">{{#owner-sales}}<a class="btn btn--lg btn--block" href="@@href:signup@@">Get started</a>{{/owner-sales}}</div>
             <ul class="kt-pricing__list">
               <li class="kt-pricing__list-lead"><span class="kt-pricing__more" aria-hidden="true"></span><span>Everything in {{small-name}}, for {{household-cars}}</span></li>
-              <li><span class="kt-pricing__tick" aria-hidden="true"></span><span>One plan for everyone's cars in the household</span></li>
+              <li><span class="kt-pricing__tick" aria-hidden="true"></span><span>One plan for everyone's vehicles in the household</span></li>
             </ul>
           </article>
         </div>
@@ -120,9 +120,9 @@
               <tr><th scope="col"><span class="sr">Feature</span></th><th scope="col"><span class="kt-pricing__th-name">Free</span> <span class="kt-pricing__th-price">$0</span></th><th scope="col"><span class="kt-pricing__th-name">{{small-name}}</span> <span class="kt-pricing__th-price">{{small-quarter}} every 3 months</span></th><th scope="col"><span class="kt-pricing__th-name">{{household-name}}</span> <span class="kt-pricing__th-price">{{household-quarter}} every 3 months</span></th></tr>
             </thead>
             <tbody>
-              <tr class="kt-pricing__band"><th scope="rowgroup" colspan="4">Your cars</th></tr>
-              <tr><th scope="row">Cars in your garage</th><td>{{free-garage-cell}}</td><td>{{small-garage-cell}}</td><td>{{household-garage-cell}}</td></tr>
-              <tr><th scope="row">Cars your plan covers</th><td><span class="kt-pricing__dash" aria-hidden="true"></span><span class="sr">None</span></td><td>{{small-cars-cell}}</td><td>{{household-cars-cell}}</td></tr>
+              <tr class="kt-pricing__band"><th scope="rowgroup" colspan="4">Your vehicles</th></tr>
+              <tr><th scope="row">Vehicles</th><td>{{free-garage-cell}}</td><td>{{small-garage-cell}}</td><td>{{household-garage-cell}}</td></tr>
+              <tr><th scope="row">Vehicles your plan covers</th><td><span class="kt-pricing__dash" aria-hidden="true"></span><span class="sr">None</span></td><td>{{small-cars-cell}}</td><td>{{household-cars-cell}}</td></tr>
               <tr><th scope="row">Dealer quote and repair estimate checks</th><td><span class="kt-pricing__tick" aria-hidden="true"></span><span class="sr">Included</span></td><td><span class="kt-pricing__tick" aria-hidden="true"></span><span class="sr">Included</span></td><td><span class="kt-pricing__tick" aria-hidden="true"></span><span class="sr">Included</span></td></tr>
               <tr><th scope="row">Recall and renewal alerts by email</th><td><span class="kt-pricing__tick" aria-hidden="true"></span><span class="sr">Included</span></td><td><span class="kt-pricing__tick" aria-hidden="true"></span><span class="sr">Included</span></td><td><span class="kt-pricing__tick" aria-hidden="true"></span><span class="sr">Included</span></td></tr>
               <tr><th scope="row">Autonomous calls to repair shops</th><td><span class="kt-pricing__dash" aria-hidden="true"></span><span class="sr">Not included</span></td><td><span class="kt-pricing__tick" aria-hidden="true"></span><span class="sr">Included</span></td><td><span class="kt-pricing__tick" aria-hidden="true"></span><span class="sr">Included</span></td></tr>

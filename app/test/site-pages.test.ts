@@ -66,7 +66,7 @@ PRIVATE_GETS.push("/account/plan/done", "/account/card");
 PRIVATE_GETS.push("/account/delete");
 // The Cars view (docs/vehicles.md, "The page") and its model step: without a session, a redirect to
 // sign in, with the private class's headers.
-PRIVATE_GETS.push("/account/cars", "/account/cars/add");
+PRIVATE_GETS.push("/account/vehicles", "/account/vehicles/add");
 // The free check's result and share page (docs/check.md): a check that is not there is the site's
 // not-found page, with the private class's headers.
 PRIVATE_GETS.push("/check/r/00000000-0000-4000-8000-000000000000", `/c/${"x".repeat(43)}`);
@@ -104,10 +104,10 @@ const PRIVATE_POSTS = [
   "/waitlist",
   "/waitlist/leave",
   // The Cars view's forms: look a VIN up, keep its car, keep a typed car, remove one.
-  "/account/cars/vin",
-  "/account/cars/vin/confirm",
-  "/account/cars/add",
-  "/account/cars/remove",
+  "/account/vehicles/vin",
+  "/account/vehicles/vin/confirm",
+  "/account/vehicles/add",
+  "/account/vehicles/remove",
 ];
 
 /** What each form on a fixed path answers an empty form with no session with; any other, 404. */
@@ -126,10 +126,10 @@ const NO_SESSION_STATUS: Record<string, number> = {
   "/account/card/done": 303,
   "/account/delete": 303,
   "/account/delete/sign-in": 303,
-  "/account/cars/vin": 303,
-  "/account/cars/vin/confirm": 303,
-  "/account/cars/add": 303,
-  "/account/cars/remove": 303,
+  "/account/vehicles/vin": 303,
+  "/account/vehicles/vin/confirm": 303,
+  "/account/vehicles/add": 303,
+  "/account/vehicles/remove": 303,
   "/waitlist": 400,
   "/waitlist/leave": 400,
 };
@@ -145,10 +145,10 @@ const NO_SESSION_GOES: Record<string, string> = {
   "/account/card/done": "/signin",
   "/account/delete": "/signin",
   "/account/delete/sign-in": "/signin",
-  "/account/cars/vin": "/signin",
-  "/account/cars/vin/confirm": "/signin",
-  "/account/cars/add": "/signin",
-  "/account/cars/remove": "/signin",
+  "/account/vehicles/vin": "/signin",
+  "/account/vehicles/vin/confirm": "/signin",
+  "/account/vehicles/add": "/signin",
+  "/account/vehicles/remove": "/signin",
 };
 
 function form(fields: Record<string, string>): RequestInit {
@@ -631,7 +631,7 @@ describe("a private page as served", () => {
 // names itself; nothing in the request chooses it. A form of the account goes back to the view it is
 // on: the switch to Privacy, Sign out and Disconnect to Account, and the plan's forms to Plan.
 describe("a form refused as from another site", () => {
-  const ACCOUNT_VIEWS = ["/account", "/account/cars", "/account/details", "/account/privacy"];
+  const ACCOUNT_VIEWS = ["/account", "/account/vehicles", "/account/details", "/account/privacy"];
   const BACK: Record<string, string> = {
     "/signup": "/signup",
     "/signin": "/signin",
@@ -647,10 +647,10 @@ describe("a form refused as from another site", () => {
     "/account/google/disconnect": "/account/details",
     "/account/delete": "/account/details",
     "/account/delete/sign-in": "/account/details",
-    "/account/cars/vin": "/account/cars",
-    "/account/cars/vin/confirm": "/account/cars",
-    "/account/cars/add": "/account/cars",
-    "/account/cars/remove": "/account/cars",
+    "/account/vehicles/vin": "/account/vehicles",
+    "/account/vehicles/vin/confirm": "/account/vehicles",
+    "/account/vehicles/add": "/account/vehicles",
+    "/account/vehicles/remove": "/account/vehicles",
     "/pilot/state": "/",
     [`/join/${"x".repeat(43)}`]: "/",
     "/calculator": "/calculator",

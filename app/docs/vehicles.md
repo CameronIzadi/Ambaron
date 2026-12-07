@@ -1,6 +1,6 @@
 # Vehicles: the contract
 
-How Ambaron keeps the cars a household owns: added by VIN and decoded, or typed by year, make and model, listed, and removed, on the account's Cars view and by text. The code is in `src/vehicles/`, the table in `src/db/schema/vehicles.ts` with `drizzle/0060_household_cars.sql` and `drizzle/0061_household_cars_rights.sql`, the page in `src/account/cars-pages.ts` and `src/http/cars.ts`. The decoder follows the shape of recalls (`docs/recalls.md`): a provider behind a desk, cleaned once, errors in fixed words, a daily cap.
+How Ambaron keeps the cars a household owns: added by VIN and decoded, or typed by year, make and model, listed, and removed, on the account's Vehicles view and by text. The code is in `src/vehicles/`, the table in `src/db/schema/vehicles.ts` with `drizzle/0060_household_cars.sql` and `drizzle/0061_household_cars_rights.sql`, the page in `src/account/cars-pages.ts` and `src/http/cars.ts`. The decoder follows the shape of recalls (`docs/recalls.md`): a provider behind a desk, cleaned once, errors in fixed words, a daily cap.
 
 What it is for: the base the owner's side is built on (the restructure of 6 December): recall, renewal and value alerts read a household's cars from here. Nothing here sends an alert yet.
 
@@ -18,14 +18,14 @@ The decoder is NHTSA's vPIC (`https://vpic.nhtsa.dot.gov/api`, keyless, read-onl
 6. **A car's facts never change once stored.** The run role may read, add and remove its own customer's rows, and update none (`drizzle/0061`): a change is a removal and an add.
 7. **Every write runs under the customer's lock, in their own scope.** The account's standing, the car limit and a VIN already kept are asked there, so two adds at once take turns and a household never holds more than its limit.
 
-## The garage and the cars a plan covers
+## The vehicles kept and the cars a plan covers
 
 Cameron chose this on 2026-12-07: "per car, like Ring". Ring's app keeps every device, its cheaper plan covers one device, and its Standard plan covers every device at the home.
 
-- **The garage is every plan's.** A customer keeps up to `carsMax` cars on any plan, Free included (`CARS_MAX_FREE`, or a plan's own covered count when that is higher; `entitlementsFor` in `src/billing/entitlements.ts`). The car limit of rule 7 is this number. Each kept car gets the free alerts by email.
+- **The vehicles kept are every plan's.** A customer keeps up to `carsMax` cars on any plan, Free included (`CARS_MAX_FREE`, or a plan's own covered count when that is higher; `entitlementsFor` in `src/billing/entitlements.ts`). The car limit of rule 7 is this number. Each kept car gets the free alerts by email.
 - **`carsCovered` is the paid plan's car work.** Plus covers `CARS_MAX_OWNER_SMALL` (2) and Family `CARS_MAX_OWNER_HOUSEHOLD` (5). Each later feature that works on a car limits itself to this number when it is built: calls to shops, recall parts and booking, and loan and insurance checks. Texting is the account's, not a car's.
-- **Which cars count is not decided here.** When a garage holds more cars than the plan covers, the choice of which ones count is made, and researched, with the first feature that needs it (the shop calls).
-- **Where a customer reads it.** The pricing page's table has two rows: "Cars in your garage" and "Cars your plan covers". The Plan view's tile counts the garage ("Cars in your garage", the cars kept of `carsMax`), and on a paid plan adds "Plus covers 2 cars".
+- **Which cars count is not decided here.** When an account keeps more cars than the plan covers, the choice of which ones count is made, and researched, with the first feature that needs it (the shop calls).
+- **Where a customer reads it.** The pricing page's table has two rows: "Vehicles" and "Vehicles your plan covers". The Plan view's tile counts the cars kept ("Vehicles", the cars kept of `carsMax`), and on a paid plan adds "Plus covers 2 vehicles". Every word a person reads for the cars they own, and how many, says vehicles (Cameron, 2026-12-07: "I dont like the garage word I think Vehicles is better sounding"); a sentence about one car may say car, and code keeps "cars" and `household_cars`.
 ## The table
 
 `household_cars`: `id`, `customer_id`, `vin` (null for a typed car), `model_year`, `make`, `model`, `trim`, `body_class`, `fuel`, `entered` (`vin` or `typed`), `decode_codes`, `created_at`, `decoded_at`, `added_key` (drizzle/0074: the key of the text that added the car, `carAddedKey` in `src/vehicles/tools.ts`, a 40-character hex digest of the event's id and the car as the model named it; null for a car added on the website). A VIN is kept once by a customer (a unique index where it is not null); typed cars may be alike; one text's key adds one car (a unique index on the customer and the key, where it is not null). The CHECK in `0061` holds a VIN to 17 characters with no I, O or Q, the year to 1900 to 2100, make and model to 1 to 60 characters with no control character, trim and fuel to 60, body class to 100, the codes to a short list of numbers, and each kind of row to what it carries: a VIN car has its VIN, codes and time of decoding; a typed car has none of them and no trim, body or fuel. The run role has SELECT, INSERT and DELETE, row security and the `customer_scope` policy. The rows are deleted with the customer (`src/deletion/rows.ts`).
@@ -59,7 +59,7 @@ The makes offered on the page are the three kinds' lists together: Jeep and Ram 
 
 ## The page
 
-`/account/cars`, the account's fourth view, between Plan and Account. The household's cars, each with Remove; Add by VIN (looked up, then "Is this your car?" under the view, kept only on Add this car); Add by year, make and model (the year and the make, the decoder's makes offered as suggestions, then the model from the decoder's list with "My model is not listed", or typed). Every form carries the session's token; a refused one goes back to the Cars view. At the limit the view says so and hides the two ways to add, and points to the plans only while the owner plan is on sale (`OWNER_SALES` on, with payments) and one of its sizes holds more cars than the buyer's limit. It shows nothing of a search or a listing.
+`/account/vehicles`, the account's fourth view, between Plan and Account. The household's cars, each with Remove; Add by VIN (looked up, then "Is this your car?" under the view, kept only on Add this car); Add by year, make and model (the year and the make, the decoder's makes offered as suggestions, then the model from the decoder's list with "My model is not listed", or typed). Every form carries the session's token; a refused one goes back to the Vehicles view. At the limit the view says so and hides the two ways to add, and points to the plans only while the owner plan is on sale (`OWNER_SALES` on, with payments) and one of its sizes holds more cars than the buyer's limit. It shows nothing of a search or a listing.
 
 ## The tools
 
@@ -71,7 +71,7 @@ The makes offered on the page are the three kinds' lists together: Jeep and Ram 
 
 ## Choices made here that Cameron should confirm
 
-- With the defaults every plan's garage keeps five ("The garage and the cars a plan covers"), so the line at the limit names no plan until a plan holds more than five.
+- With the defaults every plan keeps five ("The vehicles kept and the cars a plan covers"), so the line at the limit names no plan until a plan holds more than five.
 - Removing a car asks no confirmation: adding it back is one step.
 - A car added by text is kept at once and the reply names it; the page shows what a VIN stands for before it is kept.
 - The text tools are offered to every buyer's own run, whatever the plan, since texting is for payers.

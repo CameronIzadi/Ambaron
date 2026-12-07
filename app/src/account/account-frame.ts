@@ -36,7 +36,8 @@ const MARK = (inside: string): string =>
 
 /**
  * The views. /account is the first, because texts and emails link to it and the plan's routes send
- * the buyer back to it. Cars lists the cars the household keeps (docs/vehicles.md). No view lists
+ * the buyer back to it. Vehicles (id "cars") lists the cars the household keeps (docs/vehicles.md);
+ * a person reads "vehicles" for the collection and its count (Cameron, 2026-12-07). No view lists
  * the buyer's searches or the cars shown for them: those belong to the page where the agent is used
  * on the web.
  */
@@ -51,8 +52,8 @@ export const ACCOUNT_VIEWS: readonly AccountViewLink[] = [
   },
   {
     id: "cars",
-    href: "/account/cars",
-    words: "Cars",
+    href: "/account/vehicles",
+    words: "Vehicles",
     mark: MARK(
       '<path d="M4 10.4 5.5 6.2c.3-.8 1-1.3 1.8-1.3h5.4c.8 0 1.5.5 1.8 1.3l1.5 4.2"/><rect x="2.8" y="10.2" width="14.4" height="4.6" rx="1.6"/><path d="M5.2 14.8v1.4M14.8 14.8v1.4M6 12.5h.01M14 12.5h.01"/>',
     ),

@@ -793,7 +793,7 @@ describe("the card page", () => {
     );
     expect([...nav.matchAll(/<a href="([^"]*)"/g)].map((m) => m[1])).toEqual([
       "/account",
-      "/account/cars",
+      "/account/vehicles",
       "/account/details",
       "/account/privacy",
     ]);

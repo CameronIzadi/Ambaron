@@ -61,7 +61,7 @@ Decided in the restructure of 2026-12-06, and named by Cameron on 2026-12-07: Fr
 | Cars kept (`carsMax`)       | 5                  | 5    | 5      | 40       |
 | Cars covered                | none               | 2    | 5      | 40       |
 
-Cars are counted per car, as Ring counts devices (Cameron, 2026-12-07: "per car, like Ring"): the garage keeps up to `carsMax` cars on every plan, Free included, and a paid plan's `carsCovered` is how many of them its car work covers. Texting is the account's, not a car's. `docs/vehicles.md` ("The garage and the cars a plan covers") is where this is said in full.
+Cars are counted per car, as Ring counts devices (Cameron, 2026-12-07: "per car, like Ring"): an account keeps up to `carsMax` cars on every plan, Free included, and a paid plan's `carsCovered` is how many of them its car work covers. Texting is the account's, not a car's. A person reads "vehicles" for them. `docs/vehicles.md` ("The vehicles kept and the cars a plan covers") is where this is said in full.
 
 A live Buying Pass gives the paid column's searches, checks, texts, comparisons and red flags on any plan, and dealer outreach. The settings are `SEARCHES_MAX_FREE`, `SEARCHES_MAX_PAID`, `CHECK_TIMES_FREE`, `CHECK_TIMES_PAID`, `TEXTS_PER_MONTH_PAID`, `TEXTS_GRACE_PAID`, `CARS_MAX_FREE`, `CARS_MAX_OWNER_SMALL`, `CARS_MAX_OWNER_HOUSEHOLD` and `FLEET_VEHICLES_MAX`. The comparison is decided by `entitlementsFor(...).comparisons` and nothing else: `compare_cars` (`docs/listings.md`) compares only where that is true, and to any other buyer answers `not_on_plan` and texts nothing; the model tells the buyer comparisons are part of the paid plans.
 

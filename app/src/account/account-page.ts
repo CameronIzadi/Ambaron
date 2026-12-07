@@ -270,7 +270,7 @@ function checksADay(count: number): string {
 
 /**
  * The plan's one line. A plan that covers cars says what it is for and, when it is paid for, its
- * price: "For one or two cars. $30 every 3 months." Free keeps its limits: "One saved search,
+ * price: "For one or two vehicles. $30 every 3 months." Free keeps its limits: "One saved search,
  * checked once a day", the searches being what Free's card sets apart.
  */
 function planLine(plan: PlanFacts, term: PlanBilling["term"]): string {
@@ -289,12 +289,12 @@ function planLine(plan: PlanFacts, term: PlanBilling["term"]): string {
   return `${forCars} $${plan.prices[plan.plan][term].toLocaleString("en-US")} ${termWords(term)}.`;
 }
 
-/** Under the garage's count on a plan that covers cars: "Plus covers 2 cars". None on Free. */
+/** Under the vehicles' count on a plan that covers some: "Plus covers 2 vehicles". None on Free. */
 function coveredNote(plan: PlanFacts): string {
   if (plan.carsCovered === 0) {
     return "";
   }
-  const cars = `${plan.carsCovered.toLocaleString("en-US")} ${plan.carsCovered === 1 ? "car" : "cars"}`;
+  const cars = `${plan.carsCovered.toLocaleString("en-US")} ${plan.carsCovered === 1 ? "vehicle" : "vehicles"}`;
   return `<p class="kt-account__tnote">${escapeHtml(`${planName(plan.plan)} covers ${cars}`)}</p>\n`;
 }
 
@@ -605,9 +605,9 @@ ${controls.pill}
 </div>
 <div class="kt-account__tiles${texts === "" ? "" : " kt-account__tiles--four"}">
 <div class="kt-account__tile">
-<p class="kt-account__tlabel">Cars in your garage</p>
+<p class="kt-account__tlabel">Vehicles</p>
 <p class="kt-account__fig">${figure(plan.carsUsed, plan.carsMax)}</p>
-<div class="kt-account__bar" role="img" aria-label="${plan.carsUsed.toLocaleString("en-US")} of ${plan.carsMax.toLocaleString("en-US")} cars in your garage"><span class="kt-account__w${barStep(plan.carsUsed, plan.carsMax)}"></span></div>
+<div class="kt-account__bar" role="img" aria-label="${plan.carsUsed.toLocaleString("en-US")} of ${plan.carsMax.toLocaleString("en-US")} vehicles"><span class="kt-account__w${barStep(plan.carsUsed, plan.carsMax)}"></span></div>
 ${coveredNote(plan)}</div>
 ${texts}<div class="kt-account__tile">
 <p class="kt-account__tlabel">Running searches</p>

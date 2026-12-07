@@ -85,8 +85,8 @@ describe("the figures a setting decides", () => {
     const pricing = await read("/pricing");
     for (const figure of [
       // The month leads, to the nearest dollar, and the saving is worked out: 95 against 4 x 31.
-      `${planName("owner_small")} For one to three cars $10 /month billed $31 every 3 months, or $95 a year (save 23%)`,
-      `${planName("owner_household")} For four to seven cars $18 /month billed $55 every 3 months, or $160 a year (save 27%)`,
+      `${planName("owner_small")} For one to three vehicles $10 /month billed $31 every 3 months, or $95 a year (save 23%)`,
+      `${planName("owner_household")} For four to seven vehicles $18 /month billed $55 every 3 months, or $160 a year (save 27%)`,
       `${planName("fleet")} For fleets of 6–35 vehicles $23 /vehicle/month 6-vehicle minimum`,
       "Up to 35 vehicles",
       "Enterprise More than 35 vehicles",
@@ -95,12 +95,12 @@ describe("the figures a setting decides", () => {
       "The pass then lasts 60 days",
       "Up to two saved searches, checked twice a day, with alerts by email",
       "Up to four saved searches, checked 3 times a day",
-      "A basic garage for up to four cars",
-      `Everything in ${planName("owner_small")}, for four to seven cars`,
+      "Up to four vehicles, with recall and renewal alerts by email",
+      `Everything in ${planName("owner_small")}, for four to seven vehicles`,
       "Blue-bubble texting with Ambaron, with about 90 of your texts answered a month",
       // The garage is every plan's, the free number or the plan's own when higher; the covered count is the paid plans'.
-      "Cars in your garage Up to 4 Up to 4 Up to 7",
-      "Cars your plan covers None 3 7",
+      "Vehicles Up to 4 Up to 4 Up to 7",
+      "Vehicles your plan covers None 3 7",
       "Saved searches Up to 2 Up to 4 Up to 4",
       "Listing checks Twice a day 3 times a day 3 times a day",
       "Your texts answered a month Not included About 90 About 90",

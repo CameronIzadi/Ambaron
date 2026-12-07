@@ -1,4 +1,4 @@
-// The Cars view of the account (docs/vehicles.md, "The page"): the cars a household keeps, each with
+// The Vehicles view of the account (docs/vehicles.md, "The page"; "Cars" in code): the cars a household keeps, each with
 // Remove, and the two ways to add one: by its VIN (looked up, shown, then confirmed) and by its year,
 // make and model (the year and make, then the model). Every word is fixed here, and every value
 // written into a page that is not (a car's facts, the form token, what the visitor typed) goes
@@ -24,26 +24,26 @@ import { accountFrame, backTo, identityOf, viewPath } from "./account-frame.js";
 /** The view, and where every form of it sends the buyer back. */
 export const CARS_PATH = viewPath("cars");
 /** Looks a typed VIN up and shows what it stands for. */
-export const CARS_VIN_PATH = "/account/cars/vin";
+export const CARS_VIN_PATH = "/account/vehicles/vin";
 /** Keeps the car a VIN stood for, once the buyer has seen it. */
-export const CARS_VIN_CONFIRM_PATH = "/account/cars/vin/confirm";
+export const CARS_VIN_CONFIRM_PATH = "/account/vehicles/vin/confirm";
 /** The model step of a car with no VIN (GET), and the form that keeps it (POST). */
-export const CARS_ADD_PATH = "/account/cars/add";
+export const CARS_ADD_PATH = "/account/vehicles/add";
 /** Removes one car. */
-export const CARS_REMOVE_PATH = "/account/cars/remove";
+export const CARS_REMOVE_PATH = "/account/vehicles/remove";
 
 /** The anchors the forms land on, so that a refusal's line is on the screen and not below it. */
 const VIN_ANCHOR = "add-vin";
 const TYPED_ANCHOR = "add-typed";
 
 export const CARS_LEAD =
-  "The cars you own, so Ambaron can tell you about recalls, renewals and what each is worth.";
-export const CARS_NONE = "No cars yet. Add one by its VIN, or by its year, make and model.";
+  "The vehicles you own, so Ambaron can tell you about recalls, renewals and what each is worth.";
+export const CARS_NONE = "No vehicles yet. Add one by its VIN, or by its year, make and model.";
 export const CARS_VIN_HINT =
   "17 characters, on the driver's side of the dashboard, the driver's door frame, or your registration and insurance card.";
 export const CARS_TYPED_HINT = "For a car whose VIN you do not have to hand.";
 export const CARS_TYPED_VIN_LINE =
-  "Cars added this way have no VIN, so nothing is looked up for them.";
+  "Vehicles added this way have no VIN, so nothing is looked up for them.";
 export const CARS_FOUND_LEAD = "This is what the VIN stands for. Add it if it is your car.";
 export const CARS_MODEL_NOT_LISTED = "My model is not listed";
 
@@ -57,12 +57,12 @@ export function carLine(car: Car): string {
 
 /** How many cars the household keeps against its plan's number. */
 export function countLine(kept: number, max: number): string {
-  return `${kept} of ${max} ${max === 1 ? "car" : "cars"} on your plan.`;
+  return `${kept} of ${max} ${max === 1 ? "vehicle" : "vehicles"} on your plan.`;
 }
 
 /** Said at the limit, in place of the two ways to add. */
 export function atLimitLine(max: number, sales: boolean): string {
-  const held = `Your plan holds ${max} ${max === 1 ? "car" : "cars"}.`;
+  const held = `Your plan holds ${max} ${max === 1 ? "vehicle" : "vehicles"}.`;
   return sales
     ? `${held} Remove one to add another, or see the plans that hold more.`
     : `${held} Remove one to add another.`;
@@ -163,7 +163,7 @@ function carRow(car: Car, token: string): string {
 </div>`;
 }
 
-/** The Cars view, at /account/cars. */
+/** The Vehicles view, at /account/vehicles. */
 export function carsPage(input: CarsPageInput): string {
   const token = escapeHtml(input.formToken);
   const full = input.cars.length >= input.max;
@@ -172,7 +172,7 @@ export function carsPage(input: CarsPageInput): string {
       ? `<p class="kt-account__stays">${CARS_NONE}</p>`
       : input.cars.map((car) => carRow(car, token)).join("\n");
   const kept = `<section class="kt-account__sec" aria-labelledby="cars-kept">
-<h2 class="kt-account__h" id="cars-kept">Your cars</h2>
+<h2 class="kt-account__h" id="cars-kept">Your vehicles</h2>
 <div class="kt-account__card">
 ${rows}
 <p class="kt-account__note">${escapeHtml(
@@ -182,10 +182,10 @@ ${rows}
 </section>`;
   const ways = full ? "" : `\n${vinWay(input, token)}\n${typedWay(input)}`;
   return page(
-    "Your cars",
+    "Your vehicles",
     input.who,
     true,
-    `<h1 class="kt-account__title" id="account-title">Cars</h1>
+    `<h1 class="kt-account__title" id="account-title">Vehicles</h1>
 <p class="kt-account__lead">${CARS_LEAD}</p>
 <div class="kt-account__view">
 ${kept}${ways}

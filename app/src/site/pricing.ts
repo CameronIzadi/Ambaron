@@ -52,20 +52,28 @@ function timesCell(count: number): string {
   return `${words.charAt(0).toUpperCase()}${words.slice(1)}`;
 }
 
-/** "up to five cars", "one car". */
+/**
+ * "up to five vehicles", "one vehicle". The words a person reads for the cars they own, and how
+ * many, say vehicles (Cameron, 2026-12-07: "Vehicles is better sounding"); code keeps "cars".
+ */
 function carsWords(count: number): string {
-  return count === 1 ? "one car" : `up to ${inWords(count)} cars`;
+  return count === 1 ? "one vehicle" : `up to ${inWords(count)} vehicles`;
 }
 
 /**
- * The cars a plan is for, from the first it covers to the most: "one or two cars", "three to five
- * cars"; "up to five cars" when the plan before it already covers as many.
+ * The vehicles a plan is for, from the first it covers to the most: "one or two vehicles", "three
+ * to five vehicles"; "up to five vehicles" when the plan before it already covers as many.
  */
 export function carsRange(from: number, to: number): string {
   if (from >= to) {
     return carsWords(to);
   }
-  return `${inWords(from)} ${to === from + 1 ? "or" : "to"} ${inWords(to)} cars`;
+  return `${inWords(from)} ${to === from + 1 ? "or" : "to"} ${inWords(to)} vehicles`;
+}
+
+/** A sentence's start: "Up to five vehicles". */
+function sentenceStart(words: string): string {
+  return `${words.charAt(0).toUpperCase()}${words.slice(1)}`;
 }
 
 /** A table cell's most: "Up to 5". */
@@ -140,7 +148,7 @@ export function pricingWords(settings: SiteSettings): Readonly<Record<string, st
     ),
     "small-quarter": dollars(settings.OWNER_SMALL_QUARTER_DOLLARS),
     "household-quarter": dollars(settings.OWNER_HOUSEHOLD_QUARTER_DOLLARS),
-    "free-cars": carsWords(settings.CARS_MAX_FREE),
+    "free-cars": sentenceStart(carsWords(settings.CARS_MAX_FREE)),
     "small-cars": carsRange(1, settings.CARS_MAX_OWNER_SMALL),
     "household-cars": carsRange(
       settings.CARS_MAX_OWNER_SMALL + 1,
@@ -148,8 +156,9 @@ export function pricingWords(settings: SiteSettings): Readonly<Record<string, st
     ),
     "small-cars-cell": settings.CARS_MAX_OWNER_SMALL.toLocaleString("en-US"),
     "household-cars-cell": settings.CARS_MAX_OWNER_HOUSEHOLD.toLocaleString("en-US"),
-    // The garage is every plan's (CARS_MAX_FREE, or the plan's own covered count when that is higher,
-    // as entitlementsFor keeps it); the covered count is the paid plan's car work (docs/vehicles.md).
+    // The vehicles kept are every plan's (CARS_MAX_FREE, or the plan's own covered count when that is
+    // higher, as entitlementsFor keeps it); the covered count is the paid plan's car work
+    // (docs/vehicles.md). The keys keep the older word "garage", which no reader sees.
     "free-garage-cell": upTo(settings.CARS_MAX_FREE),
     "small-garage-cell": upTo(Math.max(settings.CARS_MAX_FREE, settings.CARS_MAX_OWNER_SMALL)),
     "household-garage-cell": upTo(
