@@ -110,6 +110,31 @@ describe("the tabs", () => {
   });
 });
 
+describe("the Personal cards", () => {
+  it("feature the smaller owner plan: its card is lifted and its button the one solid one", () => {
+    const personal = panel(
+      pricingPage({ ...defaultSiteSettings(), OWNER_SALES: "on" } as SiteSettings),
+      "personal",
+    );
+    const opening = (id: string) => {
+      const at = personal.indexOf(`aria-labelledby="${id}"`);
+      return personal.slice(personal.lastIndexOf("<article", at), at);
+    };
+    const button = (id: string) => {
+      const start = personal.indexOf(`aria-labelledby="${id}"`);
+      const card = personal.slice(start, personal.indexOf("</article>", start));
+      return /<div class="kt-pricing__act">(?:\{\{[^}]*\}\})?<a class="([^"]*)"/.exec(card)?.[1];
+    };
+    expect(opening("plan-small")).toContain("kt-pricing__plan--lift");
+    for (const id of ["plan-free", "plan-household"]) {
+      expect(opening(id), id).not.toContain("kt-pricing__plan--lift");
+    }
+    expect(button("plan-small")).toBe("btn btn--lg btn--block");
+    expect(button("plan-free")).toBe("btn btn--line btn--lg btn--block");
+    expect(button("plan-household")).toBe("btn btn--line btn--lg btn--block");
+  });
+});
+
 describe("the billing switch", () => {
   it("is a radio group named Billing period, inside the Personal panel only, Every 3 months first", () => {
     const html = pricingPage();
