@@ -370,6 +370,27 @@ Settled with Cameron before the parallel build started. His words are quoted whe
   - Not checked: the shippers named and their guarantees, the cost of an inspection, whether CarWhere is as described, and everything about licences.
   - My reading, not his decision. The version that fits phase 1 is inside Florida, where the dearest metro in that study is and where one state's tax, title and registration rules cover both ends. Tax follows the buyer's home and the doc fee follows the dealer's state, so an all-in number needs both. Arranging transport for pay and doing another state's title work are licence questions for counsel, beside the Florida one. A shipper's quote needs the buyer's home address, so each one needs the buyer's go-ahead. Visor's licence bars a market archive, so a gap is found inside one buyer's search and never from a stored national index. Against CarEdge's price this loop, with contract review and delivery, is what the pass does that a $49.99 agent does not.
 
+## Cloud sessions (set up on 2026-12-07)
+
+Cameron asked whether later steps could run in Claude Code's cloud, "Would be great for overnight runs", and then: "dont start it but get the proper set up needed for it to work perfectly and make sure it can do the things we need it to do for step 4 and 5". Steps 4 (the owner side) and 5 (fleets) of the restructure fit: neither is a page where the look is the product, and neither needs a live service to be built. Nothing has run in the cloud yet. A short smoke test (`output/briefs/cloud-smoke-test.md`) comes first, and the first real run waits on his word.
+
+- **What the cloud machine is** (Anthropic's pages on Claude Code on the web and its environments, read 2026-12-07): a fresh Ubuntu 24.04 machine for each session, running as root, with Node 20, PostgreSQL 16 and Chrome installed. It holds only what is committed and pushed: no `output/` folder, no notes, briefs or build board, no `.env`, no Codex CLI and none of this machine's logins. Its network is set in the environment on claude.ai/code: Limited reaches npm, PyPI, GitHub and the usual package hosts, and Full reaches any site. Commands stop after 2 minutes unless backgrounded. Its use counts against the same weekly allowance as everything else.
+- **What the repository gives it:**
+  - `.claude/settings.json` turns off Claude's credit lines in commits and pull requests (`attribution`) and sets the git author and committer to Cameron's own identity (`env`), so a cloud commit is his like every other.
+  - `.claude/agents/caragent-worker.md` and `.claude/skills/` load there as here, with this file.
+  - `app/tools/local-postgres/run.mjs` starts its server as the machine's `postgres` user when it is run as root, which only the cloud does.
+- **A brief for a cloud session is whole in its prompt.** Nothing under `output/` is there, so the brief, the research it rests on, the migration numbers it may use, the wording rules and the lessons it needs are pasted in. Its research is written into the pull request's description, or into `CLOUD-REPORT.md` at the top of its branch when it cannot open one; the lead moves that file into `output/research/` and removes it before the merge.
+- **What a cloud session does:**
+  1. `npm ci` in `app/` and in `app/tools/local-postgres/`. It checks `node --version` first: the app needs 20.19 or later.
+  2. Works under the same rules as a nested session: no live service, no real-model run, no text or email to anyone, no spending. The eval runs with `--dry-run` only.
+  3. While working, typecheck, lint and the area's own test files. Before pushing, `npm run check` once, and `npm run test:postgres` in the background with a file that marks its end when the diff touches `src/db`, `drizzle/` or a query (about eleven minutes).
+  4. Commits by the standard under "Working rules for `app/`", and reads `git log -1 --format=%B` before pushing to see that no credit line came in.
+  5. Pushes its own branch and opens a draft pull request into `agent-build` when it can. It never merges.
+  6. Reports its commits, the last lines of each suite, what it researched and from where, its known limits, and every new sentence a person would read.
+- **What the lead does after,** on this machine: fetches the branch, reads the diff, runs both suites once on its last commit, has Sol review it (the cloud has no Codex), runs the fix round and, where the piece changes the model's rules, the real-model run, and merges by the working rules. Step 4's owner agent changes the model's rules, so its real-model run is the lead's.
+- **Set by Cameron on claude.ai/code:** the environment's network on Full, since the research rule needs the web. No secret goes into the environment's variables: the build needs none.
+- **Not known until the smoke test has run:** that the settings file's author and committer hold in the cloud; that `gh` can open a pull request there; that web search and page reads work on Full; that the real-Postgres run starts as root; and which Node 20 release is installed.
+
 ## Orchestration (Cameron's setup, 2026-11-23)
 
 Applies to every session in this project, including nested sessions that take a slice of the task.
