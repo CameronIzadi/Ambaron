@@ -1,0 +1,450 @@
+{
+  "id": "repair-05-ny-dealer-ro-two-page",
+  "description": "New York (Brooklyn) dealer service repair order over two pages, clean scan with a slight turn: a 60K service, a rear wiper motor and a tire rotation on page 1; the totals and tax on page 2. 8.875% tax on the whole bill, labour included, as New York taxes it. Everything adds up.",
+  "input": {
+    "pages": ["page-1.jpg", "page-2.jpg"]
+  },
+  "kindHint": null,
+  "expected": {
+    "kind": "repair",
+    "reading": {
+      "documentType": "repair_invoice",
+      "pagesReceived": 2,
+      "legibility": "clear",
+      "wholeDocument": true,
+      "textAddressedToReader": false,
+      "shop": {
+        "name": {
+          "state": "read",
+          "value": "Gowanus Point Motors",
+          "page": 1
+        },
+        "city": {
+          "state": "read",
+          "value": "Brooklyn",
+          "page": 1
+        },
+        "state": {
+          "state": "read",
+          "value": "NY",
+          "page": 1
+        }
+      },
+      "vehicle": {
+        "year": {
+          "state": "read",
+          "value": "2020",
+          "page": 1
+        },
+        "make": {
+          "state": "read",
+          "value": "Subaru",
+          "page": 1
+        },
+        "model": {
+          "state": "read",
+          "value": "Outback",
+          "page": 1
+        },
+        "trim": {
+          "state": "read",
+          "value": "Limited",
+          "page": 1
+        },
+        "condition": "not_stated",
+        "vin": {
+          "state": "read",
+          "value": "4S4BTANC33L341920",
+          "page": 1
+        },
+        "odometer": {
+          "state": "read",
+          "printed": "57,830",
+          "milli": 57830000,
+          "page": 1
+        }
+      },
+      "parts": [
+        {
+          "description": {
+            "state": "read",
+            "value": "OIL FILTER",
+            "page": 1
+          },
+          "quantity": {
+            "state": "read",
+            "printed": "1",
+            "milli": 1000,
+            "page": 1
+          },
+          "unitPrice": {
+            "state": "read",
+            "printed": "$11.20",
+            "amountCents": 1120,
+            "label": null,
+            "page": 1
+          },
+          "lineTotal": {
+            "state": "read",
+            "printed": "$11.20",
+            "amountCents": 1120,
+            "label": null,
+            "page": 1
+          }
+        },
+        {
+          "description": {
+            "state": "read",
+            "value": "0W20 SYN OIL QT",
+            "page": 1
+          },
+          "quantity": {
+            "state": "read",
+            "printed": "5",
+            "milli": 5000,
+            "page": 1
+          },
+          "unitPrice": {
+            "state": "read",
+            "printed": "$10.40",
+            "amountCents": 1040,
+            "label": null,
+            "page": 1
+          },
+          "lineTotal": {
+            "state": "read",
+            "printed": "$52.00",
+            "amountCents": 5200,
+            "label": null,
+            "page": 1
+          }
+        },
+        {
+          "description": {
+            "state": "read",
+            "value": "CABIN AIR FILTER",
+            "page": 1
+          },
+          "quantity": {
+            "state": "read",
+            "printed": "1",
+            "milli": 1000,
+            "page": 1
+          },
+          "unitPrice": {
+            "state": "read",
+            "printed": "$38.90",
+            "amountCents": 3890,
+            "label": null,
+            "page": 1
+          },
+          "lineTotal": {
+            "state": "read",
+            "printed": "$38.90",
+            "amountCents": 3890,
+            "label": null,
+            "page": 1
+          }
+        },
+        {
+          "description": {
+            "state": "read",
+            "value": "ENGINE AIR FILTER",
+            "page": 1
+          },
+          "quantity": {
+            "state": "read",
+            "printed": "1",
+            "milli": 1000,
+            "page": 1
+          },
+          "unitPrice": {
+            "state": "read",
+            "printed": "$34.15",
+            "amountCents": 3415,
+            "label": null,
+            "page": 1
+          },
+          "lineTotal": {
+            "state": "read",
+            "printed": "$34.15",
+            "amountCents": 3415,
+            "label": null,
+            "page": 1
+          }
+        },
+        {
+          "description": {
+            "state": "read",
+            "value": "SPARK PLUG",
+            "page": 1
+          },
+          "quantity": {
+            "state": "read",
+            "printed": "4",
+            "milli": 4000,
+            "page": 1
+          },
+          "unitPrice": {
+            "state": "read",
+            "printed": "$22.35",
+            "amountCents": 2235,
+            "label": null,
+            "page": 1
+          },
+          "lineTotal": {
+            "state": "read",
+            "printed": "$89.40",
+            "amountCents": 8940,
+            "label": null,
+            "page": 1
+          }
+        },
+        {
+          "description": {
+            "state": "read",
+            "value": "CVT FLUID QT",
+            "page": 1
+          },
+          "quantity": {
+            "state": "read",
+            "printed": "4.0",
+            "milli": 4000,
+            "page": 1
+          },
+          "unitPrice": {
+            "state": "read",
+            "printed": "$18.75",
+            "amountCents": 1875,
+            "label": null,
+            "page": 1
+          },
+          "lineTotal": {
+            "state": "read",
+            "printed": "$75.00",
+            "amountCents": 7500,
+            "label": null,
+            "page": 1
+          }
+        },
+        {
+          "description": {
+            "state": "read",
+            "value": "REAR WIPER MOTOR",
+            "page": 1
+          },
+          "quantity": {
+            "state": "read",
+            "printed": "1",
+            "milli": 1000,
+            "page": 1
+          },
+          "unitPrice": {
+            "state": "read",
+            "printed": "$214.60",
+            "amountCents": 21460,
+            "label": null,
+            "page": 1
+          },
+          "lineTotal": {
+            "state": "read",
+            "printed": "$214.60",
+            "amountCents": 21460,
+            "label": null,
+            "page": 1
+          }
+        }
+      ],
+      "labour": [
+        {
+          "description": {
+            "state": "read",
+            "value": "60K MAINTENANCE SERVICE",
+            "page": 1
+          },
+          "hours": {
+            "state": "read",
+            "printed": "2.5",
+            "milli": 2500,
+            "page": 1
+          },
+          "rate": {
+            "state": "read",
+            "printed": "$189.00",
+            "amountCents": 18900,
+            "label": null,
+            "page": 1
+          },
+          "lineTotal": {
+            "state": "read",
+            "printed": "$472.50",
+            "amountCents": 47250,
+            "label": null,
+            "page": 1
+          }
+        },
+        {
+          "description": {
+            "state": "read",
+            "value": "DIAG REAR WIPER INOP",
+            "page": 1
+          },
+          "hours": {
+            "state": "read",
+            "printed": "0.6",
+            "milli": 600,
+            "page": 1
+          },
+          "rate": {
+            "state": "read",
+            "printed": "$189.00",
+            "amountCents": 18900,
+            "label": null,
+            "page": 1
+          },
+          "lineTotal": {
+            "state": "read",
+            "printed": "$113.40",
+            "amountCents": 11340,
+            "label": null,
+            "page": 1
+          }
+        },
+        {
+          "description": {
+            "state": "read",
+            "value": "REPLACE REAR WIPER MOTOR",
+            "page": 1
+          },
+          "hours": {
+            "state": "read",
+            "printed": "0.9",
+            "milli": 900,
+            "page": 1
+          },
+          "rate": {
+            "state": "read",
+            "printed": "$189.00",
+            "amountCents": 18900,
+            "label": null,
+            "page": 1
+          },
+          "lineTotal": {
+            "state": "read",
+            "printed": "$170.10",
+            "amountCents": 17010,
+            "label": null,
+            "page": 1
+          }
+        },
+        {
+          "description": {
+            "state": "read",
+            "value": "ROTATE TIRES",
+            "page": 1
+          },
+          "hours": {
+            "state": "read",
+            "printed": "0.3",
+            "milli": 300,
+            "page": 1
+          },
+          "rate": {
+            "state": "read",
+            "printed": "$189.00",
+            "amountCents": 18900,
+            "label": null,
+            "page": 1
+          },
+          "lineTotal": {
+            "state": "read",
+            "printed": "$56.70",
+            "amountCents": 5670,
+            "label": null,
+            "page": 1
+          }
+        }
+      ],
+      "fees": [
+        {
+          "state": "read",
+          "printed": "$39.00",
+          "amountCents": 3900,
+          "label": "SHOP SUPPLIES",
+          "page": 2,
+          "category": "shop_supplies"
+        },
+        {
+          "state": "read",
+          "printed": "$6.50",
+          "amountCents": 650,
+          "label": "HAZMAT DISPOSAL",
+          "page": 2,
+          "category": "environmental"
+        }
+      ],
+      "partsSubtotal": {
+        "state": "read",
+        "printed": "$515.25",
+        "amountCents": 51525,
+        "label": "PARTS",
+        "page": 2
+      },
+      "labourSubtotal": {
+        "state": "read",
+        "printed": "$812.70",
+        "amountCents": 81270,
+        "label": "LABOR",
+        "page": 2
+      },
+      "subtotal": {
+        "state": "read",
+        "printed": "$1,373.45",
+        "amountCents": 137345,
+        "label": "SUBTOTAL",
+        "page": 2
+      },
+      "taxes": [
+        {
+          "state": "read",
+          "printed": "$121.89",
+          "amountCents": 12189,
+          "label": "SALES TAX",
+          "page": 2,
+          "category": "sales_tax",
+          "rate": {
+            "state": "read",
+            "printed": "8.875%",
+            "basisPoints": 887.5,
+            "page": 2
+          }
+        }
+      ],
+      "total": {
+        "state": "read",
+        "printed": "$1,495.34",
+        "amountCents": 149534,
+        "label": "TOTAL",
+        "page": 2
+      },
+      "amountPaid": {
+        "state": "not_on_document",
+        "printed": null,
+        "amountCents": null,
+        "label": null,
+        "page": null
+      },
+      "balanceDue": {
+        "state": "not_on_document",
+        "printed": null,
+        "amountCents": null,
+        "label": null,
+        "page": null
+      },
+      "floridaFeeStatementPrinted": false
+    }
+  },
+  "shopState": "NY",
+  "degradations": ["phone_photo", "rotation:1.0", "two_pages_totals_on_page_2"],
+  "plantedErrors": []
+}

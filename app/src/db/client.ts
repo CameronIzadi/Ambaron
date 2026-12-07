@@ -9,6 +9,7 @@ import { drizzle as drizzlePostgres } from "drizzle-orm/postgres-js";
 import { migrate as migratePostgres } from "drizzle-orm/postgres-js/migrator";
 import postgres from "postgres";
 import { prepareRunRole } from "./run-role.js";
+import * as check from "./schema/check.js";
 import * as features from "./schema/features.js";
 import * as live from "./schema/live.js";
 import * as pass from "./schema/pass.js";
@@ -18,11 +19,12 @@ import * as core from "./schema.js";
 
 // Every table, from src/db/schema.ts and from each part's own file in src/db/schema/. A new
 // file there is added here and nowhere else in the code: drizzle.config.ts reads the folder.
-const schema = { ...core, ...features, ...live, ...pass, ...shipping, ...vehicles };
+const schema = { ...core, ...check, ...features, ...live, ...pass, ...shipping, ...vehicles };
 
 /** The modules the schema is made of, by their file under src/db/. For the test that checks them. */
 export const SCHEMA_MODULES: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
   "schema.ts": core,
+  "schema/check.ts": check,
   "schema/features.ts": features,
   "schema/live.ts": live,
   "schema/pass.ts": pass,

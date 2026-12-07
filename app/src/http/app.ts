@@ -26,6 +26,7 @@ import { InboundEvent, type PassChanged } from "../events/types.js";
 import { failedPage, notFoundPage } from "../site/lost-page.js";
 import { PRIVATE_CSP, registerEveryAnswersHeaders } from "../site/policy.js";
 import { type AccountHttpDeps, registerAccount } from "./account.js";
+import { type CheckHttpDeps, registerCheck } from "./check.js";
 import { type DealerPagesDeps, registerDealerPages } from "./dealer-pages.js";
 import { registerDevViewer } from "./dev-viewer.js";
 import type { HealthCheck } from "./health.js";
@@ -127,6 +128,8 @@ export interface HttpDeps {
    * bound to the app. Served with the account pages.
    */
   mailPages?: MailPagesDeps | undefined;
+  /** The free check's pages (docs/check.md). Present only while CHECK is set. */
+  check?: CheckHttpDeps | undefined;
   /** The app's clock. Defaults to the system's. */
   now?: (() => Date) | undefined;
   /** The settings the pricing and policy pages state. Left out, they state the defaults. */
@@ -709,6 +712,9 @@ export function createHttpApp(deps: HttpDeps): Hono {
     }
     if (deps.mailPages) {
       registerMailPages(app, { ...deps.mailPages, baseUrl: deps.account.baseUrl });
+    }
+    if (deps.check) {
+      registerCheck(app, deps.check);
     }
   }
   if (deps.waitlist) {

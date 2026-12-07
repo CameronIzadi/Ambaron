@@ -1,0 +1,287 @@
+{
+  "id": "car-06-ca-buyers-order-new",
+  "description": "California (Los Angeles) new Hyundai Tucson on a buyer's order, slightly blurred scan. A $125 'Doc Fee', above California's $85 limit, plus a $35 electronic filing charge, wheel and tire protection, and a service contract left out of the taxable amount. 9.50% sales tax with no trade credit (no trade here), DMV fees, the tire fee and the smog abatement fee. Finance 4.9%, 60 months.",
+  "input": {
+    "pages": ["page-1.jpg"]
+  },
+  "kindHint": null,
+  "expected": {
+    "kind": "car_quote",
+    "reading": {
+      "documentType": "buyers_order",
+      "pagesReceived": 1,
+      "legibility": "clear",
+      "wholeDocument": true,
+      "textAddressedToReader": false,
+      "dealer": {
+        "name": {
+          "state": "read",
+          "value": "Arroyo Verde Motors",
+          "page": 1
+        },
+        "city": {
+          "state": "read",
+          "value": "Los Angeles",
+          "page": 1
+        },
+        "state": {
+          "state": "read",
+          "value": "CA",
+          "page": 1
+        }
+      },
+      "vehicle": {
+        "year": {
+          "state": "read",
+          "value": "2025",
+          "page": 1
+        },
+        "make": {
+          "state": "read",
+          "value": "Hyundai",
+          "page": 1
+        },
+        "model": {
+          "state": "read",
+          "value": "Tucson",
+          "page": 1
+        },
+        "trim": {
+          "state": "read",
+          "value": "SEL",
+          "page": 1
+        },
+        "condition": "new",
+        "vin": {
+          "state": "read",
+          "value": "5NMJBCDE97SH51832",
+          "page": 1
+        },
+        "odometer": {
+          "state": "read",
+          "printed": "14",
+          "milli": 14000,
+          "page": 1
+        }
+      },
+      "price": [
+        {
+          "state": "read",
+          "printed": "$31,550.00",
+          "amountCents": 3155000,
+          "label": "MSRP",
+          "page": 1,
+          "category": "msrp"
+        },
+        {
+          "state": "read",
+          "printed": "-$750.00",
+          "amountCents": -75000,
+          "label": "Dealer Discount",
+          "page": 1,
+          "category": "dealer_discount"
+        },
+        {
+          "state": "read",
+          "printed": "$30,800.00",
+          "amountCents": 3080000,
+          "label": "Cash Price",
+          "page": 1,
+          "category": "selling_price"
+        }
+      ],
+      "fees": [
+        {
+          "state": "read",
+          "printed": "$125.00",
+          "amountCents": 12500,
+          "label": "Doc Fee",
+          "page": 1,
+          "category": "doc_fee"
+        },
+        {
+          "state": "read",
+          "printed": "$35.00",
+          "amountCents": 3500,
+          "label": "Electronic Filing",
+          "page": 1,
+          "category": "electronic_filing"
+        }
+      ],
+      "addOns": [
+        {
+          "state": "read",
+          "printed": "$795.00",
+          "amountCents": 79500,
+          "label": "Wheel & Tire Protection",
+          "page": 1,
+          "category": "wheel_tire"
+        },
+        {
+          "state": "read",
+          "printed": "$1,995.00",
+          "amountCents": 199500,
+          "label": "Service Contract",
+          "page": 1,
+          "category": "service_contract"
+        }
+      ],
+      "tradeIn": {
+        "allowance": {
+          "state": "not_on_document",
+          "printed": null,
+          "amountCents": null,
+          "label": null,
+          "page": null
+        },
+        "payoff": {
+          "state": "not_on_document",
+          "printed": null,
+          "amountCents": null,
+          "label": null,
+          "page": null
+        },
+        "net": {
+          "state": "not_on_document",
+          "printed": null,
+          "amountCents": null,
+          "label": null,
+          "page": null
+        }
+      },
+      "government": [
+        {
+          "state": "read",
+          "printed": "$3,016.73",
+          "amountCents": 301673,
+          "label": "Sales Tax",
+          "page": 1,
+          "category": "sales_tax",
+          "rate": {
+            "state": "read",
+            "printed": "9.50%",
+            "basisPoints": 950,
+            "page": 1
+          }
+        },
+        {
+          "state": "read",
+          "printed": "$512.00",
+          "amountCents": 51200,
+          "label": "DMV Registration & License Fees",
+          "page": 1,
+          "category": "registration",
+          "rate": {
+            "state": "not_on_document",
+            "printed": null,
+            "basisPoints": null,
+            "page": null
+          }
+        },
+        {
+          "state": "read",
+          "printed": "$8.75",
+          "amountCents": 875,
+          "label": "California Tire Fee",
+          "page": 1,
+          "category": "other_state_fee",
+          "rate": {
+            "state": "not_on_document",
+            "printed": null,
+            "basisPoints": null,
+            "page": null
+          }
+        },
+        {
+          "state": "read",
+          "printed": "$20.00",
+          "amountCents": 2000,
+          "label": "Smog Abatement Fee",
+          "page": 1,
+          "category": "other_state_fee",
+          "rate": {
+            "state": "not_on_document",
+            "printed": null,
+            "basisPoints": null,
+            "page": null
+          }
+        }
+      ],
+      "subtotal": {
+        "state": "read",
+        "printed": "$33,750.00",
+        "amountCents": 3375000,
+        "label": "Subtotal",
+        "page": 1
+      },
+      "total": {
+        "state": "read",
+        "printed": "$37,307.48",
+        "amountCents": 3730748,
+        "label": "Total Cash Price",
+        "page": 1
+      },
+      "balanceDue": {
+        "state": "read",
+        "printed": "$33,307.48",
+        "amountCents": 3330748,
+        "label": "Unpaid Balance",
+        "page": 1
+      },
+      "finance": {
+        "downPayment": {
+          "state": "read",
+          "printed": "$4,000.00",
+          "amountCents": 400000,
+          "label": "Down Payment",
+          "page": 1
+        },
+        "amountFinanced": {
+          "state": "read",
+          "printed": "$33,307.48",
+          "amountCents": 3330748,
+          "label": "Amount Financed",
+          "page": 1
+        },
+        "apr": {
+          "state": "read",
+          "printed": "4.90%",
+          "basisPoints": 490,
+          "page": 1
+        },
+        "termMonths": {
+          "state": "read",
+          "printed": "60",
+          "milli": 60000,
+          "page": 1
+        },
+        "monthlyPayment": {
+          "state": "read",
+          "printed": "$627.03",
+          "amountCents": 62703,
+          "label": "Monthly Payment",
+          "page": 1
+        },
+        "financeCharge": {
+          "state": "not_on_document",
+          "printed": null,
+          "amountCents": null,
+          "label": null,
+          "page": null
+        },
+        "totalOfPayments": {
+          "state": "not_on_document",
+          "printed": null,
+          "amountCents": null,
+          "label": null,
+          "page": null
+        }
+      }
+    }
+  },
+  "dealerState": "CA",
+  "degradations": ["blur:1.1"],
+  "plantedErrors": [
+    "doc_fee_above_cap: Doc Fee $125.00 is above California's $85 document processing limit"
+  ]
+}

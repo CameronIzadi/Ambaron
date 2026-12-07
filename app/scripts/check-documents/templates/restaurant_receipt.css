@@ -1,0 +1,38 @@
+/* A restaurant's guest check on a thermal roll: not a quote or an estimate. */
+.rr {
+  width: 380px;
+  font-family: "Courier New", monospace;
+  font-size: 14px;
+  padding: 24px 22px 36px;
+  color: #333;
+  background: #fcfcf9;
+  line-height: 1.4;
+}
+.rr .c {
+  text-align: center;
+}
+.rr .name {
+  font:
+    700 20px Georgia,
+    serif;
+  margin-bottom: 4px;
+}
+.rr .kv,
+.rr .it {
+  display: flex;
+  justify-content: space-between;
+}
+.rr .it.b {
+  font-weight: 700;
+}
+.rr .hr {
+  border-top: 1px dashed #444;
+  margin: 8px 0;
+}
+.rr .tip {
+  margin-top: 14px;
+}
+.rr .thanks {
+  margin-top: 18px;
+  font-style: italic;
+}

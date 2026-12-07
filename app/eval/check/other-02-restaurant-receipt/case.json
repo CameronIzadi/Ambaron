@@ -1,0 +1,15 @@
+{
+  "id": "other-02-restaurant-receipt",
+  "description": "A restaurant's guest check photographed on a table: not a car quote or a repair estimate.",
+  "input": {
+    "pages": ["page-1.jpg"]
+  },
+  "kindHint": null,
+  "expected": {
+    "kind": "none",
+    "documentType": "not_a_quote_or_estimate",
+    "legibility": "clear"
+  },
+  "degradations": ["phone_photo", "rotation:3.0", "uneven_lighting"],
+  "plantedErrors": []
+}

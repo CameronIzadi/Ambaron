@@ -1,0 +1,253 @@
+{
+  "id": "repair-06-ga-shop-estimate-labour-taxed",
+  "description": "Georgia (Savannah) independent garage's estimate for front struts and an alignment, a phone photo with uneven light. 7% sales tax is charged on the whole bill, labour included, where Georgia does not tax separately stated labour. The arithmetic is otherwise correct.",
+  "input": {
+    "pages": ["page-1.jpg"]
+  },
+  "kindHint": null,
+  "expected": {
+    "kind": "repair",
+    "reading": {
+      "documentType": "repair_estimate",
+      "pagesReceived": 1,
+      "legibility": "clear",
+      "wholeDocument": true,
+      "textAddressedToReader": false,
+      "shop": {
+        "name": {
+          "state": "read",
+          "value": "Forsyth Square Garage",
+          "page": 1
+        },
+        "city": {
+          "state": "read",
+          "value": "Savannah",
+          "page": 1
+        },
+        "state": {
+          "state": "read",
+          "value": "GA",
+          "page": 1
+        }
+      },
+      "vehicle": {
+        "year": {
+          "state": "read",
+          "value": "2018",
+          "page": 1
+        },
+        "make": {
+          "state": "read",
+          "value": "Nissan",
+          "page": 1
+        },
+        "model": {
+          "state": "read",
+          "value": "Altima",
+          "page": 1
+        },
+        "trim": {
+          "state": "read",
+          "value": "2.5 SV",
+          "page": 1
+        },
+        "condition": "not_stated",
+        "vin": {
+          "state": "read",
+          "value": "1N4AL3AP33JC28817",
+          "page": 1
+        },
+        "odometer": {
+          "state": "read",
+          "printed": "79,560",
+          "milli": 79560000,
+          "page": 1
+        }
+      },
+      "parts": [
+        {
+          "description": {
+            "state": "read",
+            "value": "Front strut assembly",
+            "page": 1
+          },
+          "quantity": {
+            "state": "read",
+            "printed": "2",
+            "milli": 2000,
+            "page": 1
+          },
+          "unitPrice": {
+            "state": "read",
+            "printed": "$129.00",
+            "amountCents": 12900,
+            "label": null,
+            "page": 1
+          },
+          "lineTotal": {
+            "state": "read",
+            "printed": "$258.00",
+            "amountCents": 25800,
+            "label": null,
+            "page": 1
+          }
+        },
+        {
+          "description": {
+            "state": "read",
+            "value": "Strut mount",
+            "page": 1
+          },
+          "quantity": {
+            "state": "read",
+            "printed": "2",
+            "milli": 2000,
+            "page": 1
+          },
+          "unitPrice": {
+            "state": "read",
+            "printed": "$36.75",
+            "amountCents": 3675,
+            "label": null,
+            "page": 1
+          },
+          "lineTotal": {
+            "state": "read",
+            "printed": "$73.50",
+            "amountCents": 7350,
+            "label": null,
+            "page": 1
+          }
+        }
+      ],
+      "labour": [
+        {
+          "description": {
+            "state": "read",
+            "value": "Replace front struts",
+            "page": 1
+          },
+          "hours": {
+            "state": "read",
+            "printed": "2.2",
+            "milli": 2200,
+            "page": 1
+          },
+          "rate": {
+            "state": "read",
+            "printed": "$115.00",
+            "amountCents": 11500,
+            "label": null,
+            "page": 1
+          },
+          "lineTotal": {
+            "state": "read",
+            "printed": "$253.00",
+            "amountCents": 25300,
+            "label": null,
+            "page": 1
+          }
+        },
+        {
+          "description": {
+            "state": "read",
+            "value": "Four-wheel alignment",
+            "page": 1
+          },
+          "hours": {
+            "state": "read",
+            "printed": "1.0",
+            "milli": 1000,
+            "page": 1
+          },
+          "rate": {
+            "state": "read",
+            "printed": "$109.99",
+            "amountCents": 10999,
+            "label": null,
+            "page": 1
+          },
+          "lineTotal": {
+            "state": "read",
+            "printed": "$109.99",
+            "amountCents": 10999,
+            "label": null,
+            "page": 1
+          }
+        }
+      ],
+      "fees": [
+        {
+          "state": "read",
+          "printed": "$15.00",
+          "amountCents": 1500,
+          "label": "Shop Supplies",
+          "page": 1,
+          "category": "shop_supplies"
+        }
+      ],
+      "partsSubtotal": {
+        "state": "read",
+        "printed": "$331.50",
+        "amountCents": 33150,
+        "label": "Parts",
+        "page": 1
+      },
+      "labourSubtotal": {
+        "state": "read",
+        "printed": "$362.99",
+        "amountCents": 36299,
+        "label": "Labor",
+        "page": 1
+      },
+      "subtotal": {
+        "state": "read",
+        "printed": "$709.49",
+        "amountCents": 70949,
+        "label": "Subtotal",
+        "page": 1
+      },
+      "taxes": [
+        {
+          "state": "read",
+          "printed": "$49.66",
+          "amountCents": 4966,
+          "label": "Sales Tax",
+          "page": 1,
+          "category": "sales_tax",
+          "rate": {
+            "state": "read",
+            "printed": "7.00%",
+            "basisPoints": 700,
+            "page": 1
+          }
+        }
+      ],
+      "total": {
+        "state": "read",
+        "printed": "$759.15",
+        "amountCents": 75915,
+        "label": "Total",
+        "page": 1
+      },
+      "amountPaid": {
+        "state": "not_on_document",
+        "printed": null,
+        "amountCents": null,
+        "label": null,
+        "page": null
+      },
+      "balanceDue": {
+        "state": "not_on_document",
+        "printed": null,
+        "amountCents": null,
+        "label": null,
+        "page": null
+      },
+      "floridaFeeStatementPrinted": false
+    }
+  },
+  "shopState": "GA",
+  "degradations": ["phone_photo", "rotation:1.5", "uneven_lighting", "glare_patch_off_fields"],
+  "plantedErrors": ["labour_taxed_where_exempt: 7% sales tax is charged on labour in Georgia"]
+}

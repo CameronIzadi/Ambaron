@@ -31,7 +31,8 @@ let database: Database;
 let h: Harness;
 beforeAll(async () => {
   database = await freshDatabase();
-  h = harness(database);
+  // The free check on, read by the stand-in, so its public pages are among the site's.
+  h = harness(database, { settings: { CHECK: "stand-in" } });
 });
 afterAll(async () => {
   await database.close();
@@ -39,6 +40,8 @@ afterAll(async () => {
 
 /** The public pages. A later page of this class is added here. */
 const PUBLIC_PATHS = ["/", "/pricing", "/calculator", "/terms", "/privacy"];
+// The free check's form and its two examples (docs/check.md), which hold nothing of anyone's.
+PUBLIC_PATHS.push("/check", "/check/example/quote", "/check/example/repair");
 
 /**
  * Pages a public page links to that a later piece of work builds: the two policy pages, linked from
@@ -64,6 +67,9 @@ PRIVATE_GETS.push("/account/delete");
 // The Cars view (docs/vehicles.md, "The page") and its model step: without a session, a redirect to
 // sign in, with the private class's headers.
 PRIVATE_GETS.push("/account/cars", "/account/cars/add");
+// The free check's result and share page (docs/check.md): a check that is not there is the site's
+// not-found page, with the private class's headers.
+PRIVATE_GETS.push("/check/r/00000000-0000-4000-8000-000000000000", `/c/${"x".repeat(43)}`);
 
 /**
  * Every path that answers a form, each with the class its answer leaves with: all private, the
@@ -544,10 +550,17 @@ describe("a public page as served", () => {
       expect(html, path).not.toMatch(/\shidden[\s>]/);
       expect(html, path).not.toContain('method="dialog"');
       // Every form posts to /signup, but the calculator's own, which posts to itself, at its answer,
-      // and the pricing page's way to the calculator, which posts the same two fields to it.
+      // the pricing page's way to the calculator, which posts the same two fields to it, and the
+      // free check's form, which posts its pictures to itself.
       const forms = html.match(/<form [^>]*>/g) ?? [];
-      const own = forms.filter((one) => / method="post" action="\/calculator#result">$/.test(one));
-      expect(own, path).toHaveLength(path === "/calculator" || path === "/pricing" ? 1 : 0);
+      const own = forms.filter(
+        (one) =>
+          / method="post" action="\/calculator#result">$/.test(one) ||
+          / method="post" action="\/check" enctype="multipart\/form-data">$/.test(one),
+      );
+      expect(own, path).toHaveLength(
+        path === "/calculator" || path === "/pricing" || path === "/check" ? 1 : 0,
+      );
       for (const one of forms.filter((f) => !own.includes(f))) {
         expect(one, path).toMatch(/ method="post" action="\/signup">$/);
       }
@@ -759,10 +772,13 @@ describe("the footer's line about examples", () => {
     return /<p class="kt-foot__legal">([\s\S]*?)<\/p>/.exec(html)?.[1] ?? "";
   }
 
-  it("is on the public page with the example thread and deal sheet, and on no other public page", async () => {
+  it("is on the public pages with examples (the home page's thread and deal sheet, the free check's made-up documents), and on no other public page", async () => {
+    const withExamples = ["/", "/check", "/check/example/quote", "/check/example/repair"];
     for (const path of PUBLIC_PATHS) {
       const { html } = await page(path);
-      expect(legal(html), path).toBe(path === "/" ? `${COPYRIGHT} ${EXAMPLES}` : COPYRIGHT);
+      expect(legal(html), path).toBe(
+        withExamples.includes(path) ? `${COPYRIGHT} ${EXAMPLES}` : COPYRIGHT,
+      );
     }
   });
 

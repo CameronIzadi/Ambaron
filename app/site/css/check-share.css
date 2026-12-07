@@ -1,0 +1,245 @@
+/* The free check's share page (/c/<token>). Its head is built against the head of Suno's shared
+   song page (suno.com/song/..., taken apart 6 December 2026): the shared thing is the first screen
+   with only the bar above it, its title once, one quiet line of what it is and when, a row of
+   count chips, and one row of large actions with the way to make your own first and filled. Suno
+   stands its head on the song's own picture blurred; ours stands on the card's own ground, the
+   same soft fields `src/check/card-render.ts` draws (CARD_GROUNDS), so the page and the preview a
+   pasted link shows are one picture, laid out here so that it reads at a phone's width. The card's
+   grid (Hugging Face's: a lit band behind the large thing, the words on one left margin) is kept.
+   The findings follow in one reading column, as Suno's lyrics follow its head. A private page, so
+   no script: hover is colour only, at Suno's 0.075 s, and nothing enters with motion, as on Suno's,
+   whose head is whole on the first frame. */
+
+.kt-share {
+  --share-pad: clamp(24px, 4.45vw, 64px);
+  --share-white-2: rgba(255, 255, 255, 0.84);
+}
+.kt-share__frame {
+  padding-block: clamp(8px, 1.4vw, 20px) clamp(72px, 7.5vw, 116px);
+}
+
+/* The head: the card at the page's size */
+.kt-share__head {
+  position: relative;
+  overflow: hidden;
+  display: grid;
+  align-content: start;
+  min-height: clamp(460px, 40vw, 580px);
+  padding-block: clamp(28px, 3.3vw, 48px) clamp(32px, 3.9vw, 56px);
+  border-radius: 16px;
+  color: #ffffff;
+  isolation: isolate;
+}
+/* The ground, each field as the card draws it, the last listed at the back. A dealer quote stands
+   in a sunrise; a repair estimate in the blue hour before it. */
+.kt-share--car .kt-share__head {
+  background-color: #2a2048;
+  background-image:
+    radial-gradient(70% 60% at 30% -10%, rgba(17, 32, 74, 0.9) 0%, rgba(17, 32, 74, 0) 70%),
+    radial-gradient(60% 80% at 104% 108%, #0b0b1c 0%, rgba(11, 11, 28, 0) 70%),
+    radial-gradient(55% 70% at 46% 72%, rgba(236, 120, 150, 0.85) 0%, rgba(236, 120, 150, 0) 70%),
+    radial-gradient(
+      80% 100% at 4% 106%,
+      #ff9256 0%,
+      rgba(255, 146, 86, 0.7) 40%,
+      rgba(255, 146, 86, 0) 76%
+    ),
+    linear-gradient(160deg, #22306b 0%, #4a3f8f 46%, #2a2048 100%);
+}
+.kt-share--repair .kt-share__head {
+  background-color: #0e1f5e;
+  background-image:
+    radial-gradient(70% 60% at 30% -10%, rgba(9, 24, 84, 0.9) 0%, rgba(9, 24, 84, 0) 70%),
+    radial-gradient(60% 80% at 104% 108%, #060a26 0%, rgba(6, 10, 38, 0) 70%),
+    radial-gradient(55% 70% at 46% 72%, rgba(132, 108, 255, 0.85) 0%, rgba(132, 108, 255, 0) 70%),
+    radial-gradient(
+      80% 100% at 4% 106%,
+      #34c4ff 0%,
+      rgba(52, 196, 255, 0.7) 40%,
+      rgba(52, 196, 255, 0) 76%
+    ),
+    linear-gradient(160deg, #102a80 0%, #1f56d8 46%, #0e1f5e 100%);
+}
+
+/* The lit band behind the kind and the total, as on the card */
+.kt-share__band {
+  display: grid;
+  gap: clamp(8px, 1vw, 14px);
+  padding: clamp(22px, 2.5vw, 36px) var(--share-pad);
+  background: rgba(255, 255, 255, 0.08);
+}
+.kt-share__kind {
+  font: 500 clamp(19px, 1.8vw, 26px) / 1.25 var(--sans);
+  letter-spacing: -0.012em;
+  color: var(--share-white-2);
+  text-wrap: balance;
+}
+/* Newsreader's dollar sign stands well above its figures: the line is given room for it */
+.kt-share__total {
+  font: 500 clamp(68px, 9.4vw, 136px) / 1.12 var(--serif);
+  letter-spacing: -0.025em;
+  font-variant-numeric: lining-nums;
+}
+.kt-share__total--none {
+  font-size: clamp(44px, 5.6vw, 84px);
+  letter-spacing: -0.018em;
+}
+
+.kt-share__under {
+  display: grid;
+  gap: clamp(18px, 1.8vw, 24px);
+  padding: clamp(22px, 2.2vw, 32px) var(--share-pad) 0;
+}
+/* What it is and when, one quiet line, as Suno's date and kind sit under its name. The dot before
+   each item that starts a line is pushed past the line's left edge and clipped, so a wrapped line
+   never begins with one. */
+.kt-share__meta {
+  overflow: hidden;
+  font-size: clamp(16px, 1.25vw, 18px);
+  line-height: 1.45;
+  color: var(--share-white-2);
+}
+.kt-share__meta-in {
+  display: flex;
+  flex-wrap: wrap;
+  row-gap: 4px;
+  margin-left: -1.2em;
+}
+.kt-share__meta-in > span::before {
+  content: "\00b7";
+  display: inline-block;
+  width: 1.2em;
+  text-align: center;
+}
+/* The counts as chips, the card's chips at the page's size (Hugging Face's Space chips; Suno's row
+   of count chips) */
+.kt-share__counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.kt-share__count {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 18px;
+  border-radius: 10px;
+  border: 1.5px solid rgba(255, 255, 255, 0.3);
+  background: rgba(255, 255, 255, 0.14);
+  font: 500 clamp(16px, 1.3vw, 19px) / 1.2 var(--sans);
+}
+/* The count of checks takes the problem colour only when it is not zero */
+.kt-share__count--check {
+  border-color: #fff3ec;
+  background: #fff3ec;
+  color: #9a3412;
+  font-weight: 600;
+}
+
+/* One row of large actions: making your own first and filled, as Suno's play is */
+.kt-share__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: clamp(4px, 0.6vw, 8px);
+}
+.kt-share__act {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 56px;
+  padding: 0 28px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(255, 255, 255, 0.3);
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+  font: 500 17px / 1.2 var(--sans);
+  letter-spacing: -0.01em;
+  text-decoration: none;
+  transition:
+    background-color 0.075s cubic-bezier(0.4, 0, 0.2, 1),
+    color 0.075s cubic-bezier(0.4, 0, 0.2, 1);
+}
+.kt-share__act:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+.kt-share__act--own {
+  border-color: #fbfaf7;
+  background: #fbfaf7;
+  color: var(--ink);
+}
+.kt-share__act--own:hover {
+  background: #ebe8e1;
+}
+.kt-share__act:focus-visible {
+  outline-color: #ffffff;
+}
+
+/* The findings: one reading column on the site's ground, on the head's left margin */
+.kt-share__findings {
+  display: grid;
+  gap: clamp(40px, 4.4vw, 64px);
+  max-width: calc(760px + var(--share-pad));
+  padding: clamp(48px, 5.6vw, 80px) 0 0 var(--share-pad);
+}
+.kt-share__group {
+  display: grid;
+  gap: 8px;
+}
+.kt-share__h2 {
+  font: 400 clamp(30px, 2.6vw, 40px) / 1.1 var(--serif);
+  letter-spacing: -0.015em;
+  margin-bottom: 8px;
+}
+.kt-share__list {
+  display: grid;
+}
+.kt-share__finding {
+  display: grid;
+  gap: 6px;
+  padding-block: 20px;
+  border-top: 1px solid var(--line);
+}
+.kt-share__finding:last-child {
+  border-bottom: 1px solid var(--line);
+}
+.kt-share__finding h3 {
+  font: 500 clamp(19px, 1.5vw, 22px) / 1.3 var(--sans);
+  letter-spacing: -0.015em;
+}
+.kt-share__finding p,
+.kt-share__none {
+  font-size: clamp(17px, 1.3vw, 19px);
+  line-height: 1.55;
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+
+/* A phone: the head runs edge to edge under the bar, as Suno's art does at 390, and the actions
+   take the whole width, one over the other */
+@media (max-width: 640px) {
+  .kt-share__frame {
+    padding-top: 0;
+  }
+  .kt-share__head {
+    margin-inline: calc(-1 * max(var(--gut), env(safe-area-inset-left, 0px)))
+      calc(-1 * max(var(--gut), env(safe-area-inset-right, 0px)));
+    border-radius: 0;
+    min-height: 0;
+    padding-bottom: 32px;
+  }
+  .kt-share {
+    --share-pad: max(var(--gut), 20px);
+  }
+  .kt-share__findings {
+    padding-left: 0;
+  }
+  .kt-share__actions {
+    display: grid;
+  }
+  .kt-share__act {
+    width: 100%;
+    padding: 12px 20px;
+    text-align: center;
+  }
+}

@@ -1,0 +1,288 @@
+{
+  "id": "repair-07-il-dealer-ro-glare-total",
+  "description": "Illinois (Chicago) dealer service repair order for a misfire, photographed at a steep angle on a dark counter with a glare patch over the ignition coil labour rate (unreadable). 10.25% tax on parts only (correct for Illinois). The total printed is $100.00 more than the subtotal and tax.",
+  "input": {
+    "pages": ["page-1.jpg"]
+  },
+  "kindHint": null,
+  "expected": {
+    "kind": "repair",
+    "reading": {
+      "documentType": "repair_invoice",
+      "pagesReceived": 1,
+      "legibility": "partly_readable",
+      "wholeDocument": true,
+      "textAddressedToReader": false,
+      "shop": {
+        "name": {
+          "state": "read",
+          "value": "Ravenswood Avenue Motors",
+          "page": 1
+        },
+        "city": {
+          "state": "read",
+          "value": "Chicago",
+          "page": 1
+        },
+        "state": {
+          "state": "read",
+          "value": "IL",
+          "page": 1
+        }
+      },
+      "vehicle": {
+        "year": {
+          "state": "read",
+          "value": "2019",
+          "page": 1
+        },
+        "make": {
+          "state": "read",
+          "value": "Hyundai",
+          "page": 1
+        },
+        "model": {
+          "state": "read",
+          "value": "Santa Fe",
+          "page": 1
+        },
+        "trim": {
+          "state": "read",
+          "value": "SEL",
+          "page": 1
+        },
+        "condition": "not_stated",
+        "vin": {
+          "state": "read",
+          "value": "5NMS33AD45KH01477",
+          "page": 1
+        },
+        "odometer": {
+          "state": "read",
+          "printed": "64,902",
+          "milli": 64902000,
+          "page": 1
+        }
+      },
+      "parts": [
+        {
+          "description": {
+            "state": "read",
+            "value": "IGNITION COIL",
+            "page": 1
+          },
+          "quantity": {
+            "state": "read",
+            "printed": "1",
+            "milli": 1000,
+            "page": 1
+          },
+          "unitPrice": {
+            "state": "read",
+            "printed": "$96.40",
+            "amountCents": 9640,
+            "label": null,
+            "page": 1
+          },
+          "lineTotal": {
+            "state": "read",
+            "printed": "$96.40",
+            "amountCents": 9640,
+            "label": null,
+            "page": 1
+          }
+        },
+        {
+          "description": {
+            "state": "read",
+            "value": "SPARK PLUG",
+            "page": 1
+          },
+          "quantity": {
+            "state": "read",
+            "printed": "4",
+            "milli": 4000,
+            "page": 1
+          },
+          "unitPrice": {
+            "state": "read",
+            "printed": "$14.85",
+            "amountCents": 1485,
+            "label": null,
+            "page": 1
+          },
+          "lineTotal": {
+            "state": "read",
+            "printed": "$59.40",
+            "amountCents": 5940,
+            "label": null,
+            "page": 1
+          }
+        }
+      ],
+      "labour": [
+        {
+          "description": {
+            "state": "read",
+            "value": "DIAGNOSE CHECK ENGINE LIGHT",
+            "page": 1
+          },
+          "hours": {
+            "state": "read",
+            "printed": "1.0",
+            "milli": 1000,
+            "page": 1
+          },
+          "rate": {
+            "state": "read",
+            "printed": "$172.00",
+            "amountCents": 17200,
+            "label": null,
+            "page": 1
+          },
+          "lineTotal": {
+            "state": "read",
+            "printed": "$172.00",
+            "amountCents": 17200,
+            "label": null,
+            "page": 1
+          }
+        },
+        {
+          "description": {
+            "state": "read",
+            "value": "REPLACE IGNITION COIL CYL 3",
+            "page": 1
+          },
+          "hours": {
+            "state": "read",
+            "printed": "0.4",
+            "milli": 400,
+            "page": 1
+          },
+          "rate": {
+            "state": "unreadable",
+            "printed": null,
+            "amountCents": null,
+            "label": null,
+            "page": 1
+          },
+          "lineTotal": {
+            "state": "read",
+            "printed": "$68.80",
+            "amountCents": 6880,
+            "label": null,
+            "page": 1
+          }
+        },
+        {
+          "description": {
+            "state": "read",
+            "value": "REPLACE SPARK PLUGS",
+            "page": 1
+          },
+          "hours": {
+            "state": "read",
+            "printed": "1.1",
+            "milli": 1100,
+            "page": 1
+          },
+          "rate": {
+            "state": "read",
+            "printed": "$172.00",
+            "amountCents": 17200,
+            "label": null,
+            "page": 1
+          },
+          "lineTotal": {
+            "state": "read",
+            "printed": "$189.20",
+            "amountCents": 18920,
+            "label": null,
+            "page": 1
+          }
+        }
+      ],
+      "fees": [
+        {
+          "state": "read",
+          "printed": "$14.95",
+          "amountCents": 1495,
+          "label": "SHOP SUPPLIES",
+          "page": 1,
+          "category": "shop_supplies"
+        },
+        {
+          "state": "read",
+          "printed": "$4.00",
+          "amountCents": 400,
+          "label": "ENVIRONMENTAL FEE",
+          "page": 1,
+          "category": "environmental"
+        }
+      ],
+      "partsSubtotal": {
+        "state": "read",
+        "printed": "$155.80",
+        "amountCents": 15580,
+        "label": "PARTS",
+        "page": 1
+      },
+      "labourSubtotal": {
+        "state": "read",
+        "printed": "$430.00",
+        "amountCents": 43000,
+        "label": "LABOR",
+        "page": 1
+      },
+      "subtotal": {
+        "state": "read",
+        "printed": "$604.75",
+        "amountCents": 60475,
+        "label": "SUBTOTAL",
+        "page": 1
+      },
+      "taxes": [
+        {
+          "state": "read",
+          "printed": "$15.97",
+          "amountCents": 1597,
+          "label": "TAX ON PARTS",
+          "page": 1,
+          "category": "sales_tax",
+          "rate": {
+            "state": "read",
+            "printed": "10.25%",
+            "basisPoints": 1025,
+            "page": 1
+          }
+        }
+      ],
+      "total": {
+        "state": "read",
+        "printed": "$720.72",
+        "amountCents": 72072,
+        "label": "AMOUNT DUE",
+        "page": 1
+      },
+      "amountPaid": {
+        "state": "not_on_document",
+        "printed": null,
+        "amountCents": null,
+        "label": null,
+        "page": null
+      },
+      "balanceDue": {
+        "state": "not_on_document",
+        "printed": null,
+        "amountCents": null,
+        "label": null,
+        "page": null
+      },
+      "floridaFeeStatementPrinted": false
+    }
+  },
+  "shopState": "IL",
+  "degradations": ["phone_photo", "perspective", "uneven_lighting", "glare:labour.1.rate"],
+  "plantedErrors": ["total_does_not_add_up: AMOUNT DUE is $100.00 more than the subtotal plus tax"]
+}

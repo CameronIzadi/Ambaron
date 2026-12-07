@@ -1,0 +1,235 @@
+{
+  "id": "car-10-ga-four-square-used-correction",
+  "description": "Georgia (Duluth) used Honda Accord on a four-square worksheet, photographed on a desk. The printed selling price $23,995.00 is struck through by hand and '$23,250' is written beside it in ink: the key holds $23,250 and every later figure follows it. A $799 administrative fee (Georgia has no cap), a trade with a payoff, 7.0% TAVT on the price less the trade, title and tag. Finance at 8.49% for 60 months. Everything adds up from the corrected price.",
+  "input": {
+    "pages": ["page-1.jpg"]
+  },
+  "kindHint": null,
+  "expected": {
+    "kind": "car_quote",
+    "reading": {
+      "documentType": "dealer_quote",
+      "pagesReceived": 1,
+      "legibility": "clear",
+      "wholeDocument": true,
+      "textAddressedToReader": false,
+      "dealer": {
+        "name": {
+          "state": "read",
+          "value": "Chattahoochee Crossing Autos",
+          "page": 1
+        },
+        "city": {
+          "state": "read",
+          "value": "Duluth",
+          "page": 1
+        },
+        "state": {
+          "state": "read",
+          "value": "GA",
+          "page": 1
+        }
+      },
+      "vehicle": {
+        "year": {
+          "state": "read",
+          "value": "2021",
+          "page": 1
+        },
+        "make": {
+          "state": "read",
+          "value": "Honda",
+          "page": 1
+        },
+        "model": {
+          "state": "read",
+          "value": "Accord",
+          "page": 1
+        },
+        "trim": {
+          "state": "read",
+          "value": "Sport",
+          "page": 1
+        },
+        "condition": "used",
+        "vin": {
+          "state": "read",
+          "value": "1HGCV1F3XXMA04411",
+          "page": 1
+        },
+        "odometer": {
+          "state": "read",
+          "printed": "33,870",
+          "milli": 33870000,
+          "page": 1
+        }
+      },
+      "price": [
+        {
+          "state": "read",
+          "printed": "$23,250",
+          "amountCents": 2325000,
+          "label": "Selling Price",
+          "page": 1,
+          "category": "selling_price"
+        }
+      ],
+      "fees": [
+        {
+          "state": "read",
+          "printed": "$799.00",
+          "amountCents": 79900,
+          "label": "Administrative Fee",
+          "page": 1,
+          "category": "doc_fee"
+        }
+      ],
+      "addOns": [],
+      "tradeIn": {
+        "allowance": {
+          "state": "read",
+          "printed": "$7,000.00",
+          "amountCents": 700000,
+          "label": "Trade Allowance",
+          "page": 1
+        },
+        "payoff": {
+          "state": "read",
+          "printed": "$3,412.88",
+          "amountCents": 341288,
+          "label": "Payoff",
+          "page": 1
+        },
+        "net": {
+          "state": "read",
+          "printed": "$3,587.12",
+          "amountCents": 358712,
+          "label": "Equity",
+          "page": 1
+        }
+      },
+      "government": [
+        {
+          "state": "read",
+          "printed": "$1,137.50",
+          "amountCents": 113750,
+          "label": "TAVT",
+          "page": 1,
+          "category": "sales_tax",
+          "rate": {
+            "state": "read",
+            "printed": "7.00%",
+            "basisPoints": 700,
+            "page": 1
+          }
+        },
+        {
+          "state": "read",
+          "printed": "$18.00",
+          "amountCents": 1800,
+          "label": "Title Fee",
+          "page": 1,
+          "category": "title",
+          "rate": {
+            "state": "not_on_document",
+            "printed": null,
+            "basisPoints": null,
+            "page": null
+          }
+        },
+        {
+          "state": "read",
+          "printed": "$20.00",
+          "amountCents": 2000,
+          "label": "Tag / Registration",
+          "page": 1,
+          "category": "registration",
+          "rate": {
+            "state": "not_on_document",
+            "printed": null,
+            "basisPoints": null,
+            "page": null
+          }
+        }
+      ],
+      "subtotal": {
+        "state": "read",
+        "printed": "$24,049.00",
+        "amountCents": 2404900,
+        "label": "Subtotal",
+        "page": 1
+      },
+      "total": {
+        "state": "read",
+        "printed": "$21,637.38",
+        "amountCents": 2163738,
+        "label": "Total",
+        "page": 1
+      },
+      "balanceDue": {
+        "state": "not_on_document",
+        "printed": null,
+        "amountCents": null,
+        "label": null,
+        "page": null
+      },
+      "finance": {
+        "downPayment": {
+          "state": "read",
+          "printed": "$2,000.00",
+          "amountCents": 200000,
+          "label": "Down Payment",
+          "page": 1
+        },
+        "amountFinanced": {
+          "state": "read",
+          "printed": "$19,637.38",
+          "amountCents": 1963738,
+          "label": "Amount Financed",
+          "page": 1
+        },
+        "apr": {
+          "state": "read",
+          "printed": "8.49%",
+          "basisPoints": 849,
+          "page": 1
+        },
+        "termMonths": {
+          "state": "read",
+          "printed": "60",
+          "milli": 60000,
+          "page": 1
+        },
+        "monthlyPayment": {
+          "state": "read",
+          "printed": "$402.80",
+          "amountCents": 40280,
+          "label": "Monthly Payment",
+          "page": 1
+        },
+        "financeCharge": {
+          "state": "not_on_document",
+          "printed": null,
+          "amountCents": null,
+          "label": null,
+          "page": null
+        },
+        "totalOfPayments": {
+          "state": "not_on_document",
+          "printed": null,
+          "amountCents": null,
+          "label": null,
+          "page": null
+        }
+      }
+    }
+  },
+  "dealerState": "GA",
+  "degradations": [
+    "phone_photo",
+    "rotation:3.0",
+    "uneven_lighting",
+    "handwritten_correction:price.0"
+  ],
+  "plantedErrors": []
+}

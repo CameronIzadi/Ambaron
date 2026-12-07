@@ -51,6 +51,14 @@ import type { PlanLinks, ProviderChange } from "./billing/types.js";
 import { FakeMessaging } from "./channels/fake.js";
 import { type LinqHealthReading, LinqMessaging } from "./channels/linq.js";
 import type { Adapters, PictureSource } from "./channels/types.js";
+import { codeExaminer } from "./check/examine.js";
+import { LinkReader } from "./check/intake.js";
+import type { DocumentReader } from "./check/reader.js";
+import { OpenAIDocumentReader } from "./check/reader-openai.js";
+import { CheckService } from "./check/service.js";
+import { standInReader } from "./check/stand-in.js";
+import { sweepChecks } from "./check/store.js";
+import { findingWords } from "./check/wording.js";
 import {
   type Config,
   googleSignInOn,
@@ -98,6 +106,7 @@ import { PASS_REFUSAL_TEXT } from "./deletion/wording.js";
 import { Router } from "./events/router.js";
 import type { InboundEvent } from "./events/types.js";
 import { createHttpApp } from "./http/app.js";
+import type { CheckHttpDeps } from "./http/check.js";
 import { databaseHealth } from "./http/health.js";
 import { ListingCalls } from "./listings/calls.js";
 import { ListingDesk } from "./listings/desk.js";
@@ -1241,6 +1250,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       now: clock.now(),
       keepDays: config.PASS_WAITLIST_KEEP_DAYS,
     }).finally(beat);
+    // And the free check's results, attempts and kept lines whose time is up (docs/check.md).
+    await sweepChecks(db, clock.now(), config).finally(beat);
     // So is what was kept about numbers that were turned away a month ago.
     await router?.sweepTurnedAway().finally(beat);
     // And the stored cars whose time is up (docs/listings.md, rule 4).
@@ -1653,6 +1664,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     },
     // The Buying Pass's waitlist from the website (docs/pass-waitlist.md).
     passWaitlist: { db, now: () => clock.now(), settings: config, vault },
+    // The free check (docs/check.md): served only while CHECK is set.
+    check: checkHttpFrom(config, overrides, db, vault, () => clock.now()),
     dealerPages: dealerInvitePage,
     mailPages,
     onDeliveryFailed: (providerRef) => outbox.markUndelivered("linq", providerRef),
@@ -1897,4 +1910,65 @@ function ownerSesFrom(config: Config, overrides: Overrides): SesOwnerMail {
     from,
     ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
   });
+}
+
+/**
+ * The free check's routes' dependencies, or undefined while CHECK is off (docs/check.md). The
+ * stand-in reads every document as one made-up quote; production refuses it in loadConfig. Links
+ * are read only under our own agent name, DEALER_SITE_USER_AGENT, checked by the same test the
+ * dealer-site reader's is.
+ */
+function checkHttpFrom(
+  config: Config,
+  overrides: Overrides,
+  db: Database["db"],
+  vault: Vault,
+  now: () => Date,
+): CheckHttpDeps | undefined {
+  if (config.CHECK === "off") {
+    return undefined;
+  }
+  if (config.CHECK === "stand-in" && config.AMBARON_ENV === "production") {
+    throw new SettingsError("production needs CHECK to be off or openai");
+  }
+  let reader: DocumentReader;
+  if (config.CHECK === "openai") {
+    if (!config.OPENAI_API_KEY) {
+      throw new SettingsError("CHECK=openai needs OPENAI_API_KEY");
+    }
+    reader = new OpenAIDocumentReader({
+      apiKey: config.OPENAI_API_KEY,
+      model: config.CHECK_MODEL,
+      baseUrl: config.OPENAI_BASE_URL,
+      ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
+    });
+  } else {
+    reader = standInReader();
+  }
+  const agent = config.DEALER_SITE_USER_AGENT;
+  const links =
+    agent !== undefined && agentNameFault(agent) === undefined
+      ? new LinkReader({ userAgent: agent })
+      : null;
+  const service = new CheckService({
+    db,
+    settings: config,
+    reader,
+    links,
+    examine: codeExaminer,
+    now,
+  });
+  return {
+    db,
+    now,
+    baseUrl: config.PUBLIC_BASE_URL,
+    clientAddressHeader: config.CLIENT_ADDRESS_HEADER,
+    vault,
+    check: service,
+    wordsOf: (finding, options) => {
+      const words = findingWords(finding, options);
+      return { headline: words.title, detail: words.sentence };
+    },
+    keepDays: config.CHECK_KEEP_DAYS,
+  };
 }

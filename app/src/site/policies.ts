@@ -81,6 +81,8 @@ export function policyWords(settings: SiteSettings): Readonly<Record<string, str
     unasked: inWords(settings.UNASKED_TEXTS_PER_DAY),
     "pass-waitlist-kept": keptFor(settings.PASS_WAITLIST_KEEP_DAYS),
     "pass-waitlist-after-notice": counted(NOTIFIED_KEEP_DAYS, "day", "days"),
+    "check-kept": keptFor(settings.CHECK_KEEP_DAYS),
+    "check-lines-kept": keptFor(settings.CHECK_LINES_KEEP_DAYS),
   };
 }
 
