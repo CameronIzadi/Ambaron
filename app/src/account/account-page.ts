@@ -153,7 +153,9 @@ export const CHANGE_SEARCH_LINE = "To change or stop a search, text Ambaron.";
  * The same two lines for a buyer Ambaron does not text, whose searches are kept on the search page
  * (docs/searches.md, "The search on the website"), and the link to that page every buyer is given.
  */
-export const NO_SEARCHES_WEB_LINE = "No searches yet. Tell Ambaron the car you want.";
+export const NO_SEARCHES_WEB_LINE = "No searches yet. Save the car you want on your searches page.";
+/** The words of NO_SEARCHES_WEB_LINE that are the link to the search page, in place of SEARCHES_LINK. */
+export const NO_SEARCHES_WEB_LINK_WORDS = "searches page";
 export const CHANGE_SEARCH_WEB_LINE = "To change, pause or stop a search, open your searches.";
 export const SEARCHES_LINK = "Your searches";
 
@@ -713,16 +715,26 @@ ${texts}<div class="kt-account__tile">
 </div>
 ${plan.texting ? `<p class="kt-account__note">Alerts don't count, and reaching the limit doesn't stop them.</p>\n` : ""}${belowAndCredit(view, controls.below, token)}
 </div>
-<p class="kt-account__under">${
-    plan.texting
-      ? view.searchesKept === 0
-        ? NO_SEARCHES_LINE
-        : CHANGE_SEARCH_LINE
-      : view.searchesKept === 0
-        ? NO_SEARCHES_WEB_LINE
-        : CHANGE_SEARCH_WEB_LINE
-  }</p>
-<p class="kt-account__under"><a class="kt-link" href="/account/search">${SEARCHES_LINK}</a></p>`;
+${searchLines(plan.texting, view.searchesKept)}`;
+}
+
+/**
+ * The lines under the plan card. A buyer Ambaron does not text and who has no search is pointed to
+ * the search page inside the sentence, its words the link; every other buyer gets their line and
+ * the separate link to that page.
+ */
+function searchLines(texting: boolean, searchesKept: number): string {
+  const link = (words: string) => `<a class="kt-link" href="/account/search">${words}</a>`;
+  if (!texting && searchesKept === 0) {
+    return `<p class="kt-account__under">${NO_SEARCHES_WEB_LINE.replace(NO_SEARCHES_WEB_LINK_WORDS, link(NO_SEARCHES_WEB_LINK_WORDS))}</p>`;
+  }
+  const line = texting
+    ? searchesKept === 0
+      ? NO_SEARCHES_LINE
+      : CHANGE_SEARCH_LINE
+    : CHANGE_SEARCH_WEB_LINE;
+  return `<p class="kt-account__under">${line}</p>
+<p class="kt-account__under">${link(SEARCHES_LINK)}</p>`;
 }
 
 /**

@@ -20,11 +20,13 @@ import {
   CHECKING_LINE,
   NO_SEARCHES_LINE,
   NO_SEARCHES_WEB_LINE,
+  NO_SEARCHES_WEB_LINK_WORDS,
   PAST_DUE_LINE,
   planDate,
   planHeading,
   RETRYING_LINE,
   RETRYING_LINE_WITH_CARD,
+  SEARCHES_LINK,
   SIGNIN_BY_LINK,
   verifiedByGoogle,
 } from "../src/account/account-page.js";
@@ -184,7 +186,16 @@ function figureRow(label: string, used: number, of: number): string {
 
 /** Every line under the plan card on a page, in its words. */
 function underLines(html: string): string[] {
-  return [...html.matchAll(/<p class="kt-account__under">([^<]*)<\/p>/g)].map((m) => String(m[1]));
+  return [...html.matchAll(/<p class="kt-account__under">([\s\S]*?)<\/p>/g)]
+    .filter((m) => !String(m[1]).startsWith("<a "))
+    .map((m) => String(m[1]).replace(/<[^>]*>/g, ""));
+}
+
+/** The words of every link to the search page under the plan card. */
+function searchPageLinks(html: string): string[] {
+  return [...html.matchAll(/<a class="kt-link" href="\/account\/search">([^<]*)<\/a>/g)].map((m) =>
+    String(m[1]),
+  );
 }
 
 /** The account's list of views: each link's address, whether it is marked open, and its word. */
@@ -351,9 +362,12 @@ describe("the line under the plan card", () => {
     const { phone } = await greeted(h);
     const html = await accountHtml(h, await signIn(h, phone));
     expect(underLines(html)).toEqual([NO_SEARCHES_WEB_LINE]);
+    // Free does not text, so the line points to the search page, its words the link, and the
+    // separate "Your searches" link is not drawn beside it.
     expect(html).toContain(
-      '<p class="kt-account__under">No searches yet. Tell Ambaron the car you want.</p>',
+      '<p class="kt-account__under">No searches yet. Save the car you want on your <a class="kt-link" href="/account/search">searches page</a>.</p>',
     );
+    expect(searchPageLinks(html)).toEqual([NO_SEARCHES_WEB_LINK_WORDS]);
     expect(html).toContain(figureRow("Running searches", 0, 1));
   });
 
@@ -366,6 +380,7 @@ describe("the line under the plan card", () => {
     expect(html).toContain(
       '<p class="kt-account__under">To change, pause or stop a search, open your searches.</p>',
     );
+    expect(searchPageLinks(html)).toEqual([SEARCHES_LINK]);
   });
 
   it("tells a buyer whose only search is paused how to change it, with no search running", async () => {
