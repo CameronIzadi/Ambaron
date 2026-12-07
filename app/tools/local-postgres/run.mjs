@@ -170,6 +170,11 @@ try {
     persistent: false,
     // UTF-8 whatever this machine's own locale is: a buyer's text can hold any character.
     initdbFlags: ["--encoding=UTF8", "--locale=C"],
+    // PostgreSQL refuses to run as root, and a cloud session's machine runs everything as root.
+    // There, and only there, the server runs as the machine's postgres user (made if it is
+    // missing) and its data folder is handed to that user. A throwaway machine is the only
+    // place this is right: it adds a user to the system. On Windows there is no uid at all.
+    createPostgresUser: process.getuid?.() === 0,
     postgresFlags: ["-c", "listen_addresses=127.0.0.1", "-c", `max_connections=${MAX_CONNECTIONS}`],
     // The server's own log is noise here. A failure to start is reported below.
     onLog: () => {},
