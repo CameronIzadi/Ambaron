@@ -16,10 +16,10 @@ import {
   RESULT_PATH,
   resultPage,
   SHARE_PATH,
-  sharePage,
   type WordsOf,
 } from "../check/pages.js";
 import type { CheckAnswer, CheckInput, CheckRefusal } from "../check/service.js";
+import { sharePage } from "../check/share-page.js";
 import {
   checkById,
   checkByShareToken,
@@ -192,7 +192,10 @@ export function registerCheck(app: Hono, deps: CheckHttpDeps): void {
 
   app.get(`${SHARE_PATH}/:token`, async (c) => {
     const check = await shared(c);
-    return check ? c.html(sharePage(check, c.req.param("token"), deps.wordsOf)) : lost(c);
+    // The link-preview tags name the card's picture by its whole address, from PUBLIC_BASE_URL.
+    return check
+      ? c.html(sharePage(check, c.req.param("token"), deps.wordsOf, deps.baseUrl))
+      : lost(c);
   });
 
   app.get(`${SHARE_PATH}/:token/card.png`, async (c) => {

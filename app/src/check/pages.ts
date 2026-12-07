@@ -1,5 +1,5 @@
 // The free check's pages (docs/check.md, "The pages"): the form at /check, the private result at
-// /check/r/<id>, the share page at /c/<token>, and the answers to the result's two buttons. Every
+// /check/r/<id>, and the answers to the result's two buttons. Every
 // sentence here is in the step's wording list. Every value written into a page is escaped. The
 // share page and the card name no business, person, city or VIN; the private result may name the
 // business (the lead's answer B8 of 2026-12-06).
@@ -95,12 +95,6 @@ export const RESULT_WORDS = {
   quotesButton: "Get me other quotes",
   kept: (days: number) => `This page is kept for ${days} days, then deleted.`,
   again: "Check another document",
-} as const;
-
-export const SHARE_WORDS = {
-  titleCar: "A dealer quote, checked by Ambaron",
-  titleRepair: "A repair estimate, checked by Ambaron",
-  own: "Check your own quote or estimate",
 } as const;
 
 export const QUOTES_WORDS = {
@@ -209,24 +203,6 @@ export function resultPage(stored: StoredCheck, wordsOf: WordsOf, keepDays: numb
     <form method="post" action="${RESULT_PATH}/${id}/share"><button class="btn" type="submit">${escapeHtml(r.shareButton)}</button></form>
     <p class="kt-check__kept">${escapeHtml(r.kept(keepDays))}</p>
     <p><a href="${CHECK_PATH}">${escapeHtml(r.again)}</a></p>
-  </div>
-</section>`,
-  });
-}
-
-/** The share page: the findings and the card, with no business's name. */
-export function sharePage(stored: StoredCheck, token: string, wordsOf: WordsOf): string {
-  const s = SHARE_WORDS;
-  const car = stored.result.kind === "car_quote";
-  return page({
-    kind: "private",
-    title: car ? s.titleCar : s.titleRepair,
-    body: `<section class="kt-check" aria-labelledby="share-h">
-  <div class="wrap kt-check__frame">
-    <h1 class="h1" id="share-h">${escapeHtml(car ? s.titleCar : s.titleRepair)}</h1>
-    <img class="kt-check__card" src="${SHARE_PATH}/${escapeHtml(token)}/card.png" width="1200" height="630" alt="${escapeHtml(RESULT_WORDS.card)}">
-    ${findingsSections(stored, wordsOf)}
-    <p><a class="btn btn--dark" href="${CHECK_PATH}">${escapeHtml(s.own)}</a></p>
   </div>
 </section>`,
   });
