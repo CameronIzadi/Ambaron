@@ -9,5 +9,22 @@
     "GIT_AUTHOR_EMAIL": "cameronmizadi@gmail.com",
     "GIT_COMMITTER_NAME": "CameronIzadi",
     "GIT_COMMITTER_EMAIL": "cameronmizadi@gmail.com"
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "-e",
+              "const e=process.env;if(e.CLAUDE_CODE_REMOTE!=='true')process.exit(0);const fs=require('fs');const d=['/opt/node26/bin','/opt/node24/bin'].find(x=>fs.existsSync(x+'/node'));if(!d||!e.CLAUDE_ENV_FILE){console.log('Cloud session: no Node 24 or later found, and Node 22 fails npm ci and one test. app/.node-version pins 26.13.1.');process.exit(0)}fs.appendFileSync(e.CLAUDE_ENV_FILE,'export PATH='+d+':$PATH\\n');console.log('Cloud session: '+d+' is first on PATH for this session.')"
+            ],
+            "timeout": 10
+          }
+        ]
+      }
+    ]
   }
 }
