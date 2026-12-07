@@ -588,7 +588,9 @@ export class Billing implements BillingEvents, Omit<PlanLinks, "accountLink">, P
     let trialEnd: Date | undefined;
     try {
       stored = await storedPlanCheckout(this.deps.db, target);
-      trialEnd = await this.trialEndFor(customerId);
+      // Only the plan the grant covers waits for the grant's end: a checkout for the larger plan
+      // during a grant is charged at once, so its higher tier is never had unpaid.
+      trialEnd = plan === "owner_small" ? await this.trialEndFor(customerId) : undefined;
     } catch {
       return failed("the stored checkout or grant could not be read");
     }

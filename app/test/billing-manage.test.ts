@@ -913,6 +913,24 @@ describe("one checkout for a plan, from the account page", () => {
     });
   });
 
+  it("puts no trial on a checkout for the household plan during a grant, which covers only the smaller plan", async () => {
+    const h = harness(database, { script: replyOnce("hi") });
+    const who = await bought(h);
+    expect((await h.ambaron.billing.redeemCredit(who.customerId)).kind).toBe("granted");
+    const cus = FakePayments.customerIdFor(who.customerId);
+    fake(h).present.set(cus, { plan: "free", providerSubscriptionId: null, status: "none" });
+    for (const term of ["quarter", "year"] as const) {
+      const old = fake(h).checkouts.at(-1)?.sessionId;
+      if (old) {
+        fake(h).checkoutStates.set(old, "expired");
+      }
+      expect(
+        (await h.ambaron.billing.planCheckout(who.customerId, "owner_household", term)).kind,
+      ).toBe("page");
+      expect(fake(h).checkouts.at(-1)?.trialEnd, term).toBeUndefined();
+    }
+  });
+
   it("makes none blind when the last one cannot be read", async () => {
     const h = harness(database, { script: replyOnce("hi") });
     const { customerId } = await freeBuyer(h);

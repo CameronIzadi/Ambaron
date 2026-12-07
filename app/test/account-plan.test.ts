@@ -568,6 +568,21 @@ describe("a plan's checkout", () => {
     );
   });
 
+  it("says on the checkout's panel for the household plan during a grant that the grant does not cover it and it is charged at once", async () => {
+    const plans = new FakePlans();
+    const app = site(plans);
+    const { cookie, token, phone } = await buyer(app);
+    await grantFor(await h.scopeFor(phone), 60);
+    const response = await app.request(
+      "/account/plan/checkout",
+      form({ form: token, plan: "owner_household", term: "quarter" }, { cookie }),
+    );
+    expect(response.status).toBe(200);
+    expect(lead(await response.text())).toBe(
+      `$49 every 3 months. Your free quarter from the Buying Pass covers ${planName("owner_small")} only, so your first payment is taken when you pay. You pay on Stripe&#39;s page, and you can cancel on your account page.`,
+    );
+  });
+
   it("sends a buyer whose payment Stripe is retrying back to the plan block, which offers no plan to buy, and makes no checkout", async () => {
     // The app's own billing and the stand-in provider, not the hand-made plans.
     const app = h.ambaron.http;

@@ -903,8 +903,12 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
         case "page": {
           // A link on a page of ours, never a redirect, and never logged: the address is Stripe's
           // page for this one checkout. The first payment's day is said as the Plan view says it.
+          // Only the plan the grant covers waits for its end (src/billing/service.ts); a larger
+          // plan during a grant is charged at once, and the panel says so.
           const grantEnd = view.plan.grantEndsAt;
+          const grantLive = grantEnd !== undefined && grantEnd.getTime() > view.now.getTime();
           const firstPaymentOn =
+            plan === "owner_small" &&
             grantEnd !== undefined &&
             grantEnd.getTime() - view.now.getTime() > FIRST_PAYMENT_AT_GRANT_END_HOURS * 3_600_000
               ? planDate(grantEnd, view.now, view.timezone)
@@ -915,6 +919,7 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
               priceDollars: planDollars(settings, plan, term),
               term,
               firstPaymentOn,
+              chargedDuringGrant: plan !== "owner_small" && grantLive,
             }),
           );
         }

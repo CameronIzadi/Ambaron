@@ -206,10 +206,11 @@ export const CREDIT_PENDING_LINE =
 /**
  * Over the four "Get" buttons for a buyer whose plan came with a Buying Pass and ends far enough off
  * for the checkout to put the first payment there (CHECKOUT_TRIAL_MIN_HOURS in
- * src/billing/service.ts): what was decided with Stripe's `trial_end`, said in one sentence.
+ * src/billing/service.ts): what was decided with Stripe's `trial_end`, which only the plan the grant
+ * covers is given, and that the larger plan is charged at once.
  */
 export function firstPaymentLine(date: string): string {
-  return `If you choose a plan now, your first payment is on ${date}, when your free quarter from the Buying Pass ends.`;
+  return `If you choose ${planName("owner_small")} now, your first payment is on ${date}, when your free quarter from the Buying Pass ends. ${planName("owner_household")} is charged when you choose it.`;
 }
 
 /** How far off a grant's end must be for the page to say the first payment falls there, in hours. */

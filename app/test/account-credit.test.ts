@@ -14,6 +14,7 @@ import {
   creditCardFirstLine,
   creditLine,
   creditWaitsLine,
+  firstPaymentLine,
   grantLine,
   planDate,
 } from "../src/account/account-page.js";
@@ -112,6 +113,12 @@ function blockLine(html: string, words: string): boolean {
 }
 
 describe("the free quarter's sentences", () => {
+  it("says over the plans that only the plan the grant covers waits for its end", () => {
+    expect(firstPaymentLine("March 1, 2027")).toBe(
+      `If you choose ${planName("owner_small")} now, your first payment is on March 1, 2027, when your free quarter from the Buying Pass ends. ${planName("owner_household")} is charged when you choose it.`,
+    );
+  });
+
   it("offers a free account the quarter itself, with nothing about a payment", () => {
     expect(creditLine({ date: LAPSES_DATE, paidCents: undefined })).toBe(
       `Your Buying Pass comes with a free quarter of ${planName("owner_small")}. Start it any time until ${LAPSES_DATE}.`,
