@@ -31,7 +31,7 @@ import {
   policyWords,
 } from "../src/site/policies.js";
 import { PUBLIC_CSP } from "../src/site/policy.js";
-import { counted } from "../src/site/settings.js";
+import { carsRange, counted } from "../src/site/settings.js";
 import { freshDatabase, type Harness, harness, replyOnce } from "./helpers.js";
 
 let database: Database;
@@ -213,7 +213,9 @@ describe("what the pages may not say", () => {
       "pickup or delivery": /deliver|\bpick ?up\b|\bpickup\b|shipp/i,
     };
     for (const path of PATHS) {
-      const text = words(await page(path));
+      // Plus's own loan and insurance checks (Cameron, 2026-12-07) are not the pass's financing
+      // comparison, which stays put off: their phrase is taken out before the pattern is asked.
+      const text = words(await page(path)).replace(/\bloan and insurance\b/gi, "");
       for (const [what, pattern] of Object.entries(PUT_OFF)) {
         expect(text, `${path}: ${what}`).not.toMatch(pattern);
       }
@@ -238,22 +240,24 @@ describe("what the pages may not say", () => {
     }
     const terms = await page("/terms");
     expect(terms).toContain(
-      `<strong>${planName("owner_small")}, ${prices[0]} every 3 months or ${prices[1]} a year:</strong>`,
+      `<strong>${planName("owner_small")}, ${prices[0]} every 3 months or ${prices[1]} a year, for ${carsRange(1, defaults.CARS_MAX_OWNER_SMALL)}:</strong>`,
     );
     expect(terms).toContain(
-      `<strong>${planName("owner_household")}, ${prices[2]} every 3 months or ${prices[3]} a year:</strong>`,
+      `<strong>${planName("owner_household")}, ${prices[2]} every 3 months or ${prices[3]} a year, for ${carsRange(defaults.CARS_MAX_OWNER_SMALL + 1, defaults.CARS_MAX_OWNER_HOUSEHOLD)}:</strong>`,
     );
     expect(terms).toContain(`<strong>The Buying Pass, ${prices[4]} once:</strong>`);
     expect(terms).toContain(`It lasts ${defaults.PASS_DAYS} days, or until you buy a car.`);
-    expect(terms).toContain(`answers to about ${defaults.TEXTS_PER_MONTH_PAID} of your texts`);
+    expect(terms).toContain(
+      `texting Ambaron from any phone, ${defaults.TEXTS_PER_MONTH_PAID} texts a month`,
+    );
     // Free does not text: no count of its texts is stated.
     expect(words(terms)).not.toMatch(/Free:[^.]*texts a month/);
     // The pass's free quarter, from its settings.
     expect(words(terms)).toContain(
-      `Every Buying Pass includes a free quarter of ${planName("owner_small")}, ${counted(defaults.PASS_CREDIT_DAYS, "day", "days")}, whether or not you buy a car.`,
+      `Every Buying Pass includes ${counted(defaults.PASS_CREDIT_DAYS, "day", "days")} of ${planName("owner_small")}, whether or not you buy a car.`,
     );
     expect(words(terms)).toContain(
-      `any time within ${counted(defaults.PASS_CREDIT_MONTHS, "month", "months")} of buying the pass`,
+      `anytime within ${counted(defaults.PASS_CREDIT_MONTHS, "month", "months")} of buying the pass`,
     );
   });
 });

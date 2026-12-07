@@ -35,6 +35,7 @@ export type SiteSettings = Pick<
   | "CHECK_TIMES_FREE"
   | "CHECK_TIMES_PAID"
   | "TEXTS_PER_MONTH_PAID"
+  | "TEXTS_GRACE_PAID"
   | "QUIET_HOURS_START"
   | "QUIET_HOURS_END"
   | "UNASKED_TEXTS_PER_DAY"
@@ -71,6 +72,25 @@ const NUMBER_WORDS = ["no", "one", "two", "three", "four", "five", "six", "seven
 /** "one", "five"; ten and more in digits. */
 export function inWords(count: number): string {
   return NUMBER_WORDS[count] ?? count.toLocaleString("en-US");
+}
+
+/**
+ * "up to five vehicles", "one vehicle". The words a person reads for the cars they own, and how
+ * many, say vehicles (Cameron, 2026-12-07: "Vehicles is better sounding"); code keeps "cars".
+ */
+export function carsWords(count: number): string {
+  return count === 1 ? "one vehicle" : `up to ${inWords(count)} vehicles`;
+}
+
+/**
+ * The vehicles a plan is for, from the first it covers to the most: "one or two vehicles", "three
+ * to five vehicles"; "up to five vehicles" when the plan before it already covers as many.
+ */
+export function carsRange(from: number, to: number): string {
+  if (from >= to) {
+    return carsWords(to);
+  }
+  return `${inWords(from)} ${to === from + 1 ? "or" : "to"} ${inWords(to)} vehicles`;
 }
 
 /** "one saved search", "five saved searches". */
@@ -112,7 +132,7 @@ export function dollars(amount: number): string {
   return `$${amount.toLocaleString("en-US")}`;
 }
 
-/** A plan's texts a month as the pages write them: "about 30". */
-export function aboutTexts(count: number): string {
-  return `about ${count.toLocaleString("en-US")}`;
+/** A plan's texts a month as the pages write them: "150 texts a month", the setting exactly. */
+export function textsAMonth(count: number): string {
+  return `${count.toLocaleString("en-US")} ${count === 1 ? "text" : "texts"} a month`;
 }

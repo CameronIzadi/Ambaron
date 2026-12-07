@@ -29,7 +29,7 @@ import { storedStatusMeaning } from "../billing/status.js";
 import type { Plan } from "../db/schema.js";
 import { escapeHtml } from "../site/html.js";
 import { sitePage } from "../site/layout.js";
-import { carsRange } from "../site/pricing.js";
+import { carsRange } from "../site/settings.js";
 import { DEFAULT_TIMEZONE } from "../timers/settings.js";
 import { type AccountViewId, accountFrame, identityOf } from "./account-frame.js";
 import type { AccountFacts, PlanFacts } from "./account-view.js";

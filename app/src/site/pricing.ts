@@ -17,7 +17,8 @@ import { sitePage } from "./layout.js";
 import { fillPart } from "./parts.js";
 import { chooseBlocks, fillWords } from "./policies.js";
 import {
-  aboutTexts,
+  carsRange,
+  carsWords,
   defaultSiteSettings,
   dollars,
   fleetSalesOn,
@@ -25,6 +26,7 @@ import {
   ownerSalesOn,
   paymentsOn,
   type SiteSettings,
+  textsAMonth,
   timesADay,
 } from "./settings.js";
 
@@ -40,35 +42,10 @@ function searchesCell(count: number): string {
   return count === 1 ? "1" : `Up to ${count.toLocaleString("en-US")}`;
 }
 
-/** "About 30": the table's cell, which starts a line. */
-function aboutCell(count: number): string {
-  const words = aboutTexts(count);
-  return `${words.charAt(0).toUpperCase()}${words.slice(1)}`;
-}
-
 /** "Once a day": the table's cell. */
 function timesCell(count: number): string {
   const words = timesADay(count);
   return `${words.charAt(0).toUpperCase()}${words.slice(1)}`;
-}
-
-/**
- * "up to five vehicles", "one vehicle". The words a person reads for the cars they own, and how
- * many, say vehicles (Cameron, 2026-12-07: "Vehicles is better sounding"); code keeps "cars".
- */
-function carsWords(count: number): string {
-  return count === 1 ? "one vehicle" : `up to ${inWords(count)} vehicles`;
-}
-
-/**
- * The vehicles a plan is for, from the first it covers to the most: "one or two vehicles", "three
- * to five vehicles"; "up to five vehicles" when the plan before it already covers as many.
- */
-export function carsRange(from: number, to: number): string {
-  if (from >= to) {
-    return carsWords(to);
-  }
-  return `${inWords(from)} ${to === from + 1 ? "or" : "to"} ${inWords(to)} vehicles`;
 }
 
 /** A sentence's start: "Up to five vehicles". */
@@ -176,8 +153,9 @@ export function pricingWords(settings: SiteSettings): Readonly<Record<string, st
     "paid-checks": timesADay(paidChecks),
     "free-checks-cell": timesCell(freeChecks),
     "paid-checks-cell": timesCell(paidChecks),
-    "paid-texts": aboutTexts(settings.TEXTS_PER_MONTH_PAID),
-    "paid-texts-cell": aboutCell(settings.TEXTS_PER_MONTH_PAID),
+    "paid-texts": textsAMonth(settings.TEXTS_PER_MONTH_PAID),
+    "paid-texts-cell": settings.TEXTS_PER_MONTH_PAID.toLocaleString("en-US"),
+    "paid-grace": settings.TEXTS_GRACE_PAID.toLocaleString("en-US"),
     "fleet-vehicle": dollars(settings.FLEET_VEHICLE_MONTH_DOLLARS),
     "fleet-min": settings.FLEET_VEHICLES_MIN.toLocaleString("en-US"),
     "fleet-max": settings.FLEET_VEHICLES_MAX.toLocaleString("en-US"),

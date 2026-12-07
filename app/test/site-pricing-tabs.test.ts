@@ -9,13 +9,12 @@ import { describe, expect, it } from "vitest";
 import { siteAssets } from "../src/site/assets.js";
 import {
   billedLine,
-  carsRange,
   monthOfQuarter,
   pricingFlags,
   pricingPage,
   yearSavingPercent,
 } from "../src/site/pricing.js";
-import { defaultSiteSettings, type SiteSettings } from "../src/site/settings.js";
+import { carsRange, defaultSiteSettings, type SiteSettings } from "../src/site/settings.js";
 
 const SCRIPT = readFileSync(new URL("../site/js/site.js", import.meta.url), "utf8");
 const CSS = new TextDecoder().decode(siteAssets().get("css/pricing.css")?.body);
@@ -170,8 +169,8 @@ describe("the page's words", () => {
       "Free For checking a quote and keeping your vehicles $0",
       "Plus For one or two vehicles $10 /month",
       "Family For three to five vehicles $17 /month",
-      "Blue-bubble texting with Ambaron, with about 150 of your texts answered a month",
-      "Autonomous calls to repair shops for competing quotes",
+      "Text Ambaron from any phone, 150 texts a month",
+      "Calls repair shops for competing quotes",
       "Recall parts checks and booking",
       "Loan and insurance checks",
       "Everything in Plus, for three to five vehicles",
