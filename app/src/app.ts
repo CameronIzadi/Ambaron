@@ -8,6 +8,7 @@ import { GoogleFlow, googleDoor } from "./account/google.js";
 import { googleConnectGate } from "./account/google-connect.js";
 import type { GoogleDoor } from "./account/google-types.js";
 import { helpGate } from "./account/help.js";
+import { membersGate } from "./account/members-gate.js";
 import { Account } from "./account/service.js";
 import { welcomeGate } from "./account/welcome.js";
 import { Outbox } from "./actions/outbox.js";
@@ -964,6 +965,9 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     // after the pass's end gate, so its question is answered first when it is the text before, and
     // before the allowance, so a buyer past their month's messages can still answer.
     ...(replyAsks ? [replyAskGate({ ...gateDeps, asks: replyAsks })] : []),
+    // Texting is for members: anyone else gets one fixed line a day and no model, after every
+    // question above has had its answer and before the allowance (src/account/members-gate.ts).
+    membersGate({ ...gateDeps, mayTextFor }),
     allowanceGate({ ...gateDeps, plans, commands }),
   ];
   // A dealer's run (docs/dealers.md, "A dealer's run"): the owner's gate and class desk, and the

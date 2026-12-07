@@ -120,6 +120,8 @@ function twoServers(scripts: { a: Script; b: Script }): {
       // As in the test harness: the scripted model answers a first text itself.
       nothingSaidLine: false,
       welcome: false,
+      // Every buyer here may text Ambaron (src/account/members-gate.ts).
+      mayTextFor: async () => true,
       background: {
         pollEveryMs: 10,
         housekeepingEveryMs: 60_000,

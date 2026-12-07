@@ -28,14 +28,14 @@ const productionConfig = () =>
 
 describe("web server", () => {
   it("answers the health check", async () => {
-    const ambaron = createAmbaron(devConfig(), { database });
+    const ambaron = createAmbaron(devConfig(), { database, mayTextFor: async () => true });
     const response = await ambaron.http.request("/health");
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ ok: true });
   });
 
   it("runs a text end to end through the development endpoints, with the demo model", async () => {
-    const ambaron = createAmbaron(devConfig(), { database });
+    const ambaron = createAmbaron(devConfig(), { database, mayTextFor: async () => true });
     const phone = newPhone();
     const sent = await ambaron.http.request("/dev/text", {
       method: "POST",
@@ -73,7 +73,7 @@ describe("web server", () => {
   });
 
   it("lets the stand-in hear each development text once: a replayed message id does not lift its opt-out block", async () => {
-    const ambaron = createAmbaron(devConfig(), { database });
+    const ambaron = createAmbaron(devConfig(), { database, mayTextFor: async () => true });
     const messaging = ambaron.fakes?.messaging as FakeMessaging;
     const phone = newPhone();
     const deliver = () =>
@@ -96,7 +96,7 @@ describe("web server", () => {
   });
 
   it("rejects a malformed report on the development endpoint", async () => {
-    const ambaron = createAmbaron(devConfig(), { database });
+    const ambaron = createAmbaron(devConfig(), { database, mayTextFor: async () => true });
     for (const body of ["not json", JSON.stringify({ summary: "no customer" })]) {
       const response = await ambaron.http.request("/dev/outside-report", { method: "POST", body });
       expect(response.status, body).toBe(400);
@@ -110,7 +110,7 @@ describe("web server", () => {
   });
 
   it("rejects a malformed development request", async () => {
-    const ambaron = createAmbaron(devConfig(), { database });
+    const ambaron = createAmbaron(devConfig(), { database, mayTextFor: async () => true });
     const response = await ambaron.http.request("/dev/text", { method: "POST", body: "not json" });
     expect(response.status).toBe(400);
   });

@@ -1326,6 +1326,7 @@ function linqApp(fetchFn: typeof fetch, reply: string | Script = "Got it.") {
   const clock = new ManualClock();
   // The payment tool is offered, so that a run can ask for the buyer's tap through Linq.
   const ambaron = createAmbaron(loadConfig({ ...linqEnv, PAY_ON_BEHALF: "stand-in" }), {
+    mayTextFor: async () => true,
     database,
     model: new ScriptedModel(typeof reply === "string" ? replyOnce(reply) : reply),
     clock,
@@ -2188,6 +2189,7 @@ describe("the Linq webhook", () => {
 
   it("does not exist when Linq is not configured", async () => {
     const ambaron = createAmbaron(loadConfig({ AMBARON_ENV: "development" } as NodeJS.ProcessEnv), {
+      mayTextFor: async () => true,
       database,
     });
     expect(ambaron.fakes?.messaging).toBeInstanceOf(FakeMessaging);
@@ -2202,6 +2204,7 @@ describe("the Linq webhook", () => {
 
   it("does not exist when the adapters were supplied by hand", async () => {
     const ambaron = createAmbaron(loadConfig(linqEnv), {
+      mayTextFor: async () => true,
       database,
       adapters: { messaging: new FakeMessaging() },
     });
@@ -2335,6 +2338,7 @@ describe("the whole app on Linq", () => {
         }),
     );
     const ambaron = createAmbaron(loadConfig(linqEnv), {
+      mayTextFor: async () => true,
       database,
       model: new ScriptedModel(replyOnce("Got it.")),
       clock: new ManualClock(),
@@ -2492,6 +2496,7 @@ describe("the whole app on Linq", () => {
     const { fn, calls } = fakeFetch(() => acceptedResponse(key));
     const clock = new ManualClock();
     const ambaron = createAmbaron(loadConfig({ ...linqEnv, LINQ_API_KEY: key }), {
+      mayTextFor: async () => true,
       database,
       model: new ScriptedModel(replyOnce("Got it.")),
       clock,

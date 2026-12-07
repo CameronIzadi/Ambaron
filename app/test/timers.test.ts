@@ -607,7 +607,7 @@ describe("through Inngest's wiring", () => {
         SIGNUP_REQUIRED: "off",
       } as NodeJS.ProcessEnv),
       // The script says nothing to the buyer's "hi", which a real model does not.
-      { database, model, clock, nothingSaidLine: false },
+      { database, model, clock, nothingSaidLine: false, mayTextFor: async () => true },
     );
     expect(ambaron.inlineQueue).toBeUndefined();
     /** The status the SDK answers with when a step ran and its result is handed back. */

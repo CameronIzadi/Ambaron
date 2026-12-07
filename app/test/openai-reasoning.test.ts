@@ -456,6 +456,8 @@ function appOn(fetchFn: typeof fetch): Ambaron {
     clock: new ManualClock(),
     vault: Vault.ephemeral(),
     fetch: fetchFn,
+    // Every buyer here may text Ambaron (src/account/members-gate.ts).
+    mayTextFor: async () => true,
   });
 }
 

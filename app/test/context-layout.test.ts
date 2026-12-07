@@ -113,7 +113,14 @@ describe("what is the same from run to run comes first", () => {
         SIGNUP_REQUIRED: "off",
         OPENAI_API_KEY: "test-key-not-real",
       } as NodeJS.ProcessEnv),
-      { database, clock, vault: Vault.ephemeral(), fetch: api.fn },
+      {
+        database,
+        clock,
+        vault: Vault.ephemeral(),
+        fetch: api.fn,
+        // Every buyer here may text Ambaron (src/account/members-gate.ts).
+        mayTextFor: async () => true,
+      },
     );
     const phone = newPhone();
     const text = (body: string, id: string) =>
@@ -936,7 +943,7 @@ describe("the counts of the prompt cache", () => {
         SIGNUP_REQUIRED: "off",
         OPENAI_API_KEY: "test-key-not-real",
       } as NodeJS.ProcessEnv),
-      { database, clock, vault: Vault.ephemeral(), fetch: fn },
+      { database, clock, vault: Vault.ephemeral(), fetch: fn, mayTextFor: async () => true },
     );
     const phone = newPhone();
     const text = (id: string) => {
