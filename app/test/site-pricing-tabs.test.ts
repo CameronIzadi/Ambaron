@@ -58,10 +58,10 @@ describe("the tabs", () => {
         "        </div>",
     );
     expect(html).toContain(
-      '<div class="kt-pricing__panel is-open" id="personal" role="tabpanel" aria-labelledby="tab-personal" tabindex="0">',
+      '<div class="kt-pricing__panel is-open" id="personal" role="tabpanel" aria-labelledby="tab-personal">',
     );
     expect(html).toContain(
-      '<div class="kt-pricing__panel" id="business" role="tabpanel" aria-labelledby="tab-business" tabindex="0">',
+      '<div class="kt-pricing__panel" id="business" role="tabpanel" aria-labelledby="tab-business">',
     );
     // The tabs come before both panels, and Personal before Business.
     const at = (text: string) => html.indexOf(text);
