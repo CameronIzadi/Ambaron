@@ -1241,7 +1241,7 @@ describe("the Stripe adapter's refund", () => {
   const adapter = (answers: [number, unknown][], sent: Sent[]) =>
     new StripePayments({
       secretKey: "sk_test_refunds",
-      pricePlus: "price_Plus1",
+      planPrices: [{ id: "price_Small1", plan: "owner_small", term: "quarter" }],
       pricePass: "price_Pass1",
       returnUrl: "https://ambaron.test",
       fetch: (async (url: string, init: RequestInit) => {

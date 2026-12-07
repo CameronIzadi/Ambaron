@@ -6,12 +6,14 @@ import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { expect } from "vitest";
 import type { StoredReach } from "../src/billing/pass-asks.js";
+import { passCreditSettings } from "../src/billing/pass-credit.js";
 import { countMembers } from "../src/billing/pass-reach.js";
+import { creditOfferText } from "../src/billing/pass-wording.js";
 import type { PassPresent } from "../src/billing/payments.js";
 import { FakePayments } from "../src/billing/payments.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
-import { passes } from "../src/db/schema/pass.js";
-import { runs, searches } from "../src/db/schema.js";
+import { passCredits, passes } from "../src/db/schema/pass.js";
+import { customers, runs, searches } from "../src/db/schema.js";
 import { type Scope, systemRun } from "../src/db/scope.js";
 import { openThread } from "../src/dealers/threads.js";
 import { listedDealer } from "./dealer-list-fixtures.js";
@@ -155,6 +157,33 @@ export async function bought(
   // YES is matched to a question sent after them (answerEndQuestion orders by time).
   h.clock.advanceMinutes(1);
   return { ...who, passId: row.id, sessionId: checkout.sessionId, paymentId };
+}
+
+/**
+ * A text that ends the buyer's pass, with the free quarter's offer that follows it while the
+ * pass's credit is open (`creditOfferText`), read from the stored credit and the buyer's clock.
+ */
+export async function withCreditOffer(
+  h: Harness,
+  who: { customerId: string; passId: string },
+  body: string,
+  bought: boolean,
+): Promise<string> {
+  const [row] = await systemRun(h.ambaron.db, (tx) =>
+    tx
+      .select({ lapsesAt: passCredits.lapsesAt, timezone: customers.timezone })
+      .from(passCredits)
+      .innerJoin(customers, eq(customers.id, passCredits.customerId))
+      .where(eq(passCredits.passId, who.passId)),
+  );
+  if (!row) {
+    throw new Error("the pass carries no credit");
+  }
+  const offer = creditOfferText(
+    { lapsesAt: row.lapsesAt, timezone: row.timezone, months: passCreditSettings().months },
+    bought,
+  );
+  return `${body} ${offer}`;
 }
 
 /** The stored pass. */

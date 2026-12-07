@@ -23,6 +23,7 @@ import { type ChatHealthRecorded, recordChatHealth, unaskedTextsSwitch } from ".
 import type { AlertRunner } from "./alerts/types.js";
 import { Approvals } from "./approvals/service.js";
 import { allowanceGate, registerPlanCommands, WholeMessageCommands } from "./billing/allowance.js";
+import { usePassCredits } from "./billing/pass-credit.js";
 import { heldNoticesGate, passEndGate } from "./billing/pass-end-gate.js";
 import { passOutreach } from "./billing/pass-outreach.js";
 import { finishReleases, PassPlans, planMayBeReleased, releasePlan } from "./billing/pass-plan.js";
@@ -34,6 +35,7 @@ import { useClosingNotes } from "./billing/pass-store.js";
 import { passTimerHandlers } from "./billing/pass-timers.js";
 import { sweepPassWaitlist } from "./billing/pass-waitlist.js";
 import { FakePayments, type PaymentsAdapter } from "./billing/payments.js";
+import { planPricesFrom } from "./billing/prices.js";
 import { Billing, type ReconcilePass } from "./billing/service.js";
 import type { PassPrompt } from "./billing/stripe.js";
 import { StripePayments } from "./billing/stripe.js";
@@ -322,7 +324,7 @@ export interface Ambaron {
   traceSweep: TraceSweep;
   /**
    * The one caller of the recalls provider (docs/recalls.md). Not connected when RECALLS works
-   * out as off. Handed to the search tools and the scheduled check, which look up a Plus
+   * out as off. Handed to the search tools and the scheduled check, which look up a paying
    * buyer's cars through it.
    */
   recalls: RecallDesk;
@@ -566,20 +568,21 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   const listingSweep = new ListingSweep({ db, clock });
   const traceSweep = new TraceSweep({ db, clock, keptDays: config.TRACE_KEPT_DAYS });
 
-  // How Ambaron is paid for Plus and the Buying Pass, and how a pass is refunded. Built before the
+  // How Ambaron is paid for a plan and the Buying Pass, and how a pass is refunded. Built before the
   // outbox, which sends a pass's refund through the refunder. Not PAY_ON_BEHALF, which is the
   // agent paying for the buyer.
   const paymentsMode = paymentsFrom(config);
   const fakePayments = paymentsMode === "stand-in" ? new FakePayments() : undefined;
   let payments: PaymentsAdapter | undefined = fakePayments;
   if (paymentsMode === "stripe") {
-    // loadConfig lets PAYMENTS=stripe through only with all four Stripe settings.
-    if (!config.STRIPE_SECRET_KEY || !config.STRIPE_PRICE_PLUS || !config.STRIPE_WEBHOOK_SECRET) {
+    // loadConfig lets PAYMENTS=stripe through only with the Stripe settings that go together.
+    if (!config.STRIPE_SECRET_KEY || !config.STRIPE_WEBHOOK_SECRET) {
       throw new SettingsError("PAYMENTS=stripe needs all of the STRIPE_ settings");
     }
     payments = new StripePayments({
       secretKey: config.STRIPE_SECRET_KEY,
-      pricePlus: config.STRIPE_PRICE_PLUS,
+      // The owner plan's four prices, or none (checkPlanSettings in src/config.ts).
+      planPrices: planPricesFrom(config),
       pricePass: config.STRIPE_PRICE_PASS,
       returnUrl: config.PUBLIC_BASE_URL,
       ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
@@ -641,7 +644,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     // News from a dealer's run is held at its claim once the day of its send has had its cap.
     passNewsPerDay: config.PASS_NEWS_PER_DAY,
     photosMinForReal: config.PHOTOS_MIN_FOR_REAL,
-    // A Plus buyer's cards end their facts with the line of red flags.
+    // A paying buyer's cards end their facts with the line of red flags.
     planSettings: config,
     flags: config,
     // The dealer channel asks the Buying Pass this when an email to a dealer is claimed for
@@ -755,7 +758,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       pacing: pacingSettings,
     },
     lateHours: config.CHECK_LATE_HOURS,
-    // A Plus buyer's alert run is shown each car's red flags, so that it can weigh them.
+    // A paying buyer's alert run is shown each car's red flags, so that it can weigh them.
     planSettings: config,
     flags: config,
   });
@@ -776,18 +779,17 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
           ? overrides.standInPublishableKey
           : undefined,
   });
-  // Billing cannot hold the account service, so the plan tools and the gate get one object that
-  // takes the checkout and the ask of the provider from billing and the sign-in link to the
-  // account page, where Plus is managed, from the account service (docs/billing.md, rule 11).
+  // Billing cannot hold the account service, so the plan tool and the gate get one object that
+  // takes the ask of the provider from billing and the sign-in link to the account page, where a
+  // plan is bought and managed, from the account service (docs/billing.md, rule 11).
   const plans: PlanLinks = {
     get connected() {
       return billing.connected;
     },
-    sealedCheckout: (customerId, key) => billing.sealedCheckout(customerId, key),
     hasProviderCustomer: (customerId) => billing.hasProviderCustomer(customerId),
-    overdue: (customerId) => billing.overdue(customerId),
     refresh: (customerId) => billing.refresh(customerId),
     accountLink: (input) => account.accountLink(input),
+    redeemCredit: (customerId) => billing.redeemCredit(customerId),
   };
   const deletions = new Deletions({
     db,
@@ -921,6 +923,13 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   // Every end of a pass records the dealers' closing notes in its own transaction (docs/dealers.md,
   // "The closing note"). Handed to the pass's store here, since it records through the outbox.
   useClosingNotes(closingNoteRecorder({ outbox, channelOn: config.DEALER_EMAIL !== "off" }));
+  // The Buying Pass's free quarter (docs/billing.md, "The free quarter with a Buying Pass"): how
+  // long it runs, how long it can be redeemed, and when its reminder is due.
+  usePassCredits({
+    days: config.PASS_CREDIT_DAYS,
+    months: config.PASS_CREDIT_MONTHS,
+    reminderDays: config.PASS_CREDIT_REMINDER_DAYS,
+  });
   // Housekeeping's sending of the passes' first emails and follow-ups, and "no reply".
   const passSending = new PassSending({
     db,
@@ -1390,8 +1399,13 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     account: {
       account,
       // The account page's plan block and its routes reach the payment provider only through
-      // billing (docs/billing.md, "Managing Plus on the account page").
+      // billing (docs/billing.md, "Managing a plan on the account page").
       plans: billing,
+      // The four "Get" buttons of the owner plan, only while it is on sale (checkPlanSettings in
+      // src/config.ts refuses OWNER_SALES=on in production and without payments).
+      ownerSales: config.OWNER_SALES === "on" && paymentsMode !== "off",
+      // The dollars the checkout's panel names, kept the same as the provider's prices.
+      planSettings: config,
       // "Delete my data" (docs/deletion.md): the page asks whether a buyer may be deleted, and
       // deletes, always for the session's customer. This file is the one that reaches
       // src/deletion/, so the refusal's sentence is handed over from here too.
