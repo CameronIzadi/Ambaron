@@ -212,6 +212,10 @@ const MADE_UP: Readonly<Record<string, string>> = {
   LINQ_API_KEY: "linq-made-up-0123456789",
   LINQ_WEBHOOK_SECRET: `whsec_${Buffer.alloc(32, 9).toString("base64")}`,
   LINQ_FROM_NUMBER: "+13055550123",
+  BUYER_MAIL_FROM: "signin@mail.ambaron.example",
+  SES_REGION: "us-east-1",
+  SES_ACCESS_KEY_ID: "AKIAMADEUPMADEUP0000",
+  SES_SECRET_ACCESS_KEY: "made-up-secret-0123456789",
 };
 
 /** What the server's environment holds on the host: the Blueprint's, the asked-for, NODE_ENV. */
@@ -291,19 +295,23 @@ describe("render.yaml against the app", () => {
     expect(config.AMBARON_ENV).toBe("production");
   });
 
-  it("asks for exactly the seven secrets and addresses, and stores none of them in the file", () => {
+  it("asks for exactly the eleven secrets and addresses, and stores none of them in the file", () => {
     // A secret given a value here would be in the repository, and the test below, which
     // leaves each asked-for setting out in turn, would stop looking at it.
     const asked = blueprint.envVars.filter((entry) => entry.asked).map((entry) => entry.key);
     expect(asked.sort()).toEqual(
       [
         "AMBARON_VAULT_KEY",
+        "BUYER_MAIL_FROM",
         "DATABASE_URL",
         "LINQ_API_KEY",
         "LINQ_FROM_NUMBER",
         "LINQ_WEBHOOK_SECRET",
         "OPENAI_API_KEY",
         "PUBLIC_BASE_URL",
+        "SES_ACCESS_KEY_ID",
+        "SES_REGION",
+        "SES_SECRET_ACCESS_KEY",
       ].sort(),
     );
     const fixed = blueprint.envVars.filter((entry) => !entry.asked).map((entry) => entry.key);
@@ -365,6 +373,8 @@ describe("render.yaml against the app", () => {
     expect(fixed.AMBARON_ENV, "AMBARON_ENV in render.yaml").toBe("production");
     expect(fixed.QUEUE, "QUEUE in render.yaml: Inngest is not used at launch").toBe("inline");
     expect(fixed.SIGNUP_REQUIRED, "SIGNUP_REQUIRED in render.yaml").toBe("on");
+    // Free accounts are made on the website by the emailed code (docs/account.md, "Signing up").
+    expect(fixed.BUYER_MAIL, "BUYER_MAIL in render.yaml").toBe("ses");
     // No limit on sign-ups unless one is set on purpose (docs/signup-cap.md): the host's file
     // sets none, and the loader takes production without it.
     expect(

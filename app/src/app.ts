@@ -793,7 +793,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   // mail sender, never the dealer channel's or the owner's. Off, the door is off.
   const fakeBuyerMail = config.BUYER_MAIL === "stand-in" ? new FakeBuyerMail() : undefined;
   if (fakeBuyerMail && config.AMBARON_ENV === "production") {
-    throw new SettingsError("production needs BUYER_MAIL to be off or ses");
+    throw new SettingsError("production needs BUYER_MAIL to be ses");
   }
   const email = emailDoor({
     account,
