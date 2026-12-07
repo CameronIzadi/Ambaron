@@ -1,5 +1,5 @@
 // The free check's pages (docs/check.md, "The pages"): the form at /check, the private result at
-// /check/r/<id>, the share page at /c/<token>, and the answers to the result's two buttons. Every
+// /check/r/<id>, and the answers to the result's two buttons. Every
 // sentence here is in the step's wording list. Every value written into a page is escaped. The
 // share page and the card name no business, person, city or VIN; the private result may name the
 // business (the lead's answer B8 of 2026-12-06).
@@ -100,12 +100,6 @@ export const RESULT_WORDS = {
   quotesButton: "Get me other quotes",
   kept: (days: number) => `This page is kept for ${days} days, then deleted.`,
   again: "Check another document",
-} as const;
-
-export const SHARE_WORDS = {
-  titleCar: "A dealer quote, checked by Ambaron",
-  titleRepair: "A repair estimate, checked by Ambaron",
-  own: "Check your own quote or estimate",
 } as const;
 
 export const QUOTES_WORDS = {
@@ -218,33 +212,6 @@ function exampleCards(asOf: Date): string {
         <ul class="kt-up__eg kt-up__eg--card" aria-hidden="true">${cardMarkup(finding, index, { headline: words.title, detail: words.sentence }, marked, { links: false, id: false })}</ul>`;
 }
 
-// No source's citation is printed: a finding's sentence names the law it rests on, and a
-// figure from a company's report (CarEdge, docs/estimate.md) is never named to a visitor.
-function findingsList(findings: readonly Finding[], wordsOf: WordsOf): string {
-  return findings
-    .map((finding) => {
-      const words = wordsOf(finding);
-      const detail = words.detail ? `<p>${escapeHtml(words.detail)}</p>` : "";
-      return `<li class="kt-check__finding kt-check__finding--${finding.severity}"><h3>${escapeHtml(words.headline)}</h3>${detail}</li>`;
-    })
-    .join("\n");
-}
-
-function findingsSections(stored: StoredCheck, wordsOf: WordsOf): string {
-  const checks = stored.result.findings.filter((finding) => finding.severity === "check");
-  const notes = stored.result.findings.filter((finding) => finding.severity === "note");
-  const r = RESULT_WORDS;
-  const checksBody =
-    checks.length === 0
-      ? `<p>${escapeHtml(r.none)}</p>`
-      : `<ul class="kt-check__findings">${findingsList(checks, wordsOf)}</ul>`;
-  const notesBody =
-    notes.length === 0
-      ? ""
-      : `<h2 class="kt-check__h2">${escapeHtml(r.notes)}</h2><ul class="kt-check__findings">${findingsList(notes, wordsOf)}</ul>`;
-  return `<h2 class="kt-check__h2">${escapeHtml(r.checks)}</h2>${checksBody}${notesBody}`;
-}
-
 /**
  * The private result: the business's name when it was read, the counts, the document as read with
  * its marks beside the findings' cards, then the two buttons, the card as a share shows it, and how
@@ -305,24 +272,6 @@ export function resultPage(stored: StoredCheck, wordsOf: WordsOf, keepDays: numb
       <p class="kt-res__kept">${escapeHtml(r.kept(keepDays))}</p>
       <p><a class="kt-link" href="${CHECK_PATH}">${escapeHtml(r.again)}</a></p>
     </div>
-  </div>
-</section>`,
-  });
-}
-
-/** The share page: the findings and the card, with no business's name. */
-export function sharePage(stored: StoredCheck, token: string, wordsOf: WordsOf): string {
-  const s = SHARE_WORDS;
-  const car = stored.result.kind === "car_quote";
-  return page({
-    kind: "private",
-    title: car ? s.titleCar : s.titleRepair,
-    body: `<section class="kt-check" aria-labelledby="share-h">
-  <div class="wrap kt-check__frame">
-    <h1 class="h1" id="share-h">${escapeHtml(car ? s.titleCar : s.titleRepair)}</h1>
-    <img class="kt-check__card" src="${SHARE_PATH}/${escapeHtml(token)}/card.png" width="1200" height="630" alt="${escapeHtml(RESULT_WORDS.card)}">
-    ${findingsSections(stored, wordsOf)}
-    <p><a class="btn btn--dark" href="${CHECK_PATH}">${escapeHtml(s.own)}</a></p>
   </div>
 </section>`,
   });
