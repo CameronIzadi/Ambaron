@@ -17,7 +17,7 @@ import {
 import { createAmbaron } from "../src/app.js";
 import type { CreditRedeemed } from "../src/billing/pass-credit.js";
 import type { FakePayments } from "../src/billing/payments.js";
-import { TRIAL_METADATA_KEY } from "../src/billing/stripe.js";
+import { CREDIT_METADATA_KEY, TRIAL_METADATA_KEY } from "../src/billing/stripe.js";
 import { LINK_REPLY_FIRST, reportRedeemed } from "../src/billing/tools.js";
 import type { PlanLinks } from "../src/billing/types.js";
 import {
@@ -729,8 +729,9 @@ describe("payments at start", () => {
                 status: "open",
                 customer: "cus_Made1",
                 url: "https://checkout.stripe.com/c/pay/cs_test_x",
-                // Made with no deferred first charge, as the create below asked.
-                metadata: { [TRIAL_METADATA_KEY]: "none" },
+                // Made with no deferred first charge and no Buying Pass credit, as the create
+                // below asked.
+                metadata: { [TRIAL_METADATA_KEY]: "none", [CREDIT_METADATA_KEY]: "none" },
               }),
             );
           }
@@ -743,7 +744,10 @@ describe("payments at start", () => {
               // A day from the real clock, which this app runs on.
               expires_at: Math.floor(Date.now() / 1000) + 24 * 60 * 60,
               // Stripe answers a create with the metadata it was given.
-              metadata: { [TRIAL_METADATA_KEY]: form.get(`metadata[${TRIAL_METADATA_KEY}]`) },
+              metadata: {
+                [TRIAL_METADATA_KEY]: form.get(`metadata[${TRIAL_METADATA_KEY}]`),
+                [CREDIT_METADATA_KEY]: form.get(`metadata[${CREDIT_METADATA_KEY}]`),
+              },
             }),
           );
         }) as typeof fetch,
