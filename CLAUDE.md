@@ -341,6 +341,23 @@ Settled with Cameron before the parallel build started. His words are quoted whe
   - **How a part is now made:** study the same part on five or six AI companies whose sites are well designed, never bare-bones ones; read each from its code and look at it at full size; write down what the good ones share and why it appeals; then make ours from that understanding.
   - **What a report names:** the set studied, what was taken from it, and what of ours rests on none of them.
   - **Where the lesson is kept:** `output/briefs/website-lessons.md`.
+- **Step 1, plans and accounts, is merged** (Cameron, on pictures of the real pages after the per-car and "vehicles" changes: "Yes, merge"). It is pull request 50, a merge commit that keeps the piece's commits; `main` and `agent-build` are `a43ba37a` on GitHub.
+  - **What it is:**
+    - the plans and prices above;
+    - the pricing page's Personal | Business tabs;
+    - every web account with a customer from its first sign-in;
+    - texting for members only;
+    - the free watch by email, with a one-click stop;
+    - vehicles by VIN through NHTSA's vPIC, or by year, make and model, in the account's Vehicles view;
+    - the Buying Pass's free quarter of Plus.
+  - **Migrations** are 0057 to 0064, 0073 and 0074. The next free number is 0075.
+  - **Checks:**
+    - Both suites passed on `85a58fc0`: the check 4,963 passed and 47 skipped; real PostgreSQL 18.7, 4,952 passed and 1 skipped.
+    - One Sol pass and one fix round: 18 findings, 15 fixed.
+    - The known limits are in the contracts, among them H5: a subscription on the retired Plus price reads as Free until that price is archived before live mode.
+  - **Not run:** Stripe, SES, vPIC and the listings provider have not met this code. One test-mode checkout should confirm that Stripe echoes Checkout Session metadata (H4) before launch.
+  - **Wording:** Cameron has not read `output/wording/restructure-step-1-wording-list.md` whole yet. Nothing is live.
+  - **Seen and not changed:** on a phone, the account page shows a pale strip under the footer. It was already there in the account page merged on 4 December.
 
 ## Long distance: in phase 1 since 2026-11-28
 
