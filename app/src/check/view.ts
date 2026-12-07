@@ -1,5 +1,14 @@
-// The look of the free check's private result (docs/check.md, "The pages"). The page's words stay
-// in pages.ts; marks.ts holds the few the look needs that the first build had none for.
+// The look of the free check's form and of its private result (docs/check.md, "The pages"). The
+// words of both pages stay in pages.ts; the few a look needs that the first build had none for are
+// here, each listed in the step's wording list for Cameron to read.
+//
+// The form is built against Photoroom's background remover (photoroom.com/tools/background-
+// remover, read 2026-12-06): one large canvas is the page's object, with one button in it and a
+// line about dropping under the button, and two tilted cards outside it show a finished result
+// before anything is chosen. The page's own file field covers the canvas, so a file dropped on the
+// canvas lands in it with no script; on this public page the site's one script also turns the
+// whole window into the field while a file is dragged over it, and lays a reading state over the
+// canvas once the form is sent (site/js/site.js), reading no field and sending nothing.
 //
 // The result is built against Grammarly's free checker and its published pictures of marked text
 // (grammarly.com/grammar-check, read 2026-12-06): the visitor's own document is the object, with a
@@ -12,6 +21,14 @@ import { CARD_WORDS } from "./card.js";
 import { type CardFigure, cardFigures, DOCUMENT_WORDS, type MarkedResult } from "./marks.js";
 import type { Finding, Severity } from "./types.js";
 import { CHECK, NOTE } from "./wording.js";
+
+/** The words of the form's canvas and states that the first build had none for. */
+export const DROP_WORDS = {
+  button: "Add photos",
+  drop: "Or drop them here",
+  dragging: "Drop your photos to add them",
+  reading: "Reading your document",
+} as const;
 
 /** How many findings the styles tie to their marks on hover and focus (site/css/check.css). */
 export const TIES_MAX = 16;
