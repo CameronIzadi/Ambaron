@@ -448,6 +448,13 @@ html {
   justify-content: space-between;
   gap: 8px 18px;
 }
+/* The "Get" buttons: one row a plan, its two terms together from the left. */
+.kt-account__acts--plan {
+  justify-content: flex-start;
+}
+.kt-account__acts--plan + .kt-account__acts--plan {
+  margin-top: 8px;
+}
 .kt-account__actform {
   display: contents;
 }

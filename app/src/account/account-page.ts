@@ -377,20 +377,22 @@ function getPlanForms(view: AccountView, token: string): string {
       ? ""
       : `<p class="kt-account__desc">${escapeHtml(words)}</p>
 `;
-  const forms = OWNER_PLANS.flatMap((owner) =>
-    PLAN_TERMS.map(
+  // One row a plan, its two terms side by side from the left, so each row reads as one plan's choice.
+  const rows = OWNER_PLANS.map((owner) => {
+    const forms = PLAN_TERMS.map(
       (term) => `<form class="kt-account__actform" method="post" action="/account/plan/checkout">
 <input type="hidden" name="form" value="${token}">
 <input type="hidden" name="plan" value="${owner}">
 <input type="hidden" name="term" value="${term}">
 <button class="btn btn--sm" type="submit">${escapeHtml(`Get ${PLAN_NAMES.plans[owner]}, $${plan.prices[owner][term].toLocaleString("en-US")} ${termWords(term)}`)}</button>
 </form>`,
-    ),
-  );
-  return `<div class="kt-account__manage">
-${sentence}<div class="kt-account__acts">
+    );
+    return `<div class="kt-account__acts kt-account__acts--plan">
 ${forms.join("\n")}
-</div>
+</div>`;
+  });
+  return `<div class="kt-account__manage">
+${sentence}${rows.join("\n")}
 </div>`;
 }
 

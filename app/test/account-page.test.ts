@@ -1168,9 +1168,23 @@ ${changeCard}${changeCard === "" ? "" : "\n"}<details class="kt-account__cancel"
       const on = planOf(accountPage(view({ billing: connected, ownerSales: true })));
       const small = PLAN_NAMES.plans.owner_small;
       expect(on).toContain(
-        `<div class="kt-account__manage">\n<div class="kt-account__acts">\n<form class="kt-account__actform" method="post" action="/account/plan/checkout">\n<input type="hidden" name="form" value="${TOKEN}">\n<input type="hidden" name="plan" value="owner_small">\n<input type="hidden" name="term" value="quarter">\n<button class="btn btn--sm" type="submit">Get ${small}, $29 every 3 months</button>\n</form>`,
+        `<div class="kt-account__manage">\n<div class="kt-account__acts kt-account__acts--plan">\n<form class="kt-account__actform" method="post" action="/account/plan/checkout">\n<input type="hidden" name="form" value="${TOKEN}">\n<input type="hidden" name="plan" value="owner_small">\n<input type="hidden" name="term" value="quarter">\n<button class="btn btn--sm" type="submit">Get ${small}, $29 every 3 months</button>\n</form>`,
       );
       expect(on.match(/action="\/account\/plan\/checkout"/g)).toHaveLength(4);
+      // One row a plan, its two terms together: every 3 months, then a year.
+      const rows = [
+        ...on.matchAll(/<div class="kt-account__acts kt-account__acts--plan">([\s\S]*?)\n<\/div>/g),
+      ].map((m) =>
+        [
+          ...String(m[1]).matchAll(
+            /name="plan" value="([a-z_]+)">\n<input type="hidden" name="term" value="([a-z]+)">/g,
+          ),
+        ].map((f) => `${f[1]} ${f[2]}`),
+      );
+      expect(rows).toEqual([
+        ["owner_small quarter", "owner_small year"],
+        ["owner_household quarter", "owner_household year"],
+      ]);
       expect(on).not.toMatch(/Change card|Cancel plan|Renews/);
       // The buttons' prices are the view's, from the settings.
       const dearer = planOf(
