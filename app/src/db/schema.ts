@@ -1025,7 +1025,7 @@ export const listingCalls = pgTable(
     id: id(),
     customerId: uuid("customer_id").references(() => customers.id),
     searchId: uuid("search_id").references(() => searches.id),
-    /** "search" or "price_stats". */
+    /** "search", "price_stats", "dealer_lookup" or "understand". */
     kind: text("kind").notNull(),
     /** The provider's own word for how the call was charged. */
     usageClass: text("usage_class"),

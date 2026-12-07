@@ -12,6 +12,7 @@ import {
   type ListingQuery,
   ListingSearchError,
   type ProviderAnswer,
+  type UnderstandQuery,
 } from "./types.js";
 
 /** One made-up car, in the shape of a Visor row with the fields the adapter asks for. */
@@ -276,6 +277,13 @@ export class FakeListings implements ListingProvider {
   readonly dealerLookups: (DealerQuery | { ref: string })[] = [];
   /** The made-up dealers, which a test may add to. */
   readonly dealers: FakeDealer[] = madeUpDealers();
+  /** Every sentence it was asked to read. */
+  readonly understandings: UnderstandQuery[] = [];
+  /**
+   * The answer's `data` for the next sentences read, exactly as given, in place of the
+   * stand-in's own reading. For tests of the desk.
+   */
+  understood: unknown;
   /** Rows returned first, exactly as given, whatever was asked. For tests of the desk. */
   readonly extra: unknown[] = [];
   private readonly cars: FakeCar[];
@@ -446,6 +454,55 @@ export class FakeListings implements ListingProvider {
     const found = this.dealers.find((dealer) => dealer.dealer_id === ref);
     return {
       data: { dealer: found ? structuredClone(found) : null },
+      usageClass: "dealer_lookup",
+      costMicros: FAKE_DEALER_COST,
+    };
+  }
+
+  /**
+   * A sentence read the stand-in's way, in Visor's shape: a make or a model of one of its own
+   * cars named in the words, four-digit years, "under" a price ("$25,000" or "25k"), "new" or
+   * "used", and a ZIP code. Billed as Visor bills it, as a dealer lookup.
+   */
+  async understand(query: UnderstandQuery): Promise<ProviderAnswer<{ understood: unknown }>> {
+    this.understandings.push(query);
+    this.mustAnswer();
+    if (this.understood !== undefined) {
+      return {
+        data: { understood: structuredClone(this.understood) },
+        usageClass: "dealer_lookup",
+        costMicros: FAKE_DEALER_COST,
+      };
+    }
+    const lowered = query.q.toLowerCase();
+    const tokens = lowered
+      .split(/[^a-z0-9$,-]+/)
+      .map((token) => token.replace(/,+$/, ""))
+      .filter(Boolean);
+    const has = (word: string) => tokens.includes(word.toLowerCase());
+    const filters: Record<string, unknown> = {};
+    const make = this.cars.find((car) => has(car.make))?.make;
+    const model = this.cars.find((car) => has(car.model))?.model;
+    if (make) filters.make = [make];
+    if (model) filters.model = [model];
+    const years = tokens.filter((token) => /^(19[89]\d|20\d\d)$/.test(token)).map(Number);
+    if (years.length > 0) filters.year = years;
+    const price = /under \$?(\d{1,3}(?:,\d{3})+|\d+)(k?)/.exec(lowered);
+    if (price?.[1]) {
+      filters.max_price = Number(price[1].replaceAll(",", "")) * (price[2] === "k" ? 1000 : 1);
+    }
+    if (has("used")) filters.inventory_type = ["used"];
+    else if (has("new")) filters.inventory_type = ["new"];
+    const zip = tokens.find((token) => /^\d{5}$/.test(token)) ?? query.postalCode;
+    if (zip) filters.postal_code = zip;
+    return {
+      data: {
+        understood: {
+          q: query.q,
+          filters,
+          interpretations: [{ title: query.q, explained_words: [], listings_query: filters }],
+        },
+      },
       usageClass: "dealer_lookup",
       costMicros: FAKE_DEALER_COST,
     };

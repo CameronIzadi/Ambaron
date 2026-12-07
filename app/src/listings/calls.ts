@@ -11,8 +11,11 @@ import type { Db } from "../db/client.js";
 import { listingCalls } from "../db/schema.js";
 import { systemRun } from "../db/scope.js";
 
-/** "dealer_lookup" is a search of the provider's dealers or one dealer by its id. */
-export type ListingCallKind = "search" | "price_stats" | "dealer_lookup";
+/**
+ * "dealer_lookup" is a search of the provider's dealers or one dealer by its id; "understand" is
+ * a sentence read into filters for the website's search form.
+ */
+export type ListingCallKind = "search" | "price_stats" | "dealer_lookup" | "understand";
 
 /** One provider call, as the desk records it. */
 export interface ListingCallEntry {

@@ -47,6 +47,13 @@
 // is among the fields a search may ask for. No request with it in `fields` has been sent to
 // Visor, so how often it is filled and in what form are not known. The desk keeps it only as 1
 // to 40 letters, digits and dashes, and stores null otherwise.
+//
+// NEVER RUN AGAINST VISOR: `understand` (`GET /v1/search/understand`), written on 6 December
+// 2026 from the API reference's "Understand a search" page: `q` of 1 to 200 characters and an
+// optional five-digit `postal_code`; "No language model"; billed as a dealer lookup; the answer
+// `data` holds `filters` and up to five `interpretations`, "the one explaining the most words
+// first", each with a `listings_query` of listing parameters. Neither the answer's shape nor its
+// cost has been seen.
 
 import {
   type DealerQuery,
@@ -54,6 +61,7 @@ import {
   type ListingQuery,
   ListingSearchError,
   type ProviderAnswer,
+  type UnderstandQuery,
 } from "./types.js";
 
 export interface VisorOptions {
@@ -112,6 +120,7 @@ const SORTS: Record<ListingQuery["sort"], string> = {
  * by one of these names, from this list, and never by the provider's own words.
  */
 const PARAMETERS: readonly string[] = [
+  "q",
   "make",
   "model",
   "trim",
@@ -267,6 +276,33 @@ export class VisorListings implements ListingProvider {
       });
     }
     return { data: { dealer: body.data }, usageClass, costMicros };
+  }
+
+  /**
+   * A sentence read into listing filters: `GET /v1/search/understand` with `q` and, when given,
+   * `postal_code`. Visor's parser, with no language model; billed, by the reference, as a dealer
+   * lookup. Read from the reference's "Understand a search" page on 6 December 2026; never run
+   * against Visor. The answer's `data` is returned as it came: the desk reads the first
+   * interpretation's `listings_query`, else `filters`.
+   */
+  async understand(query: UnderstandQuery): Promise<ProviderAnswer<{ understood: unknown }>> {
+    const params = new URLSearchParams();
+    params.set("q", query.q);
+    if (query.postalCode !== null) {
+      params.set("postal_code", query.postalCode);
+    }
+    const { body, usageClass, costMicros } = await this.get(
+      "search/understand",
+      params,
+      "dealer_lookup",
+    );
+    if (!isRecord(body.data)) {
+      throw new ListingSearchError("the listings provider's answer could not be read", {
+        costMicros,
+        usageClass,
+      });
+    }
+    return { data: { understood: body.data }, usageClass, costMicros };
   }
 
   /**
