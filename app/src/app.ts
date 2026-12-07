@@ -18,6 +18,8 @@ import { DemoModel } from "./agent/models/demo.js";
 import { OpenAIModel } from "./agent/models/openai.js";
 import { RETRY_COOLDOWN_SECONDS, RETRY_TOO_SOON, Runner } from "./agent/runner.js";
 import { TraceSweep } from "./agent/trace-sweep.js";
+import { readCarToken, readStopToken } from "./alerts/mail-links.js";
+import { carTarget, markMailActive, stopAllMail, stopSearchMail } from "./alerts/mail-store.js";
 import { optOutGate } from "./alerts/opt-out.js";
 import { Alerts } from "./alerts/runner.js";
 import { type ChatHealthRecorded, recordChatHealth, unaskedTextsSwitch } from "./alerts/store.js";
@@ -1437,6 +1439,40 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     },
   };
 
+  // The links in an email to a customer (docs/alerts.md, "Alerts by email"). The token's mac is
+  // each link's authority; the customer is the one it names.
+  const mailPages: NonNullable<Parameters<typeof createHttpApp>[0]["mailPages"]> = {
+    followCar: async (token, press) => {
+      const named = readCarToken(vault, token);
+      if (!named) {
+        return undefined;
+      }
+      const now = clock.now();
+      const target = await carTarget(db, { ...named, now });
+      if (target && press) {
+        await markMailActive(db, target.customerId, now);
+      }
+      return target && { pageUrl: target.pageUrl };
+    },
+    readStop: (token) => {
+      const named = readStopToken(vault, token);
+      return named && { forSearch: named.searchId !== null };
+    },
+    stopMail: async (token, what) => {
+      const named = readStopToken(vault, token);
+      if (!named) {
+        return undefined;
+      }
+      const now = clock.now();
+      if (what === "search" && named.searchId !== null) {
+        await stopSearchMail(db, { customerId: named.customerId, searchId: named.searchId, now });
+      } else {
+        await stopAllMail(db, named.customerId, now);
+      }
+      return "stopped";
+    },
+  };
+
   const http = createHttpApp({
     router,
     approvals,
@@ -1520,6 +1556,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     // The Buying Pass's waitlist from the website (docs/pass-waitlist.md).
     passWaitlist: { db, now: () => clock.now(), settings: config, vault },
     dealerPages: dealerInvitePage,
+    mailPages,
     onDeliveryFailed: (providerRef) => outbox.markUndelivered("linq", providerRef),
     // The pictures a text carried are deleted at Linq once it is delivered or has failed for good.
     onMessageSettled: (providerRef) => outbox.markPicturesDue(providerRef),

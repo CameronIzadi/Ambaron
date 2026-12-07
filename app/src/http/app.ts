@@ -29,6 +29,7 @@ import { type AccountHttpDeps, registerAccount } from "./account.js";
 import { type DealerPagesDeps, registerDealerPages } from "./dealer-pages.js";
 import { registerDevViewer } from "./dev-viewer.js";
 import type { HealthCheck } from "./health.js";
+import { type MailPagesDeps, registerMailPages } from "./mail-pages.js";
 import { type PassWaitlistHttpDeps, registerPassWaitlist } from "./pass-waitlist.js";
 import { registerSite, type SiteHttpDeps } from "./site.js";
 import { registerWaitlist, type WaitlistHttpDeps } from "./waitlist.js";
@@ -121,6 +122,11 @@ export interface HttpDeps {
   passWaitlist?: PassWaitlistHttpDeps | undefined;
   /** The pages behind a dealer's invite and confirmation links (docs/dealers.md), bound to the app. */
   dealerPages?: DealerPagesDeps | undefined;
+  /**
+   * The pages behind the links in an email to a customer (docs/alerts.md, "Alerts by email"),
+   * bound to the app. Served with the account pages.
+   */
+  mailPages?: MailPagesDeps | undefined;
   /** The app's clock. Defaults to the system's. */
   now?: (() => Date) | undefined;
   /** The settings the pricing and policy pages state. Left out, they state the defaults. */
@@ -700,6 +706,9 @@ export function createHttpApp(deps: HttpDeps): Hono {
     }
     if (deps.dealerPages) {
       registerDealerPages(app, { ...deps.dealerPages, baseUrl: deps.account.baseUrl });
+    }
+    if (deps.mailPages) {
+      registerMailPages(app, { ...deps.mailPages, baseUrl: deps.account.baseUrl });
     }
   }
   if (deps.waitlist) {
