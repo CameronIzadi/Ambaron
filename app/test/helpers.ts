@@ -228,8 +228,9 @@ export function harness(
     /**
      * Whether a customer may text Ambaron (src/account/members-gate.ts). Left out, everyone may, so
      * the many tests of a buyer's conversation run as they did before texting was for members.
+     * "wired" leaves the app's own answer from the plans (src/billing/standing.ts, textingIn).
      */
-    mayTextFor?: (customerId: string) => Promise<boolean>;
+    mayTextFor?: ((customerId: string) => Promise<boolean>) | "wired";
   } = {},
 ): Harness {
   const clock = new ManualClock();
@@ -266,7 +267,9 @@ export function harness(
     ...(options.dealerOutreach ? { dealerOutreach: options.dealerOutreach } : {}),
     ...(options.googleFetch ? { googleFetch: options.googleFetch } : {}),
     retrySpread: options.retrySpread ?? (() => 0.5),
-    mayTextFor: options.mayTextFor ?? (async () => true),
+    ...(options.mayTextFor === "wired"
+      ? {}
+      : { mayTextFor: options.mayTextFor ?? (async () => true) }),
   });
   if (!ambaron.fakes) {
     throw new Error("the test harness expects the stand-in providers");

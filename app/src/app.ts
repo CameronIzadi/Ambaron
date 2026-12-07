@@ -32,13 +32,13 @@ import { PassReach } from "./billing/pass-reach.js";
 import { PassRefunder } from "./billing/pass-refunds.js";
 import { PassSending } from "./billing/pass-send.js";
 import { Passes } from "./billing/pass-service.js";
-import { buyerPassOf, useClosingNotes } from "./billing/pass-store.js";
+import { useClosingNotes } from "./billing/pass-store.js";
 import { passTimerHandlers } from "./billing/pass-timers.js";
 import { sweepPassWaitlist } from "./billing/pass-waitlist.js";
 import { FakePayments, type PaymentsAdapter } from "./billing/payments.js";
 import { planPricesFrom } from "./billing/prices.js";
 import { Billing, type ReconcilePass } from "./billing/service.js";
-import { carsMaxFor as carsMaxOfPlan } from "./billing/standing.js";
+import { carsMaxFor as carsMaxOfPlan, textingIn } from "./billing/standing.js";
 import type { PassPrompt } from "./billing/stripe.js";
 import { StripePayments } from "./billing/stripe.js";
 import type { PlanLinks, ProviderChange } from "./billing/types.js";
@@ -58,6 +58,7 @@ import {
 import { type Clock, systemClock } from "./core/clock.js";
 import { tellProgress } from "./core/progress.js";
 import { createDatabase, type Database, type Db } from "./db/client.js";
+import { customerScope } from "./db/scope.js";
 import { DealerRuns } from "./dealers/dealer-runs.js";
 import {
   acceptDealerInvite,
@@ -934,14 +935,13 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   // the allowance can hold a text back (docs/billing.md, rule 4).
   const gateDeps = { outbox, clock, config };
   const googleGate = googleConnectGate({ ...gateDeps, db });
-  // Who may text Ambaron (docs/account.md, "Who may text"): a live Buying Pass, for now.
-  // piece A wires entitlements here
+  // Who may text Ambaron (docs/account.md, "Who may text"): `Entitlements.texting`, so a live
+  // Buying Pass, a paid plan or a live grant (a redeemed free quarter), read in the customer's
+  // own scope as every other reader of the plan reads it (src/billing/standing.ts).
   const mayTextFor =
     overrides.mayTextFor ??
-    (async (customerId: string): Promise<boolean> => {
-      const pass = await buyerPassOf(db, customerId);
-      return pass.kind === "live" && pass.asOf < pass.endsAt;
-    });
+    ((customerId: string): Promise<boolean> =>
+      customerScope(db, customerId).run((tx) => textingIn(tx, customerId, config)));
   // The welcome comes after the opt-out words, so "stop" as a first text is not welcomed, and
   // before the allowance, so the first text is welcomed whatever the month's count says.
   const gates: readonly MessageGate[] = overrides.gates ?? [

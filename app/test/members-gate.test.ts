@@ -3,6 +3,8 @@
 // and a number that is no customer's are answered as before. The answer to who may text is the
 // harness's stand-in here (mayTextFor), as src/app.ts takes one from the plans.
 
+import { randomUUID } from "node:crypto";
+import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { helpText } from "../src/account/help.js";
 import {
@@ -14,8 +16,11 @@ import { signUpText, storeSignUp } from "../src/account/signups.js";
 import { WELCOME_TEXT } from "../src/account/welcome.js";
 import { ALERTS_OFF_TEXT } from "../src/alerts/wording.js";
 import type { Database } from "../src/db/client.js";
+import { passes, planGrants } from "../src/db/schema/pass.js";
+import { customers } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
 import { TURNED_AWAY_TEXT } from "../src/events/router.js";
+import { livePass } from "./dealer-list-fixtures.js";
 import { freshDatabase, type Harness, harness, newPhone, replyOnce } from "./helpers.js";
 
 let database: Database;
@@ -122,4 +127,77 @@ describe("a number that is no customer's", () => {
     expect(h.messaging.bodies(phone)).toEqual([TURNED_AWAY_TEXT]);
     expect(mayText).not.toHaveBeenCalled();
   });
+});
+
+describe("who may text, as the app wires it from the plans (textingIn)", () => {
+  /** A pass row that never went live, for a grant to name as its source. */
+  async function offeredPass(h: Harness, customerId: string): Promise<string> {
+    const [row] = await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .insert(passes)
+        .values({
+          customerId,
+          provider: "stand-in",
+          providerSessionId: `cs_test_${randomUUID().replaceAll("-", "")}`,
+          offeredAt: new Date(),
+        })
+        .returning({ id: passes.id }),
+    );
+    return row?.id ?? "";
+  }
+
+  const cases: [string, (h: Harness, customerId: string, phone: string) => Promise<void>][] = [
+    ["a free customer", async () => {}],
+    [
+      "a live Buying Pass",
+      async (h, _customerId, phone) => {
+        await livePass(h, await h.scopeFor(phone));
+      },
+    ],
+    [
+      "an owner plan",
+      async (h, customerId) => {
+        await systemRun(h.ambaron.db, (tx) =>
+          tx.update(customers).set({ plan: "owner_small" }).where(eq(customers.id, customerId)),
+        );
+      },
+    ],
+    [
+      "a live owner grant (a redeemed free quarter)",
+      async (h, customerId) => {
+        const sourcePassId = await offeredPass(h, customerId);
+        await systemRun(h.ambaron.db, (tx) =>
+          tx.insert(planGrants).values({
+            customerId,
+            plan: "owner_small",
+            sourcePassId,
+            startsAt: sql`now() - interval '1 hour'`,
+            endsAt: sql`now() + interval '89 days'`,
+          }),
+        );
+      },
+    ],
+  ];
+
+  for (const [who, give] of cases) {
+    it(`answers ${who} as its plan says`, async () => {
+      const h = harness(database, {
+        script: replyOnce("Hi!"),
+        signUpRequired: true,
+        welcome: true,
+        mayTextFor: "wired",
+      });
+      const { phone, customerId } = await signedUp(h);
+      await give(h, customerId, phone);
+      await h.text(phone, "is the CR-V still there?");
+      if (who === "a free customer") {
+        expect(h.messaging.bodies(phone)).toEqual([WELCOME_TEXT, LINE]);
+        expect(h.model.requests).toHaveLength(0);
+      } else {
+        expect(linesTo(h, phone)).toBe(0);
+        expect(h.model.requests.length).toBeGreaterThan(0);
+        expect(h.messaging.bodies(phone)).toContain("Hi!");
+      }
+    });
+  }
 });
