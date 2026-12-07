@@ -9,9 +9,11 @@
 
 import { escapeHtml } from "../site/html.js";
 import { sitePage } from "../site/layout.js";
+import { markedResult } from "./marks.js";
 import type { CheckRefusal } from "./service.js";
 import type { StoredCheck } from "./store.js";
 import type { CheckKind, Finding } from "./types.js";
+import { cardMarkup, documentMarkup, summaryMarkup } from "./view.js";
 
 export const CHECK_PATH = "/check";
 export const RESULT_PATH = "/check/r";
@@ -111,12 +113,18 @@ export const QUOTES_WORDS = {
   button: "Create a free account",
 } as const;
 
-function page(options: { kind: "public" | "private"; title: string; body: string }): string {
+function page(options: {
+  kind: "public" | "private";
+  title: string;
+  body: string;
+  examples?: boolean;
+}): string {
   return sitePage({
     kind: options.kind,
     title: escapeHtml(options.title),
     styles: CHECK_STYLES,
     body: options.body,
+    examples: options.examples === true,
   });
 }
 
@@ -185,7 +193,11 @@ function findingsSections(stored: StoredCheck, wordsOf: WordsOf): string {
   return `<h2 class="kt-check__h2">${escapeHtml(r.checks)}</h2>${checksBody}${notesBody}`;
 }
 
-/** The private result: the business's name when it was read, the card, the findings, the buttons. */
+/**
+ * The private result: the business's name when it was read, the counts, the document as read with
+ * its marks beside the findings' cards, then the two buttons, the card as a share shows it, and how
+ * long the page is kept.
+ */
 export function resultPage(stored: StoredCheck, wordsOf: WordsOf, keepDays: number): string {
   const r = RESULT_WORDS;
   const car = stored.result.kind === "car_quote";
@@ -193,22 +205,54 @@ export function resultPage(stored: StoredCheck, wordsOf: WordsOf, keepDays: numb
     stored.result.kind === "car_quote" ? stored.result.reading.dealer : stored.result.reading.shop;
   const name = business.name.state === "read" ? business.name.value : null;
   const id = escapeHtml(stored.id);
+  const findings = stored.result.findings;
+  const marked = markedResult(stored.result);
+  const cards = (severity: Finding["severity"]) =>
+    findings
+      .map((finding, index) =>
+        finding.severity === severity ? cardMarkup(finding, index, wordsOf(finding), marked) : "",
+      )
+      .join("");
+  const checks = findings.some((finding) => finding.severity === "check")
+    ? `<ul class="kt-check__findings kt-res__cards">${cards("check")}</ul>`
+    : `<p class="kt-res__none">${escapeHtml(r.none)}</p>`;
+  const notes = findings.some((finding) => finding.severity === "note")
+    ? `<h2 class="kt-res__h2">${escapeHtml(r.notes)}</h2><ul class="kt-check__findings kt-res__cards">${cards("note")}</ul>`
+    : "";
   return page({
     kind: "private",
     title: car ? r.titleCar : r.titleRepair,
-    body: `<section class="kt-check" aria-labelledby="result-h">
-  <div class="wrap kt-check__frame">
-    <h1 class="h1" id="result-h">${escapeHtml(car ? r.headingCar : r.headingRepair)}</h1>
-    ${name ? `<p class="lead">${escapeHtml(r.from(name))}</p>` : ""}
-    <img class="kt-check__card" src="${RESULT_PATH}/${id}/card.png" width="1200" height="630" alt="${escapeHtml(r.card)}">
-    ${findingsSections(stored, wordsOf)}
-    <h2 class="kt-check__h2">${escapeHtml(car ? r.quotesHeadingCar : r.quotesHeadingRepair)}</h2>
-    <form method="post" action="${RESULT_PATH}/${id}/quotes"><button class="btn btn--dark" type="submit">${escapeHtml(r.quotesButton)}</button></form>
-    <h2 class="kt-check__h2">${escapeHtml(r.shareHeading)}</h2>
-    <p>${escapeHtml(r.shareLine)}</p>
-    <form method="post" action="${RESULT_PATH}/${id}/share"><button class="btn" type="submit">${escapeHtml(r.shareButton)}</button></form>
-    <p class="kt-check__kept">${escapeHtml(r.kept(keepDays))}</p>
-    <p><a href="${CHECK_PATH}">${escapeHtml(r.again)}</a></p>
+    body: `<section class="kt-res" aria-labelledby="result-h">
+  <div class="wrap kt-res__frame">
+    <header class="kt-res__head">
+      <h1 class="kt-res__h1" id="result-h">${escapeHtml(car ? r.headingCar : r.headingRepair)}</h1>
+      ${name ? `<p class="kt-res__from">${escapeHtml(r.from(name))}</p>` : ""}
+      ${summaryMarkup(findings)}
+    </header>
+    <div class="kt-res__tool">
+      <div class="kt-doc kt-res__doc">${documentMarkup(marked, findings)}</div>
+      <div class="kt-res__panel">
+        <h2 class="kt-res__h2">${escapeHtml(r.checks)}</h2>
+        ${checks}
+        ${notes}
+      </div>
+    </div>
+    <div class="kt-res__next">
+      <div class="kt-res__act">
+        <h2 class="kt-res__h2">${escapeHtml(car ? r.quotesHeadingCar : r.quotesHeadingRepair)}</h2>
+        <form method="post" action="${RESULT_PATH}/${id}/quotes"><button class="btn btn--lg" type="submit">${escapeHtml(r.quotesButton)}</button></form>
+      </div>
+      <div class="kt-res__act kt-res__act--share">
+        <h2 class="kt-res__h2">${escapeHtml(r.shareHeading)}</h2>
+        <p class="kt-res__line">${escapeHtml(r.shareLine)}</p>
+        <form method="post" action="${RESULT_PATH}/${id}/share"><button class="btn btn--line btn--lg" type="submit">${escapeHtml(r.shareButton)}</button></form>
+        <img class="kt-res__card" src="${RESULT_PATH}/${id}/card.png" width="1200" height="630" alt="${escapeHtml(r.card)}">
+      </div>
+    </div>
+    <div class="kt-res__foot">
+      <p class="kt-res__kept">${escapeHtml(r.kept(keepDays))}</p>
+      <p><a class="kt-link" href="${CHECK_PATH}">${escapeHtml(r.again)}</a></p>
+    </div>
   </div>
 </section>`,
   });

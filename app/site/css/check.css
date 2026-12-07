@@ -1,13 +1,58 @@
-/* The free check's pages: the form, the private result, the share page and the answer to "Get me
-   other quotes". A first build in the site's frame, plain on purpose: the examination and the
-   mocks for these pages go to Cameron at the step's second stop, and the look is built on his
-   word. */
+/* The free check's pages: the private result (.kt-res), and, under .kt-check, the form, the share
+   page and the answer to "Get me other quotes", which keep the first build's plain look until
+   theirs is made. */
+
+/* --- The share page and the answer to "Get me other quotes": the first build --- */
 .kt-check__frame {
   display: grid;
   gap: 20px;
   max-width: 760px;
   padding-block: clamp(40px, 6vw, 96px) clamp(72px, 7.5vw, 116px);
 }
+.kt-check__card {
+  width: 100%;
+  height: auto;
+  border-radius: 16px;
+}
+.kt-check .kt-check__findings {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: 16px;
+}
+.kt-check .kt-check__finding {
+  border-left: 4px solid #3b5b8c;
+  padding-left: 16px;
+}
+.kt-check .kt-check__finding--check {
+  border-left-color: #b4411f;
+}
+.kt-check__h2 {
+  font-size: 24px;
+  margin-top: 16px;
+}
+.kt-check__problem {
+  color: #b4411f;
+  font-weight: 600;
+}
+
+/* --- The colours of a finding, shared by the form's example and the result --- */
+.kt-up,
+.kt-res {
+  --check: #b4411f;
+  --check-tint: rgba(180, 65, 31, 0.1);
+  --check-tint-on: rgba(180, 65, 31, 0.2);
+  --note: #3b5b8c;
+  --note-tint: rgba(59, 91, 140, 0.09);
+  --note-tint-on: rgba(59, 91, 140, 0.19);
+  --clear: var(--accent);
+  /* Photoroom's canvas: a 2px white edge and three stacked shadows */
+  --lift:
+    0 16px 32.8px rgba(20, 20, 18, 0.1), 0 32px 65.5px rgba(20, 20, 18, 0.05),
+    0 64px 131px rgba(20, 20, 18, 0.03);
+}
+
+/* --- The form: the first build, until its look is made --- */
 .kt-check__form {
   display: grid;
   gap: 12px;
@@ -29,29 +74,355 @@
   display: grid;
   gap: 6px;
 }
-.kt-check__problem {
-  color: #b4411f;
+
+/* --- The document as read, after Grammarly's editor: the text is the object, and a mark is a tint
+   behind the words and a 2px rule under them, in its finding's colour --- */
+.kt-doc__title {
+  margin-bottom: 18px;
+  font: 400 clamp(24px, 2vw, 28px) / 1.2 var(--serif);
+  letter-spacing: -0.012em;
+}
+.kt-doc__sec + .kt-doc__sec {
+  margin-top: 22px;
+}
+.kt-doc__h {
+  margin-bottom: 4px;
+  font-size: 16px;
+  font-weight: 500;
+  color: var(--ink-3);
+}
+.kt-doc__lines {
+  display: grid;
+}
+.kt-doc__line {
+  border-bottom: 1px solid var(--line);
+  font-size: 18px;
+  line-height: 28px;
+}
+.kt-doc__line--total {
   font-weight: 600;
 }
-.kt-check__card {
-  width: 100%;
-  height: auto;
-  border-radius: 16px;
+.kt-doc__row,
+.kt-doc__mark {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 20px;
+  margin-inline: -10px;
+  padding: 9px 10px;
 }
-.kt-check__findings {
-  list-style: none;
-  padding: 0;
+.kt-doc__label {
+  min-width: 0;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+.kt-doc__line--total .kt-doc__label {
+  color: var(--ink);
+}
+.kt-doc__detail {
+  margin-left: 6px;
+  font-size: 16px;
+  font-weight: 400;
+  color: var(--ink-3);
+}
+.kt-doc__fig {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+.kt-doc__fig--unread {
+  font-style: italic;
+  font-weight: 400;
+  color: var(--ink-3);
+}
+.kt-doc__mark {
+  --sev: var(--note);
+  --lit-bg: var(--note-tint-on);
+  --lit-shadow: inset 0 -3px 0 var(--sev);
+  border-radius: 4px 4px 0 0;
+  background: var(--note-tint);
+  box-shadow: inset 0 -2px 0 var(--sev);
+  color: inherit;
+  text-decoration: none;
+  transition:
+    background-color 0.2s ease,
+    box-shadow 0.2s ease;
+}
+.kt-doc__mark--check {
+  --sev: var(--check);
+  --lit-bg: var(--check-tint-on);
+  background: var(--check-tint);
+}
+.kt-doc__mark .kt-doc__label {
+  color: var(--ink);
+}
+
+/* --- A finding's card, after Grammarly's: its kind as a coloured dot and a word, its title, the
+   figure set off large (underlined in the mark's colour), and its sentence --- */
+.kt-card {
+  --sev: var(--note);
+  --lit-bg: var(--card);
+  --lit-shadow: 0 0 0 2px var(--sev), 0 10px 28px -16px rgba(20, 20, 18, 0.3);
+  padding: 20px 22px 22px;
+  border-radius: 12px;
+  background: var(--card);
+  box-shadow:
+    0 0 0 1px var(--line),
+    0 6px 18px -14px rgba(20, 20, 18, 0.25);
+  scroll-margin-top: 24px;
+  transition: box-shadow 0.2s ease;
+}
+.kt-card.kt-check__finding--check {
+  --sev: var(--check);
+}
+.kt-card__kind {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 16px;
+  font-weight: 500;
+  color: var(--ink-3);
+}
+.kt-card__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--sev);
+}
+.kt-card__title {
+  margin-top: 8px;
+  font: 600 19px / 1.3 var(--sans);
+  letter-spacing: -0.012em;
+  color: var(--ink);
+  text-wrap: pretty;
+}
+.kt-card__figs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 28px;
+  margin-top: 14px;
+}
+.kt-card__fig {
   display: grid;
-  gap: 16px;
+  gap: 2px;
+  min-width: 0;
+  color: inherit;
+  text-decoration: none;
 }
-.kt-check__finding {
-  border-left: 4px solid #3b5b8c;
-  padding-left: 16px;
+.kt-card__flabel {
+  font-size: 16px;
+  line-height: 1.35;
+  color: var(--ink-3);
+  overflow-wrap: anywhere;
 }
-.kt-check__finding--check {
-  border-left-color: #b4411f;
+.kt-card__fval {
+  font: 500 24px / 1.25 var(--sans);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  color: var(--ink);
 }
-.kt-check__h2 {
-  font-size: 24px;
-  margin-top: 16px;
+.kt-card__fig--printed .kt-card__fval {
+  text-decoration: underline;
+  text-decoration-color: var(--sev);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 6px;
+}
+.kt-card__fig--held .kt-card__fval {
+  color: var(--ink-2);
+}
+a.kt-card__fig:hover .kt-card__flabel {
+  color: var(--ink);
+}
+.kt-card__why {
+  margin-top: 14px;
+  font-size: 17px;
+  line-height: 1.55;
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+
+/* --- The result, after Grammarly's checker: a centred heading, then one frame holding the document
+   at the left and the findings in a panel at the right; on a phone the panel goes under the
+   document, as Grammarly's leaves its frame --- */
+.kt-res__frame {
+  display: grid;
+  gap: clamp(28px, 3.4vw, 48px);
+  padding-block: clamp(28px, 4.4vw, 64px) clamp(72px, 7.5vw, 116px);
+}
+.kt-res__frame > * {
+  min-width: 0;
+}
+.kt-res__head {
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  text-align: center;
+}
+.kt-res__h1 {
+  font: 400 clamp(38px, 3.9vw, 56px) / 1.08 var(--serif);
+  letter-spacing: -0.018em;
+  text-wrap: balance;
+}
+.kt-res__from {
+  font-size: clamp(18px, 1.4vw, 20px);
+  line-height: 1.45;
+  color: var(--ink-2);
+}
+.kt-res__sum {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px 26px;
+  margin-top: 4px;
+}
+.kt-res__count {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 18px;
+  font-weight: 500;
+  color: var(--ink);
+}
+.kt-res__count::before {
+  content: "";
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--sev);
+}
+.kt-res__count--check {
+  --sev: var(--check);
+}
+.kt-res__count--note {
+  --sev: var(--note);
+}
+.kt-res__count--clear {
+  --sev: var(--clear);
+}
+/* Grammarly's frame: white, radius 12, a 1px edge and one soft shadow, the editor and the panel
+   side by side (698 and 300 of 1000 there; ours gives the panel more, since a finding's sentence is
+   longer than a suggestion) */
+.kt-res__tool {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  width: min(100%, 1120px);
+  margin-inline: auto;
+  border-radius: 12px;
+  background: var(--card);
+  box-shadow:
+    0 0 0 1px var(--line-2),
+    0 12px 48px rgba(20, 20, 18, 0.09);
+  overflow: hidden;
+}
+@media (min-width: 960px) {
+  .kt-res__tool {
+    grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+  }
+}
+.kt-res__doc {
+  padding: clamp(22px, 3vw, 40px) clamp(20px, 3vw, 44px) clamp(26px, 3vw, 44px);
+}
+.kt-res__panel {
+  padding: clamp(22px, 2.4vw, 32px) clamp(18px, 2.2vw, 28px) clamp(26px, 2.6vw, 36px);
+  border-top: 1px solid var(--line);
+  background: #f7f6f2;
+}
+@media (min-width: 960px) {
+  .kt-res__panel {
+    border-top: 0;
+    border-left: 1px solid var(--line);
+  }
+}
+.kt-res__h2 {
+  font: 600 20px / 1.3 var(--sans);
+  letter-spacing: -0.015em;
+  color: var(--ink);
+}
+.kt-res__cards {
+  display: grid;
+  gap: 14px;
+  margin-top: 14px;
+}
+.kt-res__cards + .kt-res__h2,
+.kt-res__none + .kt-res__h2 {
+  margin-top: 30px;
+}
+.kt-res__none {
+  margin-top: 10px;
+  font-size: 17px;
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+.kt-res__doc .kt-doc__line {
+  scroll-margin-top: 24px;
+}
+
+/* A mark and its card light together while either is pointed at, focused or reached by its link
+   (no script: the result page has none). One rule for each of the first TIES_MAX findings
+   (src/check/view.ts); past those, the colour and the line's words still tie them. */
+.kt-res:has(.kt-t1:hover, .kt-t1:focus-visible, .kt-t1:target) .kt-t1,
+.kt-res:has(.kt-t2:hover, .kt-t2:focus-visible, .kt-t2:target) .kt-t2,
+.kt-res:has(.kt-t3:hover, .kt-t3:focus-visible, .kt-t3:target) .kt-t3,
+.kt-res:has(.kt-t4:hover, .kt-t4:focus-visible, .kt-t4:target) .kt-t4,
+.kt-res:has(.kt-t5:hover, .kt-t5:focus-visible, .kt-t5:target) .kt-t5,
+.kt-res:has(.kt-t6:hover, .kt-t6:focus-visible, .kt-t6:target) .kt-t6,
+.kt-res:has(.kt-t7:hover, .kt-t7:focus-visible, .kt-t7:target) .kt-t7,
+.kt-res:has(.kt-t8:hover, .kt-t8:focus-visible, .kt-t8:target) .kt-t8,
+.kt-res:has(.kt-t9:hover, .kt-t9:focus-visible, .kt-t9:target) .kt-t9,
+.kt-res:has(.kt-t10:hover, .kt-t10:focus-visible, .kt-t10:target) .kt-t10,
+.kt-res:has(.kt-t11:hover, .kt-t11:focus-visible, .kt-t11:target) .kt-t11,
+.kt-res:has(.kt-t12:hover, .kt-t12:focus-visible, .kt-t12:target) .kt-t12,
+.kt-res:has(.kt-t13:hover, .kt-t13:focus-visible, .kt-t13:target) .kt-t13,
+.kt-res:has(.kt-t14:hover, .kt-t14:focus-visible, .kt-t14:target) .kt-t14,
+.kt-res:has(.kt-t15:hover, .kt-t15:focus-visible, .kt-t15:target) .kt-t15,
+.kt-res:has(.kt-t16:hover, .kt-t16:focus-visible, .kt-t16:target) .kt-t16 {
+  background-color: var(--lit-bg);
+  box-shadow: var(--lit-shadow);
+}
+
+/* After the findings: the two buttons, and the card as a share link shows it */
+.kt-res__next {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 28px;
+  width: min(100%, 1120px);
+  margin-inline: auto;
+}
+@media (min-width: 960px) {
+  .kt-res__next {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 40px;
+  }
+}
+.kt-res__act {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: 14px;
+  padding-top: 22px;
+  border-top: 1px solid var(--line-2);
+}
+.kt-res__act .kt-res__h2 {
+  font: 400 clamp(26px, 2.2vw, 32px) / 1.15 var(--serif);
+  letter-spacing: -0.012em;
+}
+.kt-res__line {
+  font-size: 17px;
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+.kt-res__card {
+  width: min(100%, 440px);
+  height: auto;
+  margin-top: 6px;
+  border-radius: 12px;
+  box-shadow: 0 0 0 1px var(--line);
+}
+.kt-res__foot {
+  display: grid;
+  gap: 6px;
+  width: min(100%, 1120px);
+  margin-inline: auto;
+  font-size: 16px;
+  color: var(--ink-3);
 }
