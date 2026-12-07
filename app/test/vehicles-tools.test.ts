@@ -9,7 +9,12 @@ import { executeTool, type ToolContext, toolsFor } from "../src/agent/tools.js";
 import { customers } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
 import { FAKE_VINS } from "../src/vehicles/fake.js";
-import { inBuyersWords, yearInBuyersWords } from "../src/vehicles/tools.js";
+import {
+  carInOneMessage,
+  inBuyersWords,
+  nameInMessage,
+  yearInBuyersWords,
+} from "../src/vehicles/tools.js";
 import {
   freshDatabase,
   type Harness,
@@ -108,6 +113,30 @@ describe("add_car", () => {
         status: "added",
         car: { name: "2019 Honda Civic", vin: null },
       },
+    );
+  });
+
+  it("refuses a car put together from different messages, or from part of a word", async () => {
+    const { h, ctx } = await buyerRun([
+      "I sold my 2019 Toyota",
+      "My 2024 Honda Civic is still mine",
+    ]);
+    const before = h.ambaron.fakeVins?.calls;
+    expect(await call(ctx, "add_car", { year: 2019, make: "Honda", model: "Civ" })).toMatchObject({
+      ok: false,
+    });
+    const split = await call(ctx, "add_car", { year: 2019, make: "Honda", model: "Civic" });
+    expect(split).toMatchObject({ ok: false, status: "not_in_one_message" });
+    expect(String(split.error)).toContain("in one message");
+    expect(await call(ctx, "add_car", { year: 2024, make: "Hon", model: "Civic" })).toMatchObject({
+      ok: false,
+      status: "not_in_buyers_words",
+    });
+    expect(h.ambaron.fakeVins?.calls).toBe(before);
+    expect(await call(ctx, "list_cars", {})).toMatchObject({ cars: [] });
+    // The whole car in one message is the buyer's.
+    expect(await call(ctx, "add_car", { year: 2024, make: "Honda", model: "Civic" })).toMatchObject(
+      { ok: true, status: "added", car: { name: "2024 Honda Civic" } },
     );
   });
 
@@ -275,5 +304,24 @@ describe("the buyer's own words", () => {
     expect(yearInBuyersWords(["my ’19 civic"], 2019)).toBe(true);
     expect(yearInBuyersWords(["my 20190 civic"], 2019)).toBe(false);
     expect(yearInBuyersWords(["it has 19 inch wheels"], 2019)).toBe(false);
+  });
+
+  it("hold a make or model only as whole words of one message", () => {
+    expect(nameInMessage("it's a CR V", "cr-v")).toBe(true);
+    expect(nameInMessage("a rav 4", "RAV4")).toBe(true);
+    expect(nameInMessage("my land rover", "Land Rover")).toBe(true);
+    expect(nameInMessage("my Civic", "Civ")).toBe(false);
+    expect(nameInMessage("two Toyotas", "Toyota")).toBe(false);
+    expect(nameInMessage("honda", "")).toBe(false);
+    expect(
+      carInOneMessage(["I sold my 2019 Toyota", "My 2024 Honda Civic"], {
+        year: 2019,
+        make: "Honda",
+        model: "Civic",
+      }),
+    ).toBe(false);
+    expect(
+      carInOneMessage(["my '19 honda cr-v"], { year: 2019, make: "Honda", model: "CRV" }),
+    ).toBe(true);
   });
 });
