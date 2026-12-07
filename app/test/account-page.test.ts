@@ -223,7 +223,7 @@ describe("the Plan view of a buyer on Free", () => {
     const html = await accountHtml(h, await signIn(h, phone));
     expect(html).toContain("<title>Your plan | Ambaron</title>");
     expect(html).toContain('<h1 class="kt-account__title" id="account-title">Plan</h1>');
-    expect(html).toContain('<h2 class="kt-account__planname">Ambaron Free</h2>');
+    expect(html).toContain('<h2 class="kt-account__planname">Free</h2>');
     expect(html).toContain(
       '<p class="kt-account__plansub">One saved search, checked once a day</p>',
     );
@@ -308,7 +308,7 @@ describe("the Plan view of a buyer who pays", () => {
     // Four texts were answered by a model. A paused search takes no place under the limit.
     expect(await textsThisMonth(h, scope)).toBe(4);
     expect(html).toContain(figureRow("Texts this month", 4, 150));
-    expect(html).toContain("Alerts are not counted, and reaching the limit does not stop them.");
+    expect(html).toContain("Alerts don't count, and reaching the limit doesn't stop them.");
     expect(await scope.run((tx) => placesTaken(tx))).toBe(1);
     expect(html).toContain(figureRow("Running searches", 1, 5));
     // The most cars kept: the free plan's number, or the plan's own when that is higher.
@@ -352,7 +352,7 @@ describe("the line under the plan card", () => {
     const html = await accountHtml(h, await signIn(h, phone));
     expect(underLines(html)).toEqual([NO_SEARCHES_WEB_LINE]);
     expect(html).toContain(
-      '<p class="kt-account__under">No searches yet: tell Ambaron the car you want.</p>',
+      '<p class="kt-account__under">No searches yet. Tell Ambaron the car you want.</p>',
     );
     expect(html).toContain(figureRow("Running searches", 0, 1));
   });
@@ -875,7 +875,7 @@ describe("the views as functions of their view", () => {
       '<p class="kt-account__tlabel">Texts this month</p>\n<p class="kt-account__fig"><b>12</b> of 30</p>',
     );
     expect(texting).toContain(
-      '<p class="kt-account__note">Alerts are not counted, and reaching the limit does not stop them.</p>',
+      "<p class=\"kt-account__note\">Alerts don't count, and reaching the limit doesn't stop them.</p>",
     );
     // Four tiles are laid out two by two, then in one row; three stay in one row.
     expect(free).toContain('<div class="kt-account__tiles">');
@@ -939,7 +939,7 @@ describe("the views as functions of their view", () => {
       const html = accountPage(view({ plan: { ...FREE, plan, stored: plan } }));
       expect(html, plan).toContain(`<h2 class="kt-account__planname">${planHeading(plan)}</h2>`);
     }
-    expect(planHeading("free")).toBe("Ambaron Free");
+    expect(planHeading("free")).toBe("Free");
     expect(planHeading("owner_small")).toBe(planName("owner_small"));
     expect(planHeading("owner_household")).toBe(planName("owner_household"));
   });
@@ -1200,7 +1200,7 @@ ${changeCard}${changeCard === "" ? "" : "\n"}<details class="kt-account__cancel"
         cancelRow(
           CHANGE_CARD,
           "/account/plan/cancel",
-          "Your plan stays on until December 28. After that your account is on Free. Searches past Free&#39;s limit are saved, not deleted.",
+          "You keep your plan until December 28. Then you&#39;re on Free. Searches past Free&#39;s limit are saved, not deleted.",
         ),
       );
       // No pill on a renewing plan, no band, and nothing of the old way.
@@ -1218,7 +1218,7 @@ ${changeCard}${changeCard === "" ? "" : "\n"}<details class="kt-account__cancel"
       );
       expect(plan).not.toContain("Renews on");
       expect(plan).toContain(
-        '<p class="kt-account__desc">Your plan stays on until the end of the billing period. After that your account is on Free. Searches past Free&#39;s limit are saved, not deleted.</p>',
+        '<p class="kt-account__desc">You keep your plan until this billing period ends. Then you&#39;re on Free. Searches past Free&#39;s limit are saved, not deleted.</p>',
       );
       expect(plan).not.toContain("Change card");
       expect(plan).toContain(
@@ -1231,7 +1231,7 @@ ${changeCard}${changeCard === "" ? "" : "\n"}<details class="kt-account__cancel"
         accountPage(view({ plan: PAID, billing: paying({ endsAtPeriodEnd: true }) })),
       );
       expect(plan).toContain(
-        '<p class="kt-account__planline">Your plan ends on December 28. After that your account is on Free.</p>',
+        '<p class="kt-account__planline">Your plan ends on December 28. Then you&#39;re on Free.</p>',
       );
       // Keep plan is a button of the row.
       expect(plan).toContain(
@@ -1247,7 +1247,7 @@ ${changeCard}${changeCard === "" ? "" : "\n"}<details class="kt-account__cancel"
         ),
       );
       expect(undated).toContain(
-        '<p class="kt-account__planline">Your plan ends at the end of the billing period. After that your account is on Free.</p>',
+        '<p class="kt-account__planline">Your plan ends when this billing period does. Then you&#39;re on Free.</p>',
       );
       expect(undated).toContain(
         `<div class="kt-account__acts">\n<form class="kt-account__actform" method="post" action="/account/plan/resume">\n<input type="hidden" name="form" value="${TOKEN}">\n<button class="btn btn--sm" type="submit">Keep plan</button>\n</form>\n</div>`,
@@ -1261,14 +1261,14 @@ ${changeCard}${changeCard === "" ? "" : "\n"}<details class="kt-account__cancel"
       );
       expect(renewing).not.toMatch(/Renews on|November/);
       expect(renewing).toContain(
-        "Your plan stays on until the end of the billing period. After that your account is on Free.",
+        "You keep your plan until this billing period ends. Then you&#39;re on Free.",
       );
       const ending = planOf(
         accountPage(
           view({ plan: PAID, billing: paying({ endsAtPeriodEnd: true, periodEndsAt: passed }) }),
         ),
       );
-      expect(ending).toContain("Your plan ends at the end of the billing period.");
+      expect(ending).toContain("Your plan ends when this billing period does.");
       expect(ending).not.toContain("November");
       // The very instant of the page's clock has passed too.
       const now = planOf(
@@ -1283,7 +1283,7 @@ ${changeCard}${changeCard === "" ? "" : "\n"}<details class="kt-account__cancel"
     const CANCEL_AT_ONCE = cancelRow(
       CHANGE_CARD,
       "/account/plan/cancel-now",
-      "Your plan is cancelled at once, and Stripe stops trying the payment.",
+      "Your plan is canceled right away, and Stripe stops trying the payment.",
     );
 
     it("keeps the plan on the page while Stripe retries a failed payment, says so in a band at the head of the card with no renewal date, and offers Change card and Cancel plan at once", () => {
@@ -1350,7 +1350,7 @@ ${changeCard}${changeCard === "" ? "" : "\n"}<details class="kt-account__cancel"
     it("says under the plan's lines that the page may be behind while an ask of the provider is owed", () => {
       const CHECKING = `<p class="kt-account__planline">${CHECKING_LINE}</p>`;
       expect(CHECKING_LINE).toBe(
-        "Ambaron is checking your plan with Stripe, so this page may be a few minutes behind.",
+        "Ambaron is checking your plan with Stripe, so this page might be a few minutes behind.",
       );
       const renewing = planOf(
         accountPage(view({ plan: PAID, billing: paying({ checking: true }) })),

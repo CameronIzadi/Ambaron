@@ -62,11 +62,11 @@ export function checkoutLead(input: {
   const price = `$${input.priceDollars.toLocaleString("en-US")} ${termWords(input.term)}`;
   const first =
     input.firstPaymentOn !== undefined
-      ? ` Your first payment is on ${input.firstPaymentOn}, when your free quarter from the Buying Pass ends.`
+      ? ` Your first payment is on ${input.firstPaymentOn}, when your 90 days from the Buying Pass end.`
       : input.chargedDuringGrant
-        ? ` Your free quarter from the Buying Pass covers ${planName("owner_small")} only, so your first payment is taken when you pay.`
+        ? ` Your 90 days from the Buying Pass cover ${planName("owner_small")} only, so you pay for this plan now.`
         : "";
-  return `${price}.${first} You pay on Stripe's page, and you can cancel on your account page.`;
+  return `${price}.${first} You'll pay on Stripe's page, and you can cancel anytime on your account page.`;
 }
 
 /** "every 3 months" or "a year": a quarterly plan renews every 3 calendar months. */

@@ -105,7 +105,7 @@ const paying = (over: Partial<PlanBilling> = {}): PlanBilling => ({
 /** The one form that starts the free quarter, with the session's token. */
 const START_FORM = `<form class="kt-account__actform" method="post" action="/account/plan/free-quarter">
 <input type="hidden" name="form" value="${TOKEN}">
-<button class="btn btn--sm" type="submit">Start free quarter</button>
+<button class="btn btn--sm" type="submit">Start 90 days of ${planName("owner_small")}</button>
 </form>`;
 
 /** The block's one sentence, unescaped back to the words. */
@@ -118,19 +118,19 @@ function blockLine(html: string, words: string): boolean {
 describe("the free quarter's sentences", () => {
   it("says over the plans that only the plan the grant covers waits for its end", () => {
     expect(firstPaymentLine("March 1, 2027")).toBe(
-      `If you choose ${planName("owner_small")} now, your first payment is on March 1, 2027, when your free quarter from the Buying Pass ends. ${planName("owner_household")} is charged when you choose it.`,
+      `If you choose ${planName("owner_small")} now, your first payment is on March 1, 2027, when your 90 days from the Buying Pass end. ${planName("owner_household")} is charged when you choose it.`,
     );
   });
 
   it("offers a free account the quarter itself, with nothing about a payment", () => {
     expect(creditLine({ date: LAPSES_DATE, paidCents: undefined })).toBe(
-      `Your Buying Pass comes with a free quarter of ${planName("owner_small")}. Start it any time until ${LAPSES_DATE}.`,
+      `Your Buying Pass comes with 90 days of ${planName("owner_small")}. Start them anytime until ${LAPSES_DATE}.`,
     );
   });
 
   it("tells a buyer who pays what comes off their next bill, at the smaller plan's quarterly price", () => {
     expect(creditLine({ date: LAPSES_DATE, paidCents: 2_900 })).toBe(
-      `Your Buying Pass comes with a free quarter of ${planName("owner_small")}. Start it any time until ${LAPSES_DATE}, and $29 comes off your next bill.`,
+      `Your Buying Pass comes with 90 days of ${planName("owner_small")}. Start them anytime until ${LAPSES_DATE}, and $29 comes off your next bill.`,
     );
     expect(creditLine({ date: LAPSES_DATE, paidCents: 3_100 })).toContain(
       ", and $31 comes off your next bill.",
@@ -139,13 +139,13 @@ describe("the free quarter's sentences", () => {
 
   it("tells a buyer whose plan is set to end that the quarter waits, and how it is taken", () => {
     expect(creditWaitsLine(LAPSES_DATE)).toBe(
-      `Your Buying Pass comes with a free quarter of ${planName("owner_small")}, yours to start until ${LAPSES_DATE}. Keep your plan to take it off your next bill, or start it here once your plan has ended.`,
+      `Your Buying Pass comes with 90 days of ${planName("owner_small")}, yours to start until ${LAPSES_DATE}. Keep your plan and they come off your next bill, or start them here once your plan ends.`,
     );
     expect(CREDIT_PENDING_LINE).toBe(
-      "Your free quarter from the Buying Pass is being checked. Once it is confirmed, it comes off your next bill.",
+      `Ambaron is adding your 90 days of ${planName("owner_small")} from the Buying Pass. Once that's confirmed, they come off your next bill.`,
     );
     expect(grantLine("March 1, 2027")).toBe(
-      "Your free quarter from the Buying Pass, until March 1, 2027.",
+      `90 days of ${planName("owner_small")} from your Buying Pass, until March 1, 2027.`,
     );
   });
 });
@@ -153,7 +153,7 @@ describe("the free quarter's sentences", () => {
 describe("the free quarter on the Plan view", () => {
   it("shows nothing of it when there is no credit and no grant", () => {
     const html = accountPage(view());
-    expect(html).not.toMatch(/free quarter|\/account\/plan\/free-quarter/i);
+    expect(html).not.toMatch(/90 days of|\/account\/plan\/free-quarter/i);
   });
 
   it("offers a free account the quarter with one button, whether or not payments are connected", () => {
@@ -194,7 +194,7 @@ describe("the free quarter on the Plan view", () => {
 
   it("tells a buyer whose last payment failed to change their card first, with no button, free or paying", () => {
     expect(creditCardFirstLine(LAPSES_DATE)).toBe(
-      `Your Buying Pass comes with a free quarter of ${planName("owner_small")}, yours to start until ${LAPSES_DATE}. Your last payment did not go through, so change your card first, then start it here.`,
+      `Your Buying Pass comes with 90 days of ${planName("owner_small")}, yours to start until ${LAPSES_DATE}. Your last payment didn't go through, so change your card first, then start them here.`,
     );
     for (const [plan, status] of [
       [PAID, "past_due"],
@@ -301,7 +301,7 @@ describe("the free quarter through the app", () => {
     const timezone = String(row?.timezone);
 
     const before = await (await h.ambaron.http.request("/account", { headers: { cookie } })).text();
-    expect(before).toContain('<h2 class="kt-account__planname">Ambaron Free</h2>');
+    expect(before).toContain('<h2 class="kt-account__planname">Free</h2>');
     const line = creditLine({
       date: planDate(lapsesAt, h.clock.now(), timezone),
       paidCents: undefined,

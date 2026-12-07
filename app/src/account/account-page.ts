@@ -133,11 +133,11 @@ export const PAST_DUE_LINE =
  * so the buyer is told the payment stops being tried.
  */
 export const CANCEL_AT_ONCE_SENTENCE =
-  "Your plan is cancelled at once, and Stripe stops trying the payment.";
+  "Your plan is canceled right away, and Stripe stops trying the payment.";
 
 /** Said under the plan's lines while an ask of the provider is owed (PlanBilling.checking). */
 export const CHECKING_LINE =
-  "Ambaron is checking your plan with Stripe, so this page may be a few minutes behind.";
+  "Ambaron is checking your plan with Stripe, so this page might be a few minutes behind.";
 
 /**
  * The one line under the plan card, which says how a search is started or changed: no page of the
@@ -146,13 +146,13 @@ export const CHECKING_LINE =
  * with one or more, running, paused or still on its way.
  */
 export const NO_SEARCHES_LINE =
-  "No searches yet: text Ambaron the car you want, your budget and your ZIP code.";
+  "No searches yet. Text Ambaron the car you want, your budget and your ZIP code.";
 export const CHANGE_SEARCH_LINE = "To change or stop a search, text Ambaron.";
 /**
  * The same two lines for a buyer Ambaron does not text, whose searches are kept on the search page
  * (docs/searches.md, "The search on the website"), and the link to that page every buyer is given.
  */
-export const NO_SEARCHES_WEB_LINE = "No searches yet: tell Ambaron the car you want.";
+export const NO_SEARCHES_WEB_LINE = "No searches yet. Tell Ambaron the car you want.";
 export const CHANGE_SEARCH_WEB_LINE = "To change, pause or stop a search, open your searches.";
 export const SEARCHES_LINK = "Your searches";
 
@@ -163,17 +163,17 @@ export function renewsLine(date: string): string {
 
 export function endsLine(date: string | undefined): string {
   return date === undefined
-    ? "Your plan ends at the end of the billing period. After that your account is on Free."
-    : `Your plan ends on ${date}. After that your account is on Free.`;
+    ? "Your plan ends when this billing period does. Then you're on Free."
+    : `Your plan ends on ${date}. Then you're on Free.`;
 }
 
 export function cancelSentence(date: string | undefined): string {
-  return `Your plan stays on until ${date ?? "the end of the billing period"}. After that your account is on Free. Searches past Free's limit are saved, not deleted.`;
+  return `You keep your plan until ${date ?? "this billing period ends"}. Then you're on Free. Searches past Free's limit are saved, not deleted.`;
 }
 
 /** Under the name of a plan the Buying Pass's free quarter gave, with the day it ends. */
 export function grantLine(date: string): string {
-  return `Your free quarter from the Buying Pass, until ${date}.`;
+  return `90 days of ${planName("owner_small")} from your Buying Pass, until ${date}.`;
 }
 
 /**
@@ -181,7 +181,7 @@ export function grantLine(date: string): string {
  * itself; for a buyer who pays, what comes off the next payment.
  */
 export function creditLine(input: { date: string; paidCents: number | undefined }): string {
-  const offer = `Your Buying Pass comes with a free quarter of ${planName("owner_small")}. Start it any time until ${input.date}`;
+  const offer = `Your Buying Pass comes with 90 days of ${planName("owner_small")}. Start them anytime until ${input.date}`;
   return input.paidCents === undefined
     ? `${offer}.`
     : `${offer}, and $${(input.paidCents / 100).toLocaleString("en-US")} comes off your next bill.`;
@@ -192,17 +192,16 @@ export function creditLine(input: { date: string; paidCents: number | undefined 
  * waits, and the card is changed first. No button.
  */
 export function creditCardFirstLine(date: string): string {
-  return `Your Buying Pass comes with a free quarter of ${planName("owner_small")}, yours to start until ${date}. Your last payment did not go through, so change your card first, then start it here.`;
+  return `Your Buying Pass comes with 90 days of ${planName("owner_small")}, yours to start until ${date}. Your last payment didn't go through, so change your card first, then start them here.`;
 }
 
 /** For a buyer who pays and whose plan is set to end: the quarter waits. */
 export function creditWaitsLine(date: string): string {
-  return `Your Buying Pass comes with a free quarter of ${planName("owner_small")}, yours to start until ${date}. Keep your plan to take it off your next bill, or start it here once your plan has ended.`;
+  return `Your Buying Pass comes with 90 days of ${planName("owner_small")}, yours to start until ${date}. Keep your plan and they come off your next bill, or start them here once your plan ends.`;
 }
 
 /** While a free quarter for a buyer who pays is being put on their next payment. */
-export const CREDIT_PENDING_LINE =
-  "Your free quarter from the Buying Pass is being checked. Once it is confirmed, it comes off your next bill.";
+export const CREDIT_PENDING_LINE = `Ambaron is adding your 90 days of ${planName("owner_small")} from the Buying Pass. Once that's confirmed, they come off your next bill.`;
 
 /**
  * Over the four "Get" buttons for a buyer whose plan came with a Buying Pass and ends far enough off
@@ -211,7 +210,7 @@ export const CREDIT_PENDING_LINE =
  * covers is given, and that the larger plan is charged at once.
  */
 export function firstPaymentLine(date: string): string {
-  return `If you choose ${planName("owner_small")} now, your first payment is on ${date}, when your free quarter from the Buying Pass ends. ${planName("owner_household")} is charged when you choose it.`;
+  return `If you choose ${planName("owner_small")} now, your first payment is on ${date}, when your 90 days from the Buying Pass end. ${planName("owner_household")} is charged when you choose it.`;
 }
 
 /** How far off a grant's end must be for the page to say the first payment falls there, in hours. */
@@ -251,7 +250,7 @@ export function planDate(at: Date, now: Date, timezone: string): string {
 
 /** The sentence beside the switch (docs/account.md, rule 8). */
 export const IMPROVE_SENTENCE =
-  "Your messages are kept either way, because they are your conversation and what Ambaron remembers. Turning this off stops the record of how Ambaron worked on them from being written, and keeps your conversations out of anything read to improve Ambaron.";
+  "Your messages are kept either way, because they're your conversation and what Ambaron remembers. Turning this off stops Ambaron from keeping a record of how it worked on them, and keeps your conversations out of anything read to improve Ambaron.";
 
 const NUMBER_WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight"];
 
@@ -298,9 +297,9 @@ function coveredNote(plan: PlanFacts): string {
   return `<p class="kt-account__tnote">${escapeHtml(`${planName(plan.plan)} covers ${cars}`)}</p>\n`;
 }
 
-/** The plan's name as the card's heading: "Ambaron Free", or a paid plan's own name ("Plus"). */
+/** The plan's name as the card's heading, bare: "Free", "Plus". */
 export function planHeading(plan: Plan): string {
-  return plan === "free" ? `Ambaron ${PLAN_NAMES.plans.free}` : planName(plan);
+  return planName(plan);
 }
 
 /**
@@ -400,7 +399,7 @@ function creditBlock(view: AccountView, token: string): string {
 <div class="kt-account__acts">
 <form class="kt-account__actform" method="post" action="/account/plan/free-quarter">
 <input type="hidden" name="form" value="${token}">
-<button class="btn btn--sm" type="submit">Start free quarter</button>
+<button class="btn btn--sm" type="submit">Start 90 days of ${escapeHtml(planName("owner_small"))}</button>
 </form>
 </div>
 </div>`;
@@ -619,7 +618,7 @@ ${texts}<div class="kt-account__tile">
 <p class="kt-account__fig kt-account__fig--plain"><b>${checksADay(plan.checksPerDay)}</b></p>
 </div>
 </div>
-${plan.texting ? '<p class="kt-account__note">Alerts are not counted, and reaching the limit does not stop them.</p>\n' : ""}${controls.below}${creditBlock(view, token)}
+${plan.texting ? `<p class="kt-account__note">Alerts don't count, and reaching the limit doesn't stop them.</p>\n` : ""}${controls.below}${creditBlock(view, token)}
 </div>
 <p class="kt-account__under">${
     plan.texting

@@ -1666,7 +1666,7 @@ describe("the whole way through the HTTP app", () => {
     const customerId = String((await accountsOfSub(h, sub))[0]?.customerId);
     const plan = await browser.account();
     expect(plan.status).toBe(200);
-    expect(plan.html).toContain('<h2 class="kt-account__planname">Ambaron Free</h2>');
+    expect(plan.html).toContain('<h2 class="kt-account__planname">Free</h2>');
     expect(plan.html).toContain('action="/account/plan/checkout"');
     // Free does not text, so the step to connect a phone is not offered.
     expect(plan.html).not.toContain("Connect your phone");
