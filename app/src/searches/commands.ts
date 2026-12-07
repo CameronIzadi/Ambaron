@@ -10,7 +10,8 @@ import { and, eq, inArray } from "drizzle-orm";
 import type { Outbox } from "../actions/outbox.js";
 import { allowMessageToCustomer } from "../agent/policy.js";
 import type { CommandInput, WholeMessageCommands } from "../billing/allowance.js";
-import { entitlementsFor, type PlanSettings } from "../billing/entitlements.js";
+import type { PlanSettings } from "../billing/entitlements.js";
+import { entitlementsIn } from "../billing/standing.js";
 import type { Clock } from "../core/clock.js";
 import { idempotencyKey } from "../core/ids.js";
 import type { Tx } from "../db/client.js";
@@ -108,7 +109,7 @@ export function registerSearchCommands(
   });
 
   command("resume", async (tx, input) => {
-    const allowed = entitlementsFor(input.plan, deps.config);
+    const allowed = await entitlementsIn(tx, input.scope.customerId, deps.config);
     const paused = await buyerSearches(tx, ["paused"]);
     // Only a search whose read-back went out may run again (rule 2), newest first, inside
     // the plan's limit.

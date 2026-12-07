@@ -8,9 +8,10 @@ import {
   isDealerEmailGrant,
   isPassRefundGrant,
 } from "../agent/policy.js";
-import { entitlementsFor, type PlanSettings } from "../billing/entitlements.js";
+import type { PlanSettings } from "../billing/entitlements.js";
 import { passNoticeStillTrue } from "../billing/pass-notice-truth.js";
 import type { PassRefunds } from "../billing/pass-refunds.js";
+import { entitlementsIn } from "../billing/standing.js";
 import { sendablePhoto } from "../channels/pictures.js";
 import {
   type Adapters,
@@ -2428,8 +2429,12 @@ export class Outbox {
     if (!settings) {
       return false;
     }
-    const [customer] = await tx.select({ plan: customers.plan }).from(customers).limit(1);
-    return customer !== undefined && entitlementsFor(customer.plan, settings)[feature] === true;
+    // Row security shows the buyer's own row only. The plan as src/billing/standing.ts reads it:
+    // the stored plan, a live grant and a live Buying Pass.
+    const [customer] = await tx.select({ id: customers.id }).from(customers).limit(1);
+    return (
+      customer !== undefined && (await entitlementsIn(tx, customer.id, settings))[feature] === true
+    );
   }
 
   /**
@@ -2455,16 +2460,19 @@ export class Outbox {
       throw new DefiniteFailure("a car this text shows is not the buyer's or has run out");
     }
     const [customer] = await tx
-      .select({ timezone: customers.timezone, plan: customers.plan })
+      .select({ id: customers.id, timezone: customers.timezone })
       .from(customers)
       .limit(1);
     const timezone = customer?.timezone ?? "America/New_York";
     const zips = await searchZips(tx, rows);
-    // The plan as it is now, in the same transaction: a buyer who has just become Plus gets the
-    // line on the next card, and one who has left it does not, with no stored row changed.
+    // The plan as it is now, in the same transaction: a buyer who has just started paying gets
+    // the line on the next card, and one who has stopped does not, with no stored row changed.
     const { planSettings, flags } = this.deps;
     const flagsFor =
-      planSettings && flags && customer && entitlementsFor(customer.plan, planSettings).redFlags
+      planSettings &&
+      flags &&
+      customer &&
+      (await entitlementsIn(tx, customer.id, planSettings)).redFlags
         ? (row: ListingRow) => flagsLine(redFlags(row, flags, now))
         : undefined;
     let number = named.numbered ? await nextListNumber(tx, now) : undefined;

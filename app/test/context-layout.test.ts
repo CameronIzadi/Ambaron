@@ -1,4 +1,4 @@
-import { desc, eq } from "drizzle-orm";
+import { desc, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   buildContext,
@@ -15,12 +15,14 @@ import { loadConfig } from "../src/config.js";
 import { ManualClock } from "../src/core/clock.js";
 import type { Database } from "../src/db/client.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
+import { planGrants } from "../src/db/schema/pass.js";
 import {
   actions,
   customerIdentities,
   customers,
   events,
   messages,
+  type Plan,
   runs,
   searches,
 } from "../src/db/schema.js";
@@ -28,6 +30,7 @@ import type { Scope } from "../src/db/scope.js";
 import { systemRun } from "../src/db/scope.js";
 import { STATE_LABEL } from "../src/http/dev-viewer.js";
 import { Vault } from "../src/secrets/vault.js";
+import { livePass } from "./dealer-list-fixtures.js";
 import { asSaid, freshDatabase, harness, newPhone, replyOnce } from "./helpers.js";
 
 // The layout of what a run gives the model. The provider's prompt cache matches a request
@@ -215,7 +218,7 @@ describe("the note code writes", () => {
     await h.text(phone, "and one under $30,000");
     const [first, later] = h.model.requests.map((request) => stateNoteOf(request));
     const replyFirst =
-      "Cars and links cannot be in the first text a buyer gets. So when their message needs save_search, show_matches, upgrade_to_plus or manage_plan, send your one-line reply first with finished false, and call the tool after it.";
+      "Cars and links cannot be in the first text a buyer gets. So when their message needs save_search, show_matches or manage_plan, send your one-line reply first with finished false, and call the tool after it.";
     expect(first).toContain("This is the buyer's first message to you.");
     expect(first).toContain(replyFirst);
     expect(later).not.toContain("This is the buyer's first message to you.");
@@ -485,13 +488,13 @@ describe("the buyer's plan in the note", () => {
   const knownOf = (note: string) =>
     JSON.parse(note.slice(note.indexOf("{", note.indexOf("What you know, as JSON:")))) as Json;
 
-  async function setPlan(h: ReturnType<typeof harness>, scope: Scope, plan: "free" | "plus") {
+  async function setPlan(h: ReturnType<typeof harness>, scope: Scope, plan: Plan) {
     await systemRun(h.ambaron.db, (tx) =>
       tx.update(customers).set({ plan }).where(eq(customers.id, scope.customerId)),
     );
   }
 
-  it("holds the free plan's limits for a free buyer and Plus's once the plan changes, straight after the card", async () => {
+  it("holds the free plan's limits for a free buyer and a paid plan's once the plan changes, straight after the card", async () => {
     const h = harness(database, { script: replyOnce("Hello.") });
     const phone = newPhone();
     await h.text(phone, "hi");
@@ -513,33 +516,84 @@ describe("the buyer's plan in the note", () => {
 
     const free = await planOf();
     expect(free.buyer_plan).toEqual({
-      plan: "free",
+      plan: "Free",
       searches_allowed: 1,
       checks_a_day: 1,
       check_times: ["09:00"],
-      texts_a_month: 30,
+      texts_a_month: 150,
     });
     const keys = Object.keys(free);
     expect(keys.indexOf("buyer_plan")).toBe(keys.indexOf("buyer_card") + 1);
 
-    await setPlan(h, scope, "plus");
+    await setPlan(h, scope, "owner_small");
     expect((await planOf()).buyer_plan).toEqual({
-      plan: "plus",
+      plan: "Garage Individual",
       searches_allowed: 5,
       checks_a_day: 2,
       check_times: ["09:00", "18:00"],
       texts_a_month: 150,
     });
+    await setPlan(h, scope, "owner_household");
+    expect((await planOf()).buyer_plan).toMatchObject({ plan: "Garage Family" });
+    await setPlan(h, scope, "fleet");
+    expect((await planOf()).buyer_plan).toMatchObject({ plan: "Fleet" });
+    await setPlan(h, scope, "owner_small");
 
     // A run the buyer's text starts is given it too: the runner hands the settings on.
-    await h.text(phone, "am I on Plus now?");
+    await h.text(phone, "am I on a paid plan now?");
     const asked = h.model.requests.at(-1);
     expect(knownOf(stateNoteOf(asked ?? { messages: [] })).buyer_plan).toMatchObject({
-      plan: "plus",
+      plan: "Garage Individual",
     });
   });
 
-  it("holds Plus while Stripe retries a failed payment, and Free once it stops retrying", async () => {
+  it("names a plan granted by a purchase, with the day it ends, over the stored free plan", async () => {
+    const h = harness(database, { script: replyOnce("Hello.") });
+    const phone = newPhone();
+    await h.text(phone, "hi");
+    const scope = await h.scopeFor(phone);
+    const conversationId = await scope.run((tx) =>
+      ensureCustomerConversation(tx, scope.customerId),
+    );
+    const planOf = async () =>
+      knownOf(
+        stateNoteOf(
+          await buildContext(scope, {
+            trust: "customer",
+            clock: h.clock,
+            conversationId,
+            planSettings: h.ambaron.config,
+          }),
+        ),
+      ).buyer_plan;
+    const passId = await livePass(h, scope);
+    const [grant] = await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .insert(planGrants)
+        .values({
+          customerId: scope.customerId,
+          plan: "owner_small",
+          sourcePassId: passId,
+          startsAt: sql`now() - interval '1 hour'`,
+          endsAt: sql`now() + interval '89 days'`,
+        })
+        .returning({ endsAt: planGrants.endsAt }),
+    );
+    expect(await planOf()).toEqual({
+      plan: "Garage Individual",
+      granted_until: grant?.endsAt.toISOString().slice(0, 10),
+      searches_allowed: 5,
+      checks_a_day: 2,
+      check_times: ["09:00", "18:00"],
+      texts_a_month: 150,
+    });
+    // A stored paid plan above the grant is named without the grant's end.
+    await setPlan(h, scope, "owner_household");
+    expect(await planOf()).not.toHaveProperty("granted_until");
+    expect(await planOf()).toMatchObject({ plan: "Garage Family" });
+  });
+
+  it("holds the paid plan while Stripe retries a failed payment, and Free once it stops retrying", async () => {
     const h = harness(database, { script: replyOnce("Hello.") });
     const phone = newPhone();
     await h.text(phone, "hi");
@@ -565,17 +619,18 @@ describe("the buyer's plan in the note", () => {
     const cus = await h.ambaron.billing.providerCustomerFor(scope.customerId);
     const sub = { providerSubscriptionId: "sub_note_retry1" };
     for (const [status, plan] of [
-      ["active", "plus"],
-      ["past_due", "plus"],
+      ["active", "owner_small"],
+      ["past_due", "owner_small"],
       ["unpaid", "free"],
     ] as const) {
-      payments.present.set(cus, { ...sub, plan, status });
+      const term = plan === "free" ? null : "quarter";
+      payments.present.set(cus, { ...sub, plan, term, status });
       expect(await h.ambaron.billing.refresh(scope.customerId)).toBe(true);
       expect((await h.ambaron.billing.planBilling(scope.customerId)).status).toBe(status);
       expect(await planOf(), status).toMatchObject({
-        plan,
-        searches_allowed: plan === "plus" ? 5 : 1,
-        texts_a_month: plan === "plus" ? 150 : 30,
+        plan: plan === "free" ? "Free" : "Garage Individual",
+        searches_allowed: plan === "free" ? 1 : 5,
+        texts_a_month: 150,
       });
     }
   });
@@ -619,20 +674,20 @@ describe("the buyer's plan in the note", () => {
     expect(note).not.toContain("searches_allowed");
   });
 
-  it("leaves the rules byte for byte the same for a free buyer and a Plus buyer", async () => {
+  it("leaves the rules byte for byte the same for a free buyer and a paying buyer", async () => {
     const h = harness(database, { script: replyOnce("Hello.") });
     const free = newPhone();
-    const plus = newPhone();
+    const paying = newPhone();
     await h.text(free, "hi");
-    await h.text(plus, "hi");
-    await setPlan(h, await h.scopeFor(plus), "plus");
+    await h.text(paying, "hi");
+    await setPlan(h, await h.scopeFor(paying), "owner_small");
     h.clock.advanceMinutes(1);
     await h.text(free, "what plan am I on?");
     const forFree = h.model.requests.at(-1);
-    await h.text(plus, "what plan am I on?");
-    const forPlus = h.model.requests.at(-1);
+    await h.text(paying, "what plan am I on?");
+    const forPaying = h.model.requests.at(-1);
     expect(forFree?.system).toBeTruthy();
-    expect(forPlus?.system).toBe(forFree?.system);
+    expect(forPaying?.system).toBe(forFree?.system);
     expect(forFree?.system).toContain('"buyer_plan" in the note');
     // The rules claim no more than code does: a check runs some minutes after its time, and a
     // text of code's is true of the moment it was sent, not of now.
@@ -651,13 +706,13 @@ describe("the buyer's plan in the note", () => {
       "For what is true now, such as the plan or a search, go by the note.",
     );
     expect(forFree?.system).not.toContain("and they are true");
-    expect(forFree?.system).not.toContain('"plan": "free"');
-    expect(forPlus?.system).not.toContain('"plan": "plus"');
+    expect(forFree?.system).not.toContain('"plan": "Free"');
+    expect(forPaying?.system).not.toContain('"plan": "Garage Individual"');
     expect(knownOf(stateNoteOf(forFree ?? { messages: [] })).buyer_plan).toMatchObject({
-      plan: "free",
+      plan: "Free",
     });
-    expect(knownOf(stateNoteOf(forPlus ?? { messages: [] })).buyer_plan).toMatchObject({
-      plan: "plus",
+    expect(knownOf(stateNoteOf(forPaying ?? { messages: [] })).buyer_plan).toMatchObject({
+      plan: "Garage Individual",
     });
   });
 });

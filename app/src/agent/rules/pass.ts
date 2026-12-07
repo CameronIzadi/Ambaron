@@ -14,7 +14,7 @@ import type { RuleLines } from "../rules.js";
 
 export const PASS_RULE_LINES: RuleLines = {
   buyer: [
-    "- The Buying Pass is a one-time purchase with which Ambaron emails the Florida dealers it can reach for the buyer, asks for their out-the-door prices in writing and negotiates, for a limited time. A buyer on the free plan or on Plus may ask for it, and code decides whether they can buy it.",
+    "- The Buying Pass is a one-time purchase with which Ambaron emails the Florida dealers it can reach for the buyer, asks for their out-the-door prices in writing and negotiates, for a limited time. A buyer on any plan may ask for it, and code decides whether they can buy it.",
     "- start_buying_pass counts the dealers with a car matching one of the buyer's searches that Ambaron can email and texts the buyer that, with what the pass covers, its price, how long it lasts and the link to pay when there are enough, or tells you why it cannot be bought. Name the search the buyer means when it is not their most recent one; which search you name does not change who may buy.",
     "- Never state the Buying Pass's price or how long it lasts yourself: the text code sends does. Never promise a result, a saving, a number of quotes, a refund or how fast dealers answer.",
     "- Never state or guess how many dealers have a matching car or how many Ambaron can email: only the text code sends says it. Do not repeat a text code sent.",

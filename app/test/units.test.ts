@@ -1390,6 +1390,7 @@ describe("tools offered by kind of run", () => {
       "manage_plan",
       "out_the_door",
       "pause_search",
+      "redeem_free_quarter",
       "remember_observation",
       "reply_to_customer",
       "resume_search",
@@ -1400,7 +1401,6 @@ describe("tools offered by kind of run", () => {
       "start_buying_pass",
       "turn_off_texts",
       "update_card",
-      "upgrade_to_plus",
     ]);
     // The payment tool is offered only while PAY_ON_BEHALF is "stand-in", and then only to a
     // run the buyer's own message started.
@@ -1424,6 +1424,7 @@ describe("tools offered by kind of run", () => {
       "out_the_door",
       "pause_search",
       "propose_payment",
+      "redeem_free_quarter",
       "remember_observation",
       "reply_to_customer",
       "resume_search",
@@ -1434,7 +1435,6 @@ describe("tools offered by kind of run", () => {
       "start_buying_pass",
       "turn_off_texts",
       "update_card",
-      "upgrade_to_plus",
     ]);
     expect(withPayments("third_party")).toEqual(names("third_party"));
     expect(withPayments("system")).toEqual(names("system"));

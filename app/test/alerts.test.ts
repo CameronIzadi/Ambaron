@@ -24,7 +24,7 @@ import {
   ALERTS_OFF_TEXT,
   ALERTS_ON_TEXT,
   alertMessage,
-  CANCEL_PLUS_LINE,
+  CANCEL_PLAN_LINE,
   OPT_IN_WORDS,
   OPT_OUT_CORES,
   OPT_OUT_PHRASES,
@@ -38,7 +38,6 @@ import {
 import {
   MANAGE_PLAN_WORDS,
   registerPlanCommands,
-  UPGRADE_WORDS,
   WholeMessageCommands,
 } from "../src/billing/allowance.js";
 import { monthStartOnClock, textsRunSince } from "../src/billing/meter.js";
@@ -608,7 +607,7 @@ function alertContext(
 describe("what an event is trusted for", () => {
   it("starts no run for a listing of another buyer's, or of the same buyer's other search", async () => {
     const { h, scope, answer } = await setup({ settings: {} });
-    await setPlan(h, scope, "plus");
+    await setPlan(h, scope, "owner_small");
     const mine = await runningSearch(h, scope);
     const myOther = await runningSearch(h, scope, { models: ["Civic"] });
     const stranger = await greetedBuyer(h);
@@ -696,17 +695,17 @@ describe("what an event is trusted for", () => {
     expect((await carsOf(h, id))[0]?.status).toBe("considered");
   });
 
-  it("holds an event queued for a search the plan no longer covers, leaves the older search active, and offers the car again back on Plus", async () => {
+  it("holds an event queued for a search the plan no longer covers, leaves the older search active, and offers the car again back on a paid plan", async () => {
     const { h, phone, scope, answer } = await setup();
-    await setPlan(h, scope, "plus");
+    await setPlan(h, scope, "owner_small");
     const first = await runningSearch(h, scope);
     h.clock.advanceMinutes(1);
     const second = await runningSearch(h, scope, { models: ["RAV4"], makes: ["Toyota"] });
     fakeListings(h).add({ make: "Toyota", model: "RAV4" });
     answer.now = sendCars();
     const texts = h.messaging.bodies(phone).length;
-    // The check runs on Plus; the buyer leaves Plus before the router runs its event, so the
-    // newer search is past Free's limit of one.
+    // The check runs on a paid plan; the buyer leaves it before the router runs its event, so
+    // the newer search is past Free's limit of one.
     const ingest = h.ambaron.router.ingest.bind(h.ambaron.router);
     vi.spyOn(h.ambaron.router, "ingest").mockImplementationOnce(async (event) => {
       await setPlan(h, scope, "free");
@@ -719,8 +718,8 @@ describe("what an event is trusted for", () => {
     // The older search, inside the limit, stays active.
     expect((await searchRow(h, first))?.status).toBe("active");
 
-    // Back on Plus, the next check offers the same car, and it goes.
-    await setPlan(h, scope, "plus");
+    // Back on a paid plan, the next check offers the same car, and it goes.
+    await setPlan(h, scope, "owner_small");
     h.clock.advanceMinutes(60);
     expect(await checkNow(h, second)).toMatchObject({ found: 1 });
     expect((await carsOf(h, second))[0]?.status).toBe("shown");
@@ -781,7 +780,7 @@ describe("the limits on an alert", () => {
     const { h, phone, scope, answer } = await setup({
       settings: { UNASKED_TEXTS_PER_DAY: "1" },
     });
-    await setPlan(h, scope, "plus");
+    await setPlan(h, scope, "owner_small");
     const one = await runningSearch(h, scope);
     const two = await runningSearch(h, scope, { models: ["RAV4"], makes: ["Toyota"] });
     newCar(h);
@@ -1584,8 +1583,10 @@ describe("the opt-out words", () => {
     const commands = new WholeMessageCommands();
     registerPlanCommands(commands, {} as Parameters<typeof registerPlanCommands>[1]);
     registerSearchCommands(commands, {} as Parameters<typeof registerSearchCommands>[1]);
-    const words = [...commands.words(), ...MANAGE_PLAN_WORDS, ...UPGRADE_WORDS];
-    expect(words).toEqual(expect.arrayContaining(["pause", "resume", "end my search", "plus"]));
+    const words = [...commands.words(), ...MANAGE_PLAN_WORDS];
+    expect(words).toEqual(
+      expect.arrayContaining(["pause", "resume", "end my search", "manage plan", "cancel my plan"]),
+    );
     for (const word of words) {
       expect(OPT_OUT_PHRASES.has(plainMessage(word)), word).toBe(false);
       expect(readOptOut(word), word).toBeUndefined();
@@ -1616,10 +1617,10 @@ describe("the opt-out words", () => {
     expect(h.model.requests.length).toBeGreaterThan(asked);
     await h.text(phone, "START");
     expect(h.messaging.bodies(phone).at(-1)).toBe(ALERTS_ON_TEXT);
-    // On Plus, the same confirmation as "cancel" gets, with the line on the plan.
-    await setPlan(h, scope, "plus");
+    // On a paid plan, the same confirmation as "cancel" gets, with the line on the plan.
+    await setPlan(h, scope, "owner_small");
     await h.text(phone, "cancel my alerts please");
-    expect(h.messaging.bodies(phone).at(-1)).toBe(`${ALERTS_OFF_TEXT} ${CANCEL_PLUS_LINE}`);
+    expect(h.messaging.bodies(phone).at(-1)).toBe(`${ALERTS_OFF_TEXT} ${CANCEL_PLAN_LINE}`);
   });
 
   it("record the confirmation of a phrase under the event's own key, as for stop", async () => {
@@ -1643,8 +1644,8 @@ describe("the opt-out words", () => {
 
   it("let every message left out of the set through to the next gate, turning nothing off", async () => {
     const { h, phone, scope } = await setup();
-    // Plus, so the month's texts do not run out before the list does.
-    await setPlan(h, scope, "plus");
+    // A paid plan, so the month's texts do not run out before the list does.
+    await setPlan(h, scope, "owner_small");
     const gate = optOutGate({
       outbox: h.ambaron.outbox,
       clock: h.clock,
@@ -1803,17 +1804,17 @@ describe("the opt-out words", () => {
     );
   });
 
-  it("tell a Plus buyer how to cancel the plan, and a free buyer nothing more", async () => {
-    expect(CANCEL_PLUS_LINE).toBe('To cancel Plus, text "cancel plus".');
+  it("tell a buyer on a paid plan how to cancel the plan, and a free buyer nothing more", async () => {
+    expect(CANCEL_PLAN_LINE).toBe('To cancel your plan, text "cancel my plan".');
     const { h, phone, scope } = await setup();
     await h.text(phone, "cancel");
     expect(h.messaging.bodies(phone).at(-1)).toBe(ALERTS_OFF_TEXT);
     // Turning them back on says nothing about the plan.
     await h.text(phone, "start");
     expect(h.messaging.bodies(phone).at(-1)).toBe(ALERTS_ON_TEXT);
-    await setPlan(h, scope, "plus");
+    await setPlan(h, scope, "owner_small");
     await h.text(phone, "cancel");
-    expect(h.messaging.bodies(phone).at(-1)).toBe(`${ALERTS_OFF_TEXT} ${CANCEL_PLUS_LINE}`);
+    expect(h.messaging.bodies(phone).at(-1)).toBe(`${ALERTS_OFF_TEXT} ${CANCEL_PLAN_LINE}`);
   });
 
   it("reads cancel and end as opt-out words before any other reader, and an ordinary message as one", async () => {

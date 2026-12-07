@@ -12,7 +12,8 @@ import { z } from "zod";
 import type { ActionRow } from "../actions/outbox.js";
 import { MessagePayload } from "../actions/payloads.js";
 import type { TextStatus, ToolContext, ToolDef, ToolKit, ToolOutput } from "../agent/tools.js";
-import { type Entitlements, entitlementsFor } from "../billing/entitlements.js";
+import type { Entitlements } from "../billing/entitlements.js";
+import { entitlementsIn } from "../billing/standing.js";
 import type { Tx } from "../db/client.js";
 import { lockCustomer, threadHasOurText } from "../db/queries.js";
 import { actions, customers, type SearchStatus, searches } from "../db/schema.js";
@@ -47,7 +48,7 @@ import {
   WISHES_MAX,
 } from "./fields.js";
 import { groupOf, statsQuery } from "./similar.js";
-import { LIVE_STATUSES, loadSearch, placesTaken, planOf } from "./store.js";
+import { LIVE_STATUSES, loadSearch, placesTaken } from "./store.js";
 import { timezoneOfZip } from "./timezone.js";
 import { carDetailsForModel, carForModel } from "./view.js";
 import { widerOfferFor } from "./wider.js";
@@ -175,7 +176,7 @@ function overLimit(allowed: Entitlements): ToolOutput {
   return {
     ok: false,
     status: "over_plan_limit",
-    error: `the buyer's plan allows ${allowed.searchesMax} running ${allowed.searchesMax === 1 ? "search" : "searches"}, and that many are running or being read back. Nothing was saved. Offer to change or end one, or, on the free plan, offer Plus with upgrade_to_plus.`,
+    error: `the buyer's plan allows ${allowed.searchesMax} running ${allowed.searchesMax === 1 ? "search" : "searches"}, and that many are running or being read back. Nothing was saved. Offer to change or end one.`,
   };
 }
 
@@ -239,7 +240,7 @@ function refusedByProvider(error: unknown): ToolOutput {
 
 /** The buyer's plan's limits, read in their scope. */
 async function allowedFor(ctx: ToolContext, tx: Tx): Promise<Entitlements | undefined> {
-  return ctx.planSettings ? entitlementsFor(await planOf(tx), ctx.planSettings) : undefined;
+  return ctx.planSettings ? entitlementsIn(tx, ctx.scope.customerId, ctx.planSettings) : undefined;
 }
 
 /** What a read-back text's stored payload says it reads back: the search, and what it replaces. */
@@ -411,7 +412,7 @@ async function similarForFirstCards(
  * The safety recalls listed for the model year, make and model of each car a Plus buyer's
  * read-back will show (readBackCards), keyed by recallGroupOf: one lookup for each distinct
  * group among them, at most `recallLookupsAtSave`, outside any transaction, with the names as
- * stored. A Free buyer's save makes none: the flags are a Plus feature (entitlementsFor), and a
+ * stored. A Free buyer's save makes none: the flags are for a buyer who pays (entitlementsFor), and a
  * lookup for a buyer who will never see its flag is a request for nothing.
  *
  * Like the comparison, it is an extra: a lookup that could not be made leaves its group with

@@ -265,7 +265,7 @@ describe("the read-back", () => {
     },
   );
 
-  it("names a model with its one make, and says twice a day on Plus and when nothing matches", () => {
+  it("names a model with its one make, and says twice a day on a paid plan and when nothing matches", () => {
     const watched = fields({
       makes: ["Honda"],
       inventory: ["used", "certified"],

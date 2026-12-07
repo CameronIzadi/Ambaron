@@ -443,7 +443,7 @@ describe("what a run was for", () => {
     expect(runLabel(["propose_payment"])).toBe("shopping");
     expect(runLabel(["propose_payment", "reply_to_customer"])).toBe("shopping");
     expect(runLabel(["show_matches", "reply_to_customer"])).toBe("searching");
-    expect(runLabel(["upgrade_to_plus", "reply_to_customer"])).toBe("plan");
+    expect(runLabel(["redeem_free_quarter", "reply_to_customer"])).toBe("plan");
     expect(runLabel(["manage_plan"])).toBe("plan");
     expect(runLabel(["create_task", "manage_plan"])).toBe("plan");
     expect(runLabel(["create_task"])).toBe("tracking");
@@ -471,7 +471,8 @@ describe("what a run was for", () => {
     expect(names).toContain("send_dealer_plan");
     expect(names).toContain("show_quotes");
     expect(names).toContain("propose_payment");
-    expect(names).toContain("upgrade_to_plus");
+    expect(names).toContain("redeem_free_quarter");
+    expect(names).not.toContain("upgrade_to_plus");
     for (const name of names) {
       if (name !== "reply_to_customer") {
         expect(runLabel([name]), name).not.toBe("talk only");

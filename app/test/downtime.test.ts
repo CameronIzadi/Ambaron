@@ -191,17 +191,17 @@ async function shownCar(h: Harness, scope: Scope, searchId: string, price: numbe
 
 /**
  * A buyer's search, given its first check time and checked on time up to 9:00 on Saturday 14
- * November in New York: the last check that ran before the server stopped. A Plus buyer's
+ * November in New York: the last check that ran before the server stopped. A paying buyer's
  * check at 18:00 on Friday runs on time first.
  */
 async function checkedOnSaturday(
   h: Harness,
   scope: Scope,
-  options: { plan?: "free" | "plus"; before?: (id: string) => Promise<void> } = {},
+  options: { plan?: "free" | "owner_small"; before?: (id: string) => Promise<void> } = {},
 ) {
-  const plus = options.plan === "plus";
+  const plus = options.plan === "owner_small";
   if (plus) {
-    await setPlan(h, scope, "plus");
+    await setPlan(h, scope, "owner_small");
   }
   const id = await runningSearch(h, scope, { id: NO_SPREAD });
   expect(await checkPass(h)).toMatchObject({ scheduled: 1, checked: 0 });
@@ -354,7 +354,7 @@ describe("a scheduled check that came due while the server was not running", () 
 
   it.each([
     { plan: "free", count: 2, after: ny("2026-11-18", "09:00") },
-    { plan: "plus", count: 3, after: ny("2026-11-17", "18:00") },
+    { plan: "owner_small", count: 3, after: ny("2026-11-17", "18:00") },
   ] as const)(
     "runs a $plan buyer's check once when the server is back at 10:30 after three days down, an hour and a half after the latest 9:00, and reports every car listed, repriced or sold in the gap, days late",
     async ({ plan, count, after }) => {
@@ -435,9 +435,9 @@ describe("a scheduled check that came due while the server was not running", () 
     },
   );
 
-  it("gives a Plus buyer who missed both of a day's checks the second of them: back at 18:30, the check runs then, half an hour after 18:00", async () => {
+  it("gives a paying buyer who missed both of a day's checks the second of them: back at 18:30, the check runs then, half an hour after 18:00", async () => {
     const { h, phone, scope } = await setup();
-    await setPlan(h, scope, "plus");
+    await setPlan(h, scope, "owner_small");
     const id = await runningSearch(h, scope, { id: NO_SPREAD });
     await checkPass(h);
     await onTime(h, ny("2026-11-13", "18:00"), 0);
@@ -468,7 +468,7 @@ describe("a scheduled check that came due while the server was not running", () 
       after: ny("2026-11-17", "09:00"),
     },
     {
-      plan: "plus",
+      plan: "owner_small",
       back: ny("2026-11-15", "17:50"),
       due: ny("2026-11-15", "18:00"),
       after: ny("2026-11-16", "09:00"),
@@ -482,7 +482,7 @@ describe("a scheduled check that came due while the server was not running", () 
       const first = newCar(h);
 
       // The latest time that has passed at `back` is Sunday's 9:00 on both plans: six hours and
-      // ten minutes earlier on Free, nearly nine hours on Plus, so the missed check is dropped for
+      // ten minutes earlier on Free, nearly nine hours on a paid plan, so the missed check is dropped for
       // lateness alone. Both moments are outside quiet hours (8 p.m. to 9 a.m.) and the ten
       // minutes before them, so nothing else holds it. On Free a check ten minutes before its
       // only time, 9:00, would fall inside quiet hours, which would hold it whatever its lateness,
@@ -519,11 +519,11 @@ describe("a scheduled check that came due while the server was not running", () 
     expect((sent[1]?.getTime() ?? 0) - (sent[0]?.getTime() ?? 0)).toBe(18 * HOUR);
   });
 
-  it("in one fixture, sends a Plus buyer's two alerts of one search three hours apart, the least two checks of their own allow: a 9:00 check run at the limit, 15:00, and the 18:00 one", async () => {
-    // On Plus the closest is a 9:00 check run at 15:00 and the 18:00 one. An 18:00 check can run
+  it("in one fixture, sends a paying buyer's two alerts of one search three hours apart, the least two checks of their own allow: a 9:00 check run at the limit, 15:00, and the 18:00 one", async () => {
+    // On a paid plan the closest is a 9:00 check run at 15:00 and the 18:00 one. An 18:00 check can run
     // late only until quiet hours hold it at 19:50, and the next is at 9:00.
     const { h, scope } = await setup();
-    await checkedOnSaturday(h, scope, { plan: "plus" });
+    await checkedOnSaturday(h, scope, { plan: "owner_small" });
     await onTime(h, ny("2026-11-14", "18:00"), 0);
     advanceTo(h, ny("2026-11-15", "08:00"));
     newCar(h);
@@ -540,10 +540,10 @@ describe("a scheduled check that came due while the server was not running", () 
     { quiet: "on", settings: {} as Record<string, string> },
     { quiet: "off", settings: { QUIET_HOURS_START: "0", QUIET_HOURS_END: "0" } },
   ])(
-    "with quiet hours $quiet, a Plus buyer's 18:00 check found at 22:00, four hours late and inside the limit, is held by quiet hours alone and runs at the next check time, not when they end",
+    "with quiet hours $quiet, a paying buyer's 18:00 check found at 22:00, four hours late and inside the limit, is held by quiet hours alone and runs at the next check time, not when they end",
     async ({ quiet, settings }) => {
       const { h, phone, scope } = await setup({ settings });
-      const id = await checkedOnSaturday(h, scope, { plan: "plus" });
+      const id = await checkedOnSaturday(h, scope, { plan: "owner_small" });
       advanceTo(h, ny("2026-11-14", "12:00"));
       const car = newCar(h);
 
@@ -584,10 +584,10 @@ describe("a scheduled check that came due while the server was not running", () 
     { back: "19:49", runs: true },
     { back: "19:50", runs: false },
   ] as const)(
-    "with the default quiet hours, 20:00 to 9:00, a Plus buyer's missed 18:00 check found at $back is run: $runs, and a check due at 9:00 runs at 9:00",
+    "with the default quiet hours, 20:00 to 9:00, a paying buyer's missed 18:00 check found at $back is run: $runs, and a check due at 9:00 runs at 9:00",
     async ({ back, runs }) => {
       const { h, phone, scope } = await setup();
-      const id = await checkedOnSaturday(h, scope, { plan: "plus" });
+      const id = await checkedOnSaturday(h, scope, { plan: "owner_small" });
       advanceTo(h, ny("2026-11-14", "12:00"));
       newCar(h);
       // Quiet hours end "up to, and not including" 9:00, and nothing is raised in the ten
@@ -634,10 +634,10 @@ describe("a scheduled check that came due while the server was not running", () 
     { downSince: "the morning's check ran", morning: true },
     { downSince: "before the morning's check", morning: false },
   ])(
-    "runs a Plus buyer's 18:00 check at 19:30, an hour and a half late, when the server was down since $downSince, and its one alert carries every car listed since the last check that ran",
+    "runs a paying buyer's 18:00 check at 19:30, an hour and a half late, when the server was down since $downSince, and its one alert carries every car listed since the last check that ran",
     async ({ morning }) => {
       const { h, phone, scope } = await setup();
-      const id = await checkedOnSaturday(h, scope, { plan: "plus" });
+      const id = await checkedOnSaturday(h, scope, { plan: "owner_small" });
       await onTime(h, ny("2026-11-14", "18:00"), 0);
       if (morning) {
         await onTime(h, ny("2026-11-15", "09:00"), 0);
@@ -664,7 +664,7 @@ describe("a scheduled check that came due while the server was not running", () 
 
   it("is held at the day's cap when the server is back after the buyer's unasked texts of the day, and asks from its last kept check the next morning", async () => {
     const { h, phone, scope } = await setup({ settings: { UNASKED_TEXTS_PER_DAY: "1" } });
-    await setPlan(h, scope, "plus");
+    await setPlan(h, scope, "owner_small");
     const id = await runningSearch(h, scope, { id: NO_SPREAD });
     await checkPass(h);
     advanceTo(h, ny("2026-11-13", "18:00"));
@@ -880,7 +880,7 @@ describe("a scheduled check that came due while the server was not running", () 
 
   it("checks a search resumed by the whole-message resume past the allowance at the next pass, the same way", async () => {
     const { h, phone, scope } = await setup({
-      settings: { TEXTS_PER_MONTH_FREE: "1", TEXTS_GRACE_FREE: "0" },
+      settings: { TEXTS_PER_MONTH_PAID: "1", TEXTS_GRACE_PAID: "0" },
     });
     const id = await checkedOnSaturday(h, scope);
     advanceTo(h, ny("2026-11-14", "10:00"));
@@ -925,7 +925,7 @@ describe("a scheduled check that came due while the server was not running", () 
 
   it("leaves a search resumed by the whole-message resume before its check time with that time, the same way", async () => {
     const byWords = await setup({
-      settings: { TEXTS_PER_MONTH_FREE: "1", TEXTS_GRACE_FREE: "0" },
+      settings: { TEXTS_PER_MONTH_PAID: "1", TEXTS_GRACE_PAID: "0" },
     });
     const second = await checkedOnSaturday(byWords.h, byWords.scope);
     advanceTo(byWords.h, ny("2026-11-14", "10:00"));
@@ -1172,7 +1172,7 @@ describe("a scheduled check that came due while the server was not running", () 
     const { h, phone, scope } = await setup({
       turns: { "find me a cr-v": once("save_search", CRV) },
     });
-    const old = await checkedOnSaturday(h, scope, { plan: "plus" });
+    const old = await checkedOnSaturday(h, scope, { plan: "owner_small" });
     advanceTo(h, ny("2026-11-15", "10:00"));
     const car = newCar(h);
     // Back at 16:00 on Tuesday, seven hours after the latest 9:00: the check is dropped.
@@ -1228,17 +1228,17 @@ describe("a check's event that waited through a gap before its alert ran", () =>
 
   it.each([
     { plan: "free", next: ny("2026-11-15", "09:00") },
-    { plan: "plus", next: ny("2026-11-14", "18:00") },
+    { plan: "owner_small", next: ny("2026-11-14", "18:00") },
   ] as const)(
     "sends nothing for a $plan buyer's event run a minute past the limit, and the next check offers the car still for sale and says nothing of the one sold",
     async ({ plan, next }) => {
       const { h, phone, scope, mode } = await setup({ queueMode: "manual" });
-      if (plan === "plus") {
-        await setPlan(h, scope, "plus");
+      if (plan === "owner_small") {
+        await setPlan(h, scope, "owner_small");
       }
       const id = await runningSearch(h, scope, { id: NO_SPREAD });
       await checkPass(h);
-      if (plan === "plus") {
+      if (plan === "owner_small") {
         await onTime(h, ny("2026-11-13", "18:00"), 0);
       }
       advanceTo(h, ny("2026-11-14", "08:00"));

@@ -519,19 +519,21 @@ describe("the welcome to the buyer's first text", () => {
     expect(h.messaging.cardAttempts).toBe(0);
   });
 
-  it("opens the thread, so the next text's search and Plus link are not refused", async () => {
+  it("opens the thread, so the next text's search and account page link are not refused", async () => {
     const h = welcoming({
       script: byBuyerText({
         "find me a cr-v": (_request, outputs) =>
           outputs.length === 0 ? [call("save_search", CRV)] : undefined,
-        "I want Plus": (_request, outputs) =>
-          outputs.length === 0 ? [call("upgrade_to_plus", {})] : undefined,
+        "I want to change my card": (_request, outputs) =>
+          outputs.length === 0 ? [call("manage_plan", {})] : undefined,
       }),
     });
     const phone = newPhone();
     await h.text(phone, signUpText(await signUp(h)), { chatId: CHAT });
+    // Bound to the payment provider, so manage_plan texts the sign-in link and not the no-plan line.
+    await h.ambaron.billing.providerCustomerFor((await h.scopeFor(phone)).customerId);
     await h.text(phone, "find me a cr-v", { chatId: CHAT });
-    await h.text(phone, "I want Plus", { chatId: CHAT });
+    await h.text(phone, "I want to change my card", { chatId: CHAT });
     const outputs = h.model.requests.flatMap((request) =>
       request.messages.flatMap((message) =>
         message.role === "tool" ? [JSON.parse(message.content) as Record<string, unknown>] : [],

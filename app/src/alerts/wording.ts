@@ -297,10 +297,10 @@ export const ALERTS_OFF_TEXT =
   "Done. I won't text you first anymore. You can still text me anytime, and START turns alerts back on.";
 
 /**
- * Added to that text for a buyer on Plus. A bare "cancel" turns alerts off, on purpose, and a
- * buyer who meant their plan is told the whole message that does that (docs/billing.md).
+ * Added to that text for a buyer on a paid plan. A bare "cancel" turns alerts off, on purpose, and
+ * a buyer who meant their plan is told the whole message that does that (docs/billing.md).
  */
-export const CANCEL_PLUS_LINE = 'To cancel Plus, text "cancel plus".';
+export const CANCEL_PLAN_LINE = 'To cancel your plan, text "cancel my plan".';
 
 /** What the buyer is told when they are turned back on. */
 export const ALERTS_ON_TEXT =

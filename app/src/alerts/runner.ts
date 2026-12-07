@@ -5,7 +5,8 @@
 
 import type { Outbox } from "../actions/outbox.js";
 import type { RunSummary } from "../agent/runner.js";
-import { entitlementsFor, type PlanSettings } from "../billing/entitlements.js";
+import type { PlanSettings } from "../billing/entitlements.js";
+import { entitlementsIn } from "../billing/standing.js";
 import type { Clock } from "../core/clock.js";
 import type { Tx } from "../db/client.js";
 import { ensureCustomerConversation } from "../db/queries.js";
@@ -164,10 +165,10 @@ export class Alerts implements AlertRunner {
     if (!search || search.customerId !== input.scope.customerId || search.status !== "active") {
       return { run: false };
     }
-    // A search the plan no longer covers, as when the buyer left Plus after the check queued
-    // this event, is held as the check would hold it: nothing is settled, so its news is
-    // offered again if the buyer comes back to Plus.
-    const allowed = entitlementsFor(buyer.plan, this.deps.planSettings);
+    // A search the plan no longer covers, as when the buyer stopped paying after the check
+    // queued this event, is held as the check would hold it: nothing is settled, so its news is
+    // offered again if the buyer pays again.
+    const allowed = await entitlementsIn(tx, input.scope.customerId, this.deps.planSettings);
     if (await overSearchLimit(tx, search, allowed.searchesMax)) {
       return { run: false };
     }
@@ -198,7 +199,7 @@ export class Alerts implements AlertRunner {
     // The plan as it is now, by the rule the outbox writes the alert's cards with.
     const { planSettings, flags } = this.deps;
     const flagsOf: FlagsOf | undefined =
-      planSettings && flags && entitlementsFor(buyer.plan, planSettings).redFlags
+      planSettings && flags && allowed.redFlags
         ? (row) => redFlags(row, flags, now).map((flag) => flag.words)
         : undefined;
     return {
