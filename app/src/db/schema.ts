@@ -75,7 +75,8 @@ export type ActionKind =
   | "contact.share"
   | "email.send"
   | "refund.make"
-  | "outreach.start";
+  | "outreach.start"
+  | "mail.send";
 export type ActionStatus =
   | "awaiting_approval"
   | "approved"
@@ -129,6 +130,19 @@ export const customers = pgTable("customers", {
    * src/deletion/; the run role may read it and never write it.
    */
   closingAt: ts("closing_at"),
+  /**
+   * When the customer stopped all email from Ambaron but sign-in codes, by the button on an
+   * email's stop page (docs/alerts.md, "Alerts by email"). Null means email goes. Written only by
+   * the owner role, from that page; the run role may read it and never write it.
+   */
+  mailOffAt: ts("mail_off_at"),
+  /**
+   * The customer's last sign of reading their email alerts: a press of a car's link in one, a
+   * visit to the account while signed in, or a change to a search. Opens are never counted.
+   * Read by the idle pause by email (docs/alerts.md, "Alerts by email"). Written only by the
+   * owner role.
+   */
+  mailActiveAt: ts("mail_active_at"),
   createdAt: createdAt(),
 });
 
@@ -901,6 +915,12 @@ export const searches = pgTable(
     failedChecks: integer("failed_checks").notNull().default(0),
     /** When code asked the buyer whether they are still looking. */
     idleAskedAt: ts("idle_asked_at"),
+    /**
+     * When the customer stopped this search's alert email by one click on its stop link
+     * (docs/alerts.md, "Alerts by email"). Null means its alerts may be emailed. Written only by
+     * the owner role, from that page.
+     */
+    mailOffAt: ts("mail_off_at"),
     createdAt: createdAt(),
     endedAt: ts("ended_at"),
   },

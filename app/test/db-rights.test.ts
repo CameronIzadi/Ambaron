@@ -122,6 +122,7 @@ describe("the kinds of action a migrated database accepts", () => {
       "signin.link",
       "contact.share",
       "email.send",
+      "mail.send",
     ] as const) {
       const actionId = await addAction(scope, kind);
       const [kept] = await scope.run((tx) =>
@@ -3142,6 +3143,31 @@ describe("a buyer's deletion (docs/deletion.md)", () => {
         from pg_class c join pg_namespace n on n.oid = c.relnamespace
        where n.nspname = 'public' and c.relname = 'deletions'`);
     expect(table).toEqual({ secured: true, policies: 0 });
+  });
+
+  it("lets the run role read the switches and the last sign of email, and never write them", async () => {
+    const scope = await newScope();
+    const searchId = await addSearch(scope);
+    for (const attempt of [
+      () => scope.run((tx) => tx.update(customers).set({ mailOffAt: new Date() })),
+      () => scope.run((tx) => tx.update(customers).set({ mailActiveAt: new Date() })),
+      () => scope.run((tx) => tx.update(searches).set({ mailOffAt: new Date() })),
+    ]) {
+      expect(await refusal(attempt())).toContain("permission denied");
+    }
+    const rights = await rightsOf("ambaron_app");
+    expect(rights.filter((line) => /mail_off_at|mail_active_at/.test(line))).toEqual([]);
+    const [seen] = await scope.run((tx) =>
+      tx.select({ off: customers.mailOffAt, active: customers.mailActiveAt }).from(customers),
+    );
+    expect(seen).toEqual({ off: null, active: null });
+    const [search] = await scope.run((tx) =>
+      tx.select({ off: searches.mailOffAt }).from(searches).where(eq(searches.id, searchId)),
+    );
+    expect(search).toEqual({ off: null });
+    await systemRun(database.db, (tx) =>
+      tx.update(searches).set({ mailOffAt: new Date() }).where(eq(searches.id, searchId)),
+    );
   });
 
   it("lets the run role read customers.closing_at and never write it", async () => {

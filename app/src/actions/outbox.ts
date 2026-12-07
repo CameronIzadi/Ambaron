@@ -2119,6 +2119,8 @@ export class Outbox {
         return this.sendRefund(action);
       case "outreach.start":
         return this.sendOutreachStart(action);
+      case "mail.send":
+        throw new DefiniteFailure("email to customers is not connected yet");
     }
   }
 

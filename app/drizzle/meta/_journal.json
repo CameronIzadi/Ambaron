@@ -442,6 +442,20 @@
       "when": 1796700000062,
       "tag": "0062_account_customer",
       "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "7",
+      "when": 1796700000063,
+      "tag": "0063_watch_mail",
+      "breakpoints": true
+    },
+    {
+      "idx": 64,
+      "version": "7",
+      "when": 1796700000064,
+      "tag": "0064_watch_mail_rights",
+      "breakpoints": true
     }
   ]
 }
