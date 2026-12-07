@@ -20,11 +20,15 @@
 //   paid plan alike, the larger one included. A buyer whose plan is set to end is refused, since
 //   the credit would wait for a payment that is not coming.
 //
-// A balance credit is one request under one key for the credit. Its outcome, when not known, is
-// found by reading the customer's balance transactions for the credit's id in their metadata; only
-// when that read shows none is the same request sent again under the same key, which is how
-// Stripe's own pages say to finish a request whose answer was lost. Nothing here tries a number of
-// times.
+// A balance credit is one request, recorded as an attempt before it is sent (`balance_attempts`,
+// `redeem_started_at`) and sent under that attempt's own key. Its outcome, when not known, is found
+// only by reading the customer's balance transactions for the credit's id in their metadata
+// (AGENTS.md, rule 3: an unknown outcome is never sent again). A read that finds it records it. A
+// read that finds nothing once BALANCE_SETTLE_MINUTES have passed since the attempt started (far
+// past the request's own ten seconds) closes the attempt as one that made nothing, and the credit
+// is open again only while it is still unlapsed and its pass neither refunded nor disputed; a later
+// press is a new attempt under a new key. Until then the credit is "being checked", and
+// housekeeping reads for it (`settlePassCredits`). Nothing here tries a number of times.
 //
 // A pass refunded in full, or disputed, makes its credit unusable while it is unredeemed. That is
 // read from the pass each time (`unusable`), never written, so every path that refunds a pass,
@@ -235,9 +239,11 @@ export async function markCreditReminded(tx: Tx, creditId: string): Promise<bool
  * - "plan_ending": the buyer pays and their plan is set to end, so a balance credit would wait for
  *   a payment that is not coming: nothing was done;
  * - "not_reached": the buyer pays and the provider is not connected, holds no customer for them,
- *   or refused the credit: nothing was done;
- * - "not_confirmed": the credit was asked for and its outcome is not known; the next redeem finds
- *   it out by reading the provider first.
+ *   or refused the credit, or a read showed that an earlier attempt made nothing: nothing was
+ *   done, and the credit is open again while it is still usable;
+ * - "not_confirmed": the credit was asked for and its outcome is not known; it is "being checked",
+ *   and the next redeem or housekeeping finds it out by reading the provider, never by asking
+ *   again.
  */
 export type CreditRedeemed =
   | { kind: "granted"; startsAt: Date; endsAt: Date }
@@ -255,15 +261,33 @@ export interface CreditDeps {
   cents: number;
 }
 
+/**
+ * How long after an attempt at a balance credit started a read of the provider that finds nothing
+ * is taken to mean the attempt made nothing. Far past the request's own time limit (TIMEOUT_MS in
+ * src/billing/stripe.ts, ten seconds), so no request of the attempt can still be on its way.
+ */
+export const BALANCE_SETTLE_MINUTES = 10;
+
 /** What the first step decided, under the buyer's lock. */
 type Step =
   | { kind: "done"; result: CreditRedeemed }
-  | { kind: "ask"; creditId: string; providerCustomerId: string }
-  | { kind: "settle"; creditId: string; providerCustomerId: string };
+  | { kind: "ask"; creditId: string; providerCustomerId: string; attempt: number }
+  | {
+      kind: "settle";
+      creditId: string;
+      providerCustomerId: string;
+      attempt: number;
+      /** BALANCE_SETTLE_MINUTES have passed since the attempt started, by the database's clock. */
+      settled: boolean;
+    };
 
-/** The key of a credit's one balance request: the same for every send of it. */
-export function creditKey(creditId: string): string {
-  return `pass-credit-${creditId}`;
+/**
+ * The key of one attempt at a credit's balance request: the first attempt's is `pass-credit-<id>`,
+ * and a later one's carries its number, so an attempt never meets the answer Stripe saved for an
+ * earlier one.
+ */
+export function creditKey(creditId: string, attempt = 1): string {
+  return attempt <= 1 ? `pass-credit-${creditId}` : `pass-credit-${creditId}-${attempt}`;
 }
 
 /** Redeems the buyer's credit, as the module's header says. The customer id is the caller's own. */
@@ -277,50 +301,138 @@ export async function redeemPassCredit(
   }
   const payments = deps.payments;
   if (!payments) {
-    // firstStep never asks without payments; this only satisfies the types.
+    // firstStep never asks or settles without payments; this only satisfies the types.
     return { kind: "not_reached" };
   }
   if (step.kind === "settle") {
-    let found: { id: string } | null;
-    try {
-      found = await payments.findBalanceCredit({
-        providerCustomerId: step.providerCustomerId,
-        creditId: step.creditId,
-      });
-    } catch {
-      return { kind: "not_confirmed" };
-    }
-    if (found) {
-      return finish(deps, customerId, step.creditId, found.id);
-    }
+    return settle(deps, payments, customerId, step);
   }
   try {
     const made = await payments.creditBalance({
       providerCustomerId: step.providerCustomerId,
-      idempotencyKey: creditKey(step.creditId),
+      idempotencyKey: creditKey(step.creditId, step.attempt),
       creditId: step.creditId,
       amountCents: deps.cents,
     });
     return finish(deps, customerId, step.creditId, made.id);
   } catch (error) {
     if (error instanceof PaymentsRefused) {
-      // Refused with a reason, and nothing was credited: the credit is open again.
-      await systemRun(deps.db, (tx) =>
-        tx
-          .update(passCredits)
-          .set({ redeemStartedAt: null })
-          .where(and(eq(passCredits.id, step.creditId), isNull(passCredits.redeemedAt))),
-      );
+      // Refused with a reason, and nothing was credited: the attempt is closed and the credit is
+      // open again.
+      await closeAttempt(deps.db, customerId, step.creditId, step.attempt);
       return { kind: "not_reached" };
     }
     return { kind: "not_confirmed" };
   }
 }
 
-async function firstStep(tx: Tx, deps: CreditDeps, customerId: string): Promise<Step> {
+/**
+ * Settles an open attempt by reading the provider, and only by reading: found, it is recorded;
+ * not found once the attempt is old enough, it is closed as one that made nothing; otherwise it
+ * stays open, "being checked", and the read is noted for housekeeping's order.
+ */
+async function settle(
+  deps: CreditDeps,
+  payments: PaymentsAdapter,
+  customerId: string,
+  step: Extract<Step, { kind: "settle" }>,
+): Promise<CreditRedeemed> {
+  let found: { id: string } | null;
+  try {
+    found = await payments.findBalanceCredit({
+      providerCustomerId: step.providerCustomerId,
+      creditId: step.creditId,
+    });
+  } catch {
+    await noteChecked(deps.db, step.creditId);
+    return { kind: "not_confirmed" };
+  }
+  if (found) {
+    return finish(deps, customerId, step.creditId, found.id);
+  }
+  if (!step.settled) {
+    await noteChecked(deps.db, step.creditId);
+    return { kind: "not_confirmed" };
+  }
+  await closeAttempt(deps.db, customerId, step.creditId, step.attempt);
+  return { kind: "not_reached" };
+}
+
+/** Closes one attempt as one that made nothing, while it is still the open one. */
+async function closeAttempt(
+  db: Db,
+  customerId: string,
+  creditId: string,
+  attempt: number,
+): Promise<void> {
+  await systemRun(db, async (tx) => {
+    await lockCustomer(tx, customerId);
+    await tx
+      .update(passCredits)
+      .set({ redeemStartedAt: null, balanceCheckedAt: sql`now()` })
+      .where(
+        and(
+          eq(passCredits.id, creditId),
+          isNull(passCredits.redeemedAt),
+          eq(passCredits.balanceAttempts, attempt),
+        ),
+      );
+  });
+}
+
+async function noteChecked(db: Db, creditId: string): Promise<void> {
+  await systemRun(db, (tx) =>
+    tx
+      .update(passCredits)
+      .set({ balanceCheckedAt: sql`now()` })
+      .where(and(eq(passCredits.id, creditId), isNull(passCredits.redeemedAt))),
+  );
+}
+
+/**
+ * Housekeeping's part (docs/billing.md, "The free quarter with a Buying Pass"): the credits whose
+ * attempt is open, the least recently read first, each settled by reading the provider as a press
+ * would settle it, and never asked for again. Returns how many were read.
+ */
+export async function settlePassCredits(
+  deps: CreditDeps,
+  input: { limit: number },
+): Promise<number> {
+  if (!deps.payments) {
+    return 0;
+  }
+  const open = await systemRun(deps.db, (tx) =>
+    tx
+      .select({ customerId: passCredits.customerId })
+      .from(passCredits)
+      .where(and(isNotNull(passCredits.redeemStartedAt), isNull(passCredits.redeemedAt)))
+      .orderBy(sql`coalesce(${passCredits.balanceCheckedAt}, ${passCredits.redeemStartedAt})`)
+      .limit(input.limit),
+  );
+  let read = 0;
+  for (const row of open) {
+    const step = await systemRun(deps.db, (tx) => firstStep(tx, deps, row.customerId, "settle"));
+    if (step.kind === "settle") {
+      await settle(deps, deps.payments, row.customerId, step);
+      read += 1;
+    }
+  }
+  return read;
+}
+
+/**
+ * Under the buyer's lock, what to do: settle an open attempt first, by reading; otherwise, for a
+ * press ("redeem") and never for housekeeping ("settle"), grant the quarter or start a new attempt.
+ */
+async function firstStep(
+  tx: Tx,
+  deps: CreditDeps,
+  customerId: string,
+  mode: "redeem" | "settle" = "redeem",
+): Promise<Step> {
   await lockCustomer(tx, customerId);
   const credit = await readBuyerCredit(tx, customerId);
-  if (credit.kind === "none") {
+  if (credit.kind === "none" || (mode === "settle" && credit.kind !== "pending")) {
     return { kind: "done", result: { kind: "none" } };
   }
   const [buyer] = await tx
@@ -348,13 +460,23 @@ async function firstStep(tx: Tx, deps: CreditDeps, customerId: string): Promise<
         .limit(1)
     : [];
   if (credit.kind === "pending") {
-    if (!binding?.providerCustomerId) {
+    const [attempt] = await tx
+      .select({
+        number: passCredits.balanceAttempts,
+        settled: sql<boolean>`${passCredits.redeemStartedAt} <= now() - make_interval(mins => ${BALANCE_SETTLE_MINUTES}::int)`,
+      })
+      .from(passCredits)
+      .where(eq(passCredits.id, credit.id))
+      .limit(1);
+    if (!binding?.providerCustomerId || !attempt) {
       return { kind: "done", result: { kind: "not_confirmed" } };
     }
     return {
       kind: "settle",
       creditId: credit.id,
       providerCustomerId: binding.providerCustomerId,
+      attempt: attempt.number,
+      settled: attempt.settled === true,
     };
   }
   if (buyer.plan === "free") {
@@ -366,11 +488,31 @@ async function firstStep(tx: Tx, deps: CreditDeps, customerId: string): Promise<
   if (binding.endsAtPeriodEnd) {
     return { kind: "done", result: { kind: "plan_ending" } };
   }
-  await tx
+  // The attempt is recorded before its request is sent, and its number names its key.
+  const [started] = await tx
     .update(passCredits)
-    .set({ redeemStartedAt: sql`now()` })
-    .where(and(eq(passCredits.id, credit.id), isNull(passCredits.redeemedAt)));
-  return { kind: "ask", creditId: credit.id, providerCustomerId: binding.providerCustomerId };
+    .set({
+      redeemStartedAt: sql`now()`,
+      balanceAttempts: sql`${passCredits.balanceAttempts} + 1`,
+      balanceCheckedAt: null,
+    })
+    .where(
+      and(
+        eq(passCredits.id, credit.id),
+        isNull(passCredits.redeemedAt),
+        isNull(passCredits.redeemStartedAt),
+      ),
+    )
+    .returning({ attempt: passCredits.balanceAttempts });
+  if (!started) {
+    return { kind: "done", result: { kind: "not_confirmed" } };
+  }
+  return {
+    kind: "ask",
+    creditId: credit.id,
+    providerCustomerId: binding.providerCustomerId,
+    attempt: started.attempt,
+  };
 }
 
 /**

@@ -1428,9 +1428,18 @@ export const passCredits = pgTable(
     lapsesAt: ts("lapses_at").notNull(),
     /**
      * Set when a credit on the provider's balance has been asked for and its outcome is not yet
-     * recorded: the next redeem reads the provider for it before anything is asked again.
+     * recorded: the attempt in `balanceAttempts` is open, and it is settled only by reading the
+     * provider, never by asking again.
      */
     redeemStartedAt: ts("redeem_started_at"),
+    /**
+     * How many requests for a balance credit have been recorded for it, each before it was sent:
+     * the latest is attempt number `balanceAttempts`, sent under `creditKey(id, attempt)`. Never
+     * goes down; a trigger holds that each start of an attempt adds exactly one.
+     */
+    balanceAttempts: integer("balance_attempts").notNull().default(0),
+    /** When an open attempt was last read for at the provider, so housekeeping reads the least recent first. */
+    balanceCheckedAt: ts("balance_checked_at"),
     /** When it was redeemed, and as what: "grant" (a plan_grants row) or "balance". */
     redeemedAt: ts("redeemed_at"),
     redeemedAs: text("redeemed_as").$type<"grant" | "balance">(),

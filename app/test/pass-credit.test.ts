@@ -12,6 +12,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { call } from "../src/agent/models/scripted.js";
 import {
+  BALANCE_SETTLE_MINUTES,
   creditKey,
   creditsDueReminder,
   markCreditReminded,
@@ -164,6 +165,18 @@ async function creditWith(
     throw new Error("no credit was stored");
   }
   return row.id;
+}
+
+/** Moves an open attempt's start back past BALANCE_SETTLE_MINUTES, as time passing would. */
+async function ageAttempt(h: Harness, creditId: string): Promise<void> {
+  await systemRun(h.ambaron.db, (tx) =>
+    tx
+      .update(passCredits)
+      .set({
+        redeemStartedAt: sql`now() - make_interval(mins => ${BALANCE_SETTLE_MINUTES + 1}::int)`,
+      })
+      .where(eq(passCredits.id, creditId)),
+  );
 }
 
 /** Redeems through the billing service, as the account page's press and the tool do. */
@@ -390,7 +403,7 @@ describe("redeeming for a buyer who pays", () => {
     expect(fake(h).balanceAsked).toHaveLength(1);
   });
 
-  it("leaves the credit open when the provider refuses it, and makes it on a later press", async () => {
+  it("leaves the credit open when the provider refuses it, and a later press makes it as a new attempt under its own key", async () => {
     const h = harness(database, { script });
     const who = await payingBuyer(h);
     const credit = await onlyCredit(h, who.customerId);
@@ -408,7 +421,7 @@ describe("redeeming for a buyer who pays", () => {
     expect(await redeem(h, who)).toEqual({ kind: "credited", cents: quarterCents(h) });
     expect(fake(h).balanceAsked.map((asked) => asked.idempotencyKey)).toEqual([
       creditKey(credit.id),
-      creditKey(credit.id),
+      creditKey(credit.id, 2),
     ]);
     expect(fake(h).balanceCredits).toHaveLength(1);
   });
@@ -443,28 +456,111 @@ describe("redeeming for a buyer who pays", () => {
     });
   });
 
-  it("sends the same keyed request again only when a read shows the provider made nothing", async () => {
+  it("never sends an attempt whose outcome is unknown again: a read that finds nothing keeps it being checked", async () => {
     const h = harness(database, { script });
     const who = await payingBuyer(h);
     const credit = await onlyCredit(h, who.customerId);
     fake(h).balanceAnswer = "down";
     expect(await redeem(h, who)).toEqual({ kind: "not_confirmed" });
     expect(fake(h).balanceCredits).toEqual([]);
+    expect(await onlyCredit(h, who.customerId)).toMatchObject({
+      balanceAttempts: 1,
+      redeemStartedAt: expect.any(Date),
+    });
     expect((await systemRun(h.ambaron.db, (tx) => readBuyerCredit(tx, who.customerId))).kind).toBe(
       "pending",
     );
+    // Pressed again while the attempt is young: read only, nothing sent, still being checked.
     fake(h).balanceAnswer = "made";
-    expect(await redeem(h, who)).toEqual({ kind: "credited", cents: quarterCents(h) });
+    expect(await redeem(h, who)).toEqual({ kind: "not_confirmed" });
     expect(fake(h).balanceFound).toEqual([credit.id]);
+    expect(fake(h).balanceAsked).toHaveLength(1);
+    // Housekeeping reads it too, and sends nothing.
+    expect(await h.ambaron.billing.reconcile()).toMatchObject({ asked: 0 });
+    expect(fake(h).balanceFound).toEqual([credit.id, credit.id]);
+    expect(fake(h).balanceAsked).toHaveLength(1);
+    expect((await onlyCredit(h, who.customerId)).balanceCheckedAt).toEqual(expect.any(Date));
+  });
+
+  it("closes an attempt a late read shows made nothing, and a later press is a new attempt under its own key", async () => {
+    const h = harness(database, { script });
+    const who = await payingBuyer(h);
+    const credit = await onlyCredit(h, who.customerId);
+    fake(h).balanceAnswer = "down";
+    expect(await redeem(h, who)).toEqual({ kind: "not_confirmed" });
+    await ageAttempt(h, credit.id);
+    fake(h).balanceAnswer = "made";
+    // The read finds nothing long after the request's time: closed, nothing sent.
+    expect(await h.ambaron.billing.reconcile()).toMatchObject({ asked: 0 });
+    expect(fake(h).balanceAsked).toHaveLength(1);
+    expect(await onlyCredit(h, who.customerId)).toMatchObject({
+      redeemStartedAt: null,
+      redeemedAt: null,
+      balanceAttempts: 1,
+    });
+    expect((await systemRun(h.ambaron.db, (tx) => readBuyerCredit(tx, who.customerId))).kind).toBe(
+      "open",
+    );
+    // The buyer presses again: a second attempt, recorded first, under a key of its own.
+    expect(await redeem(h, who)).toEqual({ kind: "credited", cents: quarterCents(h) });
     expect(fake(h).balanceAsked.map((asked) => asked.idempotencyKey)).toEqual([
       creditKey(credit.id),
-      creditKey(credit.id),
+      creditKey(credit.id, 2),
     ]);
-    expect(fake(h).balanceCredits).toHaveLength(1);
+    expect(creditKey(credit.id, 2)).toBe(`pass-credit-${credit.id}-2`);
     expect(await onlyCredit(h, who.customerId)).toMatchObject({
       redeemedAs: "balance",
+      balanceAttempts: 2,
       providerRef: fake(h).balanceCredits[0]?.id,
     });
+  });
+
+  it("never asks for a credit whose attempt was open when it lapsed and its pass was refunded", async () => {
+    const h = harness(database, { script });
+    const who = await payingBuyer(h);
+    // The credit as the review found it: an attempt started an hour ago and never answered, the
+    // credit lapsed since, and the pass refunded.
+    const credit = await systemRun(h.ambaron.db, async (tx) => {
+      await tx.delete(passCredits).where(eq(passCredits.passId, who.passId));
+      await tx
+        .update(passes)
+        .set({ status: "ended", endReason: "refunded", endedAt: sql`now()` })
+        .where(eq(passes.id, who.passId));
+      const [row] = await tx
+        .insert(passCredits)
+        .values({
+          customerId: who.customerId,
+          passId: who.passId,
+          grantedAt: sql`now() - interval '7 months'`,
+          lapsesAt: sql`now() - interval '1 month'`,
+          redeemStartedAt: sql`now() - interval '1 hour'`,
+          balanceAttempts: 1,
+        })
+        .returning({ id: passCredits.id });
+      return row;
+    });
+    if (!credit) {
+      throw new Error("no credit was stored");
+    }
+    // Being checked until read; the read finds nothing and closes it; nothing is ever sent.
+    expect((await systemRun(h.ambaron.db, (tx) => readBuyerCredit(tx, who.customerId))).kind).toBe(
+      "pending",
+    );
+    expect(await redeem(h, who)).toEqual({ kind: "not_reached" });
+    expect(fake(h).balanceFound).toEqual([credit.id]);
+    expect(await redeem(h, who)).toEqual({ kind: "none" });
+    expect(await h.ambaron.billing.reconcile()).toMatchObject({ asked: 0 });
+    expect(fake(h).balanceAsked).toEqual([]);
+    expect(fake(h).balanceCredits).toEqual([]);
+    // And the database refuses to start an attempt on it, whatever code asks.
+    await expect(
+      systemRun(h.ambaron.db, (tx) =>
+        tx
+          .update(passCredits)
+          .set({ redeemStartedAt: sql`now()`, balanceAttempts: 2 })
+          .where(eq(passCredits.id, credit.id)),
+      ),
+    ).rejects.toThrow();
   });
 
   it("refuses a buyer whose plan is set to end, asking nothing, and keeps the credit open", async () => {

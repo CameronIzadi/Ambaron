@@ -193,7 +193,7 @@ export function creditWaitsLine(date: string): string {
 
 /** While a free quarter for a buyer who pays is being put on their next payment. */
 export const CREDIT_PENDING_LINE =
-  "Your free quarter from the Buying Pass is being taken off your next payment.";
+  "Your free quarter from the Buying Pass is being checked. Once it is confirmed, it comes off your next bill.";
 
 /**
  * Over the four "Get" buttons for a buyer whose plan came with a Buying Pass and ends far enough off

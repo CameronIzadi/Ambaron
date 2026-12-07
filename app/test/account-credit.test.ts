@@ -131,7 +131,7 @@ describe("the free quarter's sentences", () => {
       `Your Buying Pass comes with a free quarter of ${planName("owner_small")}, yours to start until ${LAPSES_DATE}. Keep your plan to take it off your next payment, or start it here once your plan has ended.`,
     );
     expect(CREDIT_PENDING_LINE).toBe(
-      "Your free quarter from the Buying Pass is being taken off your next payment.",
+      "Your free quarter from the Buying Pass is being checked. Once it is confirmed, it comes off your next bill.",
     );
     expect(grantLine("March 1, 2027")).toBe(
       "Your free quarter from the Buying Pass, until March 1, 2027.",

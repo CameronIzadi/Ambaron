@@ -13,7 +13,12 @@ import { ensureCustomerConversation } from "../db/queries.js";
 import { customerScope } from "../db/scope.js";
 import type { Vault } from "../secrets/vault.js";
 import type { PlanSettings } from "./entitlements.js";
-import { type CreditRedeemed, redeemPassCredit } from "./pass-credit.js";
+import {
+  type CreditDeps,
+  type CreditRedeemed,
+  redeemPassCredit,
+  settlePassCredits,
+} from "./pass-credit.js";
 import {
   CARD_SETUP_ID,
   type CardSetupState,
@@ -308,6 +313,17 @@ export class Billing implements BillingEvents, Omit<PlanLinks, "accountLink">, P
     if (!payments) {
       return done;
     }
+    // First the free quarters whose balance credit is being checked: each is settled by reading
+    // the provider, never asked for again (src/billing/pass-credit.ts). A failure is logged and
+    // leaves the plans' asks below to run.
+    try {
+      await settlePassCredits(this.creditDeps(), { limit: RECONCILE_BATCH });
+    } catch (error) {
+      const kind = error instanceof Error ? error.constructor.name : typeof error;
+      console.error(
+        `billing: the free quarters being checked could not be read, and the next housekeeping reads them again (${/^\w{1,60}$/.test(kind) ? kind : "Error"})`,
+      );
+    }
     const due = await reconcileDue(this.deps.db, {
       provider: payments.name,
       now: this.deps.clock.now(),
@@ -507,14 +523,15 @@ export class Billing implements BillingEvents, Omit<PlanLinks, "accountLink">, P
    * scope's or session's, never a model's or a form's.
    */
   redeemCredit(customerId: string): Promise<CreditRedeemed> {
-    return redeemPassCredit(
-      {
-        db: this.deps.db,
-        payments: this.deps.payments,
-        cents: this.deps.settings.OWNER_SMALL_QUARTER_DOLLARS * 100,
-      },
-      customerId,
-    );
+    return redeemPassCredit(this.creditDeps(), customerId);
+  }
+
+  private creditDeps(): CreditDeps {
+    return {
+      db: this.deps.db,
+      payments: this.deps.payments,
+      cents: this.deps.settings.OWNER_SMALL_QUARTER_DOLLARS * 100,
+    };
   }
 
   /**
