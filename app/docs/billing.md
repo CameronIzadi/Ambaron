@@ -261,14 +261,14 @@ Offered only to a run the buyer's own text started. Neither is marked `acts`: ea
 
 The words below are those of the default settings and the placeholder plan names. The counts and the checks a day come from the settings, and the plan names from `PLAN_NAMES`. The list of every sentence new or changed on 2026-12-06 is `output/wording/step-1-A.md` (not committed).
 
-- Now on a paid plan: "Welcome to {plan name}! I now check more often." (`nowPaidText`). It names no count, and leaves the second sentence out when the paid plans check no more often than Free.
-- Back to free: "Your plan has ended, so you're on the free plan. I'm still watching your first search once a day. Any other searches are saved, and I'll pick them back up if you choose a plan again on your account page." (`backToFreeText`).
+- Now on a paid plan: "Welcome to {plan name}. Text me anytime about your vehicles, a quote, a repair or your car search." (`nowPaidText`). It names no count. Changed on 2026-12-07 from "I now check more often", which was the only change a plan made when Plus was a car search.
+- Back to free: "Your plan has ended, so you're on Free, which doesn't include texting." Then, written from what really happens (`backToFreeText`, with the counts `searchesAtFree` in `src/billing/store.ts` reads in the same transaction as the plan's change): when alerts can go by email (`BUYER_MAIL` on and an address the web account proved, `alertsByMail` in `BillingDeps`) and a search is still active, "Your first search keeps running once a day, with alerts by email." (or "Your first two searches keep running ..." past one); then, for the searches past Free's limit, "Your other search is saved for when you choose a plan again on your account page." (or "Your other searches are saved ..."), or, with no alert by email, "Your search is saved for when you choose a plan again on your account page." (or "Your searches are saved ..."); and nothing about searches when there are none. Changed on 2026-12-07 from a sentence that promised texted watching Free no longer gives.
 - Past the grace, free: "You've reached this month's messages. Your matches keep coming, and I can answer again when the month turns. Text STOP to stop the texts I send first." (`PAST_GRACE_FREE`)
 - Past the grace, a paying buyer: the same, with "To change or cancel your plan, text "manage plan"." before the STOP sentence (`PAST_GRACE_PAID`).
 - The account page's link, from `manage_plan` or the commands of rule 11: "You can change your card or cancel your plan on your account page. Sign in here: {{link}} The link works once and expires in 10 minutes." (`MANAGE_PLAN_TEXT`; the minutes are `LINK_LIFE_MINUTES`).
 - The chat's sign-in limits reached: "I can't send another sign-in link just yet. Use the newest one if it still works, or ask again later."
 - No provider customer on record, from `manage_plan`: "There's no paid plan on your account, so there's nothing to change or cancel."
-- The pass's free quarter, after the pass's end text: "Your Buying Pass also comes with a free quarter of {owner plan, fewer cars} for {your new car | the car you drive}. Start it on your account page any time until {date}."
+- The pass's 90 days of Plus, after the pass's end text: "Your Buying Pass also comes with 90 days of {owner plan, fewer cars} for {your new car | the car you drive}. Start them on your account page anytime until {date}." Buyers and the model read "90 days of Plus" (the days from `PASS_CREDIT_DAYS`), never "free quarter", which stays the code's name.
 
 ## Stored
 
