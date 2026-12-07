@@ -1,0 +1,13 @@
+{
+  "attribution": {
+    "commit": "",
+    "pr": "",
+    "sessionUrl": false
+  },
+  "env": {
+    "GIT_AUTHOR_NAME": "CameronIzadi",
+    "GIT_AUTHOR_EMAIL": "cameronmizadi@gmail.com",
+    "GIT_COMMITTER_NAME": "CameronIzadi",
+    "GIT_COMMITTER_EMAIL": "cameronmizadi@gmail.com"
+  }
+}
