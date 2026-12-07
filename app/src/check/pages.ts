@@ -121,7 +121,7 @@ export const EXAMPLE_WORDS = {
   label: "Example",
   headingCar: "A dealer quote, checked",
   headingRepair: "A repair estimate, checked",
-  about: "A made-up document, checked the same way as yours.",
+  about: "An example, checked the same way as yours.",
   own: "Check your own",
 } as const;
 
