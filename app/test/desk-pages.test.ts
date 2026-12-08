@@ -396,7 +396,9 @@ describe("the Desk page's quote sheet", () => {
     const buyer = await dealerBuyer(set.h, database);
     const path = `/desk/${deskToken(set.h.ambaron.vault, buyer.threadId)}`;
     const sent = await set.app.request(path, form({ ...FILLED, step: "send" }));
-    const capped = await set.app.request(path, form({ ...FILLED, step: "send" }));
+    // A different quote: the same one sent again stores nothing and uses none of the day's limit.
+    const other = { ...FILLED, fee_amount_1: "899", total: "31,594.10" };
+    const capped = await set.app.request(path, form({ ...other, step: "send" }));
     const closed = await set.app.request(`/desk/${buyer.threadId}.${"0".repeat(32)}`);
     expect([sent.status, capped.status, closed.status]).toEqual([200, 429, 404]);
     for (const response of [sent, capped, closed]) {

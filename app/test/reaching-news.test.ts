@@ -115,6 +115,9 @@ async function finishedCall(
 ): Promise<string> {
   const now = w.h.clock.now();
   const outcome = input.outcome === undefined ? null : input.outcome;
+  const status = input.status ?? "ended";
+  // A call that went to the provider was claimed first (voice_calls_claimed_check, migration 0079).
+  const wentToProvider = ["placing", "placed", "unknown", "ended"].includes(status);
   const [row] = await systemRun(database.db, (tx) =>
     tx
       .insert(voiceCalls)
@@ -126,7 +129,8 @@ async function finishedCall(
         partyRef: w.buyer.dealerId,
         threadId: w.buyer.threadId,
         phone: newNumber(),
-        status: input.status ?? "ended",
+        status,
+        claimedAt: wentToProvider ? now : null,
         refusal: input.refusal ?? null,
         brief: {},
         notBefore: new Date(now.getTime() - 3_600_000),
