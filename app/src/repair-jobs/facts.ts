@@ -5,7 +5,7 @@
 
 import { keptLabel } from "../check/normalize.js";
 import type { StoredCheck } from "../check/store.js";
-import { SHOP_JOB_MAX_CHARS } from "../voice/shop-caller.js";
+import { holdsContactDetails, SHOP_JOB_MAX_CHARS } from "../voice/shop-caller.js";
 
 /** The most lines a job keeps, in the order the estimate printed them. */
 export const JOB_LINES_MAX = 20;
@@ -40,7 +40,9 @@ function yearOf(value: string | null): number | null {
 /**
  * The facts of a job, or undefined when the check is not a repair estimate whose total was read
  * above zero: a job's guarantee is measured against that total, and with none there is nothing to
- * beat. A line whose words could carry a person's details (keptLabel) is left out.
+ * beat. A line whose words could carry a person's details (keptLabel), or that holds what would
+ * read out contact details to a shop (holdsContactDetails, the caller's own test: an email
+ * address, a link or a phone number), is left out: the job's lines are said to shops word for word.
  */
 export function jobFactsOf(check: StoredCheck): JobFacts | undefined {
   if (check.result.kind !== "repair") {
@@ -54,7 +56,7 @@ export function jobFactsOf(check: StoredCheck): JobFacts | undefined {
   const words: string[] = [];
   for (const line of [...reading.parts, ...reading.labour]) {
     const kept = keptLabel(read(line.description), JOB_LINE_MAX);
-    if (kept !== null && !words.includes(kept)) {
+    if (kept !== null && !holdsContactDetails(kept) && !words.includes(kept)) {
       words.push(kept);
     }
   }

@@ -296,6 +296,21 @@ describe("the job's words for the shops side", () => {
     expect(callJob([" ", ""])).toBeUndefined();
   });
 
+  it("leaves out an estimate line that would read contact details to a shop", async () => {
+    const h = joined();
+    const check = await saveCheck(h.ambaron.db, {
+      result: repairWithLines([
+        "Replace front brake pads",
+        "Call Dana at 305-555-0142 when done",
+        "Invoice to dana@example.com",
+        "See www.example-shop.com for warranty",
+      ]),
+      now: h.clock.now(),
+      settings: h.ambaron.config,
+    });
+    expect(jobsOf(h).factsOf(check)?.jobLines).toEqual(["Replace front brake pads"]);
+  });
+
   it("writes a shop's place from its town, its ZIP's state and its distance", () => {
     expect(placeWords("Miami", "33130", 4)).toBe("Miami, FL, 4 miles");
     expect(placeWords("Miami", "33130", 1)).toBe("Miami, FL, 1 mile");
