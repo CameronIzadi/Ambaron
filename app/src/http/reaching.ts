@@ -78,7 +78,14 @@ export function registerReachingWebhooks(app: Hono, router: Router, deps: Reachi
       "/webhooks/voice",
       bodyLimit({ maxSize: CALL_REPORT_MAX_BODY_BYTES, onError: (c) => c.json(refused, 400) }),
       async (c) => {
-        const rawBody = await c.req.text();
+        // The bytes as they came, as the Stripe, Linq and SNS routes read theirs (src/http/app.ts):
+        // a text decoding drops a byte-order mark and replaces a byte that is not UTF-8, so the
+        // signature would be checked over a body other than the one Retell signed.
+        const rawBody = new Uint8Array(await c.req.arrayBuffer());
+        if (rawBody.byteLength > CALL_REPORT_MAX_BODY_BYTES) {
+          // The check above trusts a Content-Length header when there is one.
+          return c.json(refused, 400);
+        }
         const report = await calls.inbound.read({
           rawBody,
           headers: c.req.raw.headers,

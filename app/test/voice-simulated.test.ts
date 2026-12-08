@@ -105,7 +105,7 @@ describe("SimulatedCalls", () => {
     await calls.drainSigned("key_made_up", async ({ rawBody, signature }) => {
       read.push(
         await reader.read({
-          rawBody,
+          rawBody: new TextEncoder().encode(rawBody),
           headers: new Headers({ "X-Retell-Signature": signature }),
           now: NOW,
         }),

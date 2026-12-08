@@ -24,6 +24,10 @@ function retellDigest(body: string, ms: number, key = KEY): string {
     .digest("hex");
 }
 
+function utf8(text: string): Uint8Array {
+  return new TextEncoder().encode(text);
+}
+
 function headers(signature: string | null): Headers {
   return new Headers(signature === null ? {} : { "X-Retell-Signature": signature });
 }
@@ -57,7 +61,11 @@ function body(event: string, call: Record<string, unknown> = {}): string {
 
 async function read(rawBody: string, signature: string | null = null, now = NOW) {
   const header = signature ?? signRetellBody(rawBody, KEY, now.getTime());
-  return new RetellReports({ apiKey: KEY }).read({ rawBody, headers: headers(header), now });
+  return new RetellReports({ apiKey: KEY }).read({
+    rawBody: utf8(rawBody),
+    headers: headers(header),
+    now,
+  });
 }
 
 describe("the signature", () => {
@@ -89,6 +97,48 @@ describe("the signature", () => {
     expect(await read(pretty, `v=${ms},d=${retellDigest(raw, ms)}`)).toBeUndefined();
   });
 
+  it("is checked over the bytes as they came, not over a decoding of them", async () => {
+    const reader = new RetellReports({ apiKey: KEY });
+    // A byte-order mark: a text decoding drops it, so a signature over the body without it would
+    // have passed. Over the bytes it does not, and nothing is read.
+    const withMark = new Uint8Array([0xef, 0xbb, 0xbf, ...utf8(raw)]);
+    expect(
+      await reader.read({
+        rawBody: withMark,
+        headers: headers(`v=${ms},d=${retellDigest(raw, ms)}`),
+        now: NOW,
+      }),
+    ).toBeUndefined();
+    // A byte that is not UTF-8, inside a string value: a decoding replaces it with U+FFFD, so a
+    // signature over the decoded text would have passed. Over the bytes it does not.
+    const at = raw.indexOf("agent_hangup");
+    const bad = new Uint8Array([...utf8(raw.slice(0, at)), 0xff, ...utf8(raw.slice(at))]);
+    const decoded = new TextDecoder().decode(bad);
+    expect(
+      await reader.read({
+        rawBody: bad,
+        headers: headers(`v=${ms},d=${retellDigest(decoded, ms)}`),
+        now: NOW,
+      }),
+    ).toBeUndefined();
+    // Signed over its own bytes, a body with a mark passes the signature and is then not JSON.
+    expect(
+      await reader.read({
+        rawBody: withMark,
+        headers: headers(signRetellBody(withMark, KEY, ms)),
+        now: NOW,
+      }),
+    ).toBeUndefined();
+    expect(
+      verifyRetellSignature({
+        rawBody: withMark,
+        header: signRetellBody(withMark, KEY, ms),
+        apiKey: KEY,
+        now: NOW,
+      }),
+    ).toBe(true);
+  });
+
   const refused: [string, string | null][] = [
     ["missing", null],
     ["signed with another key", `v=${ms},d=${retellDigest(raw, ms, "another_key")}`],
@@ -111,7 +161,7 @@ describe("the signature", () => {
   for (const [name, header] of refused) {
     it(`${name} is refused, and nothing is read`, async () => {
       const report = await new RetellReports({ apiKey: KEY }).read({
-        rawBody: raw,
+        rawBody: utf8(raw),
         headers: headers(header),
         now: NOW,
       });

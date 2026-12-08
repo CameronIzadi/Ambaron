@@ -98,14 +98,29 @@ export const RETELL_REASONS: Readonly<
 };
 
 /** The header Retell sends for a body: for the simulator and for route tests. */
-export function signRetellBody(rawBody: string, apiKey: string, timestampMs: number): string {
-  const digest = createHmac("sha256", apiKey).update(`${rawBody}${timestampMs}`, "utf8").digest();
-  return `v=${timestampMs},d=${digest.toString("hex")}`;
+export function signRetellBody(
+  rawBody: Uint8Array | string,
+  apiKey: string,
+  timestampMs: number,
+): string {
+  return `v=${timestampMs},d=${retellDigest(rawBody, apiKey, timestampMs).toString("hex")}`;
+}
+
+/**
+ * HMAC-SHA256 keyed by the API key over the body's bytes and then the timestamp's digits. Retell's
+ * SDK hashes the body as a string followed by the digits, in UTF-8, which is the same bytes for any
+ * body that is UTF-8; over the bytes as received, a body the route would have had to decode (a
+ * byte-order mark, a byte that is not UTF-8) is checked as it came, not as a decoding changed it.
+ * A string is taken as its UTF-8 bytes, for the simulator and the tests.
+ */
+function retellDigest(rawBody: Uint8Array | string, apiKey: string, timestampMs: number): Buffer {
+  const bytes = typeof rawBody === "string" ? Buffer.from(rawBody, "utf8") : rawBody;
+  return createHmac("sha256", apiKey).update(bytes).update(String(timestampMs), "utf8").digest();
 }
 
 /** Whether the header signs this body with this key, inside the window of `now`. */
 export function verifyRetellSignature(input: {
-  rawBody: string;
+  rawBody: Uint8Array | string;
   header: string | null;
   apiKey: string;
   now: Date;
@@ -123,9 +138,7 @@ export function verifyRetellSignature(input: {
     return false;
   }
   // As the SDK: the body, then the timestamp as the number's decimal digits.
-  const expected = createHmac("sha256", input.apiKey)
-    .update(`${input.rawBody}${sentAt}`, "utf8")
-    .digest();
+  const expected = retellDigest(input.rawBody, input.apiKey, sentAt);
   const given = Buffer.from(match[2], "hex");
   return given.length === expected.length && timingSafeEqual(given, expected);
 }
@@ -135,7 +148,7 @@ export class RetellReports implements CallReportInbound {
   constructor(private readonly options: { apiKey: string }) {}
 
   async read(input: {
-    rawBody: string;
+    rawBody: Uint8Array;
     headers: Headers;
     now: Date;
   }): Promise<CallReport | undefined> {
@@ -150,7 +163,9 @@ export class RetellReports implements CallReportInbound {
     }
     let payload: unknown;
     try {
-      payload = JSON.parse(input.rawBody);
+      // Decoded only once the signature passed, as the Stripe and Linq routes decode theirs: a
+      // byte-order mark is kept, so such a body is not JSON and is refused.
+      payload = JSON.parse(Buffer.from(input.rawBody).toString("utf8"));
     } catch {
       return undefined;
     }

@@ -114,6 +114,13 @@ export interface CallPlacer {
 
 /** Reads a report from the provider: its signature over the raw bytes first, then its body. */
 export interface CallReportInbound {
-  /** Undefined when the signature, the time or the shape is wrong: nothing of the body is kept. */
-  read(input: { rawBody: string; headers: Headers; now: Date }): Promise<CallReport | undefined>;
+  /**
+   * Undefined when the signature, the time or the shape is wrong: nothing of the body is kept.
+   * `rawBody` is the bytes as they came: the signature is checked over them, never a decoding.
+   */
+  read(input: {
+    rawBody: Uint8Array;
+    headers: Headers;
+    now: Date;
+  }): Promise<CallReport | undefined>;
 }
