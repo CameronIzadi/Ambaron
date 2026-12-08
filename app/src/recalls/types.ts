@@ -139,3 +139,29 @@ export type RecallResult =
       status?: number | undefined;
       code: RecallCode;
     };
+
+/**
+ * One counted campaign, from the same four fields and nothing else: the campaign number, the
+ * report date and the two advisory flags. Like the counts, it is a campaign listed for a model
+ * year, make and model, never one open on a given car.
+ */
+export interface RecallCampaign {
+  /** The campaign number, of the strict form 19V865000. */
+  campaign: string;
+  /** The report date as YYYY-MM-DD, or null when no record of it carried one in strict form. */
+  reportedOn: string | null;
+  /**
+   * Whether any of the campaign's records carries a "do not drive" or "park outside" advisory.
+   * False is not evidence that it has none (see RecallFacts.parkWarning).
+   */
+  parkWarning: boolean;
+}
+
+/**
+ * What lookUpCampaigns gives: the same three outcomes as RecallResult, with the list of counted
+ * campaigns beside a `listed` answer, newest report first. The list holds exactly the
+ * campaigns `facts.campaigns` counts.
+ */
+export type RecallCampaignsResult =
+  | (Extract<RecallResult, { outcome: "listed" }> & { list: RecallCampaign[] })
+  | Extract<RecallResult, { outcome: "not_matched" | "not_asked" }>;

@@ -1128,3 +1128,70 @@ html {
     background: CanvasText;
   }
 }
+
+/* Step 4: owner agent. The Vehicles view's covered vehicles (src/owner-agent/pages.ts): one row a
+   vehicle with its mark, and in the form a checkbox a vehicle. */
+.kt-account__covers {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+.kt-account__covered {
+  display: inline-block;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-deep);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+.kt-account__covered--not {
+  background: var(--bg-2);
+  color: var(--ink-3);
+}
+.kt-account__choices {
+  display: grid;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.kt-account__choices > legend {
+  margin-bottom: 8px;
+  padding: 0;
+}
+.kt-account__choose {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 14px;
+  min-height: 56px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+  cursor: pointer;
+}
+.kt-account__choose > input[type="checkbox"] {
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+@media (max-width: 480px) {
+  .kt-account__choose {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .kt-account__choose > .kt-account__covered {
+    grid-column: 2;
+    justify-self: start;
+  }
+}
+@media (forced-colors: active) {
+  .kt-account__covered {
+    border: 1px solid CanvasText;
+  }
+}
+/* End of step 4: owner agent. */

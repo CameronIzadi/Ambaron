@@ -1,6 +1,8 @@
 import { z } from "zod";
 import type { DealerAskMove } from "../dealers/negotiation-wording.js";
 import { DEALER_REPLY_KINDS } from "../dealers/reply-wording.js";
+// Step 4: owner alerts.
+import { VEHICLE_MAIL_KINDS, VehicleMailFacts } from "../owner-alerts/payload.js";
 
 /** A text to the customer. The body may hold {{secret:name}} placeholders, filled at send time. */
 export const MessagePayload = z.object({
@@ -74,12 +76,15 @@ export const MessagePayload = z.object({
    */
   confirmsOptOut: z.boolean().optional(),
   /**
-   * Set for a text that only a plan with this feature may receive: today a side-by-side
-   * comparison (docs/listings.md, "The side-by-side comparison"). The outbox reads the buyer's
-   * plan again in the step that resolves the text, before the provider is reached, and a text
-   * whose feature the plan no longer has is a definite failure, never sent.
+   * Set for a text that only a plan with this feature may receive: a side-by-side comparison
+   * (docs/listings.md, "The side-by-side comparison"), or an unasked text that only a customer
+   * who may be texted may receive ("texting": an alert about a saved vehicle,
+   * docs/owner-alerts.md, since texting is for members and a plan can end between recording and
+   * sending). The outbox reads the buyer's plan again in the step that resolves the text, before
+   * the provider is reached, and a text whose feature the plan no longer has is a definite
+   * failure, never sent.
    */
-  needs: z.enum(["comparisons"]).optional(),
+  needs: z.enum(["comparisons", "texting"]).optional(),
   /**
    * Set on the one text start_buying_pass records for an event: what code decided about the
    * buyer's ask for the Buying Pass (docs/pass.md, "One decision an event"). A second call or a
@@ -150,6 +155,13 @@ export const MessagePayload = z.object({
    * `replaced`. A text that fails or cannot be confirmed leaves the search pending.
    */
   readBack: z.object({ search: z.uuid(), replaces: z.uuid().optional() }).optional(),
+  /**
+   * Step 4: the repair shops a search of the customer's found (docs/shops.md, "The cards"), named
+   * by the search alone. At send time the outbox reads the search's shops in the customer's own
+   * scope, draws each one's card and sends it as a picture with its link under it, the body's
+   * words first and the one closing question last. Never set with `cars`.
+   */
+  shopCards: z.object({ searchId: z.uuid() }).optional(),
 });
 export type MessagePayload = z.infer<typeof MessagePayload>;
 
@@ -198,6 +210,23 @@ export type PaymentPayload = z.infer<typeof PaymentPayload>;
  * the two cases code refunds, and nothing else: no amount and no payment id. When the outbox
  * sends it, code reads the pass's stored payment and refunds that payment in full.
  */
+// --- Step 4: the one-off repair job (docs/repair-job.md). ---
+
+/** What a repair job's emails tell of: each is one change of the job, emailed once. */
+export const REPAIR_JOB_MAIL_EVENTS = [
+  "paid",
+  "saving_found",
+  "no_saving",
+  "cancelled",
+  "not_started",
+  "refunded_at_provider",
+] as const;
+export type RepairJobMailEvent = (typeof REPAIR_JOB_MAIL_EVENTS)[number];
+
+/** A repair job's refund names its job and nothing else; the refunder reads the rest. */
+export const RepairJobRefundPayload = z.strictObject({ jobId: z.uuid() });
+export type RepairJobRefundPayload = z.infer<typeof RepairJobRefundPayload>;
+
 export const RefundPayload = z.strictObject({
   passId: z.uuid(),
   case: z.enum(["cancel_before_outreach", "our_failure"]),
@@ -338,7 +367,15 @@ export const MAIL_CARS_MAX = 5;
  * time; nothing of a link is stored.
  */
 export const MailPayload = z.strictObject({
-  kind: z.enum(["alert", "first", "paused", "credit_reminder"]),
+  // Step 4: owner alerts: the kinds about a saved vehicle (docs/owner-alerts.md).
+  kind: z.enum([
+    "alert",
+    "first",
+    "paused",
+    "credit_reminder",
+    ...VEHICLE_MAIL_KINDS,
+    "repair_job",
+  ]),
   /** The search the email is about; none for the credit reminder. */
   searchId: z.uuid().optional(),
   /**
@@ -362,5 +399,10 @@ export const MailPayload = z.strictObject({
   unasked: z.boolean().optional(),
   /** For the reminder: the credit it is about and the day the credit lapses. */
   credit: z.strictObject({ id: z.uuid(), lapsesAt: z.iso.datetime() }).optional(),
+  // Step 4: owner alerts.
+  /** For an email about a saved vehicle: the vehicle and code's lines (src/owner-alerts/payload.ts). */
+  vehicle: VehicleMailFacts.optional(),
+  /** Step 4: for a repair job's email, the job it is about and what changed (docs/repair-job.md). */
+  repairJob: z.strictObject({ id: z.uuid(), event: z.enum(REPAIR_JOB_MAIL_EVENTS) }).optional(),
 });
 export type MailPayload = z.infer<typeof MailPayload>;

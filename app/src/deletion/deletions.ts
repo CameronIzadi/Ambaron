@@ -29,6 +29,9 @@ import {
 } from "../db/schema.js";
 import { customerScope, systemRun } from "../db/scope.js";
 import { tellOwner } from "../owner/tell.js";
+// Step 4: the repair job's own test, asked beside the pass's, and its open checkout closed first.
+import { closeOfferedJob } from "../repair-jobs/offered.js";
+import { hasOpenJob } from "../repair-jobs/open.js";
 import type { Vault } from "../secrets/vault.js";
 import { CLOSING_NOT_RUN, lastTextKey, standingOf } from "./closing.js";
 import { closeDoor, hasPassRows } from "./door.js";
@@ -45,14 +48,14 @@ export type DeletionAnswer =
   /** The door is closed, and housekeeping finishes the job from the step it waits at. */
   | { status: "started"; deletionId: string; waitingOn: WaitingStep }
   /** The buyer has a row in a Buying Pass table: nothing was changed. */
-  | { status: "refused"; reason: "has_pass_rows" }
+  | { status: "refused"; reason: "has_pass_rows" | "has_repair_job" }
   /** No such buyer, or one already deleted. */
   | { status: "not_found" };
 
 /** What `check` answers, for the page before its button. Read only. */
 export type DeletionCheck =
   | { allowed: true; plan: Plan }
-  | { allowed: false; reason: "has_pass_rows" | "not_found" };
+  | { allowed: false; reason: "has_pass_rows" | "has_repair_job" | "not_found" };
 
 export interface DeletionsDeps {
   db: Db;
@@ -94,6 +97,17 @@ export class Deletions {
     if (!UUID.test(customerId)) {
       return { status: "not_found" };
     }
+    // Step 4: a repair job's checkout still open at Stripe is expired and its job ended first, so
+    // nothing can be paid after the rows are gone; one that cannot be closed so holds the door.
+    await closeOfferedJob(
+      {
+        db: this.deps.db,
+        outbox: this.deps.outbox,
+        payments: this.deps.payments,
+        clock: this.deps.clock,
+      },
+      customerId,
+    ).catch(() => this.log("deletion: a repair job's open checkout could not be closed"));
     const door = await systemRun(this.deps.db, (tx) =>
       closeDoor(tx, { customerId, now: this.deps.clock.now(), vault: this.deps.vault }),
     );
@@ -101,7 +115,7 @@ export class Deletions {
       return { status: "not_found" };
     }
     if (door.kind === "refused") {
-      return { status: "refused", reason: "has_pass_rows" };
+      return { status: "refused", reason: door.reason };
     }
     const deletionId = door.deletionId;
     try {
@@ -135,6 +149,11 @@ export class Deletions {
       }
       if (await hasPassRows(tx, customerId)) {
         return { allowed: false, reason: "has_pass_rows" };
+      }
+      // Step 4: a repair job whose money is not settled (docs/repair-job.md, "Deletion"). An
+      // offered job is closed by the button itself, so it does not keep the button away.
+      if (await hasOpenJob(tx, customerId, { offered: false })) {
+        return { allowed: false, reason: "has_repair_job" };
       }
       const [buyer] = await tx
         .select({ plan: customers.plan })

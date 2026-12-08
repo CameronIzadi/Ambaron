@@ -17,6 +17,8 @@ import {
   events,
   turnedAway,
 } from "../db/schema.js";
+// Step 4: a repair job whose money is not settled holds the rows as it holds the door.
+import { hasOpenJob } from "../repair-jobs/open.js";
 import { hasPassRows } from "./door.js";
 
 /** One table of the buyer's, how its rows are found, and what is done with them. */
@@ -46,8 +48,30 @@ export const DELETION_ORDER: readonly DeletionEntry[] = [
   { table: "listings", found: "customer_id", does: "delete" },
   // In one statement: a replaced search points at another, and the key is checked at its end.
   { table: "searches", found: "customer_id", does: "delete" },
+  // Step 4: owner alerts. The alerts about the saved vehicles (docs/owner-alerts.md), before the
+  // vehicles they point at, and the customer's choices for them. None names anything but the buyer.
+  { table: "vehicle_recall_campaigns", found: "customer_id", does: "delete" },
+  { table: "vehicle_watch", found: "customer_id", does: "delete" },
+  { table: "vehicle_renewals", found: "customer_id", does: "delete" },
+  { table: "vehicle_alert_prefs", found: "customer_id", does: "delete" },
+  // Step 4: owner agent. The vehicles the owner chose for their plan to cover, before the
+  // vehicles; the owner's own estimates and the savings counted, before the shop searches they
+  // name (docs/owner-agent.md). None names anything but the buyer.
+  { table: "covered_cars", found: "customer_id", does: "delete" },
+  { table: "shop_estimates", found: "customer_id", does: "delete" },
+  { table: "owner_savings", found: "customer_id", does: "delete" },
   // The cars the household keeps (docs/vehicles.md), which name nothing but the buyer.
   { table: "household_cars", found: "customer_id", does: "delete" },
+  // Step 4: a repair job's call outcomes, then its jobs (docs/repair-job.md). The door refuses
+  // while a job's money is not settled, so what goes here owes nothing.
+  { table: "repair_job_outcomes", found: "customer_id", does: "delete" },
+  { table: "repair_jobs", found: "customer_id", does: "delete" },
+  // Step 4: the customer's searches for repair shops, the questions that asked to approve calls
+  // and the calls (docs/shops.md). Before actions, which the questions and calls point at. The
+  // shared shop list keeps the shops and what calls came to, which names no customer.
+  { table: "shop_calls", found: "customer_id", does: "delete" },
+  { table: "shop_call_asks", found: "customer_id", does: "delete" },
+  { table: "shop_searches", found: "customer_id", does: "delete" },
   // The voice engine's calls (docs/voice.md). A call to a dealer names a pass's thread, whose
   // buyer the door refuses; a call to a shop names nothing but the buyer. The buyer's YES that a
   // call waited for (reach_asks) cascades with it.
@@ -98,6 +122,11 @@ export async function deleteRows(
     .where(eq(customers.id, customerId))
     .for("update");
   if (await hasPassRows(tx, customerId)) {
+    return "pass_rows";
+  }
+  // Step 4: a job paid after the door closed (its checkout was still open) is not deleted: the
+  // deletion waits, and its hour's fault tells the owner (docs/repair-job.md, "Deletion").
+  if (await hasOpenJob(tx, customerId)) {
     return "pass_rows";
   }
   // What holds something of the buyer's without their id is found from these first.

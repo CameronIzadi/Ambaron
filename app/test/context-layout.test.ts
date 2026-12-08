@@ -5,6 +5,7 @@ import {
   MAX_SEARCHES,
   MESSAGE_BLOCK,
   MIN_MESSAGES,
+  OWNER_WORK_NOT_INCLUDED,
   STATE_NOTE_HEAD,
   windowStart,
 } from "../src/agent/context.js";
@@ -528,6 +529,8 @@ describe("the buyer's plan in the note", () => {
       checks_a_day: 1,
       check_times: ["09:00"],
       texts_a_month: 150,
+      // The member's car work, in code's words, so the model says it comes with a paid plan.
+      not_included: [...OWNER_WORK_NOT_INCLUDED],
     });
     const keys = Object.keys(free);
     expect(keys.indexOf("buyer_plan")).toBe(keys.indexOf("buyer_card") + 1);

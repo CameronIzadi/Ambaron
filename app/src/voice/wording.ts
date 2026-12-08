@@ -11,6 +11,7 @@
 // personal details left out). A call for a Buying Pass names no buyer at all. Every sentence is in
 // one voice: the assistant is "I".
 
+import { makeLabel } from "../vehicles/cars.js";
 import type { CallBrief } from "./provider.js";
 
 /** The car a call is about, as stored: never anything a model wrote. */
@@ -23,7 +24,7 @@ export interface CallCar {
 
 /** "a 2019 Honda Civic EX": a model year is said "twenty nineteen", so it always takes "a". */
 export function carWords(car: CallCar): string {
-  return `a ${[car.year, car.make, car.model, car.trim].filter(Boolean).join(" ")}`;
+  return `a ${[car.year, makeLabel(car.make), car.model, car.trim].filter(Boolean).join(" ")}`;
 }
 
 /**
@@ -55,7 +56,7 @@ export function shopCallWords(input: {
     ...(input.mileage === null
       ? []
       : [`It has about ${input.mileage.toLocaleString("en-US")} miles.`]),
-    `The work is: ${input.job}.`,
+    `The work is: ${input.job}${/[.!?]$/u.test(input.job) ? "" : "."}`,
   ];
   switch (input.purpose) {
     case "quote":
@@ -69,7 +70,9 @@ export function shopCallWords(input: {
       };
     case "book":
       return {
-        purpose: `I'm calling to schedule ${input.job} for ${car}.`,
+        // Step 4: the job, with the owner's preferred time when they named one (jobWithTime in
+        // src/shops/wording.ts), is said once, in mayShare's "The work is:" line.
+        purpose: `I'm calling to schedule service for ${car}.`,
         mayShare,
         questions: [
           "What's your earliest opening for this work?",

@@ -79,6 +79,8 @@ export type ActionKind =
   | "refund.make"
   | "outreach.start"
   | "mail.send"
+  // Step 4: a one-off repair job's refund, in full (docs/repair-job.md). Only the owner records one.
+  | "refund.repair_job"
   | "dealer_text.send";
 export type ActionStatus =
   | "awaiting_approval"

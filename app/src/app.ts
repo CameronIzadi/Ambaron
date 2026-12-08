@@ -58,6 +58,8 @@ import { type LinqHealthReading, LinqMessaging } from "./channels/linq.js";
 import type { Adapters, PictureSource } from "./channels/types.js";
 import { codeExaminer } from "./check/examine.js";
 import { LinkReader } from "./check/intake.js";
+// Step 4: owner agent.
+import { CHECK_PATH } from "./check/pages.js";
 import type { DocumentReader } from "./check/reader.js";
 import { OpenAIDocumentReader } from "./check/reader-openai.js";
 import { CheckService } from "./check/service.js";
@@ -76,7 +78,7 @@ import {
 } from "./config.js";
 import { type Clock, systemClock } from "./core/clock.js";
 import { tellProgress } from "./core/progress.js";
-import { createDatabase, type Database, type Db } from "./db/client.js";
+import { createDatabase, type Database, type Db, type Tx } from "./db/client.js";
 import { customerScope } from "./db/scope.js";
 import { DealerRuns } from "./dealers/dealer-runs.js";
 import { deskUrl } from "./dealers/desk-link.js";
@@ -127,6 +129,15 @@ import type { OwnerMail } from "./owner/mail.js";
 import { sendOwnerFaults } from "./owner/send.js";
 import { SesOwnerMail } from "./owner/ses-mail.js";
 import { tellOwnerNow } from "./owner/tell.js";
+// Step 4: owner agent: the vehicles a plan covers, and the savings a booking counts.
+import { isCarCovered } from "./owner-agent/coverage.js";
+import { recordSavingOnBooking } from "./owner-agent/savings.js";
+import { accountCoverage } from "./owner-agent/web.js";
+// Step 4: owner alerts: recalls, renewals and prices of the vehicles owners saved.
+import { readVehicleStopToken } from "./owner-alerts/mail.js";
+import { OwnerAlerts, stopVehicleMail } from "./owner-alerts/owner.js";
+import { accountVehicleAlerts } from "./owner-alerts/web.js";
+// End of step 4: owner alerts.
 import { ReachAsks } from "./reaching/asks.js";
 import type { DealerTextDoor } from "./reaching/door.js";
 import { StandInDealerTexts } from "./reaching/fake.js";
@@ -141,10 +152,35 @@ import { RecallDesk } from "./recalls/desk.js";
 import { FakeRecalls } from "./recalls/fake.js";
 import { NhtsaRecalls } from "./recalls/nhtsa.js";
 import type { RecallProvider } from "./recalls/types.js";
+// Step 4: the repair job (docs/repair-job.md).
+import { RepairJobRefunder } from "./repair-jobs/refunds.js";
+import { RepairJobs } from "./repair-jobs/service.js";
+import {
+  REPAIR_JOB_ORIGIN,
+  repairJobShopHook,
+  ShopsRepairJobWork,
+} from "./repair-jobs/shops-work.js";
+import { JOB_WORDS } from "./repair-jobs/wording.js";
+import { type RepairJobWork, StandInRepairJobWork } from "./repair-jobs/work.js";
 import { type CheckPass, type PaceClock, RequestPace, SearchCheck } from "./searches/check.js";
 import { registerSearchCommands } from "./searches/commands.js";
 import { WebSearches } from "./searches/web.js";
 import { Vault } from "./secrets/vault.js";
+import { shopCallGate } from "./shops/call-gate.js";
+import {
+  FakeShopCaller,
+  NoShopCaller,
+  type ShopCaller,
+  type ShopCallResults,
+} from "./shops/caller.js";
+import { renderShopCard } from "./shops/card-render.js";
+import { ShopCallResultsService } from "./shops/results.js";
+import { FakeShopSearcher } from "./shops/searcher-fake.js";
+import { OpenAIShopSearcher } from "./shops/searcher-openai.js";
+import { type ShopCallHook, ShopService, type ShopServiceDeps } from "./shops/service.js";
+import { OwnShopSiteReader, type ShopSiteReader } from "./shops/site-check.js";
+import { shopNameOf } from "./shops/store.js";
+import type { ShopSearcher } from "./shops/types.js";
 import { strictTransportHeader } from "./site/policy.js";
 import { TimerHandlers } from "./timers/handlers.js";
 import { pacingSettingsFrom } from "./timers/pacing.js";
@@ -159,6 +195,7 @@ import { VoiceEngine } from "./voice/engine.js";
 import type { CallPlacer, LineLookup } from "./voice/provider.js";
 import { RetellCalls } from "./voice/retell.js";
 import { RetellReports } from "./voice/retell-inbound.js";
+import { shopResultsDelivery, VoiceShopCaller } from "./voice/shop-caller.js";
 import { SimulatedCalls } from "./voice/simulated.js";
 import { StandInLineLookup } from "./voice/stand-in-lookup.js";
 import { TelnyxLineLookup } from "./voice/telnyx-lookup.js";
@@ -168,6 +205,13 @@ import { Ticker } from "./workflows/ticker.js";
 
 /** Parts a test or a script may swap in. Anything left out gets its default. */
 export interface Overrides {
+  // Step 4: shops (docs/shops.md). Tests pass their own search, site reader, caller, hooks for
+  // other parts' calls and coverage seam; left out, the settings choose.
+  shopSearcher?: ShopSearcher;
+  shopSiteReader?: ShopSiteReader;
+  shopCaller?: ShopCaller;
+  shopHooks?: Record<string, ShopCallHook>;
+  coveredCar?: (tx: Tx, customerId: string, carId: string) => Promise<boolean>;
   database?: Database;
   model?: ModelClient;
   adapters?: Adapters;
@@ -273,6 +317,11 @@ export interface Overrides {
    * visitor sees it. A connected line's own number comes first, and src/server.ts passes none.
    */
   lineNumber?: string;
+  /**
+   * Step 4: the shops side of a repair job (src/repair-jobs/work.ts), in place of the stand-in.
+   * Without it, REPAIR_JOB=on uses the shops service (src/repair-jobs/shops-work.ts).
+   */
+  repairJobWork?: RepairJobWork;
 }
 
 /** How often the background work runs. Left out, the pool's POLL_EVERY_MS and HOUSEKEEPING_EVERY_MS. */
@@ -403,6 +452,12 @@ export interface Ambaron {
   fakeVins: FakeVinDecoder | undefined;
   /** The cars a household keeps (docs/vehicles.md): the page's and a payer's tools' one way in. */
   cars: Cars;
+  /**
+   * Step 4: repair shops and calls to them (docs/shops.md), when SHOPS is not off: the service the
+   * tools, the gate and the repair job reach, and the ShopCallResults step 3's caller reports to.
+   */
+  shops: ShopService | undefined;
+  shopResults: ShopCallResults | undefined;
   /** The in-process queue, when one is in use. */
   inlineQueue: InlineQueue | undefined;
   /** The server's worker pool, when it is built with `background`. */
@@ -470,6 +525,11 @@ export interface Ambaron {
   recordChatHealth: (reading: LinqHealthReading) => Promise<ChatHealthRecorded>;
   /** The check of buyers' searches, by itself. For tests. */
   searchCheck: SearchCheck;
+  /**
+   * Step 4: the repair job (docs/repair-job.md), undefined while REPAIR_JOB is off. The shops side
+   * reports through recordJobOutcome and callsDone.
+   */
+  repairJobs: RepairJobs | undefined;
   /**
    * Starts the background work, when the app was built with `background`: the pool's poll and
    * housekeeping, a pass of each at once and then on their schedules. A second call does
@@ -666,6 +726,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       // The owner plan's four prices, or none (checkPlanSettings in src/config.ts).
       planPrices: planPricesFrom(config),
       pricePass: config.STRIPE_PRICE_PASS,
+      // Step 4: the repair job's one price (docs/repair-job.md).
+      priceRepairJob: config.STRIPE_PRICE_REPAIR_JOB,
       returnUrl: config.PUBLIC_BASE_URL,
       ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
     });
@@ -796,6 +858,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       payments,
       marginMinutes: config.PASS_REFUND_REPLAY_MARGIN_MINUTES,
     }),
+    // Step 4: a repair job's refund, read from the job's own payment (docs/repair-job.md).
+    repairJobRefunds: new RepairJobRefunder({ db, clock, payments }),
     // Waits on counsel: off unless set, and nothing turns it on (docs/pass.md, rule 14).
     moneyNoticesAfterStop: config.PASS_NOTICES_AFTER_STOP === "on",
     // Pacing holds a notice about money as it holds dealers' news: the one function decides both.
@@ -819,6 +883,9 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       });
     },
     shippingFromMiles: config.SHIPPING_FROM_MILES,
+    // Step 4: shops. A text of repair shops draws each shop's card at send time from the stored
+    // rows (docs/shops.md, "The cards"); with SHOPS off no such text is ever recorded.
+    ...(config.SHOPS !== "off" ? { shopCardPicture: renderShopCard } : {}),
     // Email to customers, through the buyer mail sender (docs/alerts.md, "Alerts by email").
     customerMail: buyerMail && {
       mail: buyerMail,
@@ -848,6 +915,98 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       updatedAt: reading.updatedAt,
       now: clock.now(),
     });
+  // The voice engine (docs/voice.md): every call to a shop or a dealer. With VOICE or LINE_LOOKUP
+  // off it records each call as refused "not_configured" and places none.
+  const fakeCalls =
+    !overrides.adapters && config.VOICE === "stand-in"
+      ? new SimulatedCalls({ now: () => clock.now() })
+      : undefined;
+  const callPlacer: CallPlacer | undefined =
+    config.VOICE === "retell" &&
+    config.RETELL_API_KEY !== undefined &&
+    config.RETELL_AGENT_ID !== undefined &&
+    config.RETELL_FROM_NUMBER !== undefined
+      ? new RetellCalls({
+          apiKey: config.RETELL_API_KEY,
+          agentId: config.RETELL_AGENT_ID,
+          fromNumber: config.RETELL_FROM_NUMBER,
+        })
+      : fakeCalls;
+  const fakeLineLookup =
+    !overrides.adapters && config.LINE_LOOKUP === "stand-in" ? new StandInLineLookup() : undefined;
+  const lineLookup: LineLookup | undefined =
+    config.LINE_LOOKUP === "telnyx" && config.TELNYX_API_KEY !== undefined
+      ? new TelnyxLineLookup({ apiKey: config.TELNYX_API_KEY })
+      : fakeLineLookup;
+  let dealerCalls: DealerCalls | undefined;
+  const voiceEngine = new VoiceEngine({
+    db,
+    clock,
+    placer: callPlacer,
+    lookup: lineLookup,
+    settings: {
+      callVoip: config.VOICE_CALL_VOIP === "on",
+      perBusinessPerDay: config.VOICE_CALLS_PER_BUSINESS_PER_DAY,
+      unreachedPerBusinessPerDay: config.VOICE_UNREACHED_PER_BUSINESS_PER_DAY,
+      perCustomerPerDay: config.VOICE_CALLS_PER_CUSTOMER_PER_DAY,
+      dailySpendCents: config.VOICE_DAILY_SPEND_CENTS,
+      maxCallSeconds: config.VOICE_MAX_CALL_SECONDS,
+      startHour: config.VOICE_CALL_START_HOUR,
+      endHour: config.VOICE_CALL_END_HOUR,
+      lineFreshHours: config.VOICE_LINE_LOOKUP_FRESH_HOURS,
+      centsPerMinuteCeiling: config.VOICE_CENTS_PER_MINUTE_CEILING,
+    },
+    // A pass's call is asked again at the buyer's YES and at its claim (docs/voice.md).
+    dealerCallStands: dealerCallStands(dealerOutreach),
+    // A dealer's call goes to the buyer as news. A shop's goes to step 4's results through the
+    // shop-call port (src/voice/shop-caller.ts), once the shops service below is built.
+    deliver: async (call, outcome) => {
+      if (call.partyKind === "dealer") {
+        await dealerCalls?.deliver(call, outcome);
+      } else if (shopResults) {
+        await shopResultsDelivery(shopResults)(call, outcome);
+      }
+    },
+  });
+  // The shop-call port's caller: the voice engine, when it can place calls and a business can be
+  // given a number to call back on. Otherwise SHOPS_CALLER's stand-in or none, as before.
+  const voiceShopCaller =
+    voiceEngine.on && config.VOICE_CALLBACK_NUMBER !== undefined
+      ? new VoiceShopCaller({
+          engine: voiceEngine,
+          shopNameOf: (shopId) => shopNameOf(db, shopId),
+          callbackNumber: config.VOICE_CALLBACK_NUMBER,
+        })
+      : undefined;
+  // Step 4: shops (docs/shops.md). Built only when SHOPS is on: the search, the site reader, the
+  // caller (the voice engine above when it is on; otherwise none, or the stand-in), and the
+  // service the tools, the gate and the repair job reach. Members only, by mayTextFor's rule.
+  const shops: ShopService | undefined =
+    config.SHOPS === "off"
+      ? undefined
+      : shopServiceFrom(config, overrides, voiceShopCaller, {
+          db,
+          outbox,
+          clock,
+          // mayTextFor's own rule, read in the caller's transaction; a test's answer in its place.
+          mayUse: overrides.mayTextFor
+            ? (_tx, customerId) => overrides.mayTextFor?.(customerId) ?? Promise.resolve(false)
+            : (tx, customerId) => textingIn(tx, customerId, config),
+          // Step 4: a repair job's calls report to the job (src/repair-jobs/shops-work.ts). The
+          // job's service is built further down; the hook reads it when a call reports.
+          hooks: {
+            ...(config.REPAIR_JOB === "off"
+              ? {}
+              : {
+                  [REPAIR_JOB_ORIGIN]: repairJobShopHook({
+                    shops: (): ShopService | undefined => shops,
+                    jobs: () => repairJobs,
+                  }),
+                }),
+            ...overrides.shopHooks,
+          },
+        });
+  const shopResults = shops ? new ShopCallResultsService(shops) : undefined;
   const approvals = new Approvals({
     db,
     clock,
@@ -918,6 +1077,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     flags: config,
   });
 
+  // Step 4: the repair job, built once billing is (below). Undefined while REPAIR_JOB is off.
+  let repairJobs: RepairJobs | undefined;
   const billing = new Billing({
     db,
     outbox,
@@ -1040,58 +1201,6 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     dealerTextDesk && config.DEALER_TEXT === "telnyx" && config.TELNYX_PUBLIC_KEY !== undefined
       ? new TelnyxDeliveries(config.TELNYX_PUBLIC_KEY)
       : undefined;
-  // The voice engine (docs/voice.md): every call to a shop or a dealer. With VOICE or LINE_LOOKUP
-  // off it records each call as refused "not_configured" and places none.
-  const fakeCalls =
-    !overrides.adapters && config.VOICE === "stand-in"
-      ? new SimulatedCalls({ now: () => clock.now() })
-      : undefined;
-  const callPlacer: CallPlacer | undefined =
-    config.VOICE === "retell" &&
-    config.RETELL_API_KEY !== undefined &&
-    config.RETELL_AGENT_ID !== undefined &&
-    config.RETELL_FROM_NUMBER !== undefined
-      ? new RetellCalls({
-          apiKey: config.RETELL_API_KEY,
-          agentId: config.RETELL_AGENT_ID,
-          fromNumber: config.RETELL_FROM_NUMBER,
-        })
-      : fakeCalls;
-  const fakeLineLookup =
-    !overrides.adapters && config.LINE_LOOKUP === "stand-in" ? new StandInLineLookup() : undefined;
-  const lineLookup: LineLookup | undefined =
-    config.LINE_LOOKUP === "telnyx" && config.TELNYX_API_KEY !== undefined
-      ? new TelnyxLineLookup({ apiKey: config.TELNYX_API_KEY })
-      : fakeLineLookup;
-  let dealerCalls: DealerCalls | undefined;
-  const voiceEngine = new VoiceEngine({
-    db,
-    clock,
-    placer: callPlacer,
-    lookup: lineLookup,
-    settings: {
-      callVoip: config.VOICE_CALL_VOIP === "on",
-      perBusinessPerDay: config.VOICE_CALLS_PER_BUSINESS_PER_DAY,
-      unreachedPerBusinessPerDay: config.VOICE_UNREACHED_PER_BUSINESS_PER_DAY,
-      perCustomerPerDay: config.VOICE_CALLS_PER_CUSTOMER_PER_DAY,
-      dailySpendCents: config.VOICE_DAILY_SPEND_CENTS,
-      maxCallSeconds: config.VOICE_MAX_CALL_SECONDS,
-      startHour: config.VOICE_CALL_START_HOUR,
-      endHour: config.VOICE_CALL_END_HOUR,
-      lineFreshHours: config.VOICE_LINE_LOOKUP_FRESH_HOURS,
-      centsPerMinuteCeiling: config.VOICE_CENTS_PER_MINUTE_CEILING,
-    },
-    // A pass's call is asked again at the buyer's YES and at its claim (docs/voice.md).
-    dealerCallStands: dealerCallStands(dealerOutreach),
-    // A dealer's call goes to the buyer as news. A shop's goes to step 4's results, which the lead
-    // wires at the merge through the shop-call port (src/voice/shop-caller.ts); until then it stays
-    // on the call's row, handed on.
-    deliver: async (call, outcome) => {
-      if (call.partyKind === "dealer") {
-        await dealerCalls?.deliver(call, outcome);
-      }
-    },
-  });
   const reachAsks =
     dealerTextDesk || (voiceEngine.on && config.VOICE_CALLBACK_NUMBER !== undefined)
       ? new ReachAsks({
@@ -1185,6 +1294,10 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     // The buyer's YES or NO to a first text to a dealer, shown word for word (docs/reaching.md):
     // beside the reply asks, since only one question of either kind waits at a time.
     ...(reachAsks ? [reachAskGate({ ...gateDeps, asks: reachAsks, calls: voiceEngine })] : []),
+    // Step 4: shops. The owner's YES or NO to the question that names the shops to call: after
+    // every other YES-taking gate, so their questions are answered first, and before the members
+    // gate, which answers a YES that is not ours (docs/shops.md, "How a YES finds its question").
+    ...(shops ? [shopCallGate({ ...gateDeps, shops })] : []),
     // The whole-message plan commands ("manage plan", "cancel my subscription" and the rest):
     // before the members gate, so a buyer whose subscription the provider stopped retrying, who is
     // stored as Free and so no member, can still reach the page that changes the card or cancels.
@@ -1277,6 +1390,13 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     recalls,
     // The household's cars: add_car, remove_car and list_cars reach them only through this.
     cars,
+    // Step 4: shops. find_shops and ask_to_call_shops reach the shop list only through this.
+    shops,
+    // Step 4: owner agent. The free check's page, which check_estimate texts while it is on.
+    ownerAgent: {
+      checkAddress:
+        config.CHECK === "off" ? undefined : new URL(CHECK_PATH, config.PUBLIC_BASE_URL).toString(),
+    },
     // A dealer's text, stored and answered in code's fixed words, and the first text's tool.
     dealerTexts: dealerTextDesk,
     reaching: { firstTexts, dealerCalls },
@@ -1348,6 +1468,34 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
         baseUrl: config.PUBLIC_BASE_URL,
       })
     : undefined;
+  // Step 4: owner alerts (docs/owner-alerts.md): the recall, renewal and price alerts of the
+  // vehicles owners saved, by email on every plan and to a member by text, code alone. A failure
+  // is logged in fixed words and leaves the rest of housekeeping to go on: every message is
+  // recorded once under its key, and a lookup that failed wrote nothing, so the next pass does
+  // what this one could not.
+  const ownerAlerts = new OwnerAlerts({
+    db,
+    clock,
+    outbox,
+    channelOf,
+    recalls,
+    listings,
+    settings: config,
+    timers: timerSettings,
+    pacing: pacingSettings,
+    onProgress: beat,
+  });
+  const ownerAlertsStep = async (): Promise<void> => {
+    try {
+      await ownerAlerts.pass();
+    } catch (error) {
+      const kind = error instanceof Error ? error.constructor.name : typeof error;
+      console.error(
+        `vehicle alerts: the pass failed, and the next housekeeping runs it again (${/^\w{1,60}$/.test(kind) ? kind : "Error"})`,
+      );
+    }
+  };
+  // End of step 4: owner alerts.
   // A failure is logged in fixed words and leaves the rest of housekeeping to go on: each email is
   // recorded once under its key, so the next pass does what this one could not.
   const mailStep = async (what: string, run: () => Promise<number>): Promise<number> => {
@@ -1371,6 +1519,17 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     ingest,
     channelOf,
     ...(overrides.checkPace ? { pace: new RequestPace(overrides.checkPace) } : {}),
+  });
+  repairJobs = repairJobsFrom({
+    config,
+    overrides,
+    db,
+    clock,
+    outbox,
+    payments,
+    billing,
+    shops,
+    jobs: () => repairJobs,
   });
   const housekeeping = async () => {
     // News from dealers' runs that waited for the morning, the cap or a pass of its own: sent
@@ -1424,6 +1583,10 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
         mailHousekeeping.creditReminders(),
       ).finally(beat);
     }
+    // Step 4: owner alerts: after the checks and the emails above, so a customer's day's cap
+    // already counts what they were sent today.
+    await ownerAlertsStep().finally(beat);
+    // End of step 4: owner alerts.
     // Old sign-ups, links and ended sessions are removed. Nothing waits on this.
     await account.sweep().finally(beat);
     // And the Buying Pass's waitlist rows from the website that have been kept long enough
@@ -1456,6 +1619,17 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     // wait on the provider for its ten seconds, so nothing above waits on them. A text it
     // writes and cannot send now is sent by the outbox's sweep of the next pass.
     // The Buying Pass's checkouts are asked about in the same step and by the same rules.
+    // Step 4: and the repair jobs' asks, the shops side asked and the jobs to end.
+    if (repairJobs) {
+      await repairJobs
+        .housekeeping()
+        .catch(() =>
+          console.error(
+            "repair job: housekeeping's step failed, and the next housekeeping runs it again",
+          ),
+        )
+        .finally(beat);
+    }
     return {
       ...done,
       deletions: deleting,
@@ -1779,6 +1953,10 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
             provider: payments.name,
             buyerFor: (change: ProviderChange) => billing.buyerFor(change),
             passFor: (prompt: PassPrompt) => passes.passFor(prompt),
+            // Step 4: a delivery about a repair job's checkout or payment.
+            repairJobFor: repairJobs
+              ? (prompt: PassPrompt) => (repairJobs as RepairJobs).prompt(prompt)
+              : undefined,
             cardSetups: {
               buyerOf: (providerCustomerId: string) =>
                 billing.buyerOfProviderCustomer(providerCustomerId),
@@ -1805,6 +1983,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
         check: (customerId: string) => deletions.check(customerId),
         deleteBuyer: (customerId: string) => deletions.deleteBuyer(customerId),
         refusedText: PASS_REFUSAL_TEXT,
+        // Step 4: a buyer refused for a repair job's unsettled money (docs/repair-job.md).
+        repairJobRefusedText: JOB_WORDS.deleteRefused,
       },
       baseUrl: config.PUBLIC_BASE_URL,
       // The number the buyer texts is shown only when a real line is connected.
@@ -1821,6 +2001,12 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
           overrides.ownerSales ?? (() => config.OWNER_SALES === "on" && paymentsMode !== "off"),
         // The line at the limit names the plans only when one holds more than the buyer's limit.
         mostCarsOnAPlan: Math.max(config.CARS_MAX_OWNER_SMALL, config.CARS_MAX_OWNER_HOUSEHOLD),
+        // Step 4: owner alerts: each vehicle's recalls, renewal dates and typical price.
+        alerts: accountVehicleAlerts(db, clock),
+        // End of step 4: owner alerts.
+        // Step 4: owner agent: the vehicles the plan covers, chosen here, and the year's savings.
+        coverage: accountCoverage(db, clock, config),
+        // End of step 4: owner agent.
       },
       // "One step left" is offered only to a buyer who may text (docs/account.md, "Who may text").
       mayTextFor,
@@ -1841,9 +2027,41 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     // The Buying Pass's waitlist from the website (docs/pass-waitlist.md).
     passWaitlist: { db, now: () => clock.now(), settings: config, vault },
     // The free check (docs/check.md): served only while CHECK is set.
-    check: checkHttpFrom(config, overrides, db, vault, () => clock.now()),
+    check: withRepairJobOffer(
+      checkHttpFrom(config, overrides, db, vault, () => clock.now()),
+      repairJobs,
+    ),
+    // Step 4: the repair job's pages, served only while REPAIR_JOB is set.
+    repairJobs: repairJobs
+      ? {
+          db,
+          now: () => clock.now(),
+          baseUrl: config.PUBLIC_BASE_URL,
+          account,
+          jobs: repairJobs,
+          priceCents: config.REPAIR_JOB_PRICE_CENTS,
+        }
+      : undefined,
     dealerPages: dealerInvitePage,
     mailPages,
+    // Step 4: owner alerts: a vehicle email's stop link stops vehicle emails or all email, for
+    // the customer its mac names and nobody else.
+    vehicleStop: {
+      readStop: (token) => readVehicleStopToken(vault, token) !== undefined,
+      stop: async (token, what) => {
+        const customerId = readVehicleStopToken(vault, token);
+        if (customerId === undefined) {
+          return undefined;
+        }
+        const now = clock.now();
+        if (what === "all") {
+          await stopAllMail(db, customerId, now);
+          return "stopped";
+        }
+        return (await stopVehicleMail(db, customerId, now)) ? "stopped" : undefined;
+      },
+    },
+    // End of step 4: owner alerts.
     onDeliveryFailed: (providerRef) => outbox.markUndelivered("linq", providerRef),
     // The pictures a text carried are deleted at Linq once it is delivered or has failed for good.
     onMessageSettled: (providerRef) => outbox.markPicturesDue(providerRef),
@@ -1937,6 +2155,9 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     vins,
     fakeVins,
     cars,
+    // Step 4: shops.
+    shops,
+    shopResults,
     inlineQueue,
     pool,
     fakes,
@@ -1954,6 +2175,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     passSending,
     recordChatHealth: chatHealthFromWebhook,
     searchCheck,
+    // Step 4: the repair job, and its seam for the shops side (recordJobOutcome, callsDone).
+    repairJobs,
     start,
     stop,
     stopping: () => stopped !== undefined,
@@ -2094,6 +2317,59 @@ function buyerSesFrom(config: Config, overrides: Overrides): SesBuyerMail {
   });
 }
 
+// Step 4: shops (docs/shops.md). The search is OpenAI's web search or the stand-in's made-up
+// shops; a shop's own site is read only under our own agent name; and the caller is step 3's
+// voice engine when it is on, the stand-in outside production, or none, which refuses every call
+// in fixed words.
+function shopServiceFrom(
+  config: Config,
+  overrides: Overrides,
+  voiceCaller: ShopCaller | undefined,
+  base: Pick<ShopServiceDeps, "db" | "outbox" | "clock" | "mayUse" | "hooks">,
+): ShopService {
+  const searcher =
+    overrides.shopSearcher ??
+    (config.SHOPS === "openai"
+      ? new OpenAIShopSearcher({
+          apiKey: config.OPENAI_API_KEY ?? "",
+          model: config.SHOPS_MODEL,
+          maxToolCalls: config.SHOPS_MAX_TOOL_CALLS,
+          timeoutMs: config.SHOPS_SEARCH_TIMEOUT_MS,
+          ...(config.OPENAI_BASE_URL ? { baseUrl: config.OPENAI_BASE_URL } : {}),
+          ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
+        })
+      : new FakeShopSearcher());
+  const siteReader =
+    overrides.shopSiteReader ??
+    (config.SHOPS_SITE_READER === "own-site" && config.DEALER_SITE_USER_AGENT
+      ? new OwnShopSiteReader({
+          userAgent: config.DEALER_SITE_USER_AGENT,
+          pageMaxBytes: config.DEALER_SITE_PAGE_MAX_BYTES,
+          pauseMs: config.DEALER_SITE_PAUSE_MS,
+        })
+      : undefined);
+  const caller =
+    overrides.shopCaller ??
+    voiceCaller ??
+    (config.SHOPS_CALLER === "stand-in" ? new FakeShopCaller() : new NoShopCaller());
+  return new ShopService({
+    ...base,
+    settings: config,
+    searcher,
+    siteReader,
+    caller,
+    // Step 4: owner agent. The vehicles the plan covers (docs/owner-agent.md); a test's answer in
+    // its place, and a test that answers who is a member by itself covers every saved vehicle, as
+    // mayUse above takes its answer. And a booking's saving, counted with its outcome.
+    coveredCar:
+      overrides.coveredCar ??
+      (overrides.mayTextFor
+        ? async () => true
+        : (tx, customerId, carId) => isCarCovered(tx, customerId, carId, config)),
+    afterOutcome: recordSavingOnBooking,
+  });
+}
+
 function ownerSesFrom(config: Config, overrides: Overrides): SesOwnerMail {
   const {
     SES_REGION: region,
@@ -2176,4 +2452,57 @@ function checkHttpFrom(
     },
     keepDays: config.CHECK_KEEP_DAYS,
   };
+}
+
+// Step 4: the repair job (docs/repair-job.md).
+
+/**
+ * The repair job's service, or undefined while REPAIR_JOB is off. The shops side is the
+ * override's, else the stand-in with REPAIR_JOB=stand-in (which loadConfig refuses in
+ * production); REPAIR_JOB=on finds and calls shops through the shops service (SHOPS on).
+ */
+function repairJobsFrom(input: {
+  config: Config;
+  overrides: Overrides;
+  db: Database["db"];
+  clock: Clock;
+  outbox: Outbox;
+  payments: PaymentsAdapter | undefined;
+  billing: Billing;
+  /** Step 4: the shops service, which REPAIR_JOB=on finds and calls shops through. */
+  shops: ShopService | undefined;
+  /** The job service once built, for the shops side to report to. */
+  jobs: () => RepairJobs | undefined;
+}): RepairJobs | undefined {
+  const { config } = input;
+  if (config.REPAIR_JOB === "off") {
+    return undefined;
+  }
+  const work =
+    input.overrides.repairJobWork ??
+    (config.REPAIR_JOB === "stand-in"
+      ? new StandInRepairJobWork()
+      : input.shops
+        ? new ShopsRepairJobWork({ shops: input.shops, jobs: input.jobs })
+        : undefined);
+  if (!work) {
+    throw new SettingsError("REPAIR_JOB=on needs SHOPS on: a job finds and calls shops");
+  }
+  return new RepairJobs({
+    db: input.db,
+    clock: input.clock,
+    outbox: input.outbox,
+    payments: input.payments,
+    billing: input.billing,
+    work,
+    settings: config,
+  });
+}
+
+/** The free check's routes, told to lead a repair estimate to the job's offer while it is on. */
+function withRepairJobOffer(
+  check: CheckHttpDeps | undefined,
+  repairJobs: RepairJobs | undefined,
+): CheckHttpDeps | undefined {
+  return check && repairJobs ? { ...check, repairJobOffer: true } : check;
 }

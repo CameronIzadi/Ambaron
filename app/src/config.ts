@@ -135,6 +135,28 @@ const dealerSendHours = () =>
     return { start, end };
   });
 
+/**
+ * Step 4: owner alerts. Days before a renewal as VEHICLE_RENEWAL_DAYS gives them: "30,7", one to
+ * five whole numbers from 0 to 365, each once, read into the days from the farthest to the
+ * nearest. Anything else is refused by name at start.
+ */
+const renewalDays = () =>
+  z.string().transform((value, context): number[] => {
+    const days: number[] = [];
+    for (const piece of value.split(",").map((part) => part.trim())) {
+      if (!/^\d{1,3}$/.test(piece) || Number(piece) > 365) {
+        context.addIssue({ code: "custom", message: "not a list of days from 0 to 365" });
+        return z.NEVER;
+      }
+      days.push(Number(piece));
+    }
+    if (new Set(days).size !== days.length || days.length > 5) {
+      context.addIssue({ code: "custom", message: "a day is given twice, or more than five are" });
+      return z.NEVER;
+    }
+    return days.sort((a, b) => b - a);
+  });
+
 /** A count a setting gives, as a whole number between two bounds. */
 const wholeNumber = (min: number, max: number, fallback: number) =>
   z.coerce.number().int().min(min).max(max).default(fallback);
@@ -1046,6 +1068,137 @@ const Env = z.object({
   CHECK_KEEP_DAYS: wholeNumber(1, 365, 30),
   /** Days the kept line items are kept. 1 to 3,650. */
   CHECK_LINES_KEEP_DAYS: wholeNumber(1, 3650, 365),
+  // --- Step 4: owner alerts. Recall, renewal and value alerts for saved vehicles
+  // (docs/owner-alerts.md). Not OWNER_*: those are the owner's faults (docs/owner.md). ---
+  /**
+   * Days between two recall lookups of a saved vehicle's model year, make and model. 1 to 90. A
+   * week, as NHTSA's own recall email is a weekly digest (research of 2026-12-08).
+   */
+  VEHICLE_RECALLS_EVERY_DAYS: wholeNumber(1, 90, 7),
+  /**
+   * What a vehicle's first lookup does with the campaigns listed then: "summary", one message
+   * saying how many are listed, or "baseline", nothing, as NHTSA's email tells only of later ones.
+   */
+  VEHICLE_RECALLS_FIRST: z.enum(["summary", "baseline"]).default("summary"),
+  /**
+   * Which newly listed campaigns are told: "all", or "warning", only those with a do-not-drive or
+   * park-outside warning. The rest are still shown on the Vehicles view.
+   */
+  VEHICLE_RECALLS_TELL: z.enum(["all", "warning"]).default("all"),
+  /** The most model years, makes and models one housekeeping pass looks up. 0 to 1,000. */
+  VEHICLE_RECALL_LOOKUPS_PER_PASS: wholeNumber(0, 1000, 25),
+  /**
+   * Days before a registration or insurance renewal date that a reminder goes, "30,7": one to
+   * five whole numbers from 0 to 365, each once. Each is told once for a date.
+   */
+  VEHICLE_RENEWAL_DAYS: renewalDays().default([30, 7]),
+  /** Days between two looks at the typical asking price of a saved vehicle's kind. 1 to 365. */
+  VEHICLE_VALUE_EVERY_DAYS: wholeNumber(1, 365, 30),
+  /**
+   * The smallest move in the typical asking price, in dollars and in percent of the figure told
+   * last, that is worth an email: a move must reach both. 0 to 100,000 and 0 to 100.
+   */
+  VEHICLE_VALUE_MIN_DOLLARS: wholeNumber(0, 100_000, 500),
+  VEHICLE_VALUE_MIN_PERCENT: wholeNumber(0, 100, 3),
+  /** How far from the owner's ZIP code similar vehicles for sale are counted. 10 to 500 miles. */
+  VEHICLE_VALUE_RADIUS_MILES: wholeNumber(10, 500, 75),
+  /** The most vehicles one housekeeping pass looks up the typical price of. 0 to 1,000. */
+  VEHICLE_VALUE_LOOKUPS_PER_PASS: wholeNumber(0, 1000, 20),
+  /**
+   * Whether a member Ambaron texts also gets each vehicle alert by email. Off: a member gets the
+   * text alone, and everyone else the email.
+   */
+  VEHICLE_ALERT_MAIL_TO_MEMBERS: z.enum(["on", "off"]).default("off"),
+  // --- Step 4: shops. Repair shops found by web search and calls to them (docs/shops.md). ---
+  /**
+   * Who searches for repair shops: "off", no search and no shop tools; "openai", the model named
+   * by SHOPS_MODEL with OpenAI's web search tool through the Responses API, which needs
+   * OPENAI_API_KEY; or "stand-in", made-up shops on .example names, for tests and the demo. Off
+   * unless set. Production refuses the stand-in.
+   */
+  SHOPS: z.enum(["off", "stand-in", "openai"]).default("off"),
+  /** The model that searches. Code alone checks what it found (rule 26). */
+  SHOPS_MODEL: z.string().min(1).default("gpt-6.1-terra"),
+  /** The most web searches one answer may make (the request's max_tool_calls). 1 to 20. */
+  SHOPS_MAX_TOOL_CALLS: wholeNumber(1, 20, 6),
+  /** How long one search may take, its answer included, in milliseconds. 10 s to 5 minutes. */
+  SHOPS_SEARCH_TIMEOUT_MS: wholeNumber(10_000, 300_000, 90_000),
+  /** Searches by everyone together in the last 24 hours. 1 to 100,000. */
+  SHOPS_SEARCHES_DAILY_MAX: wholeNumber(1, 100_000, 300),
+  /**
+   * What the searches of the last 24 hours may cost together, in millionths of a dollar, before
+   * no more are asked. 1 to 1,000,000,000 ($1,000). The default is $10.
+   */
+  SHOPS_DAILY_SPEND_MICROS: wholeNumber(1, 1_000_000_000, 10_000_000),
+  /** One customer's searches in the last 24 hours. 1 to 100. */
+  SHOPS_SEARCHES_PER_CUSTOMER_DAY: wholeNumber(1, 100, 5),
+  /** The most shops a search shows. 1 to 5, the most the search's answer holds. */
+  SHOPS_RESULTS_MAX: wholeNumber(1, 5, 3),
+  /** How far a shop may be, in miles between ZIP code centres, to be shown. 1 to 200. */
+  SHOPS_RADIUS_MILES: wholeNumber(1, 200, 25),
+  /**
+   * A shop's hours when its own page states none, in schema.org's openingHours form. Rests on no
+   * survey of shop hours (docs/shops.md, "Hours"), so it is a setting.
+   */
+  SHOPS_DEFAULT_HOURS: z.string().min(1).max(200).default("Mo-Fr 08:00-17:00"),
+  /**
+   * Whether a shop's own site is read for its number and hours: "off", or "own-site", our honest
+   * reader (the dealer reader's request), which needs DEALER_SITE_USER_AGENT. Off unless set: every
+   * number is then stored unconfirmed, and step 3 checks it on the call.
+   */
+  SHOPS_SITE_READER: z.enum(["off", "own-site"]).default("off"),
+  /**
+   * Who places an approved call: "off", every call refused as not configured, and the owner told;
+   * or "stand-in", a caller that calls nobody and accepts. Step 3's voice engine takes its place
+   * at merge. Production refuses the stand-in.
+   */
+  SHOPS_CALLER: z.enum(["off", "stand-in"]).default("off"),
+  /** A customer's shop calls in the last 24 hours. 1 to 100. */
+  SHOPS_CALLS_PER_DAY: wholeNumber(1, 100, 5),
+  /** A customer's shop calls in the last 30 days. 1 to 1,000. */
+  SHOPS_CALLS_PER_MONTH: wholeNumber(1, 1000, 20),
+  /** Hours a question that asks to approve calls waits for its YES. 1 to 72. */
+  SHOPS_APPROVAL_HOURS: wholeNumber(1, 72, 24),
+  // --- Step 4: repair job. The one-off job from the free check's "Get me other quotes"
+  // (docs/repair-job.md). ---
+  /**
+   * Whether the repair job is offered: "off", no offer and no route; "stand-in", with the stand-in
+   * shops side (src/repair-jobs/work.ts), which calls nobody; or "on", with the shops side the app
+   * is handed. Off unless set. Production refuses the stand-in. Needs payments connected, and with
+   * PAYMENTS=stripe needs STRIPE_PRICE_REPAIR_JOB.
+   */
+  REPAIR_JOB: z.enum(["off", "stand-in", "on"]).default("off"),
+  /** The id of the repair job's one-time price in Stripe. Given only with PAYMENTS=stripe. */
+  STRIPE_PRICE_REPAIR_JOB: z
+    .string()
+    .regex(/^[A-Za-z0-9_]{1,200}$/)
+    .optional(),
+  /**
+   * The price of a repair job, in cents, as the pages state it. What is really charged is the
+   * provider's price (STRIPE_PRICE_REPAIR_JOB), and a checkout whose amount is not this one is
+   * refused before its link is used: the two are changed together. 100 to 10,000.
+   */
+  REPAIR_JOB_PRICE_CENTS: wholeNumber(100, 10_000, 1500),
+  /** How many days a paid job has for shops to quote before its guarantee decides. 1 to 30. */
+  REPAIR_JOB_DAYS: wholeNumber(1, 30, 7),
+  /**
+   * The least a quote must be below the estimate's total, in cents, to count as a saving that
+   * keeps the fee. 1 to 100,000. Below it, the fee is refunded in full.
+   */
+  REPAIR_JOB_SAVING_MIN_CENTS: wholeNumber(1, 100_000, 100),
+  /**
+   * How long before the provider's idempotency key lapses (24 hours) a refund's one replay is no
+   * longer sent, in minutes, as PASS_REFUND_REPLAY_MARGIN_MINUTES is for a pass. 10 to 360.
+   */
+  REPAIR_JOB_REFUND_REPLAY_MARGIN_MINUTES: wholeNumber(10, 360, 60),
+  // --- Step 4: owner agent. The member's car work in the thread (docs/owner-agent.md). ---
+  /**
+   * How many days must pass after the owner chooses which saved vehicles their plan covers before
+   * they may choose again. 0 to 365. The 30 rests on no published rule for vehicles (Spotify allows
+   * a family plan switch once a year; Wyze moves a camera licence at any time), so it is a setting.
+   * A move to a plan that covers fewer than were chosen lets them choose again at once.
+   */
+  CARS_COVER_CHANGE_DAYS: wholeNumber(0, 365, 30),
   // --- Reaching dealers and shops by phone, and the Desk link (restructure step 3;
   // docs/reaching.md, docs/voice.md, docs/dealers.md "The Desk link"). ---
   /**
@@ -1462,8 +1615,34 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   checkVehicleSettings(config);
   checkPlanSettings(config);
   checkCheckSettings(config);
+  checkVehicleAlertSettings(config);
+  // Step 4: shops.
+  checkShopSettings(config);
+  checkRepairJobSettings(config);
   checkReachingSettings(config);
   return config;
+}
+
+/**
+ * Step 4: owner alerts. The checks of the vehicle alerts' settings that a range cannot say.
+ * Throws a SettingsError, as loadConfig does.
+ */
+function checkVehicleAlertSettings(config: Config): void {
+  if (
+    config.RECALLS_DAILY_MAX > 0 &&
+    config.VEHICLE_RECALL_LOOKUPS_PER_PASS > config.RECALLS_DAILY_MAX
+  ) {
+    // A pass that asked for more than the day allows would leave the rest of the day's lookups,
+    // the red flags' among them, refused. A day's cap of 0 asks NHTSA nothing at all, so a pass
+    // is refused at its first lookup and there is nothing to protect.
+    throw new SettingsError("VEHICLE_RECALL_LOOKUPS_PER_PASS must not be above RECALLS_DAILY_MAX");
+  }
+  if (config.VEHICLE_VALUE_MIN_DOLLARS === 0 && config.VEHICLE_VALUE_MIN_PERCENT === 0) {
+    // Every month's figure would be news, however little it moved.
+    throw new SettingsError(
+      "VEHICLE_VALUE_MIN_DOLLARS and VEHICLE_VALUE_MIN_PERCENT cannot both be 0",
+    );
+  }
 }
 
 /** The checks of the household's cars' settings. Throws a SettingsError, as loadConfig does. */
@@ -1909,6 +2088,122 @@ function checkCheckSettings(config: Config): void {
   if (config.CHECK_PER_ADDRESS_10MIN > config.CHECK_PER_ADDRESS_DAY) {
     // A ten-minute limit above the day's would never be the one that holds.
     throw new SettingsError("CHECK_PER_ADDRESS_10MIN must not be above CHECK_PER_ADDRESS_DAY");
+  }
+}
+
+// --- Step 4: shops (docs/shops.md). ---
+
+/** Repair shops' settings, as the shop service is handed them. */
+export type ShopSettings = Pick<
+  Config,
+  | "SHOPS"
+  | "SHOPS_MODEL"
+  | "SHOPS_MAX_TOOL_CALLS"
+  | "SHOPS_SEARCH_TIMEOUT_MS"
+  | "SHOPS_SEARCHES_DAILY_MAX"
+  | "SHOPS_DAILY_SPEND_MICROS"
+  | "SHOPS_SEARCHES_PER_CUSTOMER_DAY"
+  | "SHOPS_RESULTS_MAX"
+  | "SHOPS_RADIUS_MILES"
+  | "SHOPS_DEFAULT_HOURS"
+  | "SHOPS_SITE_READER"
+  | "SHOPS_CALLER"
+  | "SHOPS_CALLS_PER_DAY"
+  | "SHOPS_CALLS_PER_MONTH"
+  | "SHOPS_APPROVAL_HOURS"
+>;
+
+/** One "Mo-Fr 08:00-17:00" entry of SHOPS_DEFAULT_HOURS; entries are joined by ";". */
+const HOURS_ENTRY = /^[A-Za-z]{2}(?:[-,][A-Za-z]{2})* \d{1,2}:\d{2}-\d{1,2}:\d{2}$/;
+
+/** The checks of the shops' settings (docs/shops.md). Throws a SettingsError, as loadConfig does. */
+function checkShopSettings(config: Config): void {
+  if (config.AMBARON_ENV === "production" && config.SHOPS === "stand-in") {
+    // Made-up shops have no place in front of a real customer.
+    throw new SettingsError("production needs SHOPS to be off or openai");
+  }
+  if (config.AMBARON_ENV === "production" && config.SHOPS_CALLER === "stand-in") {
+    // The stand-in calls nobody and reports nothing: a customer would wait on calls never made.
+    throw new SettingsError("production needs SHOPS_CALLER to be off until the voice engine");
+  }
+  if (config.SHOPS === "openai" && !config.OPENAI_API_KEY) {
+    throw new SettingsError("SHOPS=openai needs OPENAI_API_KEY");
+  }
+  if (config.SHOPS_SITE_READER === "own-site" && !config.DEALER_SITE_USER_AGENT) {
+    // The same honest name the dealer reader gives, held to its own test when the reader is made.
+    throw new SettingsError("SHOPS_SITE_READER=own-site needs DEALER_SITE_USER_AGENT");
+  }
+  if (!config.SHOPS_DEFAULT_HOURS.split(/\s*;\s*/).every((entry) => HOURS_ENTRY.test(entry))) {
+    throw new SettingsError('SHOPS_DEFAULT_HOURS must read like "Mo-Fr 08:00-17:00"');
+  }
+  if (config.SHOPS_CALLS_PER_DAY > config.SHOPS_CALLS_PER_MONTH) {
+    // A day's cap above the month's would never be the one that holds.
+    throw new SettingsError("SHOPS_CALLS_PER_DAY must not be above SHOPS_CALLS_PER_MONTH");
+  }
+}
+
+// --- Step 4: repair job. ---
+
+/** The repair job's settings, as its service and routes are handed them (docs/repair-job.md). */
+export type RepairJobSettings = Pick<
+  Config,
+  | "REPAIR_JOB"
+  | "REPAIR_JOB_PRICE_CENTS"
+  | "REPAIR_JOB_DAYS"
+  | "REPAIR_JOB_SAVING_MIN_CENTS"
+  | "REPAIR_JOB_REFUND_REPLAY_MARGIN_MINUTES"
+>;
+
+/**
+ * Whether the shops service has a caller that places calls, as src/app.ts builds it: the voice
+ * engine when it has a provider, a line lookup and a number a business can call back on; else
+ * SHOPS_CALLER's stand-in (outside production only); else none, which refuses every call.
+ */
+export function shopCallerFrom(config: Config): boolean {
+  const voice =
+    config.VOICE !== "off" &&
+    config.LINE_LOOKUP !== "off" &&
+    config.VOICE_CALLBACK_NUMBER !== undefined;
+  return voice || config.SHOPS_CALLER === "stand-in";
+}
+
+/** The checks of the repair job's settings (docs/repair-job.md). */
+function checkRepairJobSettings(config: Config): void {
+  if (config.STRIPE_PRICE_REPAIR_JOB && config.PAYMENTS !== "stripe") {
+    throw new SettingsError("STRIPE_PRICE_REPAIR_JOB is given, but PAYMENTS is not stripe");
+  }
+  if (
+    config.STRIPE_PRICE_REPAIR_JOB &&
+    (config.STRIPE_PRICE_REPAIR_JOB === config.STRIPE_PRICE_PASS ||
+      OWNER_PRICES.some((name) => config[name] === config.STRIPE_PRICE_REPAIR_JOB))
+  ) {
+    throw new SettingsError("STRIPE_PRICE_REPAIR_JOB must be a price of its own");
+  }
+  if (config.REPAIR_JOB === "off") {
+    return;
+  }
+  if (config.AMBARON_ENV === "production" && config.REPAIR_JOB === "stand-in") {
+    // The stand-in calls nobody: a customer would pay for calls that are never made.
+    throw new SettingsError("production needs REPAIR_JOB to be off or on");
+  }
+  if (config.CHECK === "off") {
+    throw new SettingsError("REPAIR_JOB needs CHECK on: a job starts from a checked estimate");
+  }
+  if (config.REPAIR_JOB === "on" && config.SHOPS === "off") {
+    // A job finds shops and calls them through the shops service (src/repair-jobs/shops-work.ts).
+    throw new SettingsError("REPAIR_JOB=on needs SHOPS on: a job finds and calls shops");
+  }
+  if (config.REPAIR_JOB === "on" && !shopCallerFrom(config)) {
+    // With no caller every call is refused as not configured, and every job sold ends refunded.
+    throw new SettingsError(
+      "REPAIR_JOB=on needs a shop caller: the voice engine (VOICE, LINE_LOOKUP and VOICE_CALLBACK_NUMBER) or SHOPS_CALLER=stand-in",
+    );
+  }
+  if (paymentsFrom(config) === "off") {
+    throw new SettingsError("REPAIR_JOB needs payments connected");
+  }
+  if (config.PAYMENTS === "stripe" && !config.STRIPE_PRICE_REPAIR_JOB) {
+    throw new SettingsError("REPAIR_JOB with PAYMENTS=stripe needs STRIPE_PRICE_REPAIR_JOB");
   }
 }
 

@@ -179,7 +179,8 @@ export interface AccountDeletions {
   check(
     customerId: string,
   ): Promise<
-    { allowed: true; plan: Plan } | { allowed: false; reason: "has_pass_rows" | "not_found" }
+    | { allowed: true; plan: Plan }
+    | { allowed: false; reason: "has_pass_rows" | "has_repair_job" | "not_found" }
   >;
   /** Deletes the buyer. Throws only when it failed at its first step, with nothing changed. */
   deleteBuyer(
@@ -187,11 +188,23 @@ export interface AccountDeletions {
   ): Promise<
     | { status: "deleted" }
     | { status: "started" }
-    | { status: "refused"; reason: "has_pass_rows" }
+    | { status: "refused"; reason: "has_pass_rows" | "has_repair_job" }
     | { status: "not_found" }
   >;
   /** The function's sentence for a refused buyer, shown as it is. */
   refusedText: string;
+  /** Step 4: the sentence for a buyer refused for a repair job's unsettled money. */
+  repairJobRefusedText?: string | undefined;
+}
+
+/** Step 4: the sentence for a refusal, by its reason. */
+function refusalText(
+  deletions: AccountDeletions,
+  reason: "has_pass_rows" | "has_repair_job",
+): string {
+  return reason === "has_repair_job" && deletions.repairJobRefusedText !== undefined
+    ? deletions.repairJobRefusedText
+    : deletions.refusedText;
 }
 
 /**
@@ -1167,8 +1180,8 @@ function registerDelete(
     }
     const standing = await deletions.check(session.customerId);
     if (!standing.allowed) {
-      return standing.reason === "has_pass_rows"
-        ? c.html(deleteRefusedPage(deletions.refusedText))
+      return standing.reason !== "not_found"
+        ? c.html(deleteRefusedPage(refusalText(deletions, standing.reason)))
         : c.redirect("/signin", 303);
     }
     if (!fresh(session)) {
@@ -1238,8 +1251,8 @@ function registerDelete(
     if (fieldOf(posted, "confirm")?.trim().toLowerCase() !== DELETE_WORD) {
       const standing = await deletions.check(session.customerId);
       if (!standing.allowed) {
-        return standing.reason === "has_pass_rows"
-          ? c.html(deleteRefusedPage(deletions.refusedText), 409)
+        return standing.reason !== "not_found"
+          ? c.html(deleteRefusedPage(refusalText(deletions, standing.reason)), 409)
           : c.redirect("/signin", 303);
       }
       return page(c, session, standing.plan, true);
@@ -1264,7 +1277,7 @@ function registerDelete(
         signedOut(c);
         return c.html(deletedPage("under_way"));
       case "refused":
-        return c.html(deleteRefusedPage(deletions.refusedText), 409);
+        return c.html(deleteRefusedPage(refusalText(deletions, answer.reason)), 409);
     }
   });
 }

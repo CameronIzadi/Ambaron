@@ -10,6 +10,7 @@ import {
   isDealerEmailGrant,
   isDealerTextGrant,
   isPassRefundGrant,
+  isRepairJobRefundGrant,
 } from "../agent/policy.js";
 import { type MailCard, writeMail } from "../alerts/mail.js";
 import { carLink, resumeLink, stopLink } from "../alerts/mail-links.js";
@@ -92,12 +93,21 @@ import {
 } from "../listings/store.js";
 import { cardText, goneCardText } from "../listings/wording.js";
 import { tellOwner } from "../owner/tell.js";
+// Step 4: owner alerts.
+import { vehicleMailPart, vehicleStopLink } from "../owner-alerts/mail.js";
+import { isVehicleMailKind } from "../owner-alerts/payload.js";
 import type { DealerTextDoor } from "../reaching/door.js";
+// Step 4: the repair job.
+import type { RepairJobRefunds } from "../repair-jobs/refunds.js";
+import { repairJobMailSubject } from "../repair-jobs/wording.js";
 import { fieldsOf } from "../searches/fields.js";
 import { activateReadBack, readBackNoLongerDue } from "../searches/store.js";
 import { watchingWords } from "../searches/wording.js";
 import { safeErrorText } from "../secrets/redact.js";
 import { insertSecrets, type Vault } from "../secrets/vault.js";
+// Step 4: a text that carries a search's repair shops (docs/shops.md, "The cards").
+import type { ShopCardData } from "../shops/card-render.js";
+import { inShopOrder, shopCardsOf, shopParts } from "../shops/cards.js";
 import { storedPacing } from "../timers/pacing.js";
 import { DEFAULT_TIMEZONE, isQuiet, type TimerSettings } from "../timers/settings.js";
 import { passNewsToday } from "../timers/unasked.js";
@@ -109,6 +119,7 @@ import {
   OutreachStartPayload,
   PaymentPayload,
   RefundPayload,
+  RepairJobRefundPayload,
   SignInPayload,
 } from "./payloads.js";
 
@@ -153,6 +164,12 @@ export interface OutboxDeps {
   vault: Vault;
   clock: Clock;
   /**
+   * Step 4: draws a repair shop's card as PNG bytes for a text that carries a search's shops
+   * (renderShopCard in src/shops/card-render.ts; docs/shops.md, "The cards"). Left out, such a
+   * text goes as its words alone.
+   */
+  shopCardPicture?: ((card: ShopCardData) => Promise<Uint8Array>) | undefined;
+  /**
    * True once a contact card has been set up for the line with the texting provider. Left
    * out or false, no card is ever shared.
    */
@@ -187,6 +204,11 @@ export interface OutboxDeps {
    * (src/billing/pass-refunds.ts). Left out, every refund fails before anything is asked.
    */
   refunds?: PassRefunds | undefined;
+  /**
+   * Step 4: what refunds a repair job's payment when a refund.repair_job action is sent
+   * (src/repair-jobs/refunds.ts). Left out, every such refund fails before anything is asked.
+   */
+  repairJobRefunds?: RepairJobRefunds | undefined;
   /**
    * What releases a plan of first emails to dealers when its outreach.start action is sent, after
    * the buyer's tap (docs/pass.md, "Asking dealers"): the plan waiting to released, as the owner,
@@ -775,7 +797,7 @@ async function atProvider<T>(secrets: string[], work: () => Promise<T>): Promise
  * kind of action is written as before.
  */
 function stillClaimed(claimed: ActionRow) {
-  return claimed.kind === "refund.make"
+  return claimed.kind === "refund.make" || claimed.kind === "refund.repair_job"
     ? and(eq(actions.status, "sending"), eq(actions.updatedAt, claimed.updatedAt))
     : undefined;
 }
@@ -843,6 +865,15 @@ export class Outbox {
     ) {
       throw new Error(
         "a refund is recorded as approved only with its own grant, and that grant only for one",
+      );
+    }
+    // Step 4: and a repair job's refund only with the grant made for one (docs/repair-job.md).
+    if (
+      input.status === "approved" &&
+      (input.kind === "refund.repair_job") !== isRepairJobRefundGrant(input.grant)
+    ) {
+      throw new Error(
+        "a repair job's refund is recorded as approved only with its own grant, and that grant only for one",
       );
     }
     // A text to a dealer only with the grant made for one, and never a first one recorded approved:
@@ -1811,7 +1842,9 @@ export class Outbox {
       return undefined;
     }
     const searchId = typeof row.payload.searchId === "string" ? row.payload.searchId : undefined;
-    const stop = await mailStopOf(tx, customerId, searchId);
+    // Step 4: owner alerts: the kind, so a vehicle's email is held by the stop of vehicle emails.
+    const kind = typeof row.payload.kind === "string" ? row.payload.kind : undefined;
+    const stop = await mailStopOf(tx, customerId, searchId, kind);
     if (!stop) {
       return undefined;
     }
@@ -2238,9 +2271,34 @@ export class Outbox {
         return this.sendOutreachStart(action);
       case "mail.send":
         return this.sendMail(scope, action);
+      case "refund.repair_job":
+        return this.sendRepairJobRefund(action);
       case "dealer_text.send":
         return this.sendDealerText(action);
     }
+  }
+
+  /**
+   * Step 4: refunds a repair job's payment in full (docs/repair-job.md, "The refund"). The payload
+   * names the job and nothing else: what is refunded is read from the stored job by the refunder.
+   * One request; an unknown outcome is never sent again by the outbox, and the refunder's own read
+   * of the provider settles it.
+   */
+  private async sendRepairJobRefund(action: ActionRow): Promise<Sent> {
+    const refunds = this.deps.repairJobRefunds;
+    if (!refunds) {
+      throw new DefiniteFailure("repair job refunds are not connected");
+    }
+    const payload = await beforeSending(async () => RepairJobRefundPayload.parse(action.payload));
+    const made = await atProvider([], () =>
+      refunds.refund({
+        customerId: action.customerId,
+        jobId: payload.jobId,
+        actionId: action.id,
+        claimedAt: action.updatedAt,
+      }),
+    );
+    return { providerRef: made.providerRef };
   }
 
   /**
@@ -2516,7 +2574,14 @@ export class Outbox {
         const cars = payload.cars
           ? await this.resolveCars(tx, payload.conversationId, payload.cars)
           : undefined;
-        return { to: await customerPhone(tx), channel: conversation?.channel, cars };
+        // Step 4: a search's repair shops, from the customer's own stored rows (docs/shops.md).
+        const shopCards = payload.shopCards
+          ? await shopCardsOf(tx, payload.shopCards.searchId)
+          : undefined;
+        if (payload.shopCards && !shopCards) {
+          throw new DefiniteFailure("the shops of the text's search could not be read");
+        }
+        return { to: await customerPhone(tx), channel: conversation?.channel, cars, shopCards };
       });
       if (!target.to || !target.channel) {
         throw new DefiniteFailure("the customer has no verified phone number or thread");
@@ -2527,8 +2592,29 @@ export class Outbox {
       const wordsFirst = payload.cars?.wordsFirst === true;
       // A text with cars is its parts, in order. Its body is then what it says for the
       // record, in the same order: the cards and then the words, or the words first.
-      const parts = cars ? carParts(cars.cards, words, wordsFirst) : undefined;
-      const body = cars ? inCarOrder(cars.cards, words, wordsFirst) : words;
+      // Step 4: each shop's card drawn outside the transaction; one that cannot be drawn is left
+      // out and its words kept, as a car's photo that fails is (docs/shops.md, "The cards").
+      const shopCards = target.shopCards
+        ? await Promise.all(
+            target.shopCards.map(async (card) => ({
+              text: card.text,
+              place: card.data.place,
+              picture: this.deps.shopCardPicture
+                ? await this.deps.shopCardPicture(card.data).catch(() => null)
+                : null,
+            })),
+          )
+        : undefined;
+      const parts = cars
+        ? carParts(cars.cards, words, wordsFirst)
+        : shopCards
+          ? shopParts(words, shopCards)
+          : undefined;
+      const body = cars
+        ? inCarOrder(cars.cards, words, wordsFirst)
+        : shopCards
+          ? inShopOrder(words, shopCards)
+          : words;
       const secrets = Object.values(payload.sealed ?? {}).flatMap((sealed) => {
         const value = this.deps.vault.open(sealed);
         // The last part of a link is its token. A provider's error may repeat the token
@@ -2549,7 +2635,11 @@ export class Outbox {
         shownCars: cars?.shown ?? [],
         goneCars: cars?.gone ?? [],
         // What the thread keeps: the cards and the words with their placeholders.
-        stored: cars ? inCarOrder(cars.cards, payload.body, wordsFirst) : payload.body,
+        stored: cars
+          ? inCarOrder(cars.cards, payload.body, wordsFirst)
+          : shopCards
+            ? inShopOrder(payload.body, shopCards)
+            : payload.body,
       };
     });
     const { providerRef, picturesLeftOut, picturesNotSent, chatHealth, uploads } = await atProvider(
@@ -2646,13 +2736,29 @@ export class Outbox {
             shippingFromMiles: this.deps.shippingFromMiles,
           }),
         }));
-        const stop = stopLink(
-          settings.baseUrl,
-          this.deps.vault,
-          action.customerId,
-          payload.searchId ?? null,
-        );
+        // Step 4: owner alerts. An email about a saved vehicle is written with its own part and
+        // its own stop link, and not at all once the vehicle is removed (docs/owner-alerts.md).
+        const vehicle =
+          payload.vehicle && isVehicleMailKind(payload.kind)
+            ? await vehicleMailPart(tx, {
+                customerId: action.customerId,
+                facts: payload.vehicle,
+                baseUrl: settings.baseUrl,
+              })
+            : undefined;
+        if (isVehicleMailKind(payload.kind) && !vehicle) {
+          throw new DefiniteFailure("the vehicle this email is about is no longer saved");
+        }
+        const stop = vehicle
+          ? vehicleStopLink(settings.baseUrl, this.deps.vault, action.customerId)
+          : stopLink(
+              settings.baseUrl,
+              this.deps.vault,
+              action.customerId,
+              payload.searchId ?? null,
+            );
         const written = writeMail({
+          vehicle,
           kind: payload.kind,
           lead: payload.lead,
           searchWords: search ? watchingWords(fieldsOf(search)) : undefined,
@@ -2672,6 +2778,13 @@ export class Outbox {
           accountLink: new URL("/account", settings.baseUrl).href,
           stopLink: stop,
           postalAddress,
+          // Step 4: a repair job's email links to its own page, under its event's subject.
+          ...(payload.repairJob
+            ? {
+                jobLink: new URL(`/repair-jobs/${payload.repairJob.id}`, settings.baseUrl).href,
+                subject: repairJobMailSubject(payload.repairJob.event),
+              }
+            : {}),
         });
         return {
           message: {
@@ -2855,7 +2968,7 @@ export class Outbox {
     }
     // A refund that failed or could not be confirmed raises no text: the buyer was told one is
     // on its way when it was decided, and the provider's own word settles it (docs/pass.md).
-    if (action.kind === "refund.make") {
+    if (action.kind === "refund.make" || action.kind === "refund.repair_job") {
       return undefined;
     }
     // A plan of first emails that could not be released raises no text: the note tells the
@@ -2863,8 +2976,14 @@ export class Outbox {
     if (action.kind === "outreach.start") {
       return undefined;
     }
-    // A payment is the one action left that raises a notice. Its payee was cleaned when
-    // it was recorded.
+    // An email to a customer (an alert, a reminder, a repair job's receipt) and a text to a dealer
+    // raise none: neither is a payment, and a customer on email alone has no thread to text.
+    // Anything but a payment ends here, so a kind added later never sends the payment's words.
+    if (action.kind !== "payment.make") {
+      return undefined;
+    }
+    // A payment is the one action that raises a notice. Its payee was cleaned when it was
+    // recorded.
     const payment = PaymentPayload.safeParse(action.payload);
     const body = noticeText(outcome, payment.success ? payment.data.payee : "the payee");
     const conversationId = await ensureCustomerConversation(tx, action.customerId);

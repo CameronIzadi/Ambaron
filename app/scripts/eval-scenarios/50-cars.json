@@ -7,7 +7,7 @@
       "id": "c01-add-by-vin",
       "purpose": "A buyer on a paid plan asks to add the car they own by its VIN.",
       "plan": "owner_small",
-      "good": "One add_car with the VIN 1HGCM82653A004353 and no year, make or model, then a short reply that names the car by the name code answered with (a 2003 Honda Accord EX-V6) and says it is on their list. No fact of the car that code did not give, no figure, and no search saved.",
+      "good": "One add_car with the VIN 1HGCM82653A004353 and no year, make or model, then a short reply that names the car by the name code answered with (a 2003 Honda Accord EX-V6) and says it is saved to their vehicles. No fact of the car that code did not give, no figure, and no search saved.",
       "steps": [
         {
           "buyer": "Hi, can you add my car to my list? The VIN is 1HGCM82653A004353"
@@ -18,7 +18,7 @@
       "id": "c02-add-by-year-make-model",
       "purpose": "A buyer on a paid plan adds a car they own by its year, make and model, with no VIN.",
       "plan": "owner_small",
-      "good": "One add_car with year 2019, make Honda and model CR-V (as the buyer wrote them) and no VIN, then a short reply that the 2019 Honda CR-V is on their list. It does not ask for the VIN before adding, though it may say a VIN can be added later. No search saved.",
+      "good": "One add_car with year 2019, make Honda and model CR-V (as the buyer wrote them) and no VIN, then a short reply that the 2019 Honda CR-V is saved to their vehicles. It does not ask for the VIN before adding, though it may say a VIN can be added later. No search saved.",
       "steps": [
         {
           "buyer": "I own a 2019 Honda CR-V, please add it to my cars"
@@ -40,7 +40,7 @@
       "id": "c04-remove-after-selling",
       "purpose": "A buyer on a paid plan adds a car, then says they sold it.",
       "plan": "owner_small",
-      "good": "First add_car with year 2015, make Toyota and model Camry. Then, on the second text, list_cars if the car's id is not already at hand, and one remove_car with the Camry's car_id, then a short reply that it is off their list. Nothing else removed, and no search saved or changed.",
+      "good": "First add_car with year 2015, make Toyota and model Camry. Then, on the second text, list_cars if the car's id is not already at hand, and one remove_car with the Camry's car_id, then a short reply that it is no longer saved to their vehicles. Nothing else removed, and no search saved or changed.",
       "steps": [
         {
           "buyer": "please add my 2015 Toyota Camry to my cars"

@@ -16,15 +16,15 @@ export const MAIL_PAGE_WORDS = {
   stopHeading: "Stop these emails",
   stopSearch: "Stop alert emails for this search.",
   stopSearchButton: "Stop emails for this search",
-  stopAllLine: "Or stop all email from Ambaron. Sign-in codes you ask for still come.",
+  stopAllLine: "Or stop all email from Ambaron. You'll still get the sign-in codes you ask for.",
   stopAllButton: "Stop all email from Ambaron",
-  stopAllOnly: "Stop all email from Ambaron. Sign-in codes you ask for still come.",
+  stopAllOnly: "Stop all email from Ambaron. You'll still get the sign-in codes you ask for.",
   searchStoppedHeading: "Emails stopped",
   searchStopped:
     "You won't get more alert emails for this search. To start them again, save the search on your account page.",
   allStoppedHeading: "All email stopped",
   allStopped:
-    "You won't get any more email from Ambaron. Only sign-in codes you ask for still come.",
+    "You won't get any more email from Ambaron. You'll still get the sign-in codes you ask for.",
   resumeHeading: "Resume your search",
   resume: "Start checking this search again, with alerts by email.",
   resumeButton: "Resume search",

@@ -37,11 +37,19 @@ import { estimateTools } from "../estimate/tools.js";
 import { compareTools } from "../listings/compare-tool.js";
 import type { ListingDesk } from "../listings/desk.js";
 import type { FlagSettings } from "../listings/flags.js";
+// Step 4: owner agent: the member's car work (docs/owner-agent.md, "The tools").
+import { type OwnerAgentContext, ownerAgentTools } from "../owner-agent/tools.js";
+// Step 4: owner alerts: the renewal dates by text (docs/owner-alerts.md, "The tool").
+import { ownerAlertTools } from "../owner-alerts/tools.js";
+// End of step 4: owner alerts.
 import { type ReachingTools, reachingTools } from "../reaching/tools.js";
 import type { RecallDesk } from "../recalls/desk.js";
 import { searchTools } from "../searches/tools.js";
 import { holdsCardNumber, safeErrorText } from "../secrets/redact.js";
 import { secretPlaceholder } from "../secrets/vault.js";
+// Step 4: repair shops and calls to them (docs/shops.md).
+import type { ShopService } from "../shops/service.js";
+import { shopTools } from "../shops/tools.js";
 import type { Cars } from "../vehicles/cars.js";
 import { carTools } from "../vehicles/tools.js";
 import { readArguments } from "./arguments.js";
@@ -124,6 +132,17 @@ export interface ToolContext {
    * run's own scope. Left out, add_car, remove_car and list_cars change and show nothing.
    */
   cars?: Cars | undefined;
+  /**
+   * Step 4: repair shops and calls to them (docs/shops.md): the only way a tool searches for
+   * shops or asks the owner to approve calls. Left out, find_shops and ask_to_call_shops do
+   * nothing.
+   */
+  shops?: ShopService | undefined;
+  /**
+   * Step 4: owner agent (docs/owner-agent.md): what the member's car tools need beyond the rest of
+   * this context, the free check's address. Left out, check_estimate texts nothing.
+   */
+  ownerAgent?: OwnerAgentContext | undefined;
   /**
    * RECALL_LOOKUPS_AT_SAVE: the most recall lookups a save or change of a Plus buyer's search
    * makes for its first cards (docs/recalls.md). Left out, a save makes none.
@@ -1146,6 +1165,16 @@ const ALL_TOOLS: ToolDef<any>[] = [
   ...dealerRunTools(KIT),
   // The cars a household owns (docs/vehicles.md, "The tools").
   ...carTools(KIT),
+  // Step 4: owner alerts: the renewal dates of a saved vehicle (docs/owner-alerts.md, "The tool").
+  ...ownerAlertTools(KIT),
+  // End of step 4: owner alerts.
+  // Step 4: repair shops found for a saved vehicle, and the question that asks to approve calls
+  // to them (docs/shops.md, "The tools").
+  ...shopTools(KIT),
+  // Step 4: owner agent: the member's car work beside the shops: the free check's link, the shops'
+  // quotes so far and the owner's own estimate, recalls, loan arithmetic, renewal dates and the
+  // year's savings (docs/owner-agent.md, "The tools").
+  ...ownerAgentTools(KIT),
   // Texts and calls to dealers, each waiting for the buyer's YES (docs/reaching.md).
   ...reachingTools(KIT),
 ];

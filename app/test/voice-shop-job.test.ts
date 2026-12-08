@@ -2,12 +2,14 @@
 // holds no email address, link or phone number: the port throws before anything is recorded.
 
 import { describe, expect, it } from "vitest";
+import { jobWithTime } from "../src/shops/wording.js";
 import type { VoiceEngine } from "../src/voice/engine.js";
 import {
   holdsContactDetails,
   type ShopCallRequest,
   VoiceShopCaller,
 } from "../src/voice/shop-caller.js";
+import { shopCallWords } from "../src/voice/wording.js";
 
 /** An engine that is on and must never be asked: a refused job reaches nothing. */
 function untouchedEngine(): { engine: VoiceEngine; asked: string[] } {
@@ -80,5 +82,47 @@ describe("a shop call's job", () => {
     for (const job of TAKEN) {
       expect(holdsContactDetails(job), job).toBe(false);
     }
+  });
+});
+
+describe("a booking call's words", () => {
+  const car = { year: 2019, make: "Honda", model: "Civic", trim: "EX" };
+
+  it("says the job once, with the owner's time after it, and no double full stop", () => {
+    const job = jobWithTime("an oil change", "Tuesday morning");
+    expect(job).toBe("an oil change. Preferred time: Tuesday morning");
+    const words = shopCallWords({ purpose: "book", car, mileage: null, job });
+    expect(words.purpose).toBe("I'm calling to schedule service for a 2019 Honda Civic EX.");
+    expect(words.mayShare).toEqual([
+      "The car is a 2019 Honda Civic EX.",
+      "The work is: an oil change. Preferred time: Tuesday morning.",
+    ]);
+    const stopped = shopCallWords({
+      purpose: "book",
+      car,
+      mileage: null,
+      job: jobWithTime("an oil change.", "Tuesday morning."),
+    });
+    expect(stopped.mayShare.at(-1)).toBe(
+      "The work is: an oil change. Preferred time: Tuesday morning.",
+    );
+    expect(stopped.mayShare.join(" ")).not.toContain("..");
+  });
+
+  it("names the car as the vehicles list does, a decoder's capitals included", () => {
+    const words = shopCallWords({
+      purpose: "book",
+      car: { ...car, make: "HONDA" },
+      mileage: null,
+      job: "an oil change",
+    });
+    expect(words.purpose).toBe("I'm calling to schedule service for a 2019 Honda Civic EX.");
+  });
+
+  it("keeps the job alone without a time, and shortens the job, never the time, to 120 characters", () => {
+    expect(jobWithTime("brake pads", null)).toBe("brake pads");
+    const long = jobWithTime("x".repeat(200), "next Friday after 3");
+    expect(long).toHaveLength(120);
+    expect(long.endsWith(". Preferred time: next Friday after 3")).toBe(true);
   });
 });

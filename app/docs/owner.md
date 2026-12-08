@@ -44,6 +44,13 @@ Not raised for an email to a dealer refused for one address or one request. In S
 
 Not raised for a sign-in mail refused for one address or one request (a bad or invalid request, a body too large): that mail is `failed`, logged in fixed words, and the person asks for a new code.
 
+### The repair job's faults (step 4)
+
+The one-off repair job (`docs/repair-job.md`) adds two, each about the `repair_jobs` row and raised once for it by its key.
+
+- **`repair_job_refund_needs_owner`**, raised by `markRefund` (`src/repair-jobs/store.ts`) when a job's refund cannot be settled by code, with its reason on the row: `refused`, `refund_failed`, `requires_action`, `ambiguous_refunds`, `found_other_refunds`, `not_sent`, `disputed`, `unknown_after_a_day` or `unknown_after_replay`. It says "Code can't settle a repair job's refund. The job's row holds the reason." What to do: "Read the job's refund_reason and refund_detail, and settle the refund at the payment provider or pay the customer another way."
+- **`repair_job_disputed`**, raised by `applyJobAnswer` (`src/repair-jobs/store.ts`) where the job's payment is first seen disputed. It says "A repair job's payment was disputed with the customer's bank. The answer is due at the payment provider." What to do: "Answer or accept the dispute at the payment provider before its deadline."
+
 **While AWS has paused or suspended the account, the owner's own email cannot go either.** The alerts go through SES as well (`SesOwnerMail`), so in the same account a paused account refuses the alert email too: the fault is stored, the alert is refused, and `owner_alerts_refused` is listed, never emailed. Nothing works around that, and nothing is sent another way. What reaches him then is AWS's own: by SES's pages read on 2026-12-05 (`output/research/dealer-email-fixes.md`), a pause is announced by email to the AWS account's contact address, on the SES dashboard, and as an AWS Health event. So the AWS account's contact address must be one he reads (`docs/deploy.md`, step 12, item 5), and `npm run faults` shows the list whatever the mail did.
 
 Not raised for a dealer's confirmation: one held for Cameron by design (`DEALER_CONFIRM_OTHER_DOMAIN=hold`, or a logged reply held by its own rule), which `npm run dealers -- list` already shows him; and one skipped because the dealer said no, or because the address is on our own mail domain, which a new invite would not fix.

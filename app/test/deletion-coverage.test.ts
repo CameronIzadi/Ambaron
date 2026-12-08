@@ -116,6 +116,11 @@ describe("the tables a buyer's deletion covers", () => {
       "passes",
       "plan_grants",
       "reach_asks",
+      // Step 4: the repair job's two tables cascade too, and are also named in the list, so the
+      // cascade never takes a row the list does not; the door refuses while a job's money is not
+      // settled (docs/repair-job.md, "Deletion").
+      "repair_job_outcomes",
+      "repair_jobs",
     ]);
     expect(listed.has("pass_waitlist")).toBe(false);
     const newsThread = await ask<{ nullable: string }>(sql`

@@ -12,6 +12,8 @@ import { cleanRef } from "../core/clean.js";
 import type { Clock } from "../core/clock.js";
 import {
   RECALL_CODES,
+  type RecallCampaign,
+  type RecallCampaignsResult,
   type RecallCode,
   type RecallFacts,
   RecallLookupError,
@@ -124,6 +126,45 @@ export function factsFrom(
   return { campaigns: campaigns.size, parkWarning, newestReportedOn: newest };
 }
 
+/**
+ * The counted campaigns themselves, by the same reading as factsFrom and nothing more: the
+ * same records kept, the same campaigns counted, each once. A campaign listed more than once
+ * carries the newest report date among its records and a warning when any of them has one.
+ * Newest report first, then by campaign number, so that the order never depends on the
+ * provider's.
+ */
+export function campaignsFrom(records: readonly unknown[]): RecallCampaign[] {
+  const byNumber = new Map<string, RecallCampaign>();
+  for (const raw of records.slice(0, MOST_RECORDS)) {
+    if (!isRecord(raw)) {
+      continue;
+    }
+    const campaign = raw.NHTSACampaignNumber;
+    if (typeof campaign !== "string" || !CAMPAIGN.test(campaign) || !isVehicleCampaign(campaign)) {
+      continue;
+    }
+    const reported = readReportDate(raw.ReportReceivedDate);
+    const warns = raw.parkIt === true || raw.parkOutSide === true;
+    const seen = byNumber.get(campaign);
+    if (!seen) {
+      byNumber.set(campaign, { campaign, reportedOn: reported, parkWarning: warns });
+      continue;
+    }
+    if (reported !== null && (seen.reportedOn === null || reported > seen.reportedOn)) {
+      seen.reportedOn = reported;
+    }
+    seen.parkWarning ||= warns;
+  }
+  return [...byNumber.values()].sort((a, b) => {
+    const left = a.reportedOn ?? "";
+    const right = b.reportedOn ?? "";
+    if (left !== right) {
+      return left < right ? 1 : -1;
+    }
+    return a.campaign < b.campaign ? -1 : a.campaign > b.campaign ? 1 : 0;
+  });
+}
+
 export interface RecallDeskDeps {
   /** The provider wired in, or undefined when recalls are off. */
   provider: RecallProvider | undefined;
@@ -138,15 +179,21 @@ export interface RecallDeskDeps {
 }
 
 type Kept = Extract<RecallResult, { outcome: "listed" | "not_matched" }>;
+type NotAsked = Extract<RecallResult, { outcome: "not_asked" }>;
+/** An answer as it is kept: the result every caller gets, and the campaigns behind it. */
+interface Entry {
+  result: Kept;
+  list: readonly RecallCampaign[];
+}
 
 export class RecallDesk {
   private readonly readTimeoutMs: number;
   private readonly cacheMax: number;
   private readonly log: (line: string) => void;
   /** Answers by key, oldest first, since a Map keeps the order things were put in. */
-  private readonly cache = new Map<string, Kept>();
+  private readonly cache = new Map<string, Entry>();
   /** Lookups being asked now, so that two at once for the same car make one request. */
-  private readonly asking = new Map<string, Promise<RecallResult>>();
+  private readonly asking = new Map<string, Promise<Entry | NotAsked>>();
   /** The UTC day the count is for, and the requests made in it. Kept in memory only. */
   private countedFor: string | undefined;
   private requests = 0;
@@ -177,7 +224,8 @@ export class RecallDesk {
    */
   async lookUp(query: RecallQuery): Promise<RecallResult> {
     try {
-      return await this.lookUpOnce(query);
+      const found = await this.lookUpOnce(query);
+      return "list" in found ? copy(found.result) : found;
     } catch {
       // The last boundary: a query whose fields throw when read, say. Every known failure is
       // already a result by here, and this keeps the promise that lookUp never throws.
@@ -185,7 +233,29 @@ export class RecallDesk {
     }
   }
 
-  private async lookUpOnce(query: RecallQuery): Promise<RecallResult> {
+  /**
+   * The same lookup as lookUp, from the same cache and under the same cap, with the counted
+   * campaigns beside a `listed` answer (docs/recalls.md, "The campaigns behind a count"). For
+   * the owner's alerts, which need to know which campaigns are new; lookUp's callers get
+   * exactly what they got before. Never throws.
+   */
+  async lookUpCampaigns(query: RecallQuery): Promise<RecallCampaignsResult> {
+    try {
+      const found = await this.lookUpOnce(query);
+      if (!("list" in found)) {
+        return found;
+      }
+      const result = copy(found.result);
+      if (result.outcome !== "listed") {
+        return result;
+      }
+      return { ...result, list: found.list.map((one) => ({ ...one })) };
+    } catch {
+      return notAsked("failed", FAILED, RECALL_CODES.failed);
+    }
+  }
+
+  private async lookUpOnce(query: RecallQuery): Promise<Entry | NotAsked> {
     const asked = checkQuery(query, this.deps.clock.now());
     if (!asked) {
       return notAsked("bad_query", BAD_QUERY, RECALL_CODES.badQuery);
@@ -201,9 +271,10 @@ export class RecallDesk {
     if (kept) {
       return kept;
     }
+    // Both the cached and the shared answer are copied by the public methods on the way out.
     const pending = this.asking.get(key);
     if (pending) {
-      return pending.then((result) => (result.outcome === "not_asked" ? result : copy(result)));
+      return pending;
     }
     const lookup = this.ask(provider, asked, key);
     this.asking.set(key, lookup);
@@ -218,12 +289,12 @@ export class RecallDesk {
     provider: RecallProvider,
     query: RecallQuery,
     key: string,
-  ): Promise<RecallResult> {
+  ): Promise<Entry | NotAsked> {
     if (!this.mayAsk()) {
       return notAsked("over_cap", OVER_CAP, RECALL_CODES.overCap);
     }
     const checkedAt = this.deps.clock.now();
-    let result: Kept | undefined;
+    let result: Entry | undefined;
     try {
       const answer: unknown = await this.read(() => provider.byVehicle(query));
       // Read inside the same boundary as the call: the seam takes raw objects, and a provider
@@ -237,24 +308,27 @@ export class RecallDesk {
       return notAsked("failed", FAILED, RECALL_CODES.unreadable);
     }
     this.keep(key, result);
-    return copy(result);
+    return result;
   }
 
-  /** A kept answer that has not run out, as a copy, or undefined. */
-  private fromCache(key: string): Kept | undefined {
+  /** A kept answer that has not run out, or undefined. The public methods copy it. */
+  private fromCache(key: string): Entry | undefined {
     const kept = this.cache.get(key);
     if (!kept) {
       return undefined;
     }
-    if (this.deps.clock.now().getTime() - kept.facts.checkedAt.getTime() >= RECALLS_CACHE_MS) {
+    if (
+      this.deps.clock.now().getTime() - kept.result.facts.checkedAt.getTime() >=
+      RECALLS_CACHE_MS
+    ) {
       this.cache.delete(key);
       return undefined;
     }
-    return copy(kept);
+    return kept;
   }
 
   /** Keeps an answer, putting out the oldest when the map is full. */
-  private keep(key: string, result: Kept): void {
+  private keep(key: string, result: Entry): void {
     this.cache.delete(key);
     while (this.cache.size >= this.cacheMax) {
       const oldest = this.cache.keys().next();
@@ -340,21 +414,30 @@ function checkQuery(query: RecallQuery, now: Date): RecallQuery | undefined {
 }
 
 /** What a provider's answer says, or undefined when it is not one of the seam's two shapes. */
-function resultOf(answer: unknown, checkedAt: Date): Kept | undefined {
+function resultOf(answer: unknown, checkedAt: Date): Entry | undefined {
   if (isRecord(answer) && answer.kind === "not_matched") {
     return {
-      outcome: "not_matched",
-      facts: {
-        matched: false,
-        campaigns: 0,
-        parkWarning: false,
-        newestReportedOn: null,
-        checkedAt,
+      result: {
+        outcome: "not_matched",
+        facts: {
+          matched: false,
+          campaigns: 0,
+          parkWarning: false,
+          newestReportedOn: null,
+          checkedAt,
+        },
       },
+      list: [],
     };
   }
   if (isRecord(answer) && answer.kind === "records" && Array.isArray(answer.records)) {
-    return { outcome: "listed", facts: { matched: true, ...factsFrom(answer.records), checkedAt } };
+    return {
+      result: {
+        outcome: "listed",
+        facts: { matched: true, ...factsFrom(answer.records), checkedAt },
+      },
+      list: campaignsFrom(answer.records),
+    };
   }
   return undefined;
 }
@@ -364,7 +447,7 @@ function resultOf(answer: unknown, checkedAt: Date): Kept | undefined {
  * adapter's own error is kept with its fixed words only, and any other is replaced. Reading the
  * error is itself guarded, since an error object can throw too.
  */
-function failureOf(error: unknown): RecallResult {
+function failureOf(error: unknown): NotAsked {
   try {
     if (error instanceof RecallLookupError) {
       const { message } = error;
@@ -384,7 +467,7 @@ function notAsked(
   message: string,
   code: RecallCode,
   status?: number,
-): RecallResult {
+): NotAsked {
   return {
     outcome: "not_asked",
     reason,

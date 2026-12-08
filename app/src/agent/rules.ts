@@ -12,8 +12,12 @@ import { BASE_ALERT_RULES, BASE_RULES } from "./rules/base.js";
 import { CAR_RULE_LINES } from "./rules/cars.js";
 import { DEALER_RULE_LINES } from "./rules/dealers.js";
 import { FEATURE_RULE_LINES } from "./rules/features.js";
+// Step 4: owner agent (docs/owner-agent.md).
+import { OWNER_RULE_LINES } from "./rules/owner.js";
 import { PASS_RULE_LINES } from "./rules/pass.js";
 import { SHIPPING_RULE_LINES } from "./rules/shipping.js";
+// Step 4: shops (docs/shops.md).
+import { SHOP_RULE_LINES } from "./rules/shops.js";
 
 /** The lines one part adds to the rules. */
 export interface RuleLines {
@@ -30,6 +34,10 @@ export const RULE_PARTS: readonly (readonly [string, RuleLines])[] = [
   ["dealers", DEALER_RULE_LINES],
   ["shipping", SHIPPING_RULE_LINES],
   ["cars", CAR_RULE_LINES],
+  // Step 4: shops. After the cars, since a shop is found for a saved vehicle.
+  ["shops", SHOP_RULE_LINES],
+  // Step 4: owner agent. After the shops, since its lines name the shops' tools.
+  ["owner", OWNER_RULE_LINES],
 ];
 
 /**

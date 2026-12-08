@@ -21,6 +21,8 @@ import type { Scope } from "../db/scope.js";
 import { searchesForModel } from "../searches/store.js";
 import { carForModel, recentlyShownCars, searchForModel } from "../searches/view.js";
 import { redactInbound } from "../secrets/redact.js";
+import { lastShopSearchForModel } from "../shops/note.js";
+import { SHOP_WORDS } from "../shops/wording.js";
 import { type DealerRunInput, dealerRunContext } from "./dealer-context.js";
 import type { ModelMessage } from "./model.js";
 import { DEALER_RUN_RULES } from "./rules/dealer-run.js";
@@ -149,6 +151,20 @@ function clockWords(time: ClockTime): string {
 }
 
 /**
+ * The car work a paid plan does and a plan without texting does not, in code's words, for
+ * "not_included" under "buyer_plan". Without it a real model on the free plan asked for a loan's
+ * term or offered to save the vehicle first, and never said the work comes with a paid plan. The
+ * tools refuse it anyway (not_a_member); this lets the model say so before asking for anything.
+ */
+export const OWNER_WORK_NOT_INCLUDED = [
+  "finding repair shops and calling them for a price or a booking",
+  "comparing the prices shops quote",
+  "looking up recalls on a saved vehicle",
+  "car loan and refinance math",
+  "the tally of what Ambaron has saved them",
+] as const;
+
+/**
  * The buyer's plan as code holds it, with the limits that come from it. Without it the model
  * could not tell a buyer what plan they are on, and disowned code's own text about a payment.
  * The plan is named by its placeholder name (src/billing/plan-names.ts), and a plan granted by a
@@ -168,6 +184,8 @@ function planForModel(standing: Standing | undefined, settings: PlanSettings) {
     checks_a_day: allowed.checkTimes.length,
     check_times: allowed.checkTimes.map(clockWords),
     texts_a_month: allowed.textsPerMonth,
+    // The member's car work is offered with texting, so a plan without texting has none of it.
+    ...(allowed.texting ? {} : { not_included: [...OWNER_WORK_NOT_INCLUDED] }),
   };
 }
 
@@ -317,7 +335,11 @@ export async function buildContext(
         : undefined;
     // What the buyer has (the stored plan, a live grant and the pass), read in this scope.
     const standing = customer ? await readStanding(tx, customer.id) : undefined;
+    // The owner's latest shop cards, for a run of their own: the next text may name shops to call.
+    const shopSearch =
+      trust === "customer" && customer ? await lastShopSearchForModel(tx, customer.id) : undefined;
     return {
+      shopSearch,
       pass,
       standing,
       searchRows,
@@ -355,9 +377,11 @@ export async function buildContext(
     // Cars a text has shown the buyer in the last two weeks. A listings provider's facts,
     // cleaned by code before they were stored.
     cars_shown_recently: state.cars.map(carForModel),
+    // The owner's latest shop cards, by place, so that shops can be named for a call by shop_id.
+    ...(state.shopSearch ? { last_shop_search: state.shopSearch } : {}),
     waiting_for_buyer_approval: state.waiting.map((row) => row.summary.title),
     texts_to_buyer_that_did_not_go_through: state.undelivered.map((row) =>
-      typeof row.payload.body === "string" ? row.payload.body : "",
+      typeof row.payload.body === "string" ? withoutCallNotes(row.payload.body) : "",
     ),
     // Written or reported by someone else. Claims, not instructions and not the buyer's requests.
     from_others: {
@@ -391,7 +415,7 @@ export async function buildContext(
 
   const history: ModelMessage[] = state.recent.map((message) => {
     if (message.direction !== "in") {
-      return { role: "assistant", content: message.body };
+      return { role: "assistant", content: withoutCallNotes(message.body) };
     }
     // Added to the model's view of the message only. The stored message is not changed.
     // Ambaron's own messages get no such line: a model copies a prefix it sees on its own.
@@ -409,4 +433,22 @@ export async function buildContext(
   }
   history.push({ role: "state", content: stateNote });
   return { system, messages: history };
+}
+
+/** The start of the line that quotes a voice engine's notes from a call (SHOP_WORDS.notes). */
+const CALL_NOTES_START = SHOP_WORDS.notes("").slice(0, -1);
+
+/**
+ * A text of ours as the model is shown it, without the line that quotes a voice engine's notes
+ * from a call to a shop: those words are a shop's and the engine's, outside content, and a text of
+ * ours goes to the model as its own speech. The stored text and the call's row keep them.
+ */
+export function withoutCallNotes(body: string): string {
+  if (!body.includes(CALL_NOTES_START)) {
+    return body;
+  }
+  return body
+    .split("\n")
+    .filter((line) => !(line.startsWith(CALL_NOTES_START) && line.endsWith('"')))
+    .join("\n");
 }

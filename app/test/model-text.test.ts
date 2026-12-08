@@ -16,10 +16,15 @@ import { CAR_RULE_LINES } from "../src/agent/rules/cars.js";
 import { DEALER_RUN_RULES } from "../src/agent/rules/dealer-run.js";
 import { DEALER_RULE_LINES } from "../src/agent/rules/dealers.js";
 import { FEATURE_RULE_LINES } from "../src/agent/rules/features.js";
+// Step 4: owner agent.
+import { OWNER_RULE_LINES } from "../src/agent/rules/owner.js";
 import { PASS_RULE_LINES } from "../src/agent/rules/pass.js";
 import { SHIPPING_RULE_LINES } from "../src/agent/rules/shipping.js";
+// Step 4: shops.
+import { SHOP_RULE_LINES } from "../src/agent/rules/shops.js";
 import { ALERT_RULES, RULE_PARTS, RULES, withPartLines } from "../src/agent/rules.js";
 import { toolsFor } from "../src/agent/tools.js";
+import { planName } from "../src/billing/plan-names.js";
 import type { Database } from "../src/db/client.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
 import { freshDatabase, harness, newPhone, replyOnce } from "./helpers.js";
@@ -31,7 +36,7 @@ const KINDS = ["customer", "third_party", "system", "alert"] as const;
 
 describe("what the model is sent that does not vary", () => {
   it("has the rules of a buyer's run and of an alert run, word for word", () => {
-    expect(hash(RULES)).toBe("8a92a475a1749ae2d64291f2ca0d9765a479eaf8681bc6d089fdbf340d0105c0");
+    expect(hash(RULES)).toBe("e9206b74fceb2de77e3b66f774c7bf942ceb99cd739cad05790a61dc78238cda");
     expect(hash(ALERT_RULES)).toBe(
       "3cb0ad9319da555602ae9f15258ff61557cfc2a629df4d862aadad1409b6ae99",
     );
@@ -66,7 +71,7 @@ describe("what the model is sent that does not vary", () => {
       [`${kind}+pay`, toolsFor(kind, { payOnBehalf: true })],
     ]);
     expect(hash(JSON.stringify(offered))).toBe(
-      "711362df8ffe0802f309cbdc4eb95df886d973a3bc00d492a26b1e32887bfded",
+      "72bf8f1b4e6ab3d2d1117ad03c2c5e39736ad540560c5060c3e5f98a05c5e1a0",
     );
   });
 
@@ -122,9 +127,9 @@ describe("the rules as buildContext puts them together", () => {
       systems[trust] = hash(built.system);
     }
     expect(systems).toEqual({
-      customer: "b3ae7171a5880a3d20a443e919c2330288b8d01b11e193954357ac2ee560ce8d",
-      third_party: "995c66b32f904262607cfedc1e706053d988d1df5f41f29da5ba3baef9f81191",
-      system: "b1efbf291c7ff38a6a2a754933008d058fd512004e50c13b4a7e058549539f97",
+      customer: "6802b6471ef4681baf483859e469b9f165884a7823439cf9f91908b85a842064",
+      third_party: "ba18e5739bc1a4d80a845129b4db95c07caa176cdfd47ebf4d7adbabde0d855f",
+      system: "0aaee801d3ef5468625e6f0ceaa0658e7361ada63de857e1097cdb61ba5c9926",
       alert: "7e2a650f2d3cffa120e215aaf84c85b9009bcdaabda46505a5ef45cb7bdf0ad1",
     });
   });
@@ -138,6 +143,10 @@ describe("the rule lines each part of phase 1 adds", () => {
       "dealers",
       "shipping",
       "cars",
+      // Step 4: shops.
+      "shops",
+      // Step 4: owner agent.
+      "owner",
     ]);
   });
 
@@ -148,6 +157,10 @@ describe("the rule lines each part of phase 1 adds", () => {
       "dealers",
       "shipping",
       "cars",
+      // Step 4: shops.
+      "shops",
+      // Step 4: owner agent.
+      "owner",
     ]);
     // The features' fifth buyer line is the one on a stop in words code does not read.
     expect(FEATURE_RULE_LINES.buyer).toHaveLength(5);
@@ -171,7 +184,12 @@ describe("the rule lines each part of phase 1 adds", () => {
     expect(PASS_RULE_LINES.alert).toEqual([]);
     expect(SHIPPING_RULE_LINES.buyer).toHaveLength(1);
     expect(SHIPPING_RULE_LINES.alert).toEqual([]);
-    expect(CAR_RULE_LINES.buyer).toHaveLength(1);
+    // Step 4: owner alerts adds the cars' second line, on set_renewal.
+    expect(CAR_RULE_LINES.buyer).toHaveLength(2);
+    expect(CAR_RULE_LINES.buyer[1]).toMatch(
+      /^- When the buyer gives the date one of their vehicles/,
+    );
+    // End of step 4: owner alerts.
     expect(CAR_RULE_LINES.alert).toEqual([]);
     // Shipping's line comes after the pass's and the dealers', and the cars' line last.
     expect(RULES).toBe(
@@ -182,11 +200,18 @@ describe("the rule lines each part of phase 1 adds", () => {
         ...DEALER_RULE_LINES.buyer,
         ...SHIPPING_RULE_LINES.buyer,
         ...CAR_RULE_LINES.buyer,
+        // Step 4: shops.
+        ...SHOP_RULE_LINES.buyer,
+        // Step 4: owner agent.
+        ...OWNER_RULE_LINES.buyer,
       ].join("\n"),
     );
-    expect(RULES.endsWith(`\n${SHIPPING_RULE_LINES.buyer[0]}\n${CAR_RULE_LINES.buyer[0]}`)).toBe(
-      true,
-    );
+    expect(
+      RULES.endsWith(
+        // Step 4: owner agent: its lines come after the shops' one.
+        `\n${CAR_RULE_LINES.buyer[0]}\n${CAR_RULE_LINES.buyer[1]}\n${SHOP_RULE_LINES.buyer[0]}\n${OWNER_RULE_LINES.buyer.join("\n")}`,
+      ),
+    ).toBe(true);
     expect(ALERT_RULES).toBe([BASE_ALERT_RULES, ...FEATURE_RULE_LINES.alert].join("\n"));
     // Nothing in the pass's lines, the dealers' or shipping's that varies: no price, no length, no
     // date, no figure and no distance.
@@ -194,6 +219,16 @@ describe("the rule lines each part of phase 1 adds", () => {
     expect(DEALER_RULE_LINES.buyer.join(" ")).not.toMatch(/\d|\$/);
     expect(SHIPPING_RULE_LINES.buyer.join(" ")).not.toMatch(/\d|\$/);
     expect(CAR_RULE_LINES.buyer.join(" ")).not.toMatch(/\d|\$/);
+    // Step 4: shops. One line, for a buyer run only, with nothing that varies.
+    expect(SHOP_RULE_LINES.buyer).toHaveLength(1);
+    expect(SHOP_RULE_LINES.alert).toEqual([]);
+    expect(SHOP_RULE_LINES.buyer.join(" ")).not.toMatch(/\d|\$/);
+    // Step 4: owner agent. Eight lines, for a buyer run only, with nothing that varies.
+    expect(OWNER_RULE_LINES.buyer).toHaveLength(8);
+    // The first sends a plan without the car work to the plan that has it, by its one name.
+    expect(OWNER_RULE_LINES.buyer[0]).toContain(`comes with ${planName("owner_small")},`);
+    expect(OWNER_RULE_LINES.alert).toEqual([]);
+    expect(OWNER_RULE_LINES.buyer.join(" ")).not.toMatch(/\d|\$/);
   });
 
   it("are the dealers' five lines, word for word: answer about dealers and the plan from the note alone, quotes only through show_quotes, and a text or a call to a dealer only on the buyer's YES", () => {
@@ -226,5 +261,15 @@ describe("the rule lines each part of phase 1 adds", () => {
         "a rule line must be one line that starts with a dash and a space",
       );
     }
+  });
+});
+
+describe("the voice of a text", () => {
+  it("is I, and no rule or tool's words teach the model to name Ambaron as the one who acts", () => {
+    const line = `- In your texts you are "I": "I'll remind you", never "Ambaron will remind you". Name Ambaron only for the company, its website, or its plans.`;
+    expect(BASE_RULES).toContain(line);
+    // Every other line and tool, whose words the model copies.
+    const taught = JSON.stringify([RULES.replace(line, ""), toolsFor("customer")]);
+    expect(taught).not.toMatch(/Ambaron (will|can) remind|Ambaron reminds|have Ambaron call/);
   });
 });

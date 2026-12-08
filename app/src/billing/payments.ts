@@ -230,6 +230,32 @@ export interface PaymentsAdapter {
     providerCustomerId: string;
     creditId: string;
   }): Promise<{ id: string } | null>;
+
+  // --- Step 4: the one-off repair job (docs/repair-job.md). Its checkout is read back with
+  // presentPass, expired with expireCheckout and its refunds listed with listRefunds, as a pass's.
+  /**
+   * A checkout page for one repair job: a one-time card payment of the job's price, always for
+   * the provider customer the buyer is bound to, with no field for a promotion code. `jobId` is
+   * written into its metadata; the customer comes back to `returnPath` on our own site. The same
+   * key gives the same checkout.
+   */
+  createRepairJobCheckout(input: {
+    customerRef: string;
+    idempotencyKey: string;
+    providerCustomerId: string;
+    jobId: string;
+    returnPath: string;
+  }): Promise<PassCheckout>;
+  /**
+   * Refunds a repair job's payment, for the amount given, under our own key, with the job in the
+   * refund's metadata, by the same rules as refundPass.
+   */
+  refundRepairJob(input: {
+    providerPaymentId: string;
+    idempotencyKey: string;
+    jobId: string;
+    amountCents: number;
+  }): Promise<ProviderRefundRecord>;
 }
 
 /** What the provider says of one of its customers: see `customerPresence`. */
@@ -557,6 +583,8 @@ export interface ProviderRefundRecord {
   failureReason: string | null;
   /** When the provider made it, by its own clock (Stripe's `created`, whole seconds). */
   createdAt: Date;
+  /** Step 4: the repair job the refund's metadata names, when it is one of ours; else null or absent. */
+  repairJobId?: string | null;
 }
 
 /**
@@ -1413,7 +1441,8 @@ export class FakePayments implements PaymentsAdapter {
       id: `re_standin_${randomBytes(12).toString("hex")}`,
       amountCents: amount,
       status: this.refundAnswer === "pending" ? "pending" : "succeeded",
-      passId: input.passId,
+      passId: this.refundingJob === undefined ? input.passId : null,
+      ...(this.refundingJob === undefined ? {} : { repairJobId: this.refundingJob }),
       pendingReason: this.refundAnswer === "pending" ? "processing" : null,
       failureReason: null,
       // Whole seconds, as Stripe's `created`.
@@ -1488,6 +1517,75 @@ export class FakePayments implements PaymentsAdapter {
         credit.providerCustomerId === input.providerCustomerId,
     );
     return made ? { id: made.id } : null;
+  }
+
+  // --- Step 4: the one-off repair job (docs/repair-job.md). ---
+  /** What a new repair job's checkout costs, in cents. A test changes it to stand for a wrong price. */
+  repairJobPriceCents = 1500;
+  /** Every repair job checkout made, oldest first, with the job and the path it returns to. */
+  readonly repairJobCheckouts: { jobId: string; returnPath: string; sessionId: string }[] = [];
+  /** The job a refund being made is for: set only while refundRepairJob runs. */
+  private refundingJob: string | undefined;
+
+  async createRepairJobCheckout(input: {
+    customerRef: string;
+    idempotencyKey: string;
+    providerCustomerId: string;
+    jobId: string;
+    returnPath: string;
+  }): Promise<PassCheckout> {
+    if (this.failing) {
+      throw new PaymentsError("the stand-in payment provider is set to fail", { status: 503 });
+    }
+    const facts = {
+      mode: "payment",
+      amountSubtotalCents: this.repairJobPriceCents,
+      currency: this.passCurrency,
+    };
+    // Kept with the pass checkouts, so it is read back, expired and owned as one.
+    const earlier = this.passCheckouts.find(
+      (entry) => entry.idempotencyKey === input.idempotencyKey,
+    );
+    if (earlier) {
+      return {
+        url: earlier.url,
+        sessionId: earlier.sessionId,
+        providerCustomerId: earlier.providerCustomerId,
+        ...facts,
+      };
+    }
+    const sessionId = `cs_test_job_${randomBytes(16).toString("hex")}`;
+    const url = `https://${this.host}/job/${sessionId}`;
+    this.passCheckouts.push({
+      customerRef: input.customerRef,
+      idempotencyKey: input.idempotencyKey,
+      providerCustomerId: input.providerCustomerId,
+      url,
+      sessionId,
+    });
+    this.repairJobCheckouts.push({ jobId: input.jobId, returnPath: input.returnPath, sessionId });
+    this.passPresent.set(sessionId, { kind: "open" });
+    return { url, sessionId, providerCustomerId: input.providerCustomerId, ...facts };
+  }
+
+  async refundRepairJob(input: {
+    providerPaymentId: string;
+    idempotencyKey: string;
+    jobId: string;
+    amountCents: number;
+  }): Promise<ProviderRefundRecord> {
+    // The pass's stand-in refund, the same in every answer, with the job in place of a pass.
+    this.refundingJob = input.jobId;
+    try {
+      return await this.refundPass({
+        providerPaymentId: input.providerPaymentId,
+        idempotencyKey: input.idempotencyKey,
+        passId: input.jobId,
+        amountCents: input.amountCents,
+      });
+    } finally {
+      this.refundingJob = undefined;
+    }
   }
 
   /**

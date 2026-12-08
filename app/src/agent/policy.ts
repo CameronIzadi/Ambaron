@@ -460,6 +460,41 @@ export function decidePayment(input: {
   };
 }
 
+// --- Step 4: the one-off repair job's refund (docs/repair-job.md, "The guarantee"). ---
+
+const REPAIR_JOB_REFUND_GRANTS = new WeakSet<Grant>();
+
+/** Whether this grant was made by allowRepairJobRefund, for a job's refund and nothing else. */
+export function isRepairJobRefundGrant(given: Grant): boolean {
+  return REPAIR_JOB_REFUND_GRANTS.has(given);
+}
+
+/**
+ * The grant for one refund of a repair job's payment, in full. Code refunds in exactly three
+ * cases, decided from stored rows before this is asked: no shop quoted below the estimate within
+ * the job's days, the customer cancelled before approving the calls, or no shop could be found.
+ * It grants only when the job has ended for one of them, its refund is still owed, and no send of
+ * it is on its way. No model's word and no amount is among the facts.
+ */
+export function allowRepairJobRefund(facts: {
+  endReason: "no_saving" | "cancelled" | "not_started" | undefined;
+  refundOwed: boolean;
+  refundInFlight: boolean;
+}): Grant | undefined {
+  if (!facts.endReason || !facts.refundOwed || facts.refundInFlight) {
+    return undefined;
+  }
+  const made = grant(
+    facts.endReason === "no_saving"
+      ? "a full refund of a repair job that found no lower quote, as its guarantee says"
+      : facts.endReason === "cancelled"
+        ? "a full refund of a repair job the customer cancelled before any shop was called"
+        : "a full refund of a repair job for which no shop could be found",
+  );
+  REPAIR_JOB_REFUND_GRANTS.add(made);
+  return made;
+}
+
 /**
  * Which text to a dealer a grant was made for (docs/reaching.md): code's answer to a dealer's own
  * text or its HELP (allowDealerTextAnswer), or a first text the buyer approved by their YES

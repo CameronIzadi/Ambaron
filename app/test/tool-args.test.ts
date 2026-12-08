@@ -70,31 +70,52 @@ describe("how an optional argument is declared to the model", () => {
       "add_car",
       "answer_dealer",
       "ask_dealer",
+      // Step 4: shops.
+      "ask_to_call_shops",
       "call_dealer",
       "car_details",
+      // Step 4: owner agent.
+      "car_recalls",
       "change_search",
+      // Step 4: owner agent.
+      "check_estimate",
       "compare_cars",
       "create_task",
       "deal_fell_through",
       "end_buying_pass",
       "end_search",
       "explain_pass_refund",
+      // Step 4: shops.
+      "find_shops",
       "list_cars",
+      // Step 4: owner agent.
+      "loan_math",
       "manage_plan",
+      // Step 4: owner agent.
+      "note_estimate",
       "out_the_door",
       "pause_search",
       "propose_payment",
       "redeem_free_quarter",
       "remember_observation",
       "remove_car",
+      // Step 4: owner agent.
+      "renewal_dates",
       "reply_to_customer",
       "resume_search",
       "save_search",
+      // Step 4: owner agent.
+      "savings_tally",
       "send_alert",
       "send_dealer_plan",
       "send_nothing",
+      // Step 4: owner alerts.
+      "set_renewal",
+      // End of step 4: owner alerts.
       "show_matches",
       "show_quotes",
+      // Step 4: owner agent.
+      "show_shop_quotes",
       "start_buying_pass",
       "text_dealer",
       "turn_off_texts",
@@ -338,6 +359,8 @@ describe("every tool's arguments go through that one step", () => {
       "answer_dealer.payment",
       "answer_dealer.programs",
       "answer_dealer.trade_in",
+      // Step 4: owner agent.
+      "ask_to_call_shops.when",
       "change_search.body_types",
       "change_search.clear_fields",
       "change_search.colors",
@@ -359,6 +382,12 @@ describe("every tool's arguments go through that one step", () => {
       "change_search.year_max",
       "change_search.year_min",
       "create_task.due_at",
+      // Step 4: shops.
+      "find_shops.zip",
+      // Step 4: owner agent.
+      "loan_math.fees",
+      "loan_math.new_months",
+      "loan_math.new_rate",
       "out_the_door.plate",
       "save_search.body_types",
       "save_search.colors",
@@ -378,6 +407,9 @@ describe("every tool's arguments go through that one step", () => {
       "save_search.wishes",
       "save_search.year_max",
       "save_search.year_min",
+      // Step 4: owner alerts.
+      "set_renewal.date",
+      // End of step 4: owner alerts.
       "show_matches.count",
       "show_quotes.thread",
       "start_buying_pass.search",
@@ -385,8 +417,10 @@ describe("every tool's arguments go through that one step", () => {
     // Null for each, a blank and spaces as well for the twelve that are text (out_the_door's plate
     // and answer_dealer's payment and trade_in among them: a list of allowed words is text to the
     // model; add_car's VIN, make and model), and the all-zeros id for the two optional ids,
-    // start_buying_pass's search and show_quotes's thread.
-    expect(checked).toBe(seen.length + 2 * 12 + 2);
+    // start_buying_pass's search and show_quotes's thread. Step 4 adds two texts: set_renewal's
+    // date (owner alerts) and find_shops's zip (shops), and the owner agent three more:
+    // ask_to_call_shops's when, and loan_math's new rate and fees.
+    expect(checked).toBe(seen.length + 2 * 17 + 2);
   });
 
   it("refuses the all-zeros id for every required id of every tool, before the tool runs", async () => {
@@ -417,12 +451,21 @@ describe("every tool's arguments go through that one step", () => {
       "ask_dealer.thread",
       "call_dealer.thread",
       "car_details.listing_id",
+      // Step 4: owner agent.
+      "car_recalls.car_id",
       "change_search.search_id",
       "end_search.search_id",
+      // Step 4: shops.
+      "find_shops.car_id",
+      // Step 4: owner agent.
+      "loan_math.car_id",
       "out_the_door.listing_id",
       "pause_search.search_id",
       "remove_car.car_id",
       "resume_search.search_id",
+      // Step 4: owner alerts.
+      "set_renewal.car_id",
+      // End of step 4: owner alerts.
       "show_matches.search_id",
       "text_dealer.thread",
     ]);
@@ -984,6 +1027,8 @@ describe("ids inside a list", () => {
     ).map((spec) => spec.name);
     expect(names.sort()).toEqual([
       "answer_dealer",
+      // Step 4: shops.
+      "ask_to_call_shops",
       "change_search",
       "compare_cars",
       "save_search",
@@ -1022,6 +1067,23 @@ describe("ids inside a list", () => {
         await executeTool(ctx, "compare_cars", JSON.stringify({ listing_ids: ids })),
         JSON.stringify(ids),
       ).toEqual(refused("listing_ids"));
+    }
+  });
+
+  // Step 4: shops.
+  it("refuses the all-zeros id among the shop ids of ask_to_call_shops, before the tool runs", async () => {
+    // As for send_alert, the context has no scope, so any lookup would throw.
+    const ctx = contextFor("ask_to_call_shops");
+    expect(ctx.trust).toBe("customer");
+    for (const ids of [[ZERO], [REAL, ZERO], [REAL, OTHER, ` ${ZERO} `]]) {
+      expect(
+        await executeTool(
+          ctx,
+          "ask_to_call_shops",
+          JSON.stringify({ shop_ids: ids, purpose: "quote" }),
+        ),
+        JSON.stringify(ids),
+      ).toEqual(refused("shop_ids"));
     }
   });
 

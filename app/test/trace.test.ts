@@ -460,7 +460,25 @@ describe("what a run was for", () => {
 
   it("has a label for every tool a run can be offered, so a new one is not left as talk", () => {
     const names = toolsFor("customer", { payOnBehalf: true }).map((tool) => tool.name);
-    expect(names).toHaveLength(31);
+    // Restructure step 3 adds text_dealer and call_dealer.
+    // Step 4: owner alerts adds set_renewal, and shops find_shops and ask_to_call_shops.
+    // Step 4: owner agent adds its seven.
+    expect(names).toHaveLength(41);
+    for (const name of [
+      "check_estimate",
+      "show_shop_quotes",
+      "note_estimate",
+      "car_recalls",
+      "loan_math",
+      "renewal_dates",
+      "savings_tally",
+    ]) {
+      expect(names).toContain(name);
+    }
+    // End of step 4: owner agent.
+    expect(names).toContain("set_renewal");
+    expect(names).toContain("find_shops");
+    expect(names).toContain("ask_to_call_shops");
     expect(names).toContain("text_dealer");
     expect(names).toContain("call_dealer");
     expect(names).toContain("add_car");

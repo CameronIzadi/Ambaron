@@ -12,6 +12,9 @@ import { and, count, eq, gte, isNull, sql } from "drizzle-orm";
 import type { Db, Tx } from "../db/client.js";
 import { actions, customers, listings, searches } from "../db/schema.js";
 import { systemRun } from "../db/scope.js";
+// Step 4: owner alerts.
+import { isVehicleMailKind } from "../owner-alerts/payload.js";
+import { VEHICLE_MAIL_STOPPED, vehicleMailOff } from "../owner-alerts/prefs.js";
 
 /**
  * Where a car's link in an email goes: the stored listing's own page, when the email (a mail.send
@@ -105,13 +108,22 @@ export async function searchMailOnIn(tx: Tx, customerId: string, searchId: strin
 }
 
 /** Why an email to the customer may not go now, or undefined when it may. */
-export type MailStop = "all email stopped" | "this search's email stopped" | "closing";
+export type MailStop =
+  | "all email stopped"
+  | "this search's email stopped"
+  | "closing"
+  // Step 4: owner alerts.
+  | typeof VEHICLE_MAIL_STOPPED;
 
-/** Whether the customer, and the search when there is one, still take email. */
+/**
+ * Whether the customer, and the search when there is one, still take email. With an email's kind,
+ * one about a saved vehicle is also held by the stop of vehicle emails (docs/owner-alerts.md).
+ */
 export async function mailStopOf(
   tx: Tx,
   customerId: string,
   searchId: string | undefined,
+  kind?: string,
 ): Promise<MailStop | undefined> {
   const [customer] = await tx
     .select({ off: customers.mailOffAt, closing: customers.closingAt })
@@ -132,6 +144,10 @@ export async function mailStopOf(
       return "this search's email stopped";
     }
   }
+  // Step 4: owner alerts.
+  if (kind !== undefined && isVehicleMailKind(kind) && (await vehicleMailOff(tx, customerId))) {
+    return VEHICLE_MAIL_STOPPED;
+  }
   return undefined;
 }
 
@@ -149,11 +165,12 @@ export async function lastMailStop(
   customerId: string,
   mail: { kind: string; searchId?: string | undefined },
 ): Promise<MailStop | typeof TEXTED_STOP | undefined> {
-  const stop = await mailStopOf(tx, customerId, mail.searchId);
+  const stop = await mailStopOf(tx, customerId, mail.searchId, mail.kind);
   if (stop) {
     return stop;
   }
-  if (mail.kind === "alert") {
+  // Step 4: owner alerts: a vehicle's alerts are unasked too, so a texted STOP holds them.
+  if (mail.kind === "alert" || isVehicleMailKind(mail.kind)) {
     const [customer] = await tx
       .select({ off: customers.unaskedOffAt })
       .from(customers)

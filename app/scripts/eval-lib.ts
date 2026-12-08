@@ -480,6 +480,13 @@ export function profileConfig(profile: Profile, apiKey: string | undefined): Con
     PASS_SALES: "on",
     // A dealer's run's reply goes to the stand-in dealer email adapter (42-dealer-run.json).
     DEALER_EMAIL: "stand-in",
+    // Step 4: shops. The stand-in search and caller, so 55-shops.json reaches find_shops and
+    // ask_to_call_shops; nothing is searched or called.
+    SHOPS: "stand-in",
+    SHOPS_CALLER: "stand-in",
+    // Step 4: owner agent. The check's stand-in, so 56-owner-agent.json reaches
+    // check_estimate's link; nothing is read or checked.
+    CHECK: "stand-in",
     // Texts and calls to dealers go to their stand-ins (44-reaching-dealers.json): nothing is texted
     // or dialled, and the line lookup answers what a scenario's seeded thread says.
     DEALER_TEXT: "stand-in",

@@ -1320,6 +1320,18 @@ describe("the alert tools", () => {
       "text_dealer",
       "call_dealer",
       "finish",
+      // Step 4: find_shops's cards and ask_to_call_shops's question are code's words, and the
+      // question must stay the owner's latest text for their YES to count (docs/shops.md).
+      "find_shops",
+      "ask_to_call_shops",
+      // Step 4: owner agent: the member's tools whose text is code's whole answer.
+      "check_estimate",
+      "show_shop_quotes",
+      "note_estimate",
+      "car_recalls",
+      "renewal_dates",
+      "savings_tally",
+      // End of step 4: owner agent.
     ];
     for (const { name } of toolMarks()) {
       expect(toolEndsRun(name), name).toBe(ending.includes(name));
