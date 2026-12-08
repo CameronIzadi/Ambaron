@@ -388,7 +388,7 @@ describe("a plan that changed after the question", () => {
     const first = await store.claimCall(callIds[0] ?? "");
     expect(first.kind).toBe("stopped");
     if (first.kind === "stopped") {
-      expect((first.text?.payload as { body?: string }).body).toBe(
+      expect((first.text?.payload as { body?: string } | undefined)?.body).toBe(
         SHOP_WORDS.notCovered("2019 Honda CR-V"),
       );
     }
@@ -400,6 +400,35 @@ describe("a plan that changed after the question", () => {
       ["refused", "changed"],
       ["refused", "changed"],
     ]);
+  });
+});
+
+describe("a call whose window has closed", () => {
+  it("is refused at its placing as outside the window, never handed to the caller", async () => {
+    const picks: Picks = { carId: "", shopIds: [] };
+    const h = shopHarness(picks);
+    const owner = await ownerWithCar(h, picks);
+    await h.text(owner.phone, FIND);
+    const service = h.ambaron.shops;
+    if (!service) {
+      throw new Error("the app built no shops service");
+    }
+    const approved = await service.approveFor({
+      customerId: owner.customerId,
+      origin: "repair_job",
+      originRef: "job-window",
+      shopIds: (await shownShops(h, owner.customerId)).slice(0, 1),
+      purpose: "quote",
+      vehicle: { modelYear: 2019, make: "Honda", model: "CR-V", trim: null, mileage: null },
+      job: "brake pads",
+    });
+    const callId = approved.kind === "approved" ? (approved.calls[0]?.callId ?? "") : "";
+    const [stored] = (await callsOf(h, owner.customerId)).filter((one) => one.id === callId);
+    const past = (stored?.notAfter.getTime() ?? 0) - h.clock.now().getTime();
+    h.clock.advanceMinutes(Math.ceil(past / 60_000) + 1);
+    expect((await service.store.claimCall(callId)).kind).toBe("stopped");
+    const [after] = (await callsOf(h, owner.customerId)).filter((one) => one.id === callId);
+    expect([after?.state, after?.refusal]).toEqual(["refused", "outside_window"]);
   });
 });
 

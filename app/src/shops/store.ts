@@ -1083,12 +1083,16 @@ export class ShopStore {
         return { kind: "not_placeable" as const };
       }
       const [shop] = await tx.select().from(shops).where(eq(shops.id, call.shopId)).limit(1);
-      let stop: "do_not_call" | "changed" | undefined;
+      let stop: "do_not_call" | "changed" | "outside_window" | undefined;
       let body: string | undefined;
       if (!shop || shop.askedNotToCallAt) {
         stop = "do_not_call";
       } else if (shop.phoneBadAt || shop.closedAt || shop.phone !== call.phone) {
         stop = "changed";
+      } else if (this.deps.clock.now().getTime() >= call.notAfter.getTime()) {
+        // The caller refuses a time outside the window too; a call whose window has closed (a
+        // placing put off past it) is never handed over.
+        stop = "outside_window";
       } else if (call.askId) {
         const [ask] = await tx
           .select()
