@@ -228,7 +228,9 @@ describe("the Desk page", () => {
     const buyer = await dealerBuyer(set.h, database);
     const path = `/desk/${deskToken(set.h.ambaron.vault, buyer.threadId)}`;
     expect((await set.app.request(path, form({ ...FILLED, step: "send" }))).status).toBe(200);
-    const capped = await set.app.request(path, form({ ...FILLED, step: "send" }));
+    // A different quote: the same one sent again is kept as stored and uses none of the limit.
+    const changed = { ...FILLED, price: "28,400", total: "31,594.10", step: "send" };
+    const capped = await set.app.request(path, form(changed));
     expect(capped.status).toBe(429);
     expect(await capped.text()).toContain("Try again tomorrow");
     expect(await deskRows(buyer)).toHaveLength(1);

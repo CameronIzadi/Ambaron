@@ -50,7 +50,9 @@ A form that passes is shown back on the review page (`deskReviewPage`): the car,
 
 ## The one write
 
-`DeskStore.submit` checks the sum first, then reads the thread's keys, then in one owner transaction takes the buyer's lock and the dealer's keys in the order of `lockDealerKeys`, asks the link again, holds the VIN to the car, and counts the thread's Desk rows of the last 24 hours on the database's clock against `DESK_SUBMITS_PER_THREAD_PER_DAY`. Then, in the same transaction:
+`DeskStore.submit` checks the sum first, then reads the thread's keys, then in one owner transaction takes the buyer's lock and the dealer's keys in the order of `lockDealerKeys`, asks the link again, holds the VIN to the car, and counts the thread's Desk rows of the last 24 hours on the database's clock against `DESK_SUBMITS_PER_THREAD_PER_DAY`.
+
+**The same quote sent again stores nothing.** Before the day's count, the typed quote is compared with the thread's current Desk row (the newest Desk row whose quote no later reading replaced): when its lines, their labels and amounts, and its total are exactly that row's (`deskText` after its heading line, so a VIN typed in another case or a stock number left out is the same quote), nothing is written, no news goes to the buyer, none of the day's submissions is used, and the dealership is answered as for a stored quote. A second press of the button or a reload of the answer is the common case. Otherwise, in the same transaction:
 
 1. **One row of `dealer_emails`** with `via = 'desk'`, `direction = 'in'`, from the thread's dealer address to the thread's own, the subject `deskSubject(car)`, and words that are code's setting-out of the typed lines (`deskText`). Migration 0077 holds such a row to no event, no S3 action, no verdicts and no attachments, `sender_matches` true, `after_close` false, no envelope domain and no DKIM domains, and the run role cannot insert one.
 2. **The quote**, through `storeReading` (`src/dealers/quote-store.ts`), the write an email's quote takes: with the thread's car (`car: { kind: "thread" }`), each typed amount found in the row's own words (`amounts_in_text`), credits stored as negative discount lines and never `sign_assumed`.
@@ -101,6 +103,7 @@ All in `src/dealers/desk-wording.ts`: the email's line (`DESK_EMAIL_LINE`), the 
 
 - **The link has no time of its own.** It works until the thread closes or its pass ends, up to the pass's 90 days, where Stripe's invoice ends 30 days after its due date and Ramp's requests after 30 days. A thread's life is the request's life here, which is the reason; a forwarded link works for whoever has it while the thread is open, as a forwarded email reply would.
 - **A refusal of an amount names what is wrong, not which line** beyond the field it is beside ("Enter the amount without a minus sign"): the error summary links to the field.
+- **Only the current Desk row is compared with a quote sent again.** An older quote sent again after a newer one is stored as a new row and becomes the current quote again, with the buyer's news, and uses one of the day's submissions.
 - **Labels are free text**, cleaned and held to 60 characters; the buyer's news reads them as a quote's labels as it would from an email.
 - **An email approved with the marker needs the link maker even after `DESK_LINK` is turned off**, since the approved plan's words are sent byte for byte. `src/app.ts` therefore hands the outbox the link maker whatever the setting, and only the routes are served behind `DESK_LINK`; with it off such an email still carries a link whose page answers 404.
 - **The pages were looked at by the workers who built them only**, at 1440 and 390 wide and at 320, 360, 430 and in landscape in headless Chrome; Cameron has not seen them.

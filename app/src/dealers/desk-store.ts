@@ -61,7 +61,7 @@ export type DeskRead =
   | { status: "closed" };
 
 export type DeskSubmitAnswer =
-  /** Stored, and the buyer's news recorded. */
+  /** Stored, and the buyer's news recorded; or the same quote as the current Desk row, kept. */
   | { status: "stored" }
   | { status: "closed" }
   /** DESK_SUBMITS_PER_THREAD_PER_DAY Desk rows of this thread in the last 24 hours already. */
@@ -179,10 +179,13 @@ async function liveThread(
   };
 }
 
-/** The newest quote typed on the thread's Desk page, as the form's values; else null. */
-async function currentDeskQuote(tx: Tx, live: LiveThread): Promise<DeskQuote | null> {
+/** The Desk row of the newest quote typed on the thread's Desk page, or undefined. */
+async function currentDeskRow(
+  tx: Tx,
+  live: LiveThread,
+): Promise<{ emailId: string; text: string } | undefined> {
   const [row] = await tx
-    .select({ emailId: dealerEmails.id })
+    .select({ emailId: dealerEmails.id, text: dealerEmails.text })
     .from(dealerEmails)
     .innerJoin(dealerQuotes, eq(dealerQuotes.emailId, dealerEmails.id))
     .where(
@@ -195,6 +198,22 @@ async function currentDeskQuote(tx: Tx, live: LiveThread): Promise<DeskQuote | n
     )
     .orderBy(desc(dealerEmails.seq))
     .limit(1);
+  return row;
+}
+
+/**
+ * Whether a typed quote has exactly the lines, labels, amounts and total of a stored Desk row:
+ * deskText's words after its heading, which alone names the VIN and stock number (the VIN is held
+ * to the thread's car before this is asked).
+ */
+function sameAsDeskRow(quote: DeskQuote, rowText: string): boolean {
+  const lines = (text: string) => text.split("\n").slice(1).join("\n");
+  return lines(deskText(quote)) === lines(rowText);
+}
+
+/** The newest quote typed on the thread's Desk page, as the form's values; else null. */
+async function currentDeskQuote(tx: Tx, live: LiveThread): Promise<DeskQuote | null> {
+  const row = await currentDeskRow(tx, live);
   if (!row) {
     return null;
   }
@@ -278,6 +297,12 @@ export class DeskStore {
       }
       if (quote.vin.trim().toUpperCase() !== live.car.vin.trim().toUpperCase()) {
         return { status: "wrong_vin" };
+      }
+      // The same quote sent again (a second press, a reload) is the one already stored: nothing is
+      // stored, no news goes, and none of the day's submissions is used.
+      const current = await currentDeskRow(tx, live);
+      if (current && sameAsDeskRow(quote, current.text)) {
+        return { status: "stored" };
       }
       const [today] = await tx
         .select({ count: sql<number>`count(*)::int` })

@@ -105,6 +105,26 @@ async function emailCount(buyer: DealerBuyer): Promise<number> {
   return row?.count ?? 0;
 }
 
+/** QUOTE with its price and total lowered by `n` hundred dollars: a different quote that adds up. */
+function lowered(n: number): DeskQuote {
+  return {
+    ...QUOTE,
+    priceCents: QUOTE.priceCents - n * 10_000,
+    totalCents: QUOTE.totalCents - n * 10_000,
+  };
+}
+
+/** How many texts are recorded for the buyer: the buyer's news of a Desk quote is one. */
+async function textsTo(buyer: DealerBuyer): Promise<number> {
+  const [row] = await systemRun(database.db, (tx) =>
+    tx
+      .select({ count: sql<number>`count(*)::int` })
+      .from(actions)
+      .where(and(eq(actions.customerId, buyer.customerId), eq(actions.kind, "message.send"))),
+  );
+  return row?.count ?? 0;
+}
+
 async function newBuyer(set: Set, over: Parameters<typeof dealerBuyer>[2] = {}) {
   return dealerBuyer(set.h as Harness, database, over);
 }
@@ -315,8 +335,8 @@ describe("sending a quote on the Desk page", () => {
     const buyer = await newBuyer(set);
     const token = tokenOf(set, buyer);
     expect(await set.store.submit(token, QUOTE)).toEqual({ status: "stored" });
-    expect(await set.store.submit(token, QUOTE)).toEqual({ status: "stored" });
-    expect(await set.store.submit(token, QUOTE)).toEqual({ status: "cap" });
+    expect(await set.store.submit(token, lowered(1))).toEqual({ status: "stored" });
+    expect(await set.store.submit(token, lowered(2))).toEqual({ status: "cap" });
     expect(await deskRows(buyer)).toHaveLength(2);
     // Rows older than a day no longer count.
     await systemRun(database.db, (tx) =>
@@ -325,7 +345,28 @@ describe("sending a quote on the Desk page", () => {
         .set({ createdAt: sql`now() - interval '25 hours'` })
         .where(and(eq(dealerEmails.threadId, buyer.threadId), eq(dealerEmails.via, "desk"))),
     );
+    expect(await set.store.submit(token, lowered(2))).toEqual({ status: "stored" });
+  });
+
+  it("keeps the same quote sent again as the one stored, using none of the day's limit", async () => {
+    const set = setUp({ submitsPerDay: 2 });
+    const buyer = await newBuyer(set);
+    const token = tokenOf(set, buyer);
     expect(await set.store.submit(token, QUOTE)).toEqual({ status: "stored" });
+    const texts = await textsTo(buyer);
+    // A second press, and the same lines typed with the VIN in lower case and no stock number.
+    expect(await set.store.submit(token, QUOTE)).toEqual({ status: "stored" });
+    expect(
+      await set.store.submit(token, { ...QUOTE, vin: VIN.toLowerCase(), stockNumber: null }),
+    ).toEqual({ status: "stored" });
+    expect(await deskRows(buyer)).toHaveLength(1);
+    expect(await systemRun(database.db, (tx) => threadQuotes(tx, buyer.threadId))).toHaveLength(1);
+    expect(await textsTo(buyer)).toBe(texts);
+    // The day's two are still there to use; a changed label is a new quote.
+    const relabelled = { ...QUOTE, fees: [{ label: "Documentation fee", cents: 99_900 }] };
+    expect(await set.store.submit(token, relabelled)).toEqual({ status: "stored" });
+    expect(await set.store.submit(token, lowered(1))).toEqual({ status: "cap" });
+    expect(await deskRows(buyer)).toHaveLength(2);
   });
 
   it("lets no run store a Desk row", async () => {
