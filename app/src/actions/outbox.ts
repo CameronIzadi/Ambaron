@@ -94,6 +94,9 @@ import { activateReadBack, readBackNoLongerDue } from "../searches/store.js";
 import { watchingWords } from "../searches/wording.js";
 import { safeErrorText } from "../secrets/redact.js";
 import { insertSecrets, type Vault } from "../secrets/vault.js";
+// Step 4: a text that carries a search's repair shops (docs/shops.md, "The cards").
+import type { ShopCardData } from "../shops/card-render.js";
+import { inShopOrder, shopCardsOf, shopParts } from "../shops/cards.js";
 import { storedPacing } from "../timers/pacing.js";
 import { DEFAULT_TIMEZONE, isQuiet, type TimerSettings } from "../timers/settings.js";
 import { passNewsToday } from "../timers/unasked.js";
@@ -145,6 +148,12 @@ export interface OutboxDeps {
   adapters: Adapters;
   vault: Vault;
   clock: Clock;
+  /**
+   * Step 4: draws a repair shop's card as PNG bytes for a text that carries a search's shops
+   * (renderShopCard in src/shops/card-render.ts; docs/shops.md, "The cards"). Left out, such a
+   * text goes as its words alone.
+   */
+  shopCardPicture?: ((card: ShopCardData) => Promise<Uint8Array>) | undefined;
   /**
    * True once a contact card has been set up for the line with the texting provider. Left
    * out or false, no card is ever shared.
@@ -2405,7 +2414,14 @@ export class Outbox {
         const cars = payload.cars
           ? await this.resolveCars(tx, payload.conversationId, payload.cars)
           : undefined;
-        return { to: await customerPhone(tx), channel: conversation?.channel, cars };
+        // Step 4: a search's repair shops, from the customer's own stored rows (docs/shops.md).
+        const shopCards = payload.shopCards
+          ? await shopCardsOf(tx, payload.shopCards.searchId)
+          : undefined;
+        if (payload.shopCards && !shopCards) {
+          throw new DefiniteFailure("the shops of the text's search could not be read");
+        }
+        return { to: await customerPhone(tx), channel: conversation?.channel, cars, shopCards };
       });
       if (!target.to || !target.channel) {
         throw new DefiniteFailure("the customer has no verified phone number or thread");
@@ -2416,8 +2432,29 @@ export class Outbox {
       const wordsFirst = payload.cars?.wordsFirst === true;
       // A text with cars is its parts, in order. Its body is then what it says for the
       // record, in the same order: the cards and then the words, or the words first.
-      const parts = cars ? carParts(cars.cards, words, wordsFirst) : undefined;
-      const body = cars ? inCarOrder(cars.cards, words, wordsFirst) : words;
+      // Step 4: each shop's card drawn outside the transaction; one that cannot be drawn is left
+      // out and its words kept, as a car's photo that fails is (docs/shops.md, "The cards").
+      const shopCards = target.shopCards
+        ? await Promise.all(
+            target.shopCards.map(async (card) => ({
+              text: card.text,
+              place: card.data.place,
+              picture: this.deps.shopCardPicture
+                ? await this.deps.shopCardPicture(card.data).catch(() => null)
+                : null,
+            })),
+          )
+        : undefined;
+      const parts = cars
+        ? carParts(cars.cards, words, wordsFirst)
+        : shopCards
+          ? shopParts(words, shopCards)
+          : undefined;
+      const body = cars
+        ? inCarOrder(cars.cards, words, wordsFirst)
+        : shopCards
+          ? inShopOrder(words, shopCards)
+          : words;
       const secrets = Object.values(payload.sealed ?? {}).flatMap((sealed) => {
         const value = this.deps.vault.open(sealed);
         // The last part of a link is its token. A provider's error may repeat the token
@@ -2438,7 +2475,11 @@ export class Outbox {
         shownCars: cars?.shown ?? [],
         goneCars: cars?.gone ?? [],
         // What the thread keeps: the cards and the words with their placeholders.
-        stored: cars ? inCarOrder(cars.cards, payload.body, wordsFirst) : payload.body,
+        stored: cars
+          ? inCarOrder(cars.cards, payload.body, wordsFirst)
+          : shopCards
+            ? inShopOrder(payload.body, shopCards)
+            : payload.body,
       };
     });
     const { providerRef, picturesLeftOut, picturesNotSent, chatHealth, uploads } = await atProvider(

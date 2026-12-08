@@ -123,7 +123,7 @@ ALTER TABLE shop_calls ADD CONSTRAINT shop_calls_values_check
     AND (first_name IS NULL OR char_length(first_name) BETWEEN 1 AND 40)
     AND not_before < not_after
     AND (refusal IS NULL OR refusal IN ('do_not_call', 'mobile_number', 'outside_window',
-                                        'cap_reached', 'not_configured'))
+                                        'cap_reached', 'not_configured', 'changed'))
     AND (state <> 'refused' OR refusal IS NOT NULL)
     AND (outcome_kind IS NULL OR outcome_kind IN ('quoted', 'booked', 'no_answer', 'voicemail',
           'busy', 'wrong_number', 'closed', 'refused_ai', 'asked_not_to_call', 'failed'))

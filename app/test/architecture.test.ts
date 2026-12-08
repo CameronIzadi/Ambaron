@@ -156,6 +156,8 @@ describe("boundaries in the code", () => {
       "src/owner/tell.ts", // storing an owner's fault that has no transaction of its own to join, and reading the stored list and the one event a fault names for the command: the run role has no right on the table, and the command knows no customer
       "src/searches/check.ts", // the scheduled check of searches, which finds what is due across customers and writes what only the owner role may
       "src/searches/web.ts", // the search page: a search the customer's own form makes is active at once, which the run role may write only after a texted read-back
+      // Step 4: shops.
+      "src/shops/store.ts", // Ambaron's shared list of repair shops and the day's search caps, which the run role may only read or not reach, and the calls the owner's YES approves, whose state only code may move (docs/shops.md)
       "src/timers/sweep.ts", // finding timers that are due, across customers
     ]);
   });
