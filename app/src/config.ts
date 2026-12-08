@@ -135,6 +135,28 @@ const dealerSendHours = () =>
     return { start, end };
   });
 
+/**
+ * Step 4: owner alerts. Days before a renewal as VEHICLE_RENEWAL_DAYS gives them: "30,7", one to
+ * five whole numbers from 0 to 365, each once, read into the days from the farthest to the
+ * nearest. Anything else is refused by name at start.
+ */
+const renewalDays = () =>
+  z.string().transform((value, context): number[] => {
+    const days: number[] = [];
+    for (const piece of value.split(",").map((part) => part.trim())) {
+      if (!/^\d{1,3}$/.test(piece) || Number(piece) > 365) {
+        context.addIssue({ code: "custom", message: "not a list of days from 0 to 365" });
+        return z.NEVER;
+      }
+      days.push(Number(piece));
+    }
+    if (new Set(days).size !== days.length || days.length > 5) {
+      context.addIssue({ code: "custom", message: "a day is given twice, or more than five are" });
+      return z.NEVER;
+    }
+    return days.sort((a, b) => b - a);
+  });
+
 /** A count a setting gives, as a whole number between two bounds. */
 const wholeNumber = (min: number, max: number, fallback: number) =>
   z.coerce.number().int().min(min).max(max).default(fallback);
@@ -1046,6 +1068,47 @@ const Env = z.object({
   CHECK_KEEP_DAYS: wholeNumber(1, 365, 30),
   /** Days the kept line items are kept. 1 to 3,650. */
   CHECK_LINES_KEEP_DAYS: wholeNumber(1, 3650, 365),
+  // --- Step 4: owner alerts. Recall, renewal and value alerts for saved vehicles
+  // (docs/owner-alerts.md). Not OWNER_*: those are the owner's faults (docs/owner.md). ---
+  /**
+   * Days between two recall lookups of a saved vehicle's model year, make and model. 1 to 90. A
+   * week, as NHTSA's own recall email is a weekly digest (research of 2026-12-08).
+   */
+  VEHICLE_RECALLS_EVERY_DAYS: wholeNumber(1, 90, 7),
+  /**
+   * What a vehicle's first lookup does with the campaigns listed then: "summary", one message
+   * saying how many are listed, or "baseline", nothing, as NHTSA's email tells only of later ones.
+   */
+  VEHICLE_RECALLS_FIRST: z.enum(["summary", "baseline"]).default("summary"),
+  /**
+   * Which newly listed campaigns are told: "all", or "warning", only those with a do-not-drive or
+   * park-outside warning. The rest are still shown on the Vehicles view.
+   */
+  VEHICLE_RECALLS_TELL: z.enum(["all", "warning"]).default("all"),
+  /** The most model years, makes and models one housekeeping pass looks up. 0 to 1,000. */
+  VEHICLE_RECALL_LOOKUPS_PER_PASS: wholeNumber(0, 1000, 25),
+  /**
+   * Days before a registration or insurance renewal date that a reminder goes, "30,7": one to
+   * five whole numbers from 0 to 365, each once. Each is told once for a date.
+   */
+  VEHICLE_RENEWAL_DAYS: renewalDays().default([30, 7]),
+  /** Days between two looks at the typical asking price of a saved vehicle's kind. 1 to 365. */
+  VEHICLE_VALUE_EVERY_DAYS: wholeNumber(1, 365, 30),
+  /**
+   * The smallest move in the typical asking price, in dollars and in percent of the figure told
+   * last, that is worth an email: a move must reach both. 0 to 100,000 and 0 to 100.
+   */
+  VEHICLE_VALUE_MIN_DOLLARS: wholeNumber(0, 100_000, 500),
+  VEHICLE_VALUE_MIN_PERCENT: wholeNumber(0, 100, 3),
+  /** How far from the owner's ZIP code similar vehicles for sale are counted. 10 to 500 miles. */
+  VEHICLE_VALUE_RADIUS_MILES: wholeNumber(10, 500, 75),
+  /** The most vehicles one housekeeping pass looks up the typical price of. 0 to 1,000. */
+  VEHICLE_VALUE_LOOKUPS_PER_PASS: wholeNumber(0, 1000, 20),
+  /**
+   * Whether a member Ambaron texts also gets each vehicle alert by email. Off: a member gets the
+   * text alone, and everyone else the email.
+   */
+  VEHICLE_ALERT_MAIL_TO_MEMBERS: z.enum(["on", "off"]).default("off"),
 });
 
 /**
@@ -1367,7 +1430,26 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   checkVehicleSettings(config);
   checkPlanSettings(config);
   checkCheckSettings(config);
+  checkVehicleAlertSettings(config);
   return config;
+}
+
+/**
+ * Step 4: owner alerts. The checks of the vehicle alerts' settings that a range cannot say.
+ * Throws a SettingsError, as loadConfig does.
+ */
+function checkVehicleAlertSettings(config: Config): void {
+  if (config.VEHICLE_RECALL_LOOKUPS_PER_PASS > config.RECALLS_DAILY_MAX) {
+    // A pass that asked for more than the day allows would leave the rest of the day's lookups,
+    // the red flags' among them, refused.
+    throw new SettingsError("VEHICLE_RECALL_LOOKUPS_PER_PASS must not be above RECALLS_DAILY_MAX");
+  }
+  if (config.VEHICLE_VALUE_MIN_DOLLARS === 0 && config.VEHICLE_VALUE_MIN_PERCENT === 0) {
+    // Every month's figure would be news, however little it moved.
+    throw new SettingsError(
+      "VEHICLE_VALUE_MIN_DOLLARS and VEHICLE_VALUE_MIN_PERCENT cannot both be 0",
+    );
+  }
 }
 
 /** The checks of the household's cars' settings. Throws a SettingsError, as loadConfig does. */
