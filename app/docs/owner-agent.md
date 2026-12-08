@@ -72,7 +72,7 @@ All are offered only at trust `customer`, carry label `cars`, take a `strictObje
 
 ## The rules
 
-`OWNER_RULE_LINES.buyer` (`src/agent/rules/owner.ts`), seven lines added after the shops' line: what a vehicle not covered means; the check by link and never reading a picture's figures; when to look for shops, quote against book and asking for the time, what to say while calls are under way, `show_shop_quotes` and `note_estimate`; recalls by `car_recalls` and never "open" or "none"; loan figures as written, never typed, advised or a lender named; offering to save a renewal date and never anything about insurance prices; and the tally by `savings_tally`. An alert run gets none.
+`OWNER_RULE_LINES.buyer` (`src/agent/rules/owner.ts`), eight lines added after the shops' line: a plan without texting has `not_included` under `buyer_plan` (`OWNER_WORK_NOT_INCLUDED` in `src/agent/context.ts`), and when the owner asks for that work the model says in one sentence that it comes with Plus (the name from `planName`), on the account page, asking for nothing and calling no tool first (`manage_plan` is not used: for an account with no paid plan it texts that there is nothing to change); what a vehicle not covered means; the check by link and never reading a picture's figures; when to look for shops, quote against book and asking for the time, what to say while calls are under way, `show_shop_quotes` and `note_estimate`; recalls by `car_recalls` and never "open" or "none"; loan figures as written, never typed, advised or a lender named; offering to save a renewal date and never anything about insurance prices; and the tally by `savings_tally`. An alert run gets none.
 
 ## Settings
 

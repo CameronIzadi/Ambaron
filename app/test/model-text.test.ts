@@ -24,6 +24,7 @@ import { SHIPPING_RULE_LINES } from "../src/agent/rules/shipping.js";
 import { SHOP_RULE_LINES } from "../src/agent/rules/shops.js";
 import { ALERT_RULES, RULE_PARTS, RULES, withPartLines } from "../src/agent/rules.js";
 import { toolsFor } from "../src/agent/tools.js";
+import { planName } from "../src/billing/plan-names.js";
 import type { Database } from "../src/db/client.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
 import { freshDatabase, harness, newPhone, replyOnce } from "./helpers.js";
@@ -35,7 +36,7 @@ const KINDS = ["customer", "third_party", "system", "alert"] as const;
 
 describe("what the model is sent that does not vary", () => {
   it("has the rules of a buyer's run and of an alert run, word for word", () => {
-    expect(hash(RULES)).toBe("2fdefb25c481cd32b60522d88398129d3b09ad9b773ea3a277f93ec132d81e9c");
+    expect(hash(RULES)).toBe("e586e87415b4336a6110e7e8ff985e8aaafe00ea6c467d815b89804b634ab247");
     expect(hash(ALERT_RULES)).toBe(
       "3cb0ad9319da555602ae9f15258ff61557cfc2a629df4d862aadad1409b6ae99",
     );
@@ -126,9 +127,9 @@ describe("the rules as buildContext puts them together", () => {
       systems[trust] = hash(built.system);
     }
     expect(systems).toEqual({
-      customer: "e929819dbc3024baf8b45ae28767377ac8eba24e6d86ceee456f6dd78876a028",
-      third_party: "dd498d29f687ef6c6b22a12984fda82ea1099e4e19ac8d7db360bb81b190202e",
-      system: "060596bec1390336863294709a5c5c47cb23f3439bd7c9a6a5c7ab6ec8b89ab5",
+      customer: "90cf668408e526bc064a442c68f91857dd30dd27483fee59662c5c662b9f18d2",
+      third_party: "05852a970d1aa3220d88b4b010c8acf871b3f2e3f47b1398b0305db1aa36d5b9",
+      system: "78b0defd388326c68b20f95c7153e8d7e8ac81fbd30d05f084727731bf95d9dd",
       alert: "7e2a650f2d3cffa120e215aaf84c85b9009bcdaabda46505a5ef45cb7bdf0ad1",
     });
   });
@@ -222,8 +223,10 @@ describe("the rule lines each part of phase 1 adds", () => {
     expect(SHOP_RULE_LINES.buyer).toHaveLength(1);
     expect(SHOP_RULE_LINES.alert).toEqual([]);
     expect(SHOP_RULE_LINES.buyer.join(" ")).not.toMatch(/\d|\$/);
-    // Step 4: owner agent. Seven lines, for a buyer run only, with nothing that varies.
-    expect(OWNER_RULE_LINES.buyer).toHaveLength(7);
+    // Step 4: owner agent. Eight lines, for a buyer run only, with nothing that varies.
+    expect(OWNER_RULE_LINES.buyer).toHaveLength(8);
+    // The first sends a plan without the car work to the plan that has it, by its one name.
+    expect(OWNER_RULE_LINES.buyer[0]).toContain(`comes with ${planName("owner_small")},`);
     expect(OWNER_RULE_LINES.alert).toEqual([]);
     expect(OWNER_RULE_LINES.buyer.join(" ")).not.toMatch(/\d|\$/);
   });

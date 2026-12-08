@@ -151,6 +151,20 @@ function clockWords(time: ClockTime): string {
 }
 
 /**
+ * The car work a paid plan does and a plan without texting does not, in code's words, for
+ * "not_included" under "buyer_plan". Without it a real model on the free plan asked for a loan's
+ * term or offered to save the vehicle first, and never said the work comes with a paid plan. The
+ * tools refuse it anyway (not_a_member); this lets the model say so before asking for anything.
+ */
+export const OWNER_WORK_NOT_INCLUDED = [
+  "finding repair shops and calling them for a price or a booking",
+  "comparing the prices shops quote",
+  "looking up recalls on a saved vehicle",
+  "car loan and refinance math",
+  "the tally of what Ambaron has saved them",
+] as const;
+
+/**
  * The buyer's plan as code holds it, with the limits that come from it. Without it the model
  * could not tell a buyer what plan they are on, and disowned code's own text about a payment.
  * The plan is named by its placeholder name (src/billing/plan-names.ts), and a plan granted by a
@@ -170,6 +184,8 @@ function planForModel(standing: Standing | undefined, settings: PlanSettings) {
     checks_a_day: allowed.checkTimes.length,
     check_times: allowed.checkTimes.map(clockWords),
     texts_a_month: allowed.textsPerMonth,
+    // The member's car work is offered with texting, so a plan without texting has none of it.
+    ...(allowed.texting ? {} : { not_included: [...OWNER_WORK_NOT_INCLUDED] }),
   };
 }
 
