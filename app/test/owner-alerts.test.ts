@@ -200,7 +200,7 @@ describe("recall alerts", () => {
     expect(rest).toHaveLength(0);
     expect(mail?.subject).toBe(mailSubject("vehicle_recall", 0));
     expect(mail?.text).toContain(
-      "NHTSA, the federal safety agency, lists 2 safety recalls for 2019 Honda CR-V vehicles.",
+      "NHTSA, the federal safety agency, lists 2 safety recalls for 2019 Honda CR-V models.",
     );
     expect(mail?.text).toContain(OWNER_ALERT_WORDS.recallCaveat);
     expect(mail?.text).toContain(
@@ -243,7 +243,7 @@ describe("recall alerts", () => {
     await alerts.pass();
     const [mail] = mailTo(h, email);
     expect(mail?.text).toContain(
-      "NHTSA, the federal safety agency, has listed a new safety recall for 2019 Honda Pilot vehicles.",
+      "NHTSA, the federal safety agency, has listed a new safety recall for 2019 Honda Pilot models.",
     );
     expect(mail?.text).toContain("Recall 26V000012");
     expect(mail?.text).not.toContain("19V000011");
@@ -323,7 +323,7 @@ describe("recall alerts", () => {
     const sent = h.messaging.sent.slice(before);
     expect(sent).toHaveLength(1);
     expect(sent[0]?.message.body).toContain(
-      "lists 2 safety recalls for 2019 Honda Insight vehicles. NHTSA marks at least one of them with a do-not-drive or park-outside warning, so look up your VIN soon.",
+      "lists 2 safety recalls for 2019 Honda Insight models. NHTSA marks at least one of them with a do-not-drive or park-outside warning, so look up your VIN soon.",
     );
     // Removed, so that this member is not texted by the later tests' passes on the same database.
     await systemRun(h.ambaron.db, (tx) =>
@@ -398,7 +398,7 @@ describe("recall alerts", () => {
     await alerts.pass();
     const sent = h.messaging.sent.slice(before);
     expect(sent).toHaveLength(1);
-    expect(sent[0]?.message.body).toContain("lists 1 safety recall for 2019 Honda Civic vehicles.");
+    expect(sent[0]?.message.body).toContain("lists 1 safety recall for 2019 Honda Civic models.");
     expect(sent[0]?.message.body).toContain("check your VIN with NHTSA's recall lookup");
     const [text] = await systemRun(h.ambaron.db, (tx) =>
       tx
@@ -464,7 +464,7 @@ describe("renewal alerts", () => {
     expect(mails).toHaveLength(1);
     expect(mails[0]?.subject).toBe(mailSubject("vehicle_renewal", 0));
     expect(mails[0]?.text).toContain(
-      "The registration for your 2019 Honda Fit is due for renewal on December 13, 2026, in 30 days.",
+      "The registration for your 2019 Honda Fit is due for renewal on December 13, 2026 (in 30 days).",
     );
     expect(mails[0]?.text).toContain(OWNER_ALERT_WORDS.renewalNextMail);
     expect(mails[0]?.text).not.toMatch(/\$|fee|cost/i);
@@ -543,7 +543,7 @@ describe("value alerts", () => {
     const [mail] = mailTo(h, email);
     expect(mail?.subject).toBe(mailSubject("vehicle_value", 0));
     expect(mail?.text).toContain(
-      "The typical asking price of 2019 Honda Passport vehicles for sale within 75 miles of 33130 is about $21,400, up from about $20,000 on November 13.",
+      "The typical asking price of 2019 Honda Passport models for sale within 75 miles of 33130 is about $21,400, up from about $20,000 on November 13.",
     );
     expect(mail?.text).toContain("not an appraisal of your vehicle or an offer for it");
     expect((await watch())?.valueMedian).toBe(21_390);
@@ -600,7 +600,7 @@ describe("the email at send time", () => {
         idempotencyKey: `vehicle-test-${carId}`,
         payload: {
           kind: "vehicle_renewal",
-          lead: "The registration for your 2019 Honda Fit is due for renewal on December 13, 2026, in 30 days.",
+          lead: "The registration for your 2019 Honda Fit is due for renewal on December 13, 2026 (in 30 days).",
           unasked: true,
           vehicle: { carId, lines: [OWNER_ALERT_WORDS.renewalNextMail], nhtsa: false },
         },

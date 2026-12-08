@@ -64,7 +64,7 @@ export const OWNER_ALERT_WORDS = {
   nhtsaButton: "Look up your VIN at NHTSA",
   vehiclesButton: "Your vehicles",
   renewalNextMail:
-    "When you renew, add the next date on your vehicles page and we'll remind you again.",
+    "When you renew, add the next date on your Vehicles page and we'll remind you again.",
   whyVehicle: "You're getting this email because you saved a vehicle on Ambaron.",
   stopVehicle: "Stop vehicle emails",
 } as const;
@@ -79,7 +79,7 @@ export function recallSummary(
   listed: number,
   warning: boolean,
 ): { lead: string; text: string } {
-  const lead = `NHTSA, the federal safety agency, lists ${plural(listed, "safety recall", "safety recalls")} for ${name} vehicles.`;
+  const lead = `NHTSA, the federal safety agency, lists ${plural(listed, "safety recall", "safety recalls")} for ${name} models.`;
   const marked = !warning
     ? ""
     : listed === 1
@@ -100,14 +100,14 @@ export function recallNews(
 ): { lead: string; text: string } {
   const lead =
     total === 1
-      ? `NHTSA, the federal safety agency, has listed a new safety recall for ${name} vehicles.`
-      : `NHTSA, the federal safety agency, has listed ${total} new safety recalls for ${name} vehicles.`;
+      ? `NHTSA, the federal safety agency, has listed a new safety recall for ${name} models.`
+      : `NHTSA, the federal safety agency, has listed ${total} new safety recalls for ${name} models.`;
   const more = total > named.length ? ` and ${total - named.length} more` : "";
   const numbers = `${named.join(", ")}${more}`;
   const short =
     total === 1
-      ? `NHTSA has listed a new safety recall for ${name} vehicles (${numbers}).`
-      : `NHTSA has listed ${total} new safety recalls for ${name} vehicles (${numbers}).`;
+      ? `NHTSA has listed a new safety recall for ${name} models (${numbers}).`
+      : `NHTSA has listed ${total} new safety recalls for ${name} models (${numbers}).`;
   const marked = !warning
     ? ""
     : total === 1
@@ -140,10 +140,10 @@ export function renewalReminder(
   dueOn: string,
   daysLeft: number,
 ): { lead: string; text: string } {
-  const lead = `The ${renewalWhat(kind)} for your ${carName} is due for renewal on ${dayWords(dueOn)}, ${inDays(daysLeft)}.`;
+  const lead = `The ${renewalWhat(kind)} for your ${carName} is due for renewal on ${dayWords(dueOn)} (${inDays(daysLeft)}).`;
   return {
     lead,
-    text: `Reminder: the ${renewalWhat(kind)} for your ${carName} is due for renewal on ${dayWords(dueOn)}, ${inDays(daysLeft)}. When you renew, text me the next date and I'll remind you again.`,
+    text: `Reminder: the ${renewalWhat(kind)} for your ${carName} is due for renewal on ${dayWords(dueOn)} (${inDays(daysLeft)}). When you renew, text me the next date and I'll remind you again.`,
   };
 }
 
@@ -165,19 +165,19 @@ export function valueMoved(input: {
     day: "numeric",
     timeZone: "UTC",
   }).format(input.previousAt);
-  const lead = `The typical asking price of ${input.name} vehicles for sale within ${input.radius} miles of ${input.postal} is about ${dollars(now)}, ${way} from about ${dollars(before)} on ${since}.`;
+  const lead = `The typical asking price of ${input.name} models for sale within ${input.radius} miles of ${input.postal} is about ${dollars(now)}, ${way} from about ${dollars(before)} on ${since}.`;
   return { lead, text: `${lead} ${valueLine(input.count)}` };
 }
 
 /** The line under a value alert's lead: what the figure is, and what it is not. */
 export function valueLine(count: number): string {
-  return `That's the middle asking price of ${plural(count, "similar listing", "similar listings")}, not an appraisal of your vehicle or an offer for it.`;
+  return `That's the median asking price of ${plural(count, "similar listing", "similar listings")}, not an appraisal of your vehicle or an offer for it.`;
 }
 
 /** The Vehicles view's lines. */
 export const VEHICLES_ALERT_WORDS = {
   sectionLead:
-    "Ambaron checks NHTSA's recalls for each vehicle's model year, reminds you before each renewal date you add and watches the typical asking price of similar vehicles.",
+    "Ambaron checks NHTSA's recalls for each vehicle's model year, reminds you before each renewal date you add, and watches the typical asking price of similar vehicles.",
   recallsName: "Safety recalls",
   recallsNotYet: "Not checked yet. We check NHTSA's list soon after you add a vehicle.",
   recallsNotMatched:
@@ -189,7 +189,7 @@ export const VEHICLES_ALERT_WORDS = {
   insuranceName: "Insurance renewal",
   renewalNotSet: "No date added.",
   addDate: "Add date",
-  changeDate: "Change",
+  changeDate: "Edit",
   renewalLead: "Add the date it's due for renewal and we'll remind you before then.",
   renewalDateLabel: "Renewal date",
   save: "Save",
@@ -198,14 +198,14 @@ export const VEHICLES_ALERT_WORDS = {
   priceNotYet: "Not checked yet.",
   priceNoZip: "Add your ZIP code below to see it.",
   zipSection: "Your ZIP code",
-  zipLead: "Typical asking prices are counted from vehicles for sale near it.",
+  zipLead: "Typical asking prices are based on vehicles for sale near it.",
   zipFromSearch:
-    "Typical asking prices are counted near the ZIP code of your latest search. Add one here to use another.",
+    "Typical asking prices are based on vehicles for sale near the ZIP code of your latest search. Add one here to use a different ZIP code.",
   zipLabel: "ZIP code",
   zipProblem: "Enter a five-digit ZIP code.",
   dateProblem: "Enter a date from today to five years from now.",
   emailsName: "Vehicle emails",
-  emailsOff: "Vehicle emails are off. Turn them on to get recall, renewal and price emails again.",
+  emailsOff: "Vehicle emails are off. Turn them on to get recall, renewal, and price emails again.",
   emailsOn: "Turn on vehicle emails",
 } as const;
 
@@ -227,7 +227,7 @@ export function priceLine(input: {
   postal: string;
   at: Date;
 }): string {
-  return `About ${dollars(roundedPrice(input.median))}, the middle asking price of ${plural(input.count, "similar vehicle", "similar vehicles")} for sale within ${input.radius} miles of ${input.postal}, as of ${new Intl.DateTimeFormat(
+  return `About ${dollars(roundedPrice(input.median))}, the median asking price of ${plural(input.count, "similar vehicle", "similar vehicles")} for sale within ${input.radius} miles of ${input.postal}, as of ${new Intl.DateTimeFormat(
     "en-US",
     { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" },
   ).format(input.at)}. Not an appraisal or an offer.`;
@@ -236,11 +236,11 @@ export function priceLine(input: {
 /** The stop page's words. */
 export const VEHICLE_STOP_WORDS = {
   heading: "Stop vehicle emails",
-  lead: "Stop recall, renewal and price emails about your saved vehicles.",
+  lead: "Stop recall, renewal, and price emails about your saved vehicles.",
   button: "Stop vehicle emails",
   allLine: "Or stop all email from Ambaron. You'll still get the sign-in codes you ask for.",
   allButton: "Stop all email from Ambaron",
   stoppedHeading: "Vehicle emails stopped",
   stopped:
-    "You won't get more recall, renewal or price emails about your vehicles. You can turn them back on from the Vehicles page of your account.",
+    "You won't get any more recall, renewal, or price emails about your vehicles. You can turn them back on from the Vehicles page of your account.",
 } as const;
