@@ -20,7 +20,16 @@ import * as core from "./schema.js";
 
 // Every table, from src/db/schema.ts and from each part's own file in src/db/schema/. A new
 // file there is added here and nowhere else in the code: drizzle.config.ts reads the folder.
-const schema = { ...core, ...check, ...features, ...live, ...pass, ...shipping, ...vehicles };
+const schema = {
+  ...core,
+  ...check,
+  ...features,
+  ...live,
+  ...pass,
+  ...reaching,
+  ...shipping,
+  ...vehicles,
+};
 
 /** The modules the schema is made of, by their file under src/db/. For the test that checks them. */
 export const SCHEMA_MODULES: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
