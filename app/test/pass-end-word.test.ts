@@ -146,10 +146,10 @@ describe("the buyer's YES or NO", () => {
     await h.text(who.phone, "  YES ");
     expect(since(h, who, from)).toEqual([cancelledWithRefundText(19_900, false)]);
     expect(cancelledWithRefundText(19_900, false)).toBe(
-      "Your Buying Pass is cancelled. I've started your $199 refund and will text you when it has gone through.",
+      "Your Buying Pass is canceled. I've started your $199 refund and will text you when it has gone through.",
     );
     expect(cancelledWithRefundText(19_900, true)).toBe(
-      "Your Buying Pass is cancelled, and I've started your $199 refund. Ask me anytime and I'll tell you where it stands.",
+      "Your Buying Pass is canceled, and I've started your $199 refund. Ask me anytime and I'll tell you where it stands.",
     );
     expect(await passRow(h, who.passId)).toMatchObject({
       status: "ended",

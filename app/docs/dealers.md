@@ -815,7 +815,7 @@ Each starts "Hello," and ends with the opt-out line and sign-off of every email 
 - Outcome unknown: "I tried to send that email to Coral Springs Honda, but I can't confirm it went through."
 - The dealer wrote since: "I didn't send that email: Coral Springs Honda has written again since I showed it to you."
 - Anything else changed: "I didn't send that email: things have changed with Coral Springs Honda since I showed it to you."
-- The offer line: "I can ask Coral Springs Honda to beat Boca Toyota's $31,181. Want me to?", "I can ask Coral Springs Honda to take off the add-ons, $495 in all. Want me to?", "I can ask Coral Springs Honda to lower their $999 dealer fee. Want me to?", or with several fees "... to lower their dealer fees, $1,198 in all. Want me to?"
+- The offer line: "I can ask Coral Springs Honda to beat Boca Toyota's $31,181. Want me to?", "I can ask Coral Springs Honda to take off the add-ons, $495 in total. Want me to?", "I can ask Coral Springs Honda to lower their $999 dealer fee. Want me to?", or with several fees "... to lower their dealer fees, $1,198 in total. Want me to?"
 - The acceptance's question ends: "Reply YES and I'll send it. It gives Coral Springs Honda your name and number, and I won't contact new dealers for you after it. Reply NO and nothing is sent."
 - Its YES, sent: "Sent. Coral Springs Honda now has your name and number, and I won't contact new dealers for you. If the deal falls through, tell me."
 - The fell-through question: "Did the deal with Coral Springs Honda fall through? Reply YES and I'll open your Buying Pass to other dealers again. This can be done once. Reply NO if the deal is still on."

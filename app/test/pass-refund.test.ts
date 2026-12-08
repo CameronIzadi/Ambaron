@@ -1228,10 +1228,10 @@ describe("texts about a pass the buyer did not ask for, and STOP", () => {
 
   it("words the failure-of-ours apology for a STOP buyer with no promise of a later text", () => {
     expect(outreachFailureText(19_900, false)).toBe(
-      "I couldn't reach dealers for you because of a problem on my side, so I've cancelled your Buying Pass and started a full refund of your $199. I'll text you when it has gone through.",
+      "I couldn't reach dealers for you because of a problem on my side, so I've canceled your Buying Pass and started a full refund of your $199. I'll text you when it has gone through.",
     );
     expect(outreachFailureText(19_900, true)).toBe(
-      "I couldn't reach dealers for you because of a problem on my side, so I've cancelled your Buying Pass and started a full refund of your $199.",
+      "I couldn't reach dealers for you because of a problem on my side, so I've canceled your Buying Pass and started a full refund of your $199.",
     );
   });
 });

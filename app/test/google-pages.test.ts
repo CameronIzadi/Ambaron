@@ -137,7 +137,7 @@ describe("the two forms", () => {
         off: signInForm(),
         on: signInForm({ google: true }),
         before:
-          "Type the US phone number you text Ambaron from, and Ambaron will try to text it a link that signs you in.",
+          "Enter the US phone number you text Ambaron from, and Ambaron will try to text it a link that signs you in.",
         after: "Sign in with Google, or with a link texted to the number you text Ambaron from.",
         start: GOOGLE_START.signin,
       },

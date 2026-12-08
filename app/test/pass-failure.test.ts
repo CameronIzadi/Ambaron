@@ -91,7 +91,7 @@ describe("a pass a failure of ours kept from every dealer", () => {
     });
     expect(h.messaging.bodies(who.phone).slice(from)).toEqual([outreachFailureText(19_900, false)]);
     expect(outreachFailureText(19_900, false)).toBe(
-      "I couldn't reach dealers for you because of a problem on my side, so I've cancelled your Buying Pass and started a full refund of your $199. I'll text you when it has gone through.",
+      "I couldn't reach dealers for you because of a problem on my side, so I've canceled your Buying Pass and started a full refund of your $199. I'll text you when it has gone through.",
     );
     expect(fake(h).refunds).toHaveLength(1);
     // Asked again once the refund has had time: Stripe's record says it went through, and the

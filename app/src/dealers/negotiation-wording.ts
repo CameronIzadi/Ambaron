@@ -278,10 +278,10 @@ export function offerLine(dealer: string, offered: OfferedMove): string {
     case "beat_best_quote":
       return `I can ask ${name} to beat ${cleanLabel(offered.otherDealer, 80) || "another dealer"}'s ${quoteDollars(offered.otherTotalCents)}. Want me to?`;
     case "remove_add_ons":
-      return `I can ask ${name} to take off the add-ons, ${quoteDollars(offered.addOnsCents)} in all. Want me to?`;
+      return `I can ask ${name} to take off the add-ons, ${quoteDollars(offered.addOnsCents)} in total. Want me to?`;
     case "lower_dealer_fee":
       return offered.fees === 1
         ? `I can ask ${name} to lower their ${quoteDollars(offered.feeCents)} dealer fee. Want me to?`
-        : `I can ask ${name} to lower their dealer fees, ${quoteDollars(offered.feeCents)} in all. Want me to?`;
+        : `I can ask ${name} to lower their dealer fees, ${quoteDollars(offered.feeCents)} in total. Want me to?`;
   }
 }
