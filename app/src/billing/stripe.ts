@@ -221,6 +221,8 @@ export interface StripePaymentsOptions {
   planPrices: readonly PlanPrice[];
   /** The id of the Buying Pass's one-time price. Left out, no pass checkout can be made. */
   pricePass?: string | undefined;
+  /** Step 4: the id of the repair job's one-time price. Left out, no job checkout can be made. */
+  priceRepairJob?: string | undefined;
   /**
    * The website's address. The buyer is sent back to it after a checkout, or to a path on it
    * when the checkout names one (`returnTo`).
@@ -1214,6 +1216,118 @@ export class StripePayments implements PaymentsAdapter {
     return null;
   }
 
+  // --- Step 4: the one-off repair job (docs/repair-job.md). NEITHER CALL HAS MET A LIVE SERVICE:
+  // both were written on 2026-12-08 from Stripe's pages read that day ("How Checkout works",
+  // "Fulfill orders", "The Refund object", "Refund and cancel payments") and the pass's calls
+  // above, and only the tests' own fetch has answered them.
+
+  /**
+   * A one-time checkout for a repair job (`POST /v1/checkout/sessions` with `mode=payment`), for
+   * the buyer's bound customer and the job's price, cards only, with no promotion codes: the
+   * guarantee refunds exactly what was paid. The job is in the session's and the payment's
+   * metadata, for a person reading Stripe's dashboard; nothing of ours reads it back. The buyer
+   * comes back to the job's own page, a path on our site.
+   */
+  async createRepairJobCheckout(input: {
+    customerRef: string;
+    idempotencyKey: string;
+    providerCustomerId: string;
+    jobId: string;
+    returnPath: string;
+  }): Promise<PassCheckout> {
+    if (!STRIPE_ID.test(input.providerCustomerId)) {
+      throw new PaymentsError("the Stripe customer id is not in Stripe's shape");
+    }
+    if (!this.options.priceRepairJob) {
+      throw new PaymentsError("the repair job's price is not set");
+    }
+    if (!UUID_SHAPE.test(input.jobId)) {
+      throw new PaymentsError("the repair job's id is not in its shape");
+    }
+    const back = `${this.options.returnUrl.replace(/\/$/, "")}${checkReturnPath(input.returnPath)}`;
+    const form = new URLSearchParams({
+      mode: "payment",
+      customer: input.providerCustomerId,
+      "line_items[0][price]": this.options.priceRepairJob,
+      "line_items[0][quantity]": "1",
+      // Cards only, as the pass's checkout, so no payment that settles days later can be chosen.
+      "allowed_payment_method_types[0]": "card",
+      client_reference_id: input.customerRef,
+      [`metadata[${CUSTOMER_METADATA_KEY}]`]: input.customerRef,
+      [`metadata[${REPAIR_JOB_METADATA_KEY}]`]: input.jobId,
+      [`payment_intent_data[metadata][${CUSTOMER_METADATA_KEY}]`]: input.customerRef,
+      [`payment_intent_data[metadata][${REPAIR_JOB_METADATA_KEY}]`]: input.jobId,
+      success_url: back,
+      cancel_url: back,
+    });
+    const answer = await this.post("/v1/checkout/sessions", form, input.idempotencyKey);
+    const read = MadePassCheckout.safeParse(answer);
+    if (!read.success) {
+      throw new PaymentsError("Stripe's checkout answer could not be read");
+    }
+    const url = paymentPage(read.data.url);
+    if (!url) {
+      throw new PaymentsError("Stripe's checkout answer named a page not on its own hosts");
+    }
+    return {
+      url,
+      sessionId: read.data.id,
+      providerCustomerId: read.data.customer,
+      mode: read.data.mode,
+      amountSubtotalCents: read.data.amount_subtotal ?? null,
+      currency: read.data.currency ?? null,
+    };
+  }
+
+  /**
+   * Refunds a repair job's payment (`POST /v1/refunds` with `payment_intent` and the explicit
+   * whole amount), under our own key, with the job in the refund's metadata: refundPass's rules
+   * in every answer, a readable 400, 402 or 404 a refusal and anything else an outcome not known.
+   */
+  async refundRepairJob(input: {
+    providerPaymentId: string;
+    idempotencyKey: string;
+    jobId: string;
+    amountCents: number;
+  }): Promise<ProviderRefundRecord> {
+    if (!STRIPE_ID.test(input.providerPaymentId)) {
+      throw new PaymentsRefused("the Stripe payment id is not in Stripe's shape");
+    }
+    if (!UUID_SHAPE.test(input.jobId)) {
+      throw new PaymentsRefused("the repair job's id is not in its shape");
+    }
+    if (!Number.isInteger(input.amountCents) || input.amountCents <= 0) {
+      throw new PaymentsRefused("the refund's amount is not a whole number of cents above zero");
+    }
+    const form = new URLSearchParams({ payment_intent: input.providerPaymentId });
+    form.set(`metadata[${REPAIR_JOB_METADATA_KEY}]`, input.jobId);
+    form.set("amount", String(input.amountCents));
+    let answer: unknown;
+    try {
+      answer = await this.post("/v1/refunds", form, input.idempotencyKey);
+    } catch (error) {
+      if (
+        error instanceof PaymentsError &&
+        error.details.readable === true &&
+        REFUSED.has(error.details.status ?? 0)
+      ) {
+        if (error.details.stripeCode === "charge_already_refunded") {
+          throw new PaymentsAlreadyRefunded(
+            "Stripe says the payment is already refunded",
+            error.details,
+          );
+        }
+        throw new PaymentsRefused("Stripe refused the refund", error.details);
+      }
+      throw error;
+    }
+    const read = RefundRecord.safeParse(answer);
+    if (!read.success || read.data.payment_intent !== input.providerPaymentId) {
+      throw new PaymentsError("Stripe's refund answer could not be read");
+    }
+    return refundRecordOf(read.data);
+  }
+
   private post(path: string, form: URLSearchParams, idempotencyKey?: string): Promise<unknown> {
     return this.request("POST", path, form, idempotencyKey);
   }
@@ -1862,6 +1976,9 @@ const RefundRecord = z.object({
 /** The metadata key a refund of ours carries our pass under. */
 export const PASS_METADATA_KEY = "ambaron_pass";
 
+/** Step 4: the metadata key a job's checkout, payment and refund carry our repair job under. */
+export const REPAIR_JOB_METADATA_KEY = "ambaron_repair_job";
+
 /** The metadata key a balance credit of ours carries our pass credit under. */
 export const CREDIT_METADATA_KEY = "ambaron_pass_credit";
 
@@ -1878,6 +1995,7 @@ const CODE_SHAPE = /^[a-z_]{1,60}$/;
 
 function refundRecordOf(row: z.infer<typeof RefundRecord>): ProviderRefundRecord {
   const pass = row.metadata?.[PASS_METADATA_KEY];
+  const job = row.metadata?.[REPAIR_JOB_METADATA_KEY];
   return {
     id: row.id,
     amountCents: row.amount,
@@ -1888,6 +2006,8 @@ function refundRecordOf(row: z.infer<typeof RefundRecord>): ProviderRefundRecord
     failureReason:
       row.failure_reason && CODE_SHAPE.test(row.failure_reason) ? row.failure_reason : null,
     createdAt: new Date(row.created * 1000),
+    // Step 4: the repair job a refund of ours names, only when it names one.
+    ...(job && UUID_SHAPE.test(job) ? { repairJobId: job } : {}),
   };
 }
 
