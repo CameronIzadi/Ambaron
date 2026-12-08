@@ -5,8 +5,10 @@ import {
   allowMessageToCustomer,
   dealerEmailGrantKind,
   dealerEmailGrantKindFor,
+  dealerTextGrantKind,
   type Grant,
   isDealerEmailGrant,
+  isDealerTextGrant,
   isPassRefundGrant,
 } from "../agent/policy.js";
 import { type MailCard, writeMail } from "../alerts/mail.js";
@@ -836,6 +838,17 @@ export class Outbox {
         "a refund is recorded as approved only with its own grant, and that grant only for one",
       );
     }
+    // A text to a dealer only with the grant made for one, and never a first one recorded approved:
+    // that waits for the buyer's YES and is approved by approveWaitingDealerText (docs/reaching.md).
+    if (
+      input.status === "approved" &&
+      ((input.kind === "dealer_text.send") !== isDealerTextGrant(input.grant) ||
+        (input.kind === "dealer_text.send" && dealerTextGrantKind(input.grant) !== "answer"))
+    ) {
+      throw new Error(
+        "a text to a dealer is recorded as approved only with its own grant, and that grant only for one",
+      );
+    }
     const now = this.deps.clock.now();
     const [created] = await tx
       .insert(actions)
@@ -860,6 +873,29 @@ export class Outbox {
       throw new Error("an action with this key exists but is not visible in this scope");
     }
     return { action: existing, created: false };
+  }
+
+  /**
+   * Approves a first text to a dealer that waited for the buyer's YES (docs/reaching.md), only with
+   * the grant allowBuyerApprovedText made, and only while it is still waiting. Called by the owner in
+   * the transaction that records the ask answered yes (src/reaching/asks.ts). True when it moved.
+   */
+  async approveWaitingDealerText(tx: Tx, actionId: string, grant: Grant): Promise<boolean> {
+    if (dealerTextGrantKind(grant) !== "buyer_yes") {
+      throw new Error("a text that waited for the buyer's YES is approved only with that grant");
+    }
+    const [row] = await tx
+      .update(actions)
+      .set({ status: "approved", policyReason: grant.reason, updatedAt: this.deps.clock.now() })
+      .where(
+        and(
+          eq(actions.id, actionId),
+          eq(actions.kind, "dealer_text.send"),
+          eq(actions.status, "awaiting_approval"),
+        ),
+      )
+      .returning({ id: actions.id });
+    return row !== undefined;
   }
 
   /**
