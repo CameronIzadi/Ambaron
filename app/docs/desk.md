@@ -63,9 +63,22 @@ The answers: stored (200, "Quote sent"); past the day's limit (429, "Try again t
 
 ## The pages
 
-`GET /desk/<token>` and `POST /desk/<token>` (`registerDeskRoutes`, `src/http/desk.ts`) are private pages (`registerPagePath` with the private class): no script, `no-store`, `PRIVATE_CSP`, `Referrer-Policy: no-referrer`, and a POST another site sent is refused with 403 before anything is read. Every answer under `/desk/` also carries `X-Robots-Tag: noindex`, and the pages carry the robots meta tag. GET changes nothing, so a mail scanner or a prefetch stores nothing. Any other path under `/desk/` answers the closed page with 404. The pages are in the notice card and form styles of the site's other link pages (`site/css/desk.css`).
+`GET /desk/<token>` and `POST /desk/<token>` (`registerDeskRoutes`, `src/http/desk.ts`) are private pages (`registerPagePath` with the private class): no script, `no-store`, `PRIVATE_CSP`, `Referrer-Policy: no-referrer`, and a POST another site sent is refused with 403 before anything is read. Every answer under `/desk/` also carries `X-Robots-Tag: noindex`, and the pages carry the robots meta tag. GET changes nothing, so a mail scanner or a prefetch stores nothing. Any other path under `/desk/` answers the closed page with 404. The form and review are styled by `site/css/desk.css`, and the answers by the sign-in pages' notice card (`site/css/signin.css`).
 
 The routes are registered only while `DESK_LINK=on`; with it off, `/desk/` is the app's ordinary 404.
+
+### How the pages look
+
+Studied on 2026-12-08 from their public pages' code, at 1440 and 390 wide: Ramp's and Shopify's invoice builders, Stripe Checkout's order summary, Retell AI's pricing calculator, GOV.UK's check-answers pattern and Bonsai's invoice template. QuickBooks, Zoho and Wave refused or hid their builders from an automated reader; HubSpot, Xero and Square offer only templates to download.
+
+- **The form is a quote sheet.** One white card, with what it is for and the car beside it from 1080 px wide and above it on narrower screens. Every line is its label and its amount on one row at every width down to 320 px, the amount right-aligned in tabular figures with a "$" inside the field ("−$" on a discount). The total stands apart at the foot under a heavier rule. All the studied pages put label and amount on one row; the sheet apart from the page and the total at its foot are Ramp's, Shopify's and Stripe's.
+- **Empty rows are folded away, with no script.** Each of the three groups shows its first row; the others are in a `<details>` opened by "More dealer fees", "More add-ons" or "More discounts and rebates". It is open when one of its rows holds a value or an error, so nothing typed or refused is hidden. Ramp and Shopify show one row and an "add" line; a `<details>` is how that is done on a page with no script.
+- **A field's "Error:" is for screen readers only**, at every width, as GOV.UK's pattern has it.
+- **The sales tax has a hint**: "Type 0 if there is none."
+- **The review leads with the total, large,** as Stripe's and Retell's summaries do, and then lists each line once, by the dealer's own label, under its kind's heading ("Dealer fees", "Add-ons", "Discounts and rebates", "Tax and government fees"), as GOV.UK's summary list groups answers. A review whose lines do not add up is titled "Error: ", on the review and on a refused send.
+- **The answers (sent, closed, the day's limit) are the site's notice card on the painted dawn alone**, with no buyer's product picture behind it: a dealership sees nothing of a buyer's. The markup is the notice's own, written in `desk-pages.ts`, since `noticePage` always draws the buyer's product.
+
+Ours, from none of the studied pages: the paper ground, the serif heading, the field shape, the "$" inside the field, the column heads over the rows, the card's ring and shadow, the fold's wording and its plus mark, and the left column that stays in view at 1440.
 
 ## The line in code's emails
 
@@ -90,7 +103,11 @@ All in `src/dealers/desk-wording.ts`: the email's line (`DESK_EMAIL_LINE`), the 
 - **A refusal of an amount names what is wrong, not which line** beyond the field it is beside ("Enter the amount without a minus sign"): the error summary links to the field.
 - **Labels are free text**, cleaned and held to 60 characters; the buyer's news reads them as a quote's labels as it would from an email.
 - **An email approved with the marker needs the link maker even after `DESK_LINK` is turned off**, since the approved plan's words are sent byte for byte. `src/app.ts` therefore hands the outbox the link maker whatever the setting, and only the routes are served behind `DESK_LINK`; with it off such an email still carries a link whose page answers 404.
-- **The pages were looked at by the worker who built them only**, at 1440 and 390 wide in headless Chrome; nobody else has seen them.
+- **The pages were looked at by the workers who built them only**, at 1440 and 390 wide and at 320, 360, 430 and in landscape in headless Chrome; Cameron has not seen them.
+- **No running total.** With no script the sheet cannot add the lines up as they are typed; the review does it.
+- **A long label is cut inside its field at 320 px wide**, as any one-line input is; it is whole on the review.
+- **A fold's words stay the same when it is open.**
+- **VIN and stock number are fields under the sheet's lines**, not lines of it.
 
 ## Choices made here that Cameron should confirm
 
@@ -102,7 +119,7 @@ All in `src/dealers/desk-wording.ts`: the email's line (`DESK_EMAIL_LINE`), the 
 - **A missing listing row closes the link**, and the link is not closed by the accepted-quote lock.
 - **One closed page for every reason** a link cannot take a quote, as the stop link's dead page is one page.
 - **The email's line**: "If it is easier, you can type your itemized out-the-door price into this form instead of replying: {link}". Ours, from no source.
-- **The layout of the form's rows** (a label and an amount side by side, a fixed number of empty rows) and the "Error: " register beyond GOV.UK's own pages rest on no source studied for this page.
+- **The layout of the form's rows**: a label and an amount on one row, from the pages listed under "How the pages look"; the fixed number of rows, with all but the first folded away, is ours. The "Error: " register beyond GOV.UK's own pages rests on no source studied for this page.
 
 ## What has not met a live service
 
