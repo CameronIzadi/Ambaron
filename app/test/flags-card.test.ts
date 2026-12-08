@@ -171,12 +171,12 @@ describe("the line on a card the outbox writes", () => {
       ["salvage", "salvage title"],
       ["rebuilt", "rebuilt title"],
       ["lemon", "lemon-law title"],
-      ["flood_fire_hail", "flood, fire or hail title"],
+      ["flood_fire_hail", "flood, fire, or hail title"],
       ["odometer", "odometer-brand title"],
       ["branded", "branded title"],
       ["unknown", "title not stated"],
-      ["FLOOD_FIRE_HAIL", "flood, fire or hail title"],
-      ["Flood-Fire-Hail", "flood, fire or hail title"],
+      ["FLOOD_FIRE_HAIL", "flood, fire, or hail title"],
+      ["Flood-Fire-Hail", "flood, fire, or hail title"],
     ] as const;
     const ids: string[] = [];
     for (const [title] of words) {

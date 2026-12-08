@@ -84,7 +84,7 @@ const BRANDED_TITLES: ReadonlyMap<string, string> = new Map([
   ["salvage", "salvage title"],
   ["rebuilt", "rebuilt title"],
   ["lemon", "lemon-law title"],
-  ["flood_fire_hail", "flood, fire or hail title"],
+  ["flood_fire_hail", "flood, fire, or hail title"],
   ["odometer", "odometer-brand title"],
   ["branded", "branded title"],
 ]);

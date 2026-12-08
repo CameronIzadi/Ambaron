@@ -9,20 +9,26 @@ import { dollars } from "../listings/wording.js";
 import type { SearchFields } from "./fields.js";
 import { type WiderOffer, widerOfferText } from "./wider.js";
 
-/** "a", "a or b", "a, b or c". */
+/** "a", "a or b", "a, b, or c". */
 export function joinOr(values: readonly string[]): string {
   if (values.length <= 1) {
     return values[0] ?? "";
   }
-  return `${values.slice(0, -1).join(", ")} or ${values.at(-1)}`;
+  if (values.length === 2) {
+    return `${values[0]} or ${values[1]}`;
+  }
+  return `${values.slice(0, -1).join(", ")}, or ${values.at(-1)}`;
 }
 
-/** "a", "a and b", "a, b and c". */
+/** "a", "a and b", "a, b, and c". */
 function joinAnd(values: readonly string[]): string {
   if (values.length <= 1) {
     return values[0] ?? "";
   }
-  return `${values.slice(0, -1).join(", ")} and ${values.at(-1)}`;
+  if (values.length === 2) {
+    return `${values[0]} and ${values[1]}`;
+  }
+  return `${values.slice(0, -1).join(", ")}, and ${values.at(-1)}`;
 }
 
 function yearsWords(fields: Pick<SearchFields, "yearMin" | "yearMax">): string | null {

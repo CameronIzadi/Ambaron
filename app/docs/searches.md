@@ -51,7 +51,7 @@ When the read-back of a `save_search` did not go out (`not_sent`) or could not b
 The read-back, in fixed wording built from the stored fields. Its words come first and its cards follow them (the payload's `cars.wordsFirst`), so the buyer reads what the search is before what it found; the parts sent, the body sent and the body kept in the thread all have that order. Every other text with cars (`show_matches`, an alert) has its cards first and its words last.
 
 ```
-Watching for: 2022 or newer CR-V, RAV4 or CX-5 from Honda, Toyota or Mazda.
+Watching for: 2022 or newer CR-V, RAV4, or CX-5 from Honda, Toyota, or Mazda.
 Asking price under $28,000. Any colour but white. Within 50 miles of 33101.
 I check once a day and text you when something is worth a look.
 

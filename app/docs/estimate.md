@@ -205,7 +205,7 @@ Shipping, a typical open-carrier haul of this distance: $450 to $850
 Total, with shipping: $32,380 to $33,091
 Title and registration cover both cases, since it is not known whether you have a plate to move.
 Shipping is what an open-carrier haul of this distance typically costs inside Florida, from published rates: no shipper has been asked, so it is not an offer, and it is not taxed because you book and pay a shipper yourself. An enclosed carrier, a pickup truck or a lifted vehicle, a fixed pickup date, the Keys or a rural address, and the busy season cost more.
-It leaves out a trade-in, rebates, financing costs and add-on products.
+It leaves out a trade-in, rebates, financing costs, and add-on products.
 This is an estimate from public tax rates and typical fees, not a quote from the dealer.
 ```
 
@@ -246,7 +246,7 @@ Worked example: $30,000 in 33101, no plate given, on 29 November 2026.
 | Title and registration                                    | $80 to $391                         |
 | Total                                                     | $33,307 to $33,618                  |
 
-Assumptions: "The dealer's fee is the median Florida dealers charge, since each dealer sets its own." and "Title and registration cover both cases, since it is not known whether you have a plate to move." Notes: "It leaves out a trade-in, rebates, financing costs and add-on products." and "This is an estimate from public tax rates and typical fees, not a quote from the dealer." A Texas shopper gets "Texas sales tax, 6.25%: $1,875" and "Total: $31,875"; a Georgia shopper gets no lines and "I can estimate the tax only for Florida and a few states with one statewide rate, and yours is not one of them yet."
+Assumptions: "The dealer's fee is the median Florida dealers charge, since each dealer sets its own." and "Title and registration cover both cases, since it is not known whether you have a plate to move." Notes: "It leaves out a trade-in, rebates, financing costs, and add-on products." and "This is an estimate from public tax rates and typical fees, not a quote from the dealer." A Texas shopper gets "Texas sales tax, 6.25%: $1,875" and "Total: $31,875"; a Georgia shopper gets no lines and "I can estimate the tax only for Florida and a few states with one statewide rate, and yours is not one of them yet."
 
 ## The seam (`src/estimate/types.ts`)
 

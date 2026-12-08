@@ -38,11 +38,11 @@ function worded(over: Partial<OutTheDoorInput>, asOf = NOW) {
   };
 }
 
-const LEAVES_OUT = "It leaves out a trade-in, rebates, financing costs and add-on products.";
+const LEAVES_OUT = "It leaves out a trade-in, rebates, financing costs, and add-on products.";
 const NOT_A_QUOTE =
   "This is an estimate from public tax rates and typical fees, not a quote from the dealer.";
 const TAX_ONLY_END = [
-  "Local taxes, the dealer's fees and state title and registration fees are not in it.",
+  "Local taxes, the dealer's fees, and state title and registration fees are not in it.",
   "This is an estimate from the state's sales tax rate, not a quote from the dealer.",
 ];
 
@@ -162,7 +162,7 @@ describe("the items behind it", () => {
   it("names every county of a ZIP code with one rate once", () => {
     // 32008, Branford: four counties, all at 1%.
     expect(worded({ buyerZip: "32008" }).text.split("\n")[3]).toBe(
-      "County surtax, 1% of the first $5,000 (Lafayette, Gilchrist, Suwannee or Dixie County): $50",
+      "County surtax, 1% of the first $5,000 (Lafayette, Gilchrist, Suwannee, or Dixie County): $50",
     );
   });
 
