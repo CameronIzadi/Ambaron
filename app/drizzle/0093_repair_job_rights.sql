@@ -151,12 +151,13 @@ CREATE POLICY customer_scope ON repair_job_outcomes FOR ALL TO ambaron_app
   USING (customer_id = app_customer_id()) WITH CHECK (customer_id = app_customer_id());
 --> statement-breakpoint
 -- A job's refund: the new kind of action. This list is the whole of actions_kind_check as it
--- stood at 0075, with refund.repair_job added; a later migration that redefines it must keep it.
+-- stood at 0077 (step 3 added dealer_text.send), with refund.repair_job added; a later migration
+-- that redefines it must keep both.
 ALTER TABLE actions DROP CONSTRAINT actions_kind_check;
 --> statement-breakpoint
 ALTER TABLE actions ADD CONSTRAINT actions_kind_check
   CHECK (kind IN ('message.send', 'payment.make', 'signin.link', 'contact.share', 'email.send',
-    'refund.make', 'outreach.start', 'mail.send', 'refund.repair_job'));
+    'refund.make', 'outreach.start', 'mail.send', 'dealer_text.send', 'refund.repair_job'));
 --> statement-breakpoint
 -- A job's refund names its job, a uuid, and nothing else decides what is refunded: the refunder
 -- reads the amount and the payment from the stored job.
