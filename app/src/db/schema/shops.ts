@@ -207,6 +207,9 @@ export const shopCallAsks = pgTable(
     answerEventId: uuid("answer_event_id"),
     createdAt: ts("created_at").notNull().defaultNow(),
     settledAt: ts("settled_at"),
+    // Step 4: owner agent. The time the owner named for a booking, as they wrote it, for purpose
+    // book only (docs/owner-agent.md, "Booking a time"); null for any other ask.
+    bookWhen: text("book_when"),
   },
   (t) => [
     uniqueIndex("shop_call_asks_key").on(t.customerId, t.askKey),

@@ -11,6 +11,8 @@ import { failureText } from "../src/config.js";
 import { createDatabase, type Database } from "../src/db/client.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
 import { RunRoleRefused } from "../src/db/run-role.js";
+// Step 4: owner agent.
+import { coveredCars, ownerSavings, shopEstimates } from "../src/db/schema/household.js";
 import { deletions, ownerFaults, pictureUploads } from "../src/db/schema/live.js";
 // Step 4: owner alerts.
 import {
@@ -27,6 +29,7 @@ import {
   passNotices,
   planGrants,
 } from "../src/db/schema/pass.js";
+import { shopSearches } from "../src/db/schema/shops.js";
 import { householdCars } from "../src/db/schema/vehicles.js";
 import {
   type ActionKind,
@@ -206,6 +209,8 @@ const SCOPED_TABLES = [
   "approvals",
   "billing_accounts",
   "conversations",
+  // Step 4: owner agent (docs/owner-agent.md).
+  "covered_cars",
   "customer_cards",
   "customer_identities",
   "customers",
@@ -226,6 +231,8 @@ const SCOPED_TABLES = [
   "listings",
   "messages",
   "observations",
+  // Step 4: owner agent.
+  "owner_savings",
   "pass_acceptances",
   "pass_asks",
   "pass_credits",
@@ -241,6 +248,8 @@ const SCOPED_TABLES = [
   // Step 4: a customer's searches for repair shops, questions and calls (docs/shops.md).
   "shop_call_asks",
   "shop_calls",
+  // Step 4: owner agent.
+  "shop_estimates",
   "shop_searches",
   "signin_links",
   "tasks",
@@ -3996,5 +4005,204 @@ describe("the alerts about saved vehicles (docs/owner-alerts.md)", () => {
       renewals: await tx.select().from(vehicleRenewals).where(eq(vehicleRenewals.carId, car)),
     }));
     expect(left).toEqual({ watch: [], campaigns: [], renewals: [] });
+  });
+});
+
+// Step 4: owner agent.
+describe("the owner agent's tables (docs/owner-agent.md)", () => {
+  const typedCar = async (scope: Scope) => {
+    const [row] = await scope.run((tx) =>
+      tx
+        .insert(householdCars)
+        .values({
+          customerId: scope.customerId,
+          modelYear: 2018,
+          make: "Toyota",
+          model: "Camry",
+          entered: "typed",
+        })
+        .returning({ id: householdCars.id }),
+    );
+    if (!row) {
+      throw new Error("no car");
+    }
+    return row.id;
+  };
+  const shopSearch = async (scope: Scope) => {
+    const [row] = await systemRun(database.db, (tx) =>
+      tx
+        .insert(shopSearches)
+        .values({
+          customerId: scope.customerId,
+          searchKey: randomUUID().replaceAll("-", "").padEnd(40, "0"),
+          state: "asking",
+          modelYear: 2018,
+          make: "Toyota",
+          model: "Camry",
+          job: "brake pads",
+          zip: "33130",
+        })
+        .returning({ id: shopSearches.id }),
+    );
+    if (!row) {
+      throw new Error("no search");
+    }
+    return row.id;
+  };
+  const key = () => randomUUID().replaceAll("-", "").padEnd(40, "0");
+
+  it("lets the run role choose covered vehicles and add estimates, and only read savings", async () => {
+    const rights = await rightsOf("ambaron_app");
+    const mine = (line: string) => /\b(covered_cars|shop_estimates|owner_savings)\b/.test(line);
+    expect(rights.filter(mine).sort()).toEqual([
+      "policy covered_cars.customer_scope ALL {ambaron_app}",
+      "policy owner_savings.customer_scope ALL {ambaron_app}",
+      "policy shop_estimates.customer_scope ALL {ambaron_app}",
+      "table covered_cars DELETE",
+      "table covered_cars INSERT",
+      "table covered_cars SELECT",
+      "table owner_savings SELECT",
+      "table shop_estimates INSERT",
+      "table shop_estimates SELECT",
+    ]);
+  });
+
+  it("holds every row to the customer's own vehicle and search, and a run to no saving", async () => {
+    const mine = await newScope();
+    const theirs = await newScope();
+    const myCar = await typedCar(mine);
+    const theirCar = await typedCar(theirs);
+    const mySearch = await shopSearch(mine);
+    const theirSearch = await shopSearch(theirs);
+    await mine.run((tx) =>
+      tx
+        .insert(coveredCars)
+        .values({ customerId: mine.customerId, carId: myCar, position: 0, chosenAt: new Date() }),
+    );
+    expect(
+      await refusal(
+        mine.run((tx) =>
+          tx.insert(coveredCars).values({
+            customerId: mine.customerId,
+            carId: theirCar,
+            position: 1,
+            chosenAt: new Date(),
+          }),
+        ),
+      ),
+    ).toContain("covered_cars_car_same_customer");
+    expect(await refusal(mine.run((tx) => tx.update(coveredCars).set({ position: 3 })))).toContain(
+      "permission denied",
+    );
+    await mine.run((tx) =>
+      tx.insert(shopEstimates).values({
+        customerId: mine.customerId,
+        searchId: mySearch,
+        amountCents: 48_000,
+        saidKey: key(),
+      }),
+    );
+    expect(
+      await refusal(
+        mine.run((tx) =>
+          tx.insert(shopEstimates).values({
+            customerId: mine.customerId,
+            searchId: theirSearch,
+            amountCents: 48_000,
+            saidKey: key(),
+          }),
+        ),
+      ),
+    ).toContain("shop_estimates_search_same_customer");
+    expect(
+      await refusal(mine.run((tx) => tx.update(shopEstimates).set({ amountCents: 1 }))),
+    ).toContain("permission denied");
+    expect(
+      await refusal(
+        mine.run((tx) =>
+          tx.insert(ownerSavings).values({
+            customerId: mine.customerId,
+            kind: "shop_quote",
+            searchId: mySearch,
+            bookedCallId: randomUUID(),
+            quotedCallId: randomUUID(),
+            baselineCents: 48_000,
+            paidCents: 30_000,
+            savedCents: 18_000,
+            countedOn: "2026-12-08",
+          }),
+        ),
+      ),
+    ).toContain("permission denied");
+    // Another customer's rows are not seen.
+    const seen = await theirs.run((tx) => tx.select().from(coveredCars));
+    expect(seen).toEqual([]);
+  });
+
+  it("refuses values out of shape, even from the owner", async () => {
+    const scope = await newScope();
+    const search = await shopSearch(scope);
+    const ownerWrite = (write: (tx: Parameters<Parameters<typeof systemRun>[1]>[0]) => unknown) =>
+      refusal(systemRun(database.db, async (tx) => void (await write(tx))));
+    const saving = {
+      customerId: scope.customerId,
+      kind: "shop_quote" as const,
+      searchId: search,
+      bookedCallId: randomUUID(),
+      quotedCallId: randomUUID(),
+      countedOn: "2026-12-08",
+    };
+    expect(
+      await ownerWrite((tx) =>
+        tx
+          .insert(ownerSavings)
+          .values({ ...saving, baselineCents: 30_000, paidCents: 48_000, savedCents: -18_000 }),
+      ),
+    ).toContain("owner_savings_values_check");
+    expect(
+      await ownerWrite((tx) =>
+        tx
+          .insert(ownerSavings)
+          .values({ ...saving, baselineCents: 48_000, paidCents: 30_000, savedCents: 1 }),
+      ),
+    ).toContain("owner_savings_values_check");
+    expect(
+      await ownerWrite((tx) =>
+        tx.insert(shopEstimates).values({
+          customerId: scope.customerId,
+          searchId: search,
+          amountCents: 0,
+          saidKey: key(),
+        }),
+      ),
+    ).toContain("shop_estimates_values_check");
+    await systemRun(database.db, (tx) =>
+      tx
+        .insert(ownerSavings)
+        .values({ ...saving, baselineCents: 48_000, paidCents: 30_000, savedCents: 18_000 }),
+    );
+    // One saving for a search.
+    expect(
+      await ownerWrite((tx) =>
+        tx
+          .insert(ownerSavings)
+          .values({ ...saving, baselineCents: 48_000, paidCents: 30_000, savedCents: 18_000 }),
+      ),
+    ).toContain("owner_savings_search");
+  });
+
+  it("lets a removed vehicle take its cover choice with it", async () => {
+    const scope = await newScope();
+    const car = await typedCar(scope);
+    await scope.run((tx) =>
+      tx
+        .insert(coveredCars)
+        .values({ customerId: scope.customerId, carId: car, position: 0, chosenAt: new Date() }),
+    );
+    await scope.run((tx) => tx.delete(householdCars).where(eq(householdCars.id, car)));
+    const left = await systemRun(database.db, (tx) =>
+      tx.select().from(coveredCars).where(eq(coveredCars.carId, car)),
+    );
+    expect(left).toEqual([]);
   });
 });

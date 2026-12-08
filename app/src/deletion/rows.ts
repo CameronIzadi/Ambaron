@@ -52,6 +52,12 @@ export const DELETION_ORDER: readonly DeletionEntry[] = [
   { table: "vehicle_watch", found: "customer_id", does: "delete" },
   { table: "vehicle_renewals", found: "customer_id", does: "delete" },
   { table: "vehicle_alert_prefs", found: "customer_id", does: "delete" },
+  // Step 4: owner agent. The vehicles the owner chose for their plan to cover, before the
+  // vehicles; the owner's own estimates and the savings counted, before the shop searches they
+  // name (docs/owner-agent.md). None names anything but the buyer.
+  { table: "covered_cars", found: "customer_id", does: "delete" },
+  { table: "shop_estimates", found: "customer_id", does: "delete" },
+  { table: "owner_savings", found: "customer_id", does: "delete" },
   // The cars the household keeps (docs/vehicles.md), which name nothing but the buyer.
   { table: "household_cars", found: "customer_id", does: "delete" },
   // Step 4: the customer's searches for repair shops, the questions that asked to approve calls
