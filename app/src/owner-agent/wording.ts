@@ -49,15 +49,16 @@ export const COVERAGE_WORDS = {
   tooSoon: (day: string) =>
     `You changed this recently. You can change it again on ${dayWords(day)}.`,
   same: "Those are already the vehicles your plan covers.",
-  notSaved: "One of those vehicles is no longer on your account. Choose again.",
-  notCovering: "Your plan doesn't cover vehicles for car work.",
+  notSaved:
+    "One of those vehicles is no longer on your account. Select from your current vehicles to continue.",
+  notCovering: "Your plan doesn't include shop calls or loan checks.",
 } as const;
 
 /** A member's texts from the owner agent's tools. */
 export const OWNER_AGENT_WORDS = {
   /** The link to the free check (check_estimate). */
   checkLink: (address: string) =>
-    `You can check a repair estimate or a dealer quote here: ${address}\nUpload a photo and I'll check the math, the tax and the fees and mark anything that looks off. The photo isn't kept.`,
+    `You can check a repair estimate or a dealer quote here: ${address}\nUpload a photo and I'll check the math, tax, and fees and flag anything that looks off. The photo isn't kept.`,
 
   /** show_shop_quotes: what the shops said so far for the last search. */
   quotesHead: (vehicle: string, job: string) => `What the shops said for your ${vehicle} (${job}):`,
@@ -68,8 +69,8 @@ export const OWNER_AGENT_WORDS = {
   bookedLine: (name: string, when: string) => `${name}: booked for ${when}.`,
   stillCalling: (count: number) =>
     count === 1
-      ? "1 call is still under way. I'll text you what it says."
-      : `${count} calls are still under way. I'll text you what each one says.`,
+      ? "1 call is still in progress. I'll text you once I have an update."
+      : `${count} calls are still in progress. I'll text you as each one finishes.`,
   noQuotesYet: (vehicle: string, job: string) =>
     `No shop has given a price yet for your ${vehicle} (${job}).`,
   noCalls:
@@ -79,17 +80,17 @@ export const OWNER_AGENT_WORDS = {
 
   /** note_estimate: the owner's own estimate, noted for the last shop search. */
   estimateNoted: (amountCents: number, vehicle: string, job: string) =>
-    `Noted: you were quoted ${dollars(amountCents)} elsewhere for your ${vehicle} (${job}). If a shop I call quotes less and you book it through me, I'll count the difference in your savings.`,
+    `Noted: you were quoted ${dollars(amountCents)} elsewhere for your ${vehicle} (${job}). If a shop I call quotes less and you book them through me, I'll count the difference in your savings.`,
 
   /** car_recalls: what NHTSA lists for a saved vehicle's model year, make and model. */
   recallsListed: (name: string, listed: number) =>
-    `NHTSA, the federal safety agency, lists ${plural(listed, "safety recall", "safety recalls")} for ${name} vehicles.`,
+    `NHTSA, the federal safety agency, lists ${plural(listed, "safety recall", "safety recalls")} for ${name} models.`,
   recallsNewest: "The newest:",
   recallsMore: (count: number) => `and ${count} more`,
   recallsNoneListed: (name: string) =>
-    `NHTSA's list has no safety recall for ${name} vehicles right now. That doesn't tell you whether your own vehicle is affected, so look up its VIN with NHTSA's recall lookup.`,
+    `NHTSA shows no safety recalls for ${name} models right now. A model-year list can miss a recall tied to specific VINs, so it's worth checking your VIN with NHTSA's recall lookup.`,
   recallsNotMatched: (name: string) =>
-    `I couldn't find ${name} in NHTSA's list the way it's saved, so I can't say what's listed. You can look up your VIN with NHTSA's recall lookup.`,
+    `I couldn't find ${name} in NHTSA's list as entered, so I can't say what's listed. You can look up your VIN with NHTSA's recall lookup.`,
   recallsNotAsked:
     "I can't reach NHTSA's recall list right now. You can check your VIN with NHTSA's recall lookup.",
   recallsLookup: `NHTSA's recall lookup: ${NHTSA_RECALLS_URL}`,
@@ -107,7 +108,7 @@ export const OWNER_AGENT_WORDS = {
   }) =>
     `For ${dollars(input.amountCents)} at ${percentWords(input.aprBp)} APR over ${input.months} months: about ${dollars(input.paymentCents)} a month, ${dollars(input.interestCents)} in interest, ${dollars(input.totalCents)} in total.`,
   loanNow: (input: { paymentCents: number; months: number; totalCents: number }) =>
-    `Your loan now: about ${dollars(input.paymentCents)} a month for ${input.months} more months, ${dollars(input.totalCents)} in total from here on.`,
+    `Your loan now: about ${dollars(input.paymentCents)} a month for ${input.months} more months, ${dollars(input.totalCents)} total remaining.`,
   loanNew: (input: {
     aprBp: number;
     months: number;
@@ -115,17 +116,17 @@ export const OWNER_AGENT_WORDS = {
     totalCents: number;
     feesCents: number;
   }) =>
-    `Refinanced at ${percentWords(input.aprBp)} APR over ${input.months} months: about ${dollars(input.paymentCents)} a month, ${dollars(input.totalCents)} in total from here on${input.feesCents > 0 ? `, including the ${dollars(input.feesCents)} in fees` : ""}.`,
+    `Refinanced at ${percentWords(input.aprBp)} APR over ${input.months} months: about ${dollars(input.paymentCents)} a month, ${dollars(input.totalCents)} total${input.feesCents > 0 ? `, including ${dollars(input.feesCents)} in fees` : ""}.`,
   loanChange: (monthlyCents: number, totalCents: number) => {
     const month =
       monthlyCents === 0
-        ? "The same a month"
+        ? "the same monthly payment"
         : monthlyCents < 0
-          ? `${dollars(-monthlyCents)} a month less`
-          : `${dollars(monthlyCents)} a month more`;
+          ? `${dollars(-monthlyCents)} less per month`
+          : `${dollars(monthlyCents)} more per month`;
     const total =
       totalCents === 0
-        ? "the same in total"
+        ? "the same total"
         : totalCents < 0
           ? `${dollars(-totalCents)} less in total`
           : `${dollars(totalCents)} more in total`;
@@ -140,7 +141,7 @@ export const OWNER_AGENT_WORDS = {
   loanPaidOffFirst: (feesCents: number) =>
     `Your current loan would be paid off before the lower payment makes up the ${dollars(feesCents)} in fees, so refinancing wouldn't pay for itself.`,
   loanCaveat:
-    "This is arithmetic from the figures you gave, not an offer from a lender. A lender's own figures can differ with fees, the first payment date and rounding.",
+    "These numbers are estimates based on what you entered, not a lender offer. A lender's numbers can differ because of fees, the first payment date, and rounding.",
 
   /** renewal_dates: the dates the owner saved. */
   renewalsHead: "The renewal dates you've saved:",
@@ -163,9 +164,9 @@ export const OWNER_AGENT_WORDS = {
   }) =>
     `For ${input.job} on your ${input.vehicle}: ${dollars(input.baselineCents)} quoted elsewhere, ${dollars(input.paidCents)} at ${input.shop}, ${dollars(input.savedCents)} less than you were first quoted.`,
   savingsNone: (year: number) =>
-    `No savings counted yet in ${year}. I count one when a shop I call quotes less than a price you were given elsewhere, and you book that shop through me.`,
+    `No savings yet in ${year}. I count savings when a shop I call quotes less than a price you were given elsewhere and you book that shop through me.`,
   savingsHow:
-    "I count a saving only from a price you told me and a shop's quote I got, once you've booked that shop through me.",
+    "I only count savings based on a price you told me and a shop quote I got, once you've booked that shop through me.",
 } as const;
 
 /** The year's savings line on the Vehicles view, shown only when there is one. */
