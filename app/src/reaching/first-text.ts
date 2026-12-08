@@ -21,7 +21,7 @@ import { carName } from "../listings/wording.js";
 import type { ReachAsks } from "./asks.js";
 import { textablePhone } from "./numbers.js";
 import { DealerTextPayload } from "./payloads.js";
-import { type DealerTextDesk, heldBy, lockForText } from "./texts.js";
+import { type DealerTextDesk, heldBy, lockForText, threadEmailSent } from "./texts.js";
 import { firstDealerText, textQuestion } from "./wording.js";
 
 /** Why proposeFirstText recorded nothing: fixed words the tool turns into a line for the model. */
@@ -35,6 +35,8 @@ export const FIRST_TEXT_REFUSED = {
   noPhone: "the dealer publishes no number that takes texts, or it asked not to be texted",
   noCar: "the car of this thread is no longer stored, so its VIN cannot be named",
   dailyCap: "the thread has had as many texts as it may in a day",
+  noEmail:
+    "Ambaron's first email to this dealer has not gone out yet, and a text only follows that email",
 } as const;
 export type FirstTextRefusal = keyof typeof FIRST_TEXT_REFUSED;
 
@@ -104,6 +106,9 @@ export class FirstTexts {
       }
       if (await passLocked(tx, input.customerId, thread.passId)) {
         return { status: "refused", reason: "locked" };
+      }
+      if (!(await threadEmailSent(tx, input.customerId, thread.id))) {
+        return { status: "refused", reason: "noEmail" };
       }
       const [before] = await tx
         .select({ id: actions.id })

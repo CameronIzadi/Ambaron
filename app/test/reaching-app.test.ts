@@ -3,11 +3,13 @@
 // through the outbox's door to the stand-in provider. A dealer's reply comes in through the router
 // and is answered in code's fixed words. Nothing reaches a network.
 
+import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { call } from "../src/agent/models/scripted.js";
 import type { Database } from "../src/db/client.js";
 import { dealerPhones, dealerTextLines, dealerTexts } from "../src/db/schema/reaching.js";
+import { actions } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
 import { TEXT_ANSWERS } from "../src/reaching/wording.js";
 import { dealerBuyer, finishEvent } from "./dealer-run-fixtures.js";
@@ -40,6 +42,20 @@ function app(): Harness {
   });
 }
 
+/** The thread's first email, recorded as sent: a first text only follows it. */
+async function emailed(buyer: { customerId: string; threadId: string }): Promise<void> {
+  await systemRun(database.db, (tx) =>
+    tx.insert(actions).values({
+      customerId: buyer.customerId,
+      kind: "email.send",
+      idempotencyKey: `first-email-${randomUUID()}`,
+      payload: { threadId: buyer.threadId, subject: "s", text: "t" },
+      status: "sent",
+      policyReason: "the first email of a test's thread",
+    }),
+  );
+}
+
 describe("a first text to a dealer, through the app", () => {
   it("is offered by the model, shown to the buyer, and sent on their YES; the dealer's reply is answered", async () => {
     const h = app();
@@ -59,6 +75,7 @@ describe("a first text to a dealer, through the app", () => {
       }),
     );
     await ourNumber(database.db);
+    await emailed(buyer);
 
     next = { name: "text_dealer", args: { thread: buyer.threadId } };
     await h.text(buyer.phone, "can you text them instead?");
@@ -125,6 +142,7 @@ describe("the Desk link, through the app", () => {
       }),
     );
     await ourNumber(database.db);
+    await emailed(buyer);
 
     next = { name: "text_dealer", args: { thread: buyer.threadId } };
     await h.text(buyer.phone, "text them please");

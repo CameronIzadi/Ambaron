@@ -17,12 +17,12 @@ import {
   phoneSuppressions,
   reachAsks,
 } from "../src/db/schema/reaching.js";
-import { events } from "../src/db/schema.js";
+import { actions, events } from "../src/db/schema.js";
 import { customerScope, type Scope, systemRun } from "../src/db/scope.js";
 import { threadNames } from "../src/dealers/news.js";
 import type { DealerText } from "../src/events/types.js";
 import { ReachAsks } from "../src/reaching/asks.js";
-import { FirstTexts, firstTextKey } from "../src/reaching/first-text.js";
+import { FIRST_TEXT_REFUSED, FirstTexts, firstTextKey } from "../src/reaching/first-text.js";
 import { lockTextStop, recordTextStop } from "../src/reaching/lines.js";
 import { releaseLinesTo, retireTextNumber } from "../src/reaching/numbers.js";
 import {
@@ -79,7 +79,13 @@ interface World {
 }
 
 async function world(
-  options: { numbers?: number; database?: TestDatabase; shareDealerOf?: World } = {},
+  options: {
+    numbers?: number;
+    database?: TestDatabase;
+    shareDealerOf?: World;
+    /** Whether the thread's first email has gone (it has unless a test says not). */
+    emailed?: boolean;
+  } = {},
 ): Promise<World> {
   const db = options.database ?? database;
   const h = harness(db);
@@ -120,6 +126,17 @@ async function world(
   const dealerPhone = shared?.dealerPhone ?? newNumber();
   await systemRun(h.ambaron.db, async (tx) => {
     await tx.update(dealerThreads).set({ listingId }).where(eq(dealerThreads.id, thread.id));
+    if (options.emailed !== false) {
+      // The thread's first email, recorded as sent: a first text only follows it.
+      await tx.insert(actions).values({
+        customerId: scope.customerId,
+        kind: "email.send",
+        idempotencyKey: `first-email-${randomUUID()}`,
+        payload: { threadId: thread.id, subject: "s", text: "t" },
+        status: "sent",
+        policyReason: "the first email of a test's thread",
+      });
+    }
     if (shared) {
       return;
     }
@@ -255,6 +272,21 @@ async function yesThen(w: World, between: (tx: Tx) => Promise<void>) {
     result.kind === "text" ? await w.outbox.dispatch(w.scope, result.text.id) : undefined;
   const again = await ask();
   return { sent, after: again.kind === "answered" ? bodyOf(again.send[0]) : "" };
+}
+
+/** Marks the thread's emails as never sent. */
+async function unsendEmails(tx: Tx, w: World): Promise<void> {
+  await tx
+    .update(actions)
+    .set({ status: "failed" })
+    .where(and(eq(actions.customerId, w.scope.customerId), eq(actions.kind, "email.send")));
+}
+
+/** The thread's lines, live or released. */
+async function linesOf(w: World) {
+  return systemRun(w.h.ambaron.db, (tx) =>
+    tx.select().from(dealerTextLines).where(eq(dealerTextLines.threadId, w.threadId)),
+  );
 }
 
 describe("the first text to a dealer", () => {
@@ -405,6 +437,44 @@ describe("the first text to a dealer", () => {
       tx.select().from(dealerTextLines).where(eq(dealerTextLines.threadId, w.threadId)),
     );
     expect(line?.releaseReason).toBe("number_retired");
+  });
+
+  it("is not offered before the thread's first email has gone", async () => {
+    const w = await world({ emailed: false });
+    const eventId = await buyerSaid(w);
+    const result = await w.firstTexts.offer({
+      customerId: w.scope.customerId,
+      threadId: w.threadId,
+      textKey: firstTextKey(w.threadId, eventId),
+      questionKey: `q-${randomUUID()}`,
+      conversationId: w.conversationId,
+    });
+    expect(result).toEqual({ status: "refused", reason: "noEmail" });
+    expect(FIRST_TEXT_REFUSED.noEmail).toBe(
+      "Ambaron's first email to this dealer has not gone out yet, and a text only follows that email",
+    );
+  });
+
+  it("is held at its claim when the thread has no sent email by then", async () => {
+    const w = await world();
+    const { sent, after } = await yesThen(w, async (tx) => {
+      await unsendEmails(tx, w);
+    });
+    expect(sent && "error" in sent ? sent.error : "").toBe(DEALER_TEXT_HELD.noEmail);
+    expect(w.provider.sent).toHaveLength(0);
+    expect(after).toBe(TEXT_ANSWERS.failed(await dealerName(w)));
+  });
+
+  it("approves nothing at a YES when the thread has no sent email by then", async () => {
+    const w = await world();
+    await propose(w);
+    await systemRun(w.h.ambaron.db, (tx) => unsendEmails(tx, w));
+    const result = await answer(w, true);
+    expect(result.kind === "answered" ? bodyOf(result.send[0]) : "").toBe(
+      TEXT_ANSWERS.failed(await dealerName(w)),
+    );
+    expect(await linesOf(w)).toHaveLength(0);
+    expect(w.provider.sent).toHaveLength(0);
   });
 
   it("records the stop for every buyer when the provider refuses for an opt-out", async () => {

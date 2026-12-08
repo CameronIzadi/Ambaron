@@ -28,7 +28,7 @@ import { directlyAfter, textTime } from "../dealers/reply-asks.js";
 import { lockTextStop } from "./lines.js";
 import { lendLine, phoneSuppressed } from "./numbers.js";
 import { DealerTextPayload } from "./payloads.js";
-import type { DealerTextDesk } from "./texts.js";
+import { type DealerTextDesk, threadEmailSent } from "./texts.js";
 import { CALL_ANSWERS, TEXT_ANSWERS } from "./wording.js";
 
 /** REACH_APPROVAL_HOURS's default, for a caller that passes no setting. */
@@ -241,6 +241,13 @@ export class ReachAsks {
       ? await tx.select().from(dealerThreads).where(eq(dealerThreads.id, ask.threadId)).limit(1)
       : [];
     await lockDealerKeys(tx, { dealerIds: [thread?.dealerId] });
+    // Before anything is lent: the thread's first email must have gone.
+    if (thread) {
+      if (!(await threadEmailSent(tx, ask.customerId, thread.id))) {
+        await this.settle(tx, ask, "void", "the thread's first email had not gone at the YES");
+        return { kind: "answered", send: [await record(TEXT_ANSWERS.failed(name))] };
+      }
+    }
     // The number the buyer was shown must still be the dealer's own, still take texts and still not
     // have said no; then a line is lent for it, and the facts are read with that line. The number's
     // stop lock comes first, so a stop being recorded now is read here (src/reaching/lines.ts).

@@ -9,7 +9,8 @@
 // The first text in a thread waits for the buyer's whole-message YES to a question that shows it to
 // them word for word, with the number it goes to (src/reaching/asks.ts). Code's answers to a dealer's
 // own text go without asking, at most DEALER_TEXTS_PER_THREAD_PER_DAY texts a thread in a day. A
-// dealer's STOP holds for every buyer from the moment it
+// first text goes only once the thread's first email has gone. A dealer's STOP holds for every
+// buyer from the moment it
 // arrives: the router suppresses the number for texts and releases every line to it, and a retired
 // number's lines are released when it is retired, so the claim of any text still waiting finds its
 // line released and says why (DEALER_TEXT_HELD.stopped, .retired).
@@ -60,6 +61,7 @@ export const DEALER_TEXT_HELD = {
   outreach: "the Buying Pass does not allow dealer outreach for the buyer now",
   dailyCap: "the thread has had as many texts as it may in a day",
   accepted: "an accepted quote locks the pass, and a first text is new contact",
+  noEmail: "Ambaron's first email in the thread has not gone out",
   shape: "the text is not in the form code sends",
 } as const;
 
@@ -129,6 +131,31 @@ function releasedBy(line: LineRow | undefined): string {
     : line?.releaseReason === "number_retired"
       ? DEALER_TEXT_HELD.retired
       : DEALER_TEXT_HELD.noLine;
+}
+
+/**
+ * Whether Ambaron's first email in the thread has gone: an email.send of the thread recorded as
+ * sent, as a first call asks (src/reaching/first-call.ts). A text follows that email and never
+ * stands in for it, and outreach has begun (outreachBegun) before any text can go.
+ */
+export async function threadEmailSent(
+  tx: Tx,
+  customerId: string,
+  threadId: string,
+): Promise<boolean> {
+  const [emailed] = await tx
+    .select({ id: actions.id })
+    .from(actions)
+    .where(
+      and(
+        eq(actions.customerId, customerId),
+        eq(actions.kind, "email.send"),
+        eq(actions.status, "sent"),
+        sql`${actions.payload} ->> 'threadId' = ${threadId}`,
+      ),
+    )
+    .limit(1);
+  return emailed !== undefined;
 }
 
 /**
@@ -260,8 +287,9 @@ export class DealerTextDesk implements DealerTextDoor {
    * the facts again, under the buyer's lock and the dealer's, then the number's stop lock and the
    * pool's, so a stop or a retirement being recorded now is committed before the line is read, and
    * one recorded after waits for this claim. A line released by a stop or a retirement is held with
-   * that reason. A first text also needs no accepted quote locking the pass. A text held here is
-   * ended as failed with the reason, as holdDealerEmail ends an email, so it is never sent later.
+   * that reason. A first text also needs the thread's first email sent and no accepted quote
+   * locking the pass. A text held here is ended as failed with the reason, as holdDealerEmail
+   * ends an email, so it is never sent later.
    */
   async hold(tx: Tx, input: { customerId: string; actionId: string }): Promise<string | undefined> {
     const [row] = await tx
@@ -315,8 +343,8 @@ export class DealerTextDesk implements DealerTextDoor {
   }
 
   /**
-   * What holds a first text at its claim beyond what holds every text: an accepted quote locking
-   * the pass. Undefined when nothing does.
+   * What holds a first text at its claim beyond what holds every text: the thread's first email
+   * not sent, or an accepted quote locking the pass. Undefined when neither does.
    */
   private async holdFirst(
     tx: Tx,
@@ -325,6 +353,9 @@ export class DealerTextDesk implements DealerTextDoor {
   ): Promise<string | undefined> {
     if (!thread.passId) {
       return DEALER_TEXT_HELD.thread;
+    }
+    if (!(await threadEmailSent(tx, input.customerId, thread.id))) {
+      return DEALER_TEXT_HELD.noEmail;
     }
     if (await passLocked(tx, input.customerId, thread.passId)) {
       return DEALER_TEXT_HELD.accepted;
