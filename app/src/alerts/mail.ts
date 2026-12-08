@@ -15,10 +15,19 @@
 import { PLAN_NAMES } from "../billing/plan-names.js";
 import { isSendablePicture } from "../channels/pictures.js";
 import { carName, distanceWords, priceAndMilesLine } from "../listings/wording.js";
+// Step 4: owner alerts.
+import type { MailVehiclePart } from "../owner-alerts/mail.js";
+import type { VehicleMailKind } from "../owner-alerts/payload.js";
 import { escapeHtml } from "../site/html.js";
 
 /** The kinds of email to a customer. */
-export type MailKind = "alert" | "first" | "paused" | "credit_reminder";
+export type MailKind =
+  | "alert"
+  | "first"
+  | "paused"
+  | "credit_reminder"
+  // Step 4: owner alerts: the emails about a saved vehicle (docs/owner-alerts.md).
+  | VehicleMailKind;
 
 /** One car's facts, as its stored row holds them. */
 export interface MailCarFacts {
@@ -57,6 +66,9 @@ export interface MailInput {
   stopLink: string;
   /** ALERT_MAIL_POSTAL_ADDRESS: the sender's postal address, in every email's footer. */
   postalAddress: string;
+  // Step 4: owner alerts.
+  /** For an email about a saved vehicle: its lines, buttons and footer words. */
+  vehicle?: MailVehiclePart | undefined;
 }
 
 export interface WrittenMail {
@@ -93,7 +105,24 @@ export function mailSubject(kind: MailKind, cars: number): string {
       return "Your car search is paused";
     case "credit_reminder":
       return asciiOnly(`Start your 90 days of ${PLAN_NAMES.plans.owner_small}`);
+    // Step 4: owner alerts.
+    case "vehicle_recall":
+      return "A safety recall for your vehicle's model";
+    case "vehicle_renewal":
+      return "A renewal date for your vehicle is coming up";
+    case "vehicle_value":
+      return "The typical price of your vehicle's model moved";
   }
+}
+
+// Step 4: owner alerts. The footer's words: a vehicle email's own, else a search's or the account's.
+function footerWords(input: MailInput): { why: string; stop: string } {
+  if (input.vehicle) {
+    return { why: input.vehicle.why, stop: input.vehicle.stop };
+  }
+  return input.searchWords !== undefined
+    ? { why: MAIL_WORDS.whySearch, stop: MAIL_WORDS.stopSearch }
+    : { why: MAIL_WORDS.whyAccount, stop: MAIL_WORDS.stopAll };
 }
 
 /** The paused email's lead-in, for MAIL_IDLE_PAUSE_DAYS: "4 weeks" or "30 days". */
@@ -163,8 +192,12 @@ function textOf(input: MailInput): string {
   if (input.kind === "credit_reminder") {
     blocks.push(`${MAIL_WORDS.startButton}: ${input.accountLink}`);
   }
-  const why = input.searchWords !== undefined ? MAIL_WORDS.whySearch : MAIL_WORDS.whyAccount;
-  const stop = input.searchWords !== undefined ? MAIL_WORDS.stopSearch : MAIL_WORDS.stopAll;
+  // Step 4: owner alerts.
+  if (input.vehicle) {
+    blocks.push(...input.vehicle.lines);
+    blocks.push(input.vehicle.buttons.map((one) => `${one.words}: ${one.href}`).join("\n"));
+  }
+  const { why, stop } = footerWords(input);
   blocks.push(
     [
       "--",
@@ -215,8 +248,11 @@ ${lines}
 }
 
 function htmlOf(input: MailInput, subject: string): string {
-  const why = input.searchWords !== undefined ? MAIL_WORDS.whySearch : MAIL_WORDS.whyAccount;
-  const stop = input.searchWords !== undefined ? MAIL_WORDS.stopSearch : MAIL_WORDS.stopAll;
+  const { why, stop } = footerWords(input);
+  // Step 4: owner alerts: a vehicle email's lines, then its buttons side by side.
+  const vehicle = input.vehicle
+    ? `${input.vehicle.lines.map((line) => para(line, `font-size:15px;line-height:22px;color:${SOFT}`)).join("")}<p style="margin:0 0 20px">${input.vehicle.buttons.map((one) => button(one.href, one.words)).join("&nbsp; ")}</p>`
+    : "";
   const search = input.searchWords
     ? para(
         `${MAIL_WORDS.searchLine}: ${input.searchWords}`,
@@ -238,7 +274,7 @@ function htmlOf(input: MailInput, subject: string): string {
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:576px;font-family:${FONT};color:${INK}">
 <tr><td style="padding:0 8px 20px;font-size:18px;line-height:24px;font-weight:700;color:${INK}">Ambaron</td></tr>
 <tr><td style="padding:0 8px">
-${para(input.lead, `font-size:17px;line-height:26px;color:${INK}`)}${search}${resume}
+${para(input.lead, `font-size:17px;line-height:26px;color:${INK}`)}${search}${resume}${vehicle}
 ${input.cards.map(cardHtml).join("\n")}
 </td></tr>
 <tr><td style="padding:12px 8px 0;border-top:1px solid ${LINE}">

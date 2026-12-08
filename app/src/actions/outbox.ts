@@ -89,6 +89,9 @@ import {
 } from "../listings/store.js";
 import { cardText, goneCardText } from "../listings/wording.js";
 import { tellOwner } from "../owner/tell.js";
+// Step 4: owner alerts.
+import { vehicleMailPart, vehicleStopLink } from "../owner-alerts/mail.js";
+import { isVehicleMailKind } from "../owner-alerts/payload.js";
 import { fieldsOf } from "../searches/fields.js";
 import { activateReadBack, readBackNoLongerDue } from "../searches/store.js";
 import { watchingWords } from "../searches/wording.js";
@@ -1754,7 +1757,9 @@ export class Outbox {
       return undefined;
     }
     const searchId = typeof row.payload.searchId === "string" ? row.payload.searchId : undefined;
-    const stop = await mailStopOf(tx, customerId, searchId);
+    // Step 4: owner alerts: the kind, so a vehicle's email is held by the stop of vehicle emails.
+    const kind = typeof row.payload.kind === "string" ? row.payload.kind : undefined;
+    const stop = await mailStopOf(tx, customerId, searchId, kind);
     if (!stop) {
       return undefined;
     }
@@ -2535,13 +2540,29 @@ export class Outbox {
             shippingFromMiles: this.deps.shippingFromMiles,
           }),
         }));
-        const stop = stopLink(
-          settings.baseUrl,
-          this.deps.vault,
-          action.customerId,
-          payload.searchId ?? null,
-        );
+        // Step 4: owner alerts. An email about a saved vehicle is written with its own part and
+        // its own stop link, and not at all once the vehicle is removed (docs/owner-alerts.md).
+        const vehicle =
+          payload.vehicle && isVehicleMailKind(payload.kind)
+            ? await vehicleMailPart(tx, {
+                customerId: action.customerId,
+                facts: payload.vehicle,
+                baseUrl: settings.baseUrl,
+              })
+            : undefined;
+        if (isVehicleMailKind(payload.kind) && !vehicle) {
+          throw new DefiniteFailure("the vehicle this email is about is no longer saved");
+        }
+        const stop = vehicle
+          ? vehicleStopLink(settings.baseUrl, this.deps.vault, action.customerId)
+          : stopLink(
+              settings.baseUrl,
+              this.deps.vault,
+              action.customerId,
+              payload.searchId ?? null,
+            );
         const written = writeMail({
+          vehicle,
           kind: payload.kind,
           lead: payload.lead,
           searchWords: search ? watchingWords(fieldsOf(search)) : undefined,

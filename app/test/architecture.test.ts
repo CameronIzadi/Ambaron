@@ -152,6 +152,8 @@ describe("boundaries in the code", () => {
       "src/http/dev-viewer.ts", // reading conversations on the developer's machine: development only, never registered in production
       "src/listings/calls.ts", // what listings calls cost, which has no grant for the run role and caps spending across customers
       "src/listings/sweep.ts", // deleting stored cars whose time is up, across customers
+      // Step 4: owner alerts.
+      "src/owner-alerts/owner.ts", // the alerts about saved vehicles: what is due is found across customers, and the lookups' rows, a renewal's told step and the stop of vehicle emails are the owner's writes
       "src/owner/send.ts", // claiming and settling the owner's faults across all of them, in housekeeping: the run role has no right on the table
       "src/owner/tell.ts", // storing an owner's fault that has no transaction of its own to join, and reading the stored list and the one event a fault names for the command: the run role has no right on the table, and the command knows no customer
       "src/searches/check.ts", // the scheduled check of searches, which finds what is due across customers and writes what only the owner role may
