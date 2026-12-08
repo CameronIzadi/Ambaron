@@ -300,6 +300,28 @@ describe("recall alerts", () => {
     expect(recalls.calls).toBe(1);
   });
 
+  it("says a do-not-drive or park-outside warning in a first lookup's text", async () => {
+    const { h, alerts, recalls } = rig({}, TEXT_ALWAYS);
+    await h.text("+15555550162", "hi");
+    const scope = await h.scopeFor("+15555550162");
+    const carId = await savedCar(h, scope.customerId, { model: "Insight" });
+    recalls.answer = {
+      kind: "records",
+      records: [record("19V000041", "05/12/2019"), record("21V000042", "01/02/2021", true)],
+    };
+    const before = h.messaging.sent.length;
+    await alerts.pass();
+    const sent = h.messaging.sent.slice(before);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.message.body).toContain(
+      "lists 2 safety recalls for 2019 Honda Insight vehicles. NHTSA marks at least one of them with a do-not-drive or park-outside warning, so look up your VIN soon.",
+    );
+    // Removed, so that this member is not texted by the later tests' passes on the same database.
+    await systemRun(h.ambaron.db, (tx) =>
+      tx.delete(householdCars).where(eq(householdCars.id, carId)),
+    );
+  });
+
   it("texts a member, waits through quiet hours, and drops news for one who said STOP", async () => {
     const { h, alerts, recalls } = rig({}, TEXT_ALWAYS);
     await h.text("+15555550161", "hi");

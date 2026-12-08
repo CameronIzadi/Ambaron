@@ -69,12 +69,25 @@ export const OWNER_ALERT_WORDS = {
   stopVehicle: "Stop vehicle emails",
 } as const;
 
-/** The email's lead and the text for a vehicle's first lookup: what NHTSA lists, once. */
-export function recallSummary(name: string, listed: number): { lead: string; text: string } {
+/**
+ * The email's lead and the text for a vehicle's first lookup: what NHTSA lists, once. With
+ * `warning` (a listed campaign carries a do-not-drive or park-outside mark) the text says so: a
+ * member with vehicle emails off reads only the text, and the campaigns are then marked told.
+ */
+export function recallSummary(
+  name: string,
+  listed: number,
+  warning: boolean,
+): { lead: string; text: string } {
   const lead = `NHTSA, the federal safety agency, lists ${plural(listed, "safety recall", "safety recalls")} for ${name} vehicles.`;
+  const marked = !warning
+    ? ""
+    : listed === 1
+      ? " NHTSA marks it with a do-not-drive or park-outside warning, so look up your VIN soon."
+      : " NHTSA marks at least one of them with a do-not-drive or park-outside warning, so look up your VIN soon.";
   return {
     lead,
-    text: `${lead} A recall can cover only some vehicles of a model year, so check your VIN with NHTSA's recall lookup. I'll tell you when a new one is listed.`,
+    text: `${lead}${marked} A recall can cover only some vehicles of a model year, so check your VIN with NHTSA's recall lookup. I'll tell you when a new one is listed.`,
   };
 }
 

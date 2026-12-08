@@ -900,7 +900,7 @@ function recallMessage(
   const warning = pending.some((row) => row.parkWarning);
   const name = kindName(car);
   const words = pending.some((row) => row.foundFirst)
-    ? recallSummary(name, Math.max(car.listed ?? 0, pending.length))
+    ? recallSummary(name, Math.max(car.listed ?? 0, pending.length), warning)
     : recallNews(
         name,
         named.map((row) => row.campaign),
