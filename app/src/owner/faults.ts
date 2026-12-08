@@ -79,7 +79,7 @@ export const OWNER_FAULTS = {
   // payment it cannot find. Its id is the pass's.
   refund_refused: {
     says: "The payment provider refused a refund and gave a reason. It is in the list of passes owed.",
-    toDo: "Run npm run passes -- owed, read the code beside the pass and act on it.",
+    toDo: "Run npm run passes -- owed, read the code beside the pass, and act on it.",
     about: "id",
   },
   // Raised by the Buying Pass's reading of the provider (src/billing/pass-store.ts,
@@ -110,8 +110,8 @@ export const OWNER_FAULTS = {
   // provider refused us for a cause that is ours: the key, the quota or a model's name. Its day is
   // the UTC day of the second refusal, so it is stored once a day at most.
   model_provider_refusing: {
-    says: "The model provider is refusing Ambaron's requests for a cause on our side: the key, the account's quota or a model's name. Buyers' texts are going unanswered.",
-    toDo: "Check the key, the billing and the model settings at the model provider. A text given up on meanwhile is sent the apology and is not answered again.",
+    says: "The model provider is refusing Ambaron's requests for a cause on our side: the key, the account's quota, or a model's name. Buyers' texts are going unanswered.",
+    toDo: "Check the key, the billing, and the model settings at the model provider. A text given up on meanwhile is sent the apology and is not answered again.",
     about: "day",
   },
   // Raised by the outbox (src/actions/outbox.ts, where it records why an email to a dealer failed)
