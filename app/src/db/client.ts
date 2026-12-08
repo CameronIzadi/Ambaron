@@ -12,6 +12,8 @@ import { prepareRunRole } from "./run-role.js";
 import * as check from "./schema/check.js";
 import * as features from "./schema/features.js";
 import * as live from "./schema/live.js";
+// Step 4: owner alerts.
+import * as ownership from "./schema/ownership.js";
 import * as pass from "./schema/pass.js";
 import * as shipping from "./schema/shipping.js";
 import * as vehicles from "./schema/vehicles.js";
@@ -19,7 +21,17 @@ import * as core from "./schema.js";
 
 // Every table, from src/db/schema.ts and from each part's own file in src/db/schema/. A new
 // file there is added here and nowhere else in the code: drizzle.config.ts reads the folder.
-const schema = { ...core, ...check, ...features, ...live, ...pass, ...shipping, ...vehicles };
+const schema = {
+  ...core,
+  ...check,
+  ...features,
+  ...live,
+  ...pass,
+  ...shipping,
+  ...vehicles,
+  // Step 4: owner alerts.
+  ...ownership,
+};
 
 /** The modules the schema is made of, by their file under src/db/. For the test that checks them. */
 export const SCHEMA_MODULES: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
@@ -30,6 +42,8 @@ export const SCHEMA_MODULES: Readonly<Record<string, Readonly<Record<string, unk
   "schema/pass.ts": pass,
   "schema/shipping.ts": shipping,
   "schema/vehicles.ts": vehicles,
+  // Step 4: owner alerts.
+  "schema/ownership.ts": ownership,
 };
 
 /** The names more than one of these modules exports, in order. */

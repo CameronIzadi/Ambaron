@@ -533,6 +533,20 @@
       "when": 1796676379691,
       "tag": "0075_pass_credit_checkout",
       "breakpoints": true
+    },
+    {
+      "idx": 86,
+      "version": "7",
+      "when": 1796712678694,
+      "tag": "0086_vehicle_alerts",
+      "breakpoints": true
+    },
+    {
+      "idx": 87,
+      "version": "7",
+      "when": 1796712678695,
+      "tag": "0087_vehicle_alerts_rights",
+      "breakpoints": true
     }
   ]
 }
