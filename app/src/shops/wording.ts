@@ -18,8 +18,8 @@ export function dollars(cents: number): string {
 /** What each purpose of a call is, said after "to". */
 export const PURPOSE_WORDS: Record<ShopCallPurpose, string> = {
   quote: "ask for a price",
-  book: "book a time",
-  confirm_open: "check they're open and can take the job",
+  book: "schedule an appointment",
+  confirm_open: "make sure they're open and can take the job",
 };
 
 /** One shop of a question or an answer: its name and its number as a person reads it. */
@@ -35,15 +35,14 @@ export const SHOP_WORDS = {
       : `I found ${count} repair shops near ${zip} for your ${vehicle} (${job}).`,
   /** After the cards: the one question that invites the calls. */
   resultsClosing:
-    "Want me to call any of them? Tell me which ones, and whether it's to ask for a price or to book a time.",
+    "Want me to call any of them? Tell me which ones and whether you want a price or an appointment.",
   /** Under each card: its place, name and link (the shop's own site, or the page it was found on). */
   cardText: (place: number, name: string, link: string) => `${place}. ${name}\n${link}`,
   /** When no shop passed code's checks. */
   noneFound: (zip: string) =>
     `I couldn't find a repair shop near ${zip} for that job whose number I could check. You could try a different job description or ZIP code.`,
   /** When the search itself failed. */
-  searchFailed:
-    "I couldn't search for repair shops just now. Please ask me again in a little while.",
+  searchFailed: "I couldn't search for repair shops just now. Ask me again in a little while.",
 
   /** The fixed question that asks the owner to approve calls (docs/shops.md, "The approval"). */
   callQuestion: (input: {
@@ -67,7 +66,7 @@ export const SHOP_WORDS = {
       : `OK, I'll call the ${count} shops during their open hours and text you what each one says.`,
   no: "OK, I won't call them.",
   changed:
-    "Something about those shops changed since I asked, so I haven't called. Ask me again if you'd still like me to.",
+    "I held off on calling because one of those shops' details changed after I asked. Ask me to look again and I'll send you a fresh list.",
   noWindow: (name: string) =>
     `${name} isn't open in the next week as far as I can tell, so I won't call it.`,
   doNotCall: (name: string) =>
@@ -76,7 +75,7 @@ export const SHOP_WORDS = {
   notCovered: (vehicle: string) =>
     `Your plan no longer covers shop calls for your ${vehicle}, so I didn't call. You can choose which vehicles it covers on your Vehicles page.`,
   capReached:
-    "You've reached the most shop calls for now, so I haven't called. You can ask again later.",
+    "You've reached your limit on shop calls for now, so I didn't call. Ask me again later.",
 
   /** A call the caller refused, by its reason. */
   refused: (refusal: ShopCallRefusal | "changed", shop: { name: string; phone: string }) => {
@@ -86,13 +85,13 @@ export const SHOP_WORDS = {
       case "mobile_number":
         return `${shop.name}'s number is a mobile line, and I don't call those. You can call them yourself at ${readableNumber(shop.phone)}.`;
       case "outside_window":
-        return `I couldn't call ${shop.name} while it was open, so I didn't call.`;
+        return `${shop.name} closed before I could call. Ask me again and I'll call when they're open.`;
       case "cap_reached":
         return `I've made the most calls I can for now, so I didn't call ${shop.name}.`;
       case "not_configured":
-        return `Calls to shops aren't available right now, so I didn't call ${shop.name}. You can call them yourself at ${readableNumber(shop.phone)}.`;
+        return `I couldn't place the call to ${shop.name} just now. You can call them yourself at ${readableNumber(shop.phone)}.`;
       case "changed":
-        return `Something about ${shop.name} changed since you said yes, so I didn't call.`;
+        return `${shop.name}'s details changed after you said yes, so I didn't call. Ask me to look again and I'll send you a fresh list.`;
     }
   },
 
@@ -101,7 +100,7 @@ export const SHOP_WORDS = {
     amountCents === null
       ? `${name} answered, but didn't give a price for the job.`
       : `${name} quoted ${dollars(amountCents)} for the job.`,
-  booked: (name: string, when: string) => `${name} booked you in for ${when}.`,
+  booked: (name: string, when: string) => `You're scheduled at ${name} for ${when}.`,
   /** The voice engine's own summary, set apart as its notes and never as ours. */
   notes: (summary: string) => `Notes from the call: "${summary}"`,
   noAnswer: (name: string) => `${name} didn't answer.`,
