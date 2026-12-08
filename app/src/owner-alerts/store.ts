@@ -1,8 +1,8 @@
 // The owner's own side of the vehicle alerts (docs/owner-alerts.md): what the Vehicles view reads,
 // and the two things an owner sets, a renewal date and the ZIP code the typical price is counted
 // near. Always in the customer's own scope (row security), from a run the buyer's own text started
-// or from the website, where the session names the customer. Never systemRun: what the passes
-// write is src/owner-alerts/owner.ts's alone.
+// or from the website, where the session names the customer. Never the cross-customer scope: what
+// the passes write is src/owner-alerts/owner.ts's alone.
 //
 // A write reads before it writes, so it takes the customer's lock first and asks whether the
 // account is being deleted, as the cars' own writes do (src/vehicles/cars.ts).
