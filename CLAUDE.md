@@ -406,6 +406,19 @@ Settled with Cameron before the parallel build started. His words are quoted whe
   - **OpenAI's rule:** a shop shown from web results needs a clickable source, so each card carries the shop's link.
   - **Where it is written:** `output/research/dealer-texts-places-ses-trials.md` (last sections) and `output/research/shop-search-test/`.
 
+- **No dealer web forms; dealers are reached by email, voice call or text** (Cameron, 8 December: "no dealer web forms. We just email, or voice call, or text"). So no form submitter and no larger server are built; the decision of 29 November on forms ("decided for the day forms are built") is withdrawn with it.
+- **Texts to dealers go through Telnyx on one 10DLC campaign** (Cameron, 8 December, on the plan pasted to him the day before).
+  - **The plan:** one number at launch; another is added, in seconds, only when two live Buying Passes would write to the same dealership at once, so a dealer never sees one number for two buyers.
+  - **The cost:** about $10 a month for the campaign, about $1.10 a month for each number, about $0.008 a text, and about $61 once to register.
+  - **What was checked that day:**
+    - T-Mobile caps a campaign at 49 numbers without a separately approved number pool (Bandwidth's, Vonage's and Commio's 10DLC pages, by search).
+    - Telnyx's fees, by search of its own pages: brand $4 to $4.50 once, a $15 campaign review, $10 a month for most use cases.
+  - **What is settled with Telnyx and counsel:** the campaign's use case. Registration needs Ambaron's legal name and EIN.
+- **Ambaron writes to dealers under its own alias, as CarEdge does, and already did for email** (Cameron asked, 8 December, whether that is legal for email and text).
+  - **CarEdge's page** (caredge.com/ai-buying-agent, read that day): its agent writes "by email, text, and web form under its own alias, so no dealer has your name or contact information".
+  - **Ambaron's email has done this since 29 November:** a random Ambaron address for each buyer-and-dealer thread, "Ambaron" as the sender, a first line that says an AI assistant writes for a buyer, and the buyer's name and phone only with a tap when they accept a quote. Texts do the same from the Telnyx numbers.
+  - **What keeps it lawful** (the lead's reading, on counsel's list already): the alias hides the buyer, never who is writing. The sender is truthfully Ambaron, the AI says it is an AI, and no invented person's name is used.
+
 ## Long distance: in phase 1 since 2026-11-28
 
 - **Decided the same evening it was recorded as an idea.** Cameron, 2026-11-28, on being shown what was left of phase 1: "Add to the phase 1 the pdf we have in the folder of LongDistance savings plan too for implementation". So long-distance sourcing and independent shipping are part of phase 1, to be built, and no longer an idea for later. Answered on 2026-11-29: dealers inside Florida only in phase 1, where the two documents describe a nationwide search ("search nationwide inventory"). What follows is the record from when it was an idea, and still holds as background.
