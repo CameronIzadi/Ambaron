@@ -89,8 +89,7 @@ All in `src/dealers/desk-wording.ts`: the email's line (`DESK_EMAIL_LINE`), the 
 - **The link has no time of its own.** It works until the thread closes or its pass ends, up to the pass's 90 days, where Stripe's invoice ends 30 days after its due date and Ramp's requests after 30 days. A thread's life is the request's life here, which is the reason; a forwarded link works for whoever has it while the thread is open, as a forwarded email reply would.
 - **A refusal of an amount names what is wrong, not which line** beyond the field it is beside ("Enter the amount without a minus sign"): the error summary links to the field.
 - **Labels are free text**, cleaned and held to 60 characters; the buyer's news reads them as a quote's labels as it would from an email.
-- **The routes and the outbox's link maker are not wired in `src/app.ts`** by this piece: the lead wires them. Until then the pages answer 404 and an email with the marker fails at send time, so `DESK_LINK` must not be turned on before the wiring is merged.
-- **An email approved with the marker needs the link maker even after `DESK_LINK` is turned off**, since the approved plan's words are sent byte for byte. The maker is to be wired whatever the setting.
+- **An email approved with the marker needs the link maker even after `DESK_LINK` is turned off**, since the approved plan's words are sent byte for byte. `src/app.ts` therefore hands the outbox the link maker whatever the setting, and only the routes are served behind `DESK_LINK`; with it off such an email still carries a link whose page answers 404.
 - **The pages were looked at by the worker who built them only**, at 1440 and 390 wide in headless Chrome; nobody else has seen them.
 
 ## Choices made here that Cameron should confirm
