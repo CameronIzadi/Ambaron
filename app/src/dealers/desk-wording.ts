@@ -14,7 +14,7 @@ export const DESK_ERROR_TITLE_PREFIX = "Error: ";
 
 /** The form page. {car} is the car's name, {dealership} the dealership's name, both from rows. */
 export const DESK_FORM = {
-  heading: "Send your out-the-door quote",
+  heading: "Send your quote",
   lead: (dealership: string) =>
     `${dealership}, a buyer asked Ambaron to get your itemized out-the-door price for this car, for registration in the buyer's ZIP code. Type each line as it would be on your written quote.`,
   carLabel: "Car",

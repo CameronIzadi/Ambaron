@@ -1,0 +1,266 @@
+/* The Desk page, where a dealership types its itemized out-the-door price. Its column, heading and
+   type are the approval page's (approve.css), so the two pages a link opens read as one family.
+   The form's parts follow the GOV.UK Design System (read 8 December 2026): the error summary at the
+   top with a thick red edge and links to the fields, a field's own message in red above its input
+   with a red bar beside the field, grouped questions under a legend, and a check page whose lines
+   sit in a two-column list. Ours, from no reference: a fee, add-on or credit row's label and amount
+   side by side from 640px wide, and the site's colours, radii and type. */
+.kt-desk {
+  --sans:
+    "Inter", "Inter Fallback", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial,
+    sans-serif;
+  --error: #b3261e;
+  font-family: var(--sans);
+  padding: clamp(24px, 5svh, 56px) max(var(--gut), env(safe-area-inset-right, 0px)) 72px
+    max(var(--gut), env(safe-area-inset-left, 0px));
+}
+.kt-desk__in {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  max-width: 680px;
+  margin-inline: auto;
+}
+.kt-desk__h1 {
+  font: 400 clamp(36px, 9.4vw, 56px) / 1.04 var(--serif);
+  letter-spacing: -0.022em;
+  color: var(--ink);
+  text-wrap: balance;
+}
+.kt-desk__lead {
+  margin-top: 20px;
+  font-size: 18px;
+  line-height: 1.55;
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+.kt-desk__small {
+  margin-top: 12px;
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--ink-3);
+}
+
+/* The car, as a ruled list of facts */
+.kt-desk__car {
+  margin: 24px 0 0;
+  border-top: 1px solid var(--line);
+}
+.kt-desk__car > div {
+  display: grid;
+  grid-template-columns: 7.5em minmax(0, 1fr);
+  gap: 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 18px;
+  line-height: 1.45;
+}
+.kt-desk__car dt {
+  color: var(--ink-3);
+}
+.kt-desk__car dd {
+  margin: 0;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+/* The error summary */
+.kt-desk__summary {
+  margin-bottom: 28px;
+  padding: 18px 20px 20px;
+  border: 4px solid var(--error);
+  border-radius: 10px;
+  background: var(--card);
+}
+.kt-desk__summary:focus-visible {
+  outline: 3px solid var(--ink);
+  outline-offset: 2px;
+}
+.kt-desk__summaryh {
+  font: 600 20px / 1.3 var(--sans);
+  color: var(--ink);
+}
+.kt-desk__summarylist {
+  display: grid;
+  gap: 6px;
+  margin-top: 12px;
+}
+.kt-desk__summarylist a {
+  font-size: 17px;
+  line-height: 1.45;
+  font-weight: 500;
+  color: var(--error);
+  text-underline-offset: 3px;
+}
+
+/* The form */
+.kt-desk__form {
+  display: grid;
+  gap: 8px;
+  margin-top: 28px;
+}
+.kt-desk__set {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  margin: 0;
+  padding: 24px 0 8px;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+.kt-desk__legend {
+  float: left;
+  width: 100%;
+  padding: 0;
+  font: 500 20px / 1.35 var(--sans);
+  color: var(--ink);
+}
+.kt-desk__legend + * {
+  clear: both;
+}
+.kt-desk__hint {
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--ink-3);
+}
+.kt-desk__rowhead {
+  display: none;
+}
+.kt-desk__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 11em);
+  gap: 12px;
+  align-items: end;
+}
+.kt-desk__field {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.kt-desk__field--error {
+  padding-left: 14px;
+  border-left: 4px solid var(--error);
+}
+.kt-desk__label {
+  font-size: 16px;
+  font-weight: 500;
+  color: var(--ink);
+}
+.kt-desk__error {
+  font-size: 16px;
+  line-height: 1.45;
+  font-weight: 500;
+  color: var(--error);
+}
+.kt-desk__input {
+  width: 100%;
+  height: 52px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 10px;
+  outline: none;
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px #8e8a82;
+  font-size: 18px;
+  color: var(--ink);
+}
+.kt-desk__field--amount .kt-desk__input {
+  font-variant-numeric: tabular-nums;
+}
+.kt-desk__field--error .kt-desk__input {
+  box-shadow: inset 0 0 0 2px var(--error);
+}
+.kt-desk__input:focus-visible {
+  border-radius: 10px;
+  box-shadow: inset 0 0 0 2px var(--ink);
+}
+@media (forced-colors: active) {
+  .kt-desk__input:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+}
+.kt-desk__act {
+  display: grid;
+  gap: 12px;
+  margin-top: 24px;
+}
+.kt-desk__act .btn {
+  height: 58px;
+  border-radius: 10px;
+  font-size: 18px;
+}
+
+/* The check page */
+.kt-desk__table {
+  width: 100%;
+  margin-top: 24px;
+  border-collapse: collapse;
+  font-size: 18px;
+  line-height: 1.45;
+}
+.kt-desk__table th,
+.kt-desk__table td {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+.kt-desk__table th {
+  padding-right: 16px;
+  font-weight: 400;
+  text-align: left;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+.kt-desk__table td {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+.kt-desk__sums th,
+.kt-desk__sums td {
+  font-weight: 500;
+  color: var(--ink);
+}
+.kt-desk__verdict {
+  margin-top: 20px;
+  padding: 14px 16px;
+  border-radius: 10px;
+  font-size: 17px;
+  line-height: 1.5;
+}
+.kt-desk__verdict--ok {
+  background: var(--accent-soft);
+  color: var(--accent-deep);
+}
+.kt-desk__verdict--off {
+  background: #fbeeea;
+  color: #7c2a1f;
+}
+@media (min-width: 640px) {
+  .kt-desk__rowhead {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 11em);
+    gap: 12px;
+    font-size: 15px;
+    color: var(--ink-3);
+  }
+}
+@media (max-width: 639px) {
+  /* On a phone a row's two fields stand one under the other, each with its own label shown. */
+  .kt-desk__row {
+    grid-template-columns: minmax(0, 1fr);
+    padding-bottom: 8px;
+  }
+  .kt-desk__row .sr {
+    position: static;
+    width: auto;
+    height: auto;
+    overflow: visible;
+    clip-path: none;
+    white-space: normal;
+    font-size: 16px;
+    font-weight: 500;
+    color: var(--ink);
+  }
+}

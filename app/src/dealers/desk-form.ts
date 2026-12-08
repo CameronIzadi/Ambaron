@@ -227,15 +227,14 @@ export function deskDollars(cents: number): string {
   return `${sign}$${whole}.${fraction}`;
 }
 
-/**
- * The Desk row's words: code's setting-out of exactly the typed lines, one to a line, each amount
- * written so that the strict parser reads it back to the same cents, with the car's VIN and stock
- * number, which the dealership typed. Nothing the dealership did not type is in it but fixed words.
- */
-export function deskText(quote: DeskQuote): string {
-  const ids = quote.stockNumber
-    ? `VIN ${quote.vin}, stock ${quote.stockNumber}`
-    : `VIN ${quote.vin}`;
+/** One line of a quote as the review page and the Desk row's words name it, in the form's order. */
+export interface DeskRow {
+  name: string;
+  cents: number;
+}
+
+/** The quote's lines named for a person: a row's kind before the dealership's own words. */
+export function deskRows(quote: DeskQuote): DeskRow[] {
   const kindName: Record<QuoteLine["kind"], string> = {
     price: "",
     dealer_fee: DESK_LINE_NAMES.feeRow,
@@ -246,12 +245,49 @@ export function deskText(quote: DeskQuote): string {
     state_fee: "",
     other: "",
   };
+  return deskLines(quote).map((line) => {
+    const head = kindName[line.kind];
+    return { name: head ? `${head}, ${line.label}` : line.label, cents: line.cents };
+  });
+}
+
+/**
+ * The Desk row's words: code's setting-out of exactly the typed lines, one to a line, each amount
+ * written so that the strict parser reads it back to the same cents, with the car's VIN and stock
+ * number, which the dealership typed. Nothing the dealership did not type is in it but fixed words.
+ */
+export function deskText(quote: DeskQuote): string {
+  const ids = quote.stockNumber
+    ? `VIN ${quote.vin}, stock ${quote.stockNumber}`
+    : `VIN ${quote.vin}`;
   return [
     `${DESK_LINE_NAMES.heading} (${ids}):`,
-    ...deskLines(quote).map((line) => {
-      const head = kindName[line.kind];
-      return `${head ? `${head}, ${line.label}` : line.label}: ${deskDollars(line.cents)}`;
-    }),
+    ...deskRows(quote).map((row) => `${row.name}: ${deskDollars(row.cents)}`),
     `${DESK_LINE_NAMES.total}: ${deskDollars(quote.totalCents)}`,
   ].join("\n");
+}
+
+/** A quote as the form's typed values, to start the form from it: amounts without the dollar sign. */
+export function deskTypedOf(quote: DeskQuote): DeskTyped {
+  const typed: DeskTyped = {};
+  for (const name of deskFieldNames()) {
+    typed[name] = "";
+  }
+  const amount = (cents: number) => deskDollars(cents).slice(1);
+  typed.price = amount(quote.priceCents);
+  const rows = (kind: DeskRowKind, items: readonly DeskItem[]) => {
+    items.slice(0, DESK_ROWS[kind]).forEach((item, at) => {
+      typed[`${kind}_label_${at + 1}`] = item.label;
+      typed[`${kind}_amount_${at + 1}`] = amount(item.cents);
+    });
+  };
+  rows("fee", quote.fees);
+  rows("addon", quote.addOns);
+  rows("credit", quote.credits);
+  typed.tax = amount(quote.taxCents);
+  typed.gov_fees = amount(quote.governmentFeesCents);
+  typed.total = amount(quote.totalCents);
+  typed.vin = quote.vin;
+  typed.stock = quote.stockNumber ?? "";
+  return typed;
 }
