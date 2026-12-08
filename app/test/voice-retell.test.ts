@@ -117,7 +117,16 @@ describe("RetellCalls.place", () => {
         voicemail: "",
         callback_number: "+15553330000",
       },
-      agent_override: { agent: { max_call_duration_ms: 600_000 } },
+      // Retell speaks the opening itself, before the model is asked anything (Create Phone
+      // Call's `agent_override.retell_llm.begin_message`), so it is said word for word.
+      agent_override: {
+        agent: { max_call_duration_ms: 600_000 },
+        retell_llm: {
+          start_speaker: "agent",
+          begin_message:
+            "Hi, this is Ambaron, an AI assistant calling for a customer. This call is transcribed.",
+        },
+      },
       honor_internal_dnc: true,
     });
     // Every value Retell is given is text, as its dynamic variables require.
@@ -134,6 +143,12 @@ describe("RetellCalls.place", () => {
     }
     const named = [...RETELL_AGENT_SETUP.prompt.matchAll(/\{\{([a-z_]+)\}\}/g)].map((m) => m[1]);
     expect(new Set(named)).toEqual(new Set(RETELL_VARIABLES.filter((v) => v !== "voicemail")));
+  });
+
+  it("sets the agent up on Retell's own LLM, the one engine whose override takes begin_message", () => {
+    expect(RETELL_AGENT_SETUP.responseEngine).toBe("retell-llm");
+    // The model is told the opening was said for it, so it does not say it a second time.
+    expect(RETELL_AGENT_SETUP.prompt).toContain("said for you when the call is answered");
   });
 
   it("sends a voicemail line when the brief has one", async () => {

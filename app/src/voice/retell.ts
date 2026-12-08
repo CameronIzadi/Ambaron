@@ -252,7 +252,15 @@ export class RetellCalls implements CallPlacer {
       idempotency_key: call.callKey,
       metadata: { callKey: call.callKey },
       retell_llm_dynamic_variables: variables,
-      agent_override: { agent: { max_call_duration_ms: call.maxSeconds * 1000 } },
+      agent_override: {
+        agent: { max_call_duration_ms: call.maxSeconds * 1000 },
+        // The opening is the agent's first sentence on this call, whatever the agent's own set-up
+        // says: Retell's Create Phone Call takes agent_override.retell_llm.begin_message ("First
+        // utterance said by the agent in the call") with start_speaker "agent", for a Retell LLM
+        // agent (read 2026-12-08). So the sentence that says an AI is calling, and for whom, never
+        // rests on the dashboard.
+        retell_llm: { start_speaker: "agent", begin_message: brief.opening },
+      },
       // A number Retell's own stop detection marked is refused with a 400 even if our list missed
       // it. Ambaron's own list (docs/reaching.md) stays the rule.
       honor_internal_dnc: true,
@@ -285,13 +293,19 @@ export interface RetellAnalysisField {
  */
 export const RETELL_AGENT_SETUP = {
   /**
+   * The agent's response engine: a Retell LLM, the one kind whose per-call override takes
+   * begin_message (Create Phone Call's agent_override.retell_llm; a conversation flow's override
+   * lists no begin_message). Each call sends the opening as its first sentence that way.
+   */
+  responseEngine: "retell-llm",
+  /**
    * The agent's whole prompt. It speaks only the brief's variables, in this order, and invents
    * nothing: no price, name, number or promise that is not in a variable.
    */
   prompt: [
     "You are a phone assistant that says only what this prompt and its variables give you. Never invent a price, a name, a phone number, a time or a promise. Never agree to a price or book anything that is not asked below.",
     "",
-    "When the call is answered, say exactly: {{opening}}",
+    "Your first sentence, said for you when the call is answered, is: {{opening}} Do not say it again unless they ask who is calling; then say it exactly.",
     "Then confirm you have reached {{business_name}}. If they say this is not {{business_name}}, apologise once and call end_call.",
     "Then say what the call is for: {{purpose}}",
     "You may share only these facts, and only if asked or needed to answer the questions:",
