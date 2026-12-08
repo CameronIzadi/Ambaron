@@ -94,7 +94,7 @@ export function reachingTools(kit: ToolKit): ToolDef<any>[] {
       if (!firstTexts) {
         return {
           ok: false,
-          error: `${FIRST_TEXT_REFUSED.off}, so nothing was sent. Tell the buyer email goes on as before.`,
+          error: `${FIRST_TEXT_REFUSED.off}, so nothing was sent. Tell the buyer you are still working with the dealer by email.`,
         };
       }
       const result = await firstTexts.offer({
@@ -121,7 +121,7 @@ export function reachingTools(kit: ToolKit): ToolDef<any>[] {
   const callDealer: ToolDef<{ thread: string }> = {
     name: "call_dealer",
     description:
-      "Have Ambaron's AI voice call one dealer of the buyer's Buying Pass, on the dealer's published sales line, to ask whether the car is still for sale and to ask the dealer to send its itemized out-the-door price in writing. The call says it is an AI calling for a buyer and that it is transcribed; it never agrees a price and never gives the buyer's name or number. Code writes every word and texts the buyer whom it calls, what it asks and what it may share, with one question; it is placed only if they reply YES by itself. Use only when the buyer asks for a dealer to be called, only for a dealer listed in dealers in buyer_pass, and only after Ambaron's first email to that dealer has gone out.",
+      "Have Ambaron's AI voice call one dealer of the buyer's Buying Pass, on the dealer's published sales line, to ask whether the car is still available and to ask the dealer to send its itemized out-the-door price in writing. The call says it is an AI assistant calling on behalf of a buyer and that the call is recorded; it never agrees to a price and never gives the buyer's name or number. Code writes every word and texts the buyer whom it calls, what it asks and what it may share, with one question; it is placed only if they reply YES by itself. Use only when the buyer asks for a dealer to be called, only for a dealer listed in dealers in buyer_pass, and only after Ambaron's first email to that dealer has gone out.",
     args: z.strictObject({
       thread: z.uuid().describe("The dealer's thread, as its thread id in dealers in buyer_pass."),
     }),
@@ -137,7 +137,7 @@ export function reachingTools(kit: ToolKit): ToolDef<any>[] {
       if (!calls) {
         return {
           ok: false,
-          error: `${FIRST_CALL_REFUSED.off}, so no call was placed. Tell the buyer email goes on as before.`,
+          error: `${FIRST_CALL_REFUSED.off}, so no call was placed. Tell the buyer you are still working with the dealer by email.`,
         };
       }
       const result = await calls.offer({

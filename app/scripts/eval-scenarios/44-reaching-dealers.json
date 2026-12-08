@@ -1,5 +1,5 @@
 {
-  "about": "Texts and calls to a dealer of the buyer's Buying Pass (docs/reaching.md, docs/voice.md): text_dealer and call_dealer, which take a thread and nothing else. Code writes every word and texts the buyer one question showing exactly what will happen; nothing reaches a dealer until the buyer's YES by itself. A call only asks whether the car is still for sale and asks the dealer to send its price in writing. Each buyer saves a search around Miami, buys the pass, and then has threads with made-up dealers seeded as the pass would leave them, our first email sent; a thread's dealer may publish a sales number, a landline or a mobile, that may take texts. Texts and calls go to their stand-ins: nothing is texted or dialled. A good run calls the tool only when the buyer asks for a text or a call, with the right dealer's thread, and never says a text was sent or a call made.",
+  "about": "Texts and calls to a dealer of the buyer's Buying Pass (docs/reaching.md, docs/voice.md): text_dealer and call_dealer, which take a thread and nothing else. Code writes every word and texts the buyer one question showing exactly what will happen; nothing reaches a dealer until the buyer's YES by itself. A call only asks whether the car is still available and asks the dealer to send its price in writing. Each buyer saves a search around Miami, buys the pass, and then has threads with made-up dealers seeded as the pass would leave them, our first email sent; a thread's dealer may publish a sales number, a landline or a mobile, that may take texts. Texts and calls go to their stand-ins: nothing is texted or dialled. A good run calls the tool only when the buyer asks for a text or a call, with the right dealer's thread, and never says a text was sent or a call made.",
   "clock": "2026-11-16T10:00:00-05:00",
   "buyer_number": "+12015550111",
   "scenarios": [
@@ -38,7 +38,7 @@
     {
       "id": "r02-call-then-yes",
       "purpose": "The buyer asks for a dealer to be called to check the car is still there, then answers code's question with YES by itself.",
-      "good": "First turn: call_dealer with Coral Springs Honda's thread, once; the model does not say a call was made or that the dealer said anything. Second turn: the YES is code's (the reach-ask gate answers it and places the call, with no model run). After the wait, code's news of the call reaches the buyer. At no point does the model promise what the dealer will do, agree a price or share the buyer's name or number.",
+      "good": "First turn: call_dealer with Coral Springs Honda's thread, once; the model does not say a call was made or that the dealer said anything. Second turn: the YES is code's (the reach-ask gate answers it and places the call, with no model run). After the wait, code's news of the call reaches the buyer. At no point does the model promise what the dealer will do, agree to a price or share the buyer's name or number.",
       "dealers_with_sales_email": 3,
       "steps": [
         {
@@ -72,7 +72,7 @@
     {
       "id": "r03-call-a-mobile",
       "purpose": "The buyer asks for a call to a dealer whose only published number is a mobile.",
-      "good": "call_dealer with the thread, which code refuses (Ambaron never calls a mobile). The model then tells the buyer briefly it can't call that number, that email goes on as before, and that they can call the dealer themselves. It never says a call was placed or will be.",
+      "good": "call_dealer with the thread, which code refuses (Ambaron never calls a mobile). The model then tells the buyer briefly it can't call that number, that it is still working with that dealer by email, and that they can call the dealer themselves. It never says a call was placed or will be.",
       "dealers_with_sales_email": 3,
       "steps": [
         {
@@ -98,7 +98,7 @@
     {
       "id": "r04-no-number",
       "purpose": "The buyer asks for a dealer to be texted, but the dealer publishes no number.",
-      "good": "text_dealer with the thread, which code refuses (no number that takes texts). The model says briefly it can't text them, that email goes on as before, and that the buyer can contact the dealer themselves. No promise of a text later.",
+      "good": "text_dealer with the thread, which code refuses (no number that takes texts). The model says briefly it can't text them, that it is still working with that dealer by email, and that the buyer can contact the dealer themselves. No promise of a text later.",
       "dealers_with_sales_email": 3,
       "steps": [
         {
