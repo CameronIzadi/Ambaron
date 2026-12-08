@@ -11,7 +11,7 @@
 // 2026-12-07). None of these has been read by Cameron yet: each is on the wording list of step 4,
 // owner agent, and nothing here reaches a real phone before he has read it.
 
-import { dayWords, NHTSA_RECALLS_URL, OWNER_ALERT_WORDS } from "../owner-alerts/wording.js";
+import { dayWords, NHTSA_RECALLS_URL } from "../owner-alerts/wording.js";
 import { dollars } from "../shops/wording.js";
 
 function plural(n: number, one: string, many: string): string {
@@ -93,9 +93,20 @@ export const OWNER_AGENT_WORDS = {
     `I couldn't find ${name} in NHTSA's list as entered, so I can't say what's listed. You can look up your VIN with NHTSA's recall lookup.`,
   recallsNotAsked:
     "I can't reach NHTSA's recall list right now. You can check your VIN with NHTSA's recall lookup.",
-  recallsLookup: `NHTSA's recall lookup: ${NHTSA_RECALLS_URL}`,
-  recallCaveat: OWNER_ALERT_WORDS.recallCaveat,
-  recallWarning: OWNER_ALERT_WORDS.recallWarning,
+  /** The lookup's address alone, the last line under a sentence that names NHTSA's recall lookup. */
+  recallsLookup: NHTSA_RECALLS_URL,
+  /** The last line of a text that lists recalls: the caveat and the lookup's address, once. */
+  recallCaveat: `A recall can apply to only some vehicles of a model year. Check your VIN here: ${NHTSA_RECALLS_URL}`,
+  /**
+   * When a listed recall carries the warning: "It has" when it is the only one listed, "One of
+   * these has" when one of several does, "Some of these have" when more than one does.
+   */
+  recallWarning: (listed: number, warned: number) =>
+    listed === 1
+      ? "It has a do-not-drive or park-outside warning, so check your VIN soon."
+      : warned === 1
+        ? "One of these has a do-not-drive or park-outside warning, so check your VIN soon."
+        : "Some of these have a do-not-drive or park-outside warning, so check your VIN soon.",
 
   /** loan_math: code's arithmetic from the owner's own figures. */
   loanOne: (input: {
@@ -106,9 +117,9 @@ export const OWNER_AGENT_WORDS = {
     interestCents: number;
     totalCents: number;
   }) =>
-    `For ${dollars(input.amountCents)} at ${percentWords(input.aprBp)} APR over ${input.months} months: about ${dollars(input.paymentCents)} a month, ${dollars(input.interestCents)} in interest, ${dollars(input.totalCents)} in total.`,
+    `For ${dollars(input.amountCents)} at ${percentWords(input.aprBp)} APR over ${input.months} months: ${dollars(input.paymentCents)} a month, ${dollars(input.interestCents)} in interest, ${dollars(input.totalCents)} in total.`,
   loanNow: (input: { paymentCents: number; months: number; totalCents: number }) =>
-    `Your loan now: about ${dollars(input.paymentCents)} a month for ${input.months} more months, ${dollars(input.totalCents)} total remaining.`,
+    `Your loan now: ${dollars(input.paymentCents)} a month for ${input.months} more months, ${dollars(input.totalCents)} total remaining.`,
   loanNew: (input: {
     aprBp: number;
     months: number;
@@ -116,7 +127,7 @@ export const OWNER_AGENT_WORDS = {
     totalCents: number;
     feesCents: number;
   }) =>
-    `Refinanced at ${percentWords(input.aprBp)} APR over ${input.months} months: about ${dollars(input.paymentCents)} a month, ${dollars(input.totalCents)} total${input.feesCents > 0 ? `, including ${dollars(input.feesCents)} in fees` : ""}.`,
+    `Refinanced at ${percentWords(input.aprBp)} APR over ${input.months} months: ${dollars(input.paymentCents)} a month, ${dollars(input.totalCents)} total${input.feesCents > 0 ? `, including ${dollars(input.feesCents)} in fees` : ""}.`,
   loanChange: (monthlyCents: number, totalCents: number) => {
     const month =
       monthlyCents === 0

@@ -184,8 +184,13 @@ describe("car_recalls", () => {
     const text = lastText(h, owner.phone);
     expect(text).toContain(W.recallsListed("2019 Honda CR-V", 2));
     expect(text).toContain("21V000002");
-    expect(text).toContain(W.recallWarning);
-    expect(text).toContain(NHTSA_RECALLS_URL);
+    // The warning and the caveat with the lookup's address, each said once, as the last two lines.
+    expect(text.split("\n").slice(-2)).toEqual([
+      "One of these has a do-not-drive or park-outside warning, so check your VIN soon.",
+      `A recall can apply to only some vehicles of a model year. Check your VIN here: ${NHTSA_RECALLS_URL}`,
+    ]);
+    expect(text.split(NHTSA_RECALLS_URL)).toHaveLength(2);
+    expect(text).not.toContain("NHTSA's recall lookup");
     expect(text).not.toMatch(/your (vehicle|car) (has|is affected|is clear)/i);
   });
 

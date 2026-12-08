@@ -211,7 +211,7 @@ export function carTools(_kit: ToolKit): ToolDef<any>[] {
   const addCar: ToolDef<AddArgs> = {
     name: "add_car",
     description:
-      "Add a car the buyer owns to their list of cars, by its VIN or by its year, make and model, exactly as the buyer wrote them in their own messages. Code checks the VIN and looks it up, or takes the year, make and model as given, checks the buyer's car limit and keeps it. Use it only when the buyer asks to add a car they own; not for a car they want to buy. Tell the buyer the name code answers with, and nothing about the car it does not give.",
+      "Add a vehicle the buyer owns to their saved vehicles, by its VIN or by its year, make and model, exactly as the buyer wrote them in their own messages. Code checks the VIN and looks it up, or takes the year, make and model as given, checks the buyer's car limit and keeps it. Use it only when the buyer asks to add a car they own; not for a car they want to buy. Tell the buyer the name code answers with, and nothing about the car it does not give.",
     args: z.strictObject({
       vin: z
         .string()
@@ -283,7 +283,7 @@ export function carTools(_kit: ToolKit): ToolDef<any>[] {
   const removeCar: ToolDef<{ car_id: string }> = {
     name: "remove_car",
     description:
-      "Remove one car from the buyer's list of cars, by the car_id list_cars gave. Use it only when the buyer asks to remove a car they own, or says they sold it or no longer have it. Call list_cars first when you do not have its car_id.",
+      "Remove one vehicle from the buyer's saved vehicles, by the car_id list_cars gave. Use it only when the buyer asks to remove a car they own, or says they sold it or no longer have it. Call list_cars first when you do not have its car_id.",
     args: z.strictObject({
       car_id: z.uuid().describe("The car, from list_cars."),
     }),
@@ -300,7 +300,7 @@ export function carTools(_kit: ToolKit): ToolDef<any>[] {
           ok: true,
           status: "removed",
           name: carName(removed.removed),
-          note: "Tell the buyer this car is off their list.",
+          note: "Tell them this vehicle is no longer saved to their vehicles.",
         };
       }
       return removed.refused === "closing" ? CLOSING : NOT_ONE_OF_THEIRS;
@@ -310,7 +310,7 @@ export function carTools(_kit: ToolKit): ToolDef<any>[] {
   const listCars: ToolDef<Record<string, never>> = {
     name: "list_cars",
     description:
-      "The cars on the buyer's list of cars they own, each with its car_id, its name and its VIN when it was added by one, and how many their plan holds. Takes no argument. Not the cars shown for a search: those are in cars_shown_recently.",
+      "The buyer's saved vehicles, the ones they own, each with its car_id, its name and its VIN when it was added by one, and how many their plan holds. Takes no argument. Not the cars shown for a search: those are in cars_shown_recently.",
     args: z.strictObject({}),
     trust: ["customer"],
     label: "cars",
@@ -333,7 +333,7 @@ function answered(outcome: AddOutcome): ToolOutput {
       ok: true,
       status: "added",
       car: shown(outcome.added),
-      note: "Tell the buyer this car is on their list, by this name.",
+      note: "Tell them this vehicle is saved to their vehicles, by this name.",
     };
   }
   return refusedAdd(outcome);

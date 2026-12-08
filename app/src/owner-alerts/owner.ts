@@ -50,6 +50,7 @@ import {
   OWNER_ALERT_WORDS,
   recallNews,
   recallSummary,
+  recallWarning,
   renewalReminder,
   valueLine,
   valueMoved,
@@ -919,8 +920,8 @@ function recallMessage(
       .join(","),
     lead: words.lead,
     lines: [
+      ...(warning ? [recallWarning(pending.length)] : []),
       OWNER_ALERT_WORDS.recallCaveat,
-      ...(warning ? [OWNER_ALERT_WORDS.recallWarning] : []),
       ...named.map(campaignLine),
     ],
     nhtsa: true,

@@ -323,7 +323,7 @@ describe("recall alerts", () => {
     const sent = h.messaging.sent.slice(before);
     expect(sent).toHaveLength(1);
     expect(sent[0]?.message.body).toContain(
-      "lists 2 safety recalls for 2019 Honda Insight models. NHTSA marks at least one of them with a do-not-drive or park-outside warning, so look up your VIN soon.",
+      "lists 2 safety recalls for 2019 Honda Insight models. At least one has a do-not-drive or park-outside warning, so check your VIN soon. A recall can apply to only some vehicles of a model year, so check your VIN with NHTSA's recall lookup.",
     );
     // Removed, so that this member is not texted by the later tests' passes on the same database.
     await systemRun(h.ambaron.db, (tx) =>

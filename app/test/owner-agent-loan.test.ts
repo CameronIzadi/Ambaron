@@ -145,14 +145,14 @@ describe("the loan arithmetic's figures", () => {
 describe("the loan arithmetic's words", () => {
   it("sets the loan now beside the refinance, with the fees only when there are some", () => {
     expect(
-      OWNER_AGENT_WORDS.loanNow({ paymentCents: 39_500, months: 36, totalCents: 1_420_000 }),
-    ).toBe("Your loan now: about $395 a month for 36 more months, $14,200 total remaining.");
-    const next = { aprBp: 590, months: 48, paymentCents: 30_000, totalCents: 1_440_000 };
+      OWNER_AGENT_WORDS.loanNow({ paymentCents: 43_859, months: 48, totalCents: 2_105_232 }),
+    ).toBe("Your loan now: $438.59 a month for 48 more months, $21,052.32 total remaining.");
+    const next = { aprBp: 590, months: 48, paymentCents: 42_191, totalCents: 2_025_168 };
     expect(OWNER_AGENT_WORDS.loanNew({ ...next, feesCents: 25_000 })).toBe(
-      "Refinanced at 5.9% APR over 48 months: about $300 a month, $14,400 total, including $250 in fees.",
+      "Refinanced at 5.9% APR over 48 months: $421.91 a month, $20,251.68 total, including $250 in fees.",
     );
     expect(OWNER_AGENT_WORDS.loanNew({ ...next, feesCents: 0 })).toBe(
-      "Refinanced at 5.9% APR over 48 months: about $300 a month, $14,400 total.",
+      "Refinanced at 5.9% APR over 48 months: $421.91 a month, $20,251.68 total.",
     );
   });
 

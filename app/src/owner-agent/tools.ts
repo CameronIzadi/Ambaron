@@ -397,14 +397,14 @@ export function ownerAgentTools(kit: ToolKit): ToolDef<any>[] {
         listed = found.facts.campaigns;
         const shown = found.list.slice(0, CAMPAIGNS_SHOWN);
         const more = found.list.length - shown.length;
+        const warned = found.list.filter((campaign) => campaign.parkWarning).length;
         lines = [
           W.recallsListed(name, found.facts.campaigns),
           W.recallsNewest,
           ...shown.map((campaign) => `- ${campaignLine(campaign)}`),
           ...(more > 0 ? [`- ${W.recallsMore(more)}`] : []),
-          ...(found.list.some((campaign) => campaign.parkWarning) ? [W.recallWarning] : []),
+          ...(warned > 0 ? [W.recallWarning(found.facts.campaigns, warned)] : []),
           W.recallCaveat,
-          W.recallsLookup,
         ];
       } else if (found.outcome === "listed") {
         listed = 0;

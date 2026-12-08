@@ -58,9 +58,7 @@ export function campaignLine(campaign: {
 export const OWNER_ALERT_WORDS = {
   /** Under every recall email and text: never says the owner's vehicle is affected. */
   recallCaveat:
-    "A recall can cover only some vehicles of a model year, so look up your vehicle's VIN at NHTSA's recall lookup to see whether yours is included.",
-  recallWarning:
-    "NHTSA marks a recall listed here with a do-not-drive or park-outside warning, so look up your VIN soon.",
+    "A recall can apply to only some vehicles of a model year, so check your VIN with NHTSA's recall lookup.",
   nhtsaButton: "Look up your VIN at NHTSA",
   vehiclesButton: "Your vehicles",
   renewalNextMail:
@@ -68,6 +66,16 @@ export const OWNER_ALERT_WORDS = {
   whyVehicle: "You're getting this email because you saved a vehicle on Ambaron.",
   stopVehicle: "Stop vehicle emails",
 } as const;
+
+/**
+ * The line when a recall listed carries NHTSA's do-not-drive or park-outside mark: "It has" when
+ * it is the only one told, "At least one has" when several are.
+ */
+export function recallWarning(told: number): string {
+  return told === 1
+    ? "It has a do-not-drive or park-outside warning, so check your VIN soon."
+    : "At least one has a do-not-drive or park-outside warning, so check your VIN soon.";
+}
 
 /**
  * The email's lead and the text for a vehicle's first lookup: what NHTSA lists, once. With
@@ -80,14 +88,10 @@ export function recallSummary(
   warning: boolean,
 ): { lead: string; text: string } {
   const lead = `NHTSA, the federal safety agency, lists ${plural(listed, "safety recall", "safety recalls")} for ${name} models.`;
-  const marked = !warning
-    ? ""
-    : listed === 1
-      ? " NHTSA marks it with a do-not-drive or park-outside warning, so look up your VIN soon."
-      : " NHTSA marks at least one of them with a do-not-drive or park-outside warning, so look up your VIN soon.";
+  const marked = warning ? ` ${recallWarning(listed)}` : "";
   return {
     lead,
-    text: `${lead}${marked} A recall can cover only some vehicles of a model year, so check your VIN with NHTSA's recall lookup. I'll let you know when a new one is listed.`,
+    text: `${lead}${marked} ${OWNER_ALERT_WORDS.recallCaveat} I'll let you know when a new one is listed.`,
   };
 }
 
@@ -108,14 +112,10 @@ export function recallNews(
     total === 1
       ? `NHTSA has listed a new safety recall for ${name} models (${numbers}).`
       : `NHTSA has listed ${total} new safety recalls for ${name} models (${numbers}).`;
-  const marked = !warning
-    ? ""
-    : total === 1
-      ? " NHTSA marks it with a do-not-drive or park-outside warning."
-      : " NHTSA marks at least one of them with a do-not-drive or park-outside warning.";
+  const marked = warning ? ` ${recallWarning(total)}` : "";
   return {
     lead,
-    text: `${short}${marked} A recall can cover only some vehicles of a model year, so check your VIN with NHTSA's recall lookup.`,
+    text: `${short}${marked} ${OWNER_ALERT_WORDS.recallCaveat}`,
   };
 }
 
