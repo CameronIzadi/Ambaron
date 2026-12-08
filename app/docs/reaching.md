@@ -1,5 +1,67 @@
 # Reaching dealers and shops by phone
 
+A Buying Pass reaches a dealership by email first (`docs/dealers.md`). Ambaron may also text a dealership's own published number, through Telnyx, and call it, through the voice engine (`docs/voice.md`); a dealership may type its quote on the Desk page (`docs/desk.md`). This contract is the texts: when one may go, from which of Ambaron's numbers, what a dealer's text does, and the provider. Every sentence a dealer or a buyer reads about a text is in `src/reaching/wording.ts`. Texts are off unless `DEALER_TEXT` is `stand-in` or `telnyx`; with it off the tool says so and nothing is recorded.
+
+## The first text and the buyer's YES
+
+- **Only after the first email.** The model offers a text with `text_dealer` (trust `customer`, not `acts`, ending the run) for one of the buyer's open threads of their live pass. `proposeFirstText` (`src/reaching/first-text.ts`), as the owner under the buyer's lock and the dealer's with the run's claim renewed inside, refuses in fixed words (`FIRST_TEXT_REFUSED`) when texts are off, the thread is not the buyer's open one, outreach is not allowed now, the dealer said no (`isSuppressed`), the pass is locked by an accepted quote, a first text in the thread was already sent or is on its way, the dealer publishes no number that takes texts, the thread's car is no longer stored, or the thread has had its day's texts.
+- **Published numbers only.** The number is the dealership's own (`textablePhone`): one recorded in `dealer_phones` for that dealer as taking texts, its sales line before its main line, never one suppressed for texts. A number reaches that table only with the page that publishes it (`source_url`, https), by the owner's command below; no salesperson's own mobile unless the store lists it as its sales number.
+- **What the text says.** `firstDealerText`: who is writing (Ambaron, an AI assistant writing for a car buyer), the car by name, stock number and VIN, that the buyer is ready to buy and is comparing written quotes from a few dealers, the buyer's ZIP for registration, where to send the price (the Desk link when `DESK_LINK` is on, and the thread's own email address), and "Reply STOP to opt out." Nothing else of the buyer: no name, phone, email, street address, budget or other dealer.
+- **The buyer reads it word for word.** In one transaction the text is recorded waiting (`dealer_text.send`, `awaiting_approval`), with its ask (`reach_asks`, kind `text`) and the question (`textQuestion`) that shows the dealer, the number it goes to and the text, its two links as placeholders. The reach-ask gate (`src/reaching/reach-ask-gate.ts`) takes the buyer's whole-message YES or NO directly after that question, less than `REACH_APPROVAL_HOURS` after it was sent, by the rules the reply-ask gate holds a YES to (`docs/dealers.md`, "Negotiation"); a YES approves the text with `allowBuyerApprovedText`, and the buyer is answered by what became of it (`TEXT_ANSWERS`). A YES to anything else approves nothing.
+- **The claim asks again** (`DealerTextDesk.hold`, called by the outbox in the step that claims the text): the channel is on, the thread is open and its pass allows outreach, the pass is not locked, the dealer and the number have not said stop, the thread has a live line, and the day's cap holds. A text it holds is settled as failed in fixed words and sends nothing.
+
+## The numbers and the lines
+
+- **Ambaron's numbers** are rows of `text_numbers`, active or retired and never deleted, bought and put on the one 10DLC campaign at Telnyx by hand and recorded with the owner's command. At most `TEXT_NUMBERS_MAX` are active (T-Mobile's 49 numbers a campaign without a separately approved number pool), enforced by the command under the pool's lock.
+- **A line** (`dealer_text_lines`) lends one of our numbers to one thread with one dealer's number, and every text of the thread goes over it (`lendLine` in `src/reaching/numbers.ts`, under the pool's lock after the buyer's and the dealer's). The oldest active number is lent that serves no live line with this dealer and none with this dealer's number, so a second number is used only when every number we have already serves a live thread with that dealership, and a dealer never sees one of our numbers for two buyers at once. The database's unique indexes on live lines hold the same rule if two lenders race. A dealer's text to our number therefore names one thread.
+- **Release.** A line is let go for good when its thread is closed or its pass ends, when its number is retired (housekeeping, `releaseIdleLines`), or when the dealer's number says stop (`releaseLinesTo`). A text that arrives on a released line is kept in its thread and answered by nobody.
+
+## A dealer's texts
+
+- A delivery is read and verified as below, then stored as an event of kind `dealer_text` and handled by `DealerTextDesk.handle` under the buyer's lock with the event's claim renewed: the text is stored in its thread once (`dealer_texts`, by the event); a stop is recorded and nothing is answered; otherwise code answers with one fixed text (`dealerTextAnswer`, which asks for the price in writing on the Desk page or by email, or `DEALER_TEXT_HELP` for a whole-message `help` or `info`), at most `DEALER_TEXTS_PER_THREAD_PER_DAY` texts a thread in a day with `allowDealerTextAnswer`; and the buyer gets code's news (`dealerTextedNews`) once a thread a UTC day, unasked and counted as pass news, so it is held for STOP and quiet hours. A dealer's words are kept in the thread and never passed to the buyer or a model; no model run starts from a text.
+- **A stop holds for every buyer.** A whole-message stop word (`TEXT_STOP_WORDS`: Telnyx's opt-out keywords, any case, trimmed) or Telnyx's own `autoresponse_type` of STOP suppresses the dealer's number for texts (`phone_suppressions`, scope phone, channel text) and releases every live line to it, so the claim of any text still waiting for that number finds no line. Telnyx answers the STOP itself; we send nothing. A text Telnyx refuses with its STOP code is recorded as a stop too.
+
+## Settings
+
+| Setting                           | Default | What it does                                                                                              |
+| --------------------------------- | ------- | --------------------------------------------------------------------------------------------------------- |
+| `DEALER_TEXT`                     | `off`   | `stand-in` records and sends nothing outside; `telnyx` uses the three `TELNYX_` settings, given together. |
+| `TELNYX_API_KEY`                  |         | Telnyx's key, for texts and the number lookup.                                                            |
+| `TELNYX_PUBLIC_KEY`               |         | The Ed25519 key a delivery's signature is checked with (32 bytes in base64).                              |
+| `TELNYX_MESSAGING_PROFILE_ID`     |         | The messaging profile on the campaign; it carries the webhook address.                                    |
+| `TEXT_NUMBERS_MAX`                | 49      | Ambaron's active numbers at most, 1 to 49.                                                                |
+| `DEALER_TEXTS_PER_THREAD_PER_DAY` | 3       | Texts of ours in one thread in 24 hours, the first text and code's answers together.                      |
+| `REACH_APPROVAL_HOURS`            | 24      | How long the buyer's YES to a text or a call question is taken.                                           |
+
+## The owner's command
+
+`npm run reaching` (`scripts/reaching.ts`, `scripts/reaching-lib.ts`), against the database `DATABASE_URL` names, with settings from the environment or `--settings <file>`; it prints fixed words and the numbers typed, never a setting's value.
+
+- `numbers`: Ambaron's numbers and their state.
+- `add-number <+1 and ten digits>`: records a number bought at Telnyx and put on the campaign; refused past `TEXT_NUMBERS_MAX` active numbers; a retired number comes back. It never buys or registers a number.
+- `retire-number <+1 and ten digits>`: no new line is lent from it, and housekeeping lets its lines go.
+- `add-phone <dealer id> <+1 and ten digits> --purpose sales|main --source <https page> [--texts]`: records a number the dealership publishes, with the page it is on and whether it takes texts. It is the only way a dealer's number is recorded today.
+
+## What the texts' sentences are
+
+`src/reaching/wording.ts`: `firstDealerText`, `dealerTextAnswer`, `DEALER_TEXT_HELP`, `textQuestion` (with `shownText`'s two placeholders), `TEXT_ANSWERS`, `dealerTextedNews`, and `CALL_ANSWERS`, the buyer's answers about a call (`docs/voice.md`). The tool's refusals are `FIRST_TEXT_REFUSED`, which the model reads and the buyer does not.
+
+## Known limits of the texts
+
+- **No dealer's number is found by code.** Numbers come only from the owner's command; reading a dealer's site for its sales number, as `OwnSiteReader` reads an address, is not built.
+- **A first text is offered only by the model,** in the buyer's own run; nothing offers one when a dealer has not answered the email.
+- **A dealer's words are not read for a quote or a question.** A quote typed in a text is kept and not stored as a quote; the answer asks for it in writing.
+- **The day's cap counts the first text with code's answers,** so a dealer who texts three times in a day gets no answer to the third.
+- **Quiet hours and dealers' send hours do not apply to code's answer to a dealer's own text**; the first text goes when the buyer says YES, at any hour of the dealer's.
+- **Nothing tells the buyer when a dealer says stop by text;** the thread's email goes on.
+
+## Choices of the texts made here that Cameron should confirm
+
+- A first text does not wait for the thread's first email to have gone: it may be the first contact in a thread the plan opened, while that email waits for send hours. A call (`docs/voice.md`) does wait for a sent email.
+- A dealer's STOP by text stops texts to that number only, for every buyer, and not email or calls to the dealership.
+- Code answers every dealer text (up to the cap) with the same request for a written price, rather than staying silent.
+- The buyer's news of a dealer's text is once a thread a day and does not quote the dealer.
+
 ## The provider: Telnyx
 
 Texts to dealers go through Telnyx's messaging API, on one 10DLC campaign, and a number's line type is learned from Telnyx's Number Lookup before a voice call (`src/reaching/telnyx.ts`, `src/reaching/telnyx-inbound.ts`, `src/voice/telnyx-lookup.ts`). Linq stays the buyers' channel. The stand-ins are `src/reaching/fake.ts` (`StandInDealerTexts`, and the builders that sign deliveries for tests) and `src/voice/stand-in-lookup.ts` (`StandInLineLookup`). Every field below was read from Telnyx's own pages on 2026-12-08 (the research file is `research/telnyx-adapter.md` in the lead's notes, with `research/telnyx.md` beside it); none of it has met Telnyx.

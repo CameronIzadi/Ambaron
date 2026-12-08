@@ -6,6 +6,7 @@ It runs on one machine with stand-ins for every provider. What has met a live se
 
 Read `README.md` for the layout and the known limits, and `docs/architecture.md` for how the pieces fit.
 The contracts are in `docs/`: `listings.md`, `searches.md`, `alerts.md`, `billing.md`, `account.md`, `timers.md`, `pass.md`, `recalls.md` and `vehicles.md`, and the two seams laid down for the rest of phase 1, `estimate.md` and `dealers.md`. `check.md` is the free check's, and `desk.md` the Desk link's, where a dealership types its quote. `docs/deploy.md` is the runbook for hosting, with `render.yaml` at the top of the repository.
+`reaching.md` is the contract of texts to dealers through Telnyx, and `voice.md` of the voice engine that calls dealers and shops through Retell.
 `docs/owner.md` is the contract of the owner's faults: what code tells the owner he must act on himself, and how.
 `docs/deletion.md` is the contract of a buyer's deletion: the one function behind "Delete my data".
 
@@ -18,6 +19,7 @@ npm run test:postgres   # the same tests on a real PostgreSQL server on this mac
 npm run settings     # the names of the settings that are set, never a value, and whether the loader accepts them
 npm run faults       # the owner's stored faults, newest first (docs/owner.md)
 npm run deletions    # the buyers' deletions not yet finished, oldest first (docs/deletion.md)
+npm run reaching     # Ambaron's texting numbers and dealers' published numbers (docs/reaching.md)
 npm run demo         # the buyer journey on one machine, with nothing connected
 npm run eval -- --dry-run   # the test conversations with a stand-in model. A real run costs money: see the README
 npm run dev          # the server, restarting on change
