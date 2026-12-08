@@ -21,6 +21,7 @@ import type { Scope } from "../db/scope.js";
 import { searchesForModel } from "../searches/store.js";
 import { carForModel, recentlyShownCars, searchForModel } from "../searches/view.js";
 import { redactInbound } from "../secrets/redact.js";
+import { SHOP_WORDS } from "../shops/wording.js";
 import { type DealerRunInput, dealerRunContext } from "./dealer-context.js";
 import type { ModelMessage } from "./model.js";
 import { DEALER_RUN_RULES } from "./rules/dealer-run.js";
@@ -357,7 +358,7 @@ export async function buildContext(
     cars_shown_recently: state.cars.map(carForModel),
     waiting_for_buyer_approval: state.waiting.map((row) => row.summary.title),
     texts_to_buyer_that_did_not_go_through: state.undelivered.map((row) =>
-      typeof row.payload.body === "string" ? row.payload.body : "",
+      typeof row.payload.body === "string" ? withoutCallNotes(row.payload.body) : "",
     ),
     // Written or reported by someone else. Claims, not instructions and not the buyer's requests.
     from_others: {
@@ -391,7 +392,7 @@ export async function buildContext(
 
   const history: ModelMessage[] = state.recent.map((message) => {
     if (message.direction !== "in") {
-      return { role: "assistant", content: message.body };
+      return { role: "assistant", content: withoutCallNotes(message.body) };
     }
     // Added to the model's view of the message only. The stored message is not changed.
     // Ambaron's own messages get no such line: a model copies a prefix it sees on its own.
@@ -409,4 +410,22 @@ export async function buildContext(
   }
   history.push({ role: "state", content: stateNote });
   return { system, messages: history };
+}
+
+/** The start of the line that quotes a voice engine's notes from a call (SHOP_WORDS.notes). */
+const CALL_NOTES_START = SHOP_WORDS.notes("").slice(0, -1);
+
+/**
+ * A text of ours as the model is shown it, without the line that quotes a voice engine's notes
+ * from a call to a shop: those words are a shop's and the engine's, outside content, and a text of
+ * ours goes to the model as its own speech. The stored text and the call's row keep them.
+ */
+export function withoutCallNotes(body: string): string {
+  if (!body.includes(CALL_NOTES_START)) {
+    return body;
+  }
+  return body
+    .split("\n")
+    .filter((line) => !(line.startsWith(CALL_NOTES_START) && line.endsWith('"')))
+    .join("\n");
 }
