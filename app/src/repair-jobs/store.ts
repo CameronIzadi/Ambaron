@@ -317,7 +317,11 @@ async function recordMail(
   }
 }
 
-/** Whether a refund of this job is being sent or not yet known. */
+/**
+ * Whether a refund of this job is on its way: recorded or being sent. A send whose outcome is not
+ * known is finished, as the pass counts it: Stripe's refunds decide what it came to, and the one
+ * replay under the same key is safe (drizzle/0096 narrowed the database's index to match).
+ */
 async function refundInFlight(tx: Tx, jobId: string): Promise<boolean> {
   const [row] = await tx
     .select({ id: actions.id })
@@ -326,7 +330,7 @@ async function refundInFlight(tx: Tx, jobId: string): Promise<boolean> {
       and(
         eq(actions.kind, "refund.repair_job"),
         sql`${actions.payload} ->> 'jobId' = ${jobId}`,
-        inArray(actions.status, ["approved", "sending", "unknown"]),
+        inArray(actions.status, ["approved", "sending"]),
       ),
     )
     .limit(1);
@@ -682,7 +686,7 @@ async function settleRefund(
     return;
   }
   if (sends.first === "in_flight" || sends.replay === "in_flight") {
-    // A send is still on its way or not yet known: its own outcome comes first.
+    // A send is still on its way: its own outcome comes first.
     await markRefund(
       tx,
       job,
@@ -726,7 +730,12 @@ async function settleRefund(
   );
 }
 
-/** Where the two sends of a job's refund stand: none, on their way or not known, or finished. */
+/**
+ * Where the two sends of a job's refund stand: none, on their way, or finished. A send whose
+ * outcome is not known is finished, as the pass's (pass-refund-store.ts): what it came to is read
+ * from Stripe's refunds, so a lost request reaches the replay or the owner and is never asked
+ * about for good.
+ */
 async function refundSends(
   tx: Tx,
   jobId: string,
@@ -748,7 +757,7 @@ async function refundSends(
     if (!row) {
       return undefined;
     }
-    return row.status === "approved" || row.status === "sending" || row.status === "unknown"
+    return row.status === "approved" || row.status === "sending"
       ? ("in_flight" as const)
       : ("finished" as const);
   };
@@ -804,12 +813,15 @@ export async function refundDoor(
     if (!wanted) {
       return { open: false, why: "the job's refund is not owed now" };
     }
+    // The read of the outcome is owed from here, so a process that stops before the request's
+    // answer is stored still has the job asked about again.
     await tx
       .update(repairJobs)
       .set({
         refundState: "requested",
         refundRequestedAt: job.refundRequestedAt ?? input.now,
         ...(replay ? { refundReplayedAt: input.now } : {}),
+        reconcileDueAt: dueBy(minutesFrom(input.now, REFUND_READ_AFTER_MINUTES)),
         updatedAt: input.now,
       })
       .where(eq(repairJobs.id, job.id));

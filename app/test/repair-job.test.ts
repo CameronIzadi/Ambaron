@@ -12,6 +12,7 @@ import { repairJobOutcomes, repairJobs } from "../src/db/schema/repair.js";
 import { actions } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
 import { RepairJobs } from "../src/repair-jobs/service.js";
+import { cancelJob, refundDoor } from "../src/repair-jobs/store.js";
 import { StandInRepairJobWork } from "../src/repair-jobs/work.js";
 import { none, type sampleRepair } from "./check-sample.js";
 import { freshDatabase, type Harness, harness } from "./helpers.js";
@@ -524,6 +525,67 @@ describe("a repair job that does not go ahead", () => {
     await s.jobs.housekeeping();
     expect(refundsAt(h, jobId)).toEqual([]);
     expect((await refundActions(h, jobId)).length).toBe(1);
+  });
+});
+
+describe("a repair job's refund whose outcome is not known", () => {
+  it("is read from Stripe and replayed once under its key, never asked about for good", async () => {
+    const h = jobHarness();
+    const s = await setup(h);
+    const jobId = await paid(h, s);
+    fake(h).refundAnswer = "down";
+    await s.jobs.cancel(s.customerId, jobId);
+    expect((await refundActions(h, jobId)).map((row) => row.status)).toEqual(["unknown"]);
+    expect(refundsAt(h, jobId)).toEqual([]);
+    expect((await jobRow(h, jobId)).refundState).toBe("requested");
+    fake(h).refundAnswer = "made";
+    // Ten minutes on, Stripe holds no refund of it: the one replay goes, under the same key.
+    h.clock.advanceMinutes(11);
+    await s.jobs.housekeeping();
+    expect((await refundActions(h, jobId)).map((row) => row.status).sort()).toEqual([
+      "sent",
+      "unknown",
+    ]);
+    expect(refundsAt(h, jobId).map((record) => record.amountCents)).toEqual([1500]);
+    expect((await jobRow(h, jobId)).refundReplayedAt).not.toBeNull();
+    h.clock.advanceMinutes(11);
+    await s.jobs.housekeeping();
+    expect((await jobRow(h, jobId)).refundState).toBe("gone_through");
+  });
+
+  it("is owed a read from the door on, so a stop before the answer still asks again", async () => {
+    const h = jobHarness();
+    const s = await setup(h);
+    const jobId = await paid(h, s);
+    // The cancel's refund recorded and never dispatched: claimed as the outbox claims it.
+    await cancelJob(h.ambaron.db, h.ambaron.outbox, {
+      customerId: s.customerId,
+      jobId,
+      now: h.clock.now(),
+    });
+    const [send] = await refundActions(h, jobId);
+    if (!send) {
+      throw new Error("no refund recorded");
+    }
+    const claimedAt = h.clock.now();
+    await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .update(actions)
+        .set({ status: "sending", updatedAt: claimedAt })
+        .where(eq(actions.id, send.id)),
+    );
+    expect((await jobRow(h, jobId)).reconcileDueAt).toBeNull();
+    const door = await refundDoor(h.ambaron.db, {
+      jobId,
+      customerId: s.customerId,
+      actionId: send.id,
+      claimedAt,
+      now: h.clock.now(),
+    });
+    expect(door.open).toBe(true);
+    const job = await jobRow(h, jobId);
+    expect(job.refundState).toBe("requested");
+    expect(job.reconcileDueAt?.getTime()).toBe(h.clock.now().getTime() + 10 * 60_000);
   });
 });
 
