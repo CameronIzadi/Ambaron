@@ -234,15 +234,22 @@ ALTER TABLE actions ADD CONSTRAINT actions_kind_check
   CHECK (kind IN ('message.send', 'payment.make', 'signin.link', 'contact.share', 'email.send',
     'refund.make', 'outreach.start', 'mail.send', 'dealer_text.send'));
 --> statement-breakpoint
--- Only the owner records a text to a dealer: a run never does, in any state.
+-- Only the owner records a text to a dealer, or approves one: a run never inserts one, never
+-- changes its kind or its words, and moves it only forward through the outbox's own steps (the
+-- claim, the mark, a hold, a stale approval), as actions_dealer_email_forward holds an email.
 CREATE FUNCTION actions_dealer_text_owner_records() RETURNS trigger
   LANGUAGE plpgsql
   AS $$
 BEGIN
-  IF current_user = 'ambaron_app' AND NEW.kind = 'dealer_text.send'
-      AND (TG_OP = 'INSERT' OR OLD.kind IS DISTINCT FROM NEW.kind
-        OR OLD.status IS DISTINCT FROM NEW.status OR OLD.payload IS DISTINCT FROM NEW.payload) THEN
-    RAISE EXCEPTION 'a text to a dealer is recorded and moved by the owner alone';
+  IF current_user = 'ambaron_app'
+      AND (NEW.kind = 'dealer_text.send' OR (TG_OP = 'UPDATE' AND OLD.kind = 'dealer_text.send')) THEN
+    IF TG_OP = 'INSERT' OR OLD.kind IS DISTINCT FROM NEW.kind
+        OR OLD.payload IS DISTINCT FROM NEW.payload
+        OR NOT (OLD.status = NEW.status
+          OR (OLD.status = 'approved' AND NEW.status IN ('sending', 'failed'))
+          OR (OLD.status = 'sending' AND NEW.status IN ('sent', 'failed', 'unknown'))) THEN
+      RAISE EXCEPTION 'a text to a dealer is recorded and moved by the owner alone';
+    END IF;
   END IF;
   RETURN NEW;
 END

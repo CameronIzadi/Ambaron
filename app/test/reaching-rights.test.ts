@@ -265,6 +265,29 @@ describe("a text to a dealer", () => {
     ).toContain("by the owner alone");
   });
 
+  it("is moved by a run only forward, through the outbox's own steps", async () => {
+    const buyer = await buyerWithThread(database.db);
+    const scope = customerScope(database.db, buyer.customerId);
+    const id = await textAction(buyer, "approved");
+    const move = (status: "sending" | "sent" | "approved" | "awaiting_approval") =>
+      scope.run((tx) => tx.update(actions).set({ status }).where(eq(actions.id, id)));
+    await move("sending");
+    await move("sent");
+    expect(await refusal(move("approved"))).toContain("by the owner alone");
+    const waiting = await textAction(buyer, "approved");
+    expect(
+      await refusal(
+        scope.run((tx) =>
+          tx
+            .update(actions)
+            .set({ payload: { threadId: buyer.threadId, body: "Other words." } })
+            .where(eq(actions.id, waiting)),
+        ),
+      ),
+      // The column grant refuses it before the trigger can.
+    ).toMatch(/permission denied|by the owner alone/);
+  });
+
   it("is stored by a run only once its own action is sent, on the thread's own line", async () => {
     const buyer = await buyerWithThread(database.db);
     const line = await lentLine(database.db, buyer);
