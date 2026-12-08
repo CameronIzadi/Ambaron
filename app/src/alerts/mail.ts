@@ -99,8 +99,8 @@ export const MAIL_WORDS = {
   stopAll: "Stop email from Ambaron",
   account: "Your account",
   // Step 4: a repair job's email (docs/repair-job.md).
-  repairJobSubject: "Your repair job",
-  repairJobButton: "See your repair job",
+  repairJobSubject: "Your repair quote request",
+  repairJobButton: "See your quote request",
 } as const;
 
 /** The subject of each kind. Subjects are plain ASCII, as the mail provider takes them. */

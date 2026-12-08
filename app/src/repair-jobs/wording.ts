@@ -7,13 +7,13 @@ import type { RepairJobOutcomeKind } from "../db/schema/repair.js";
 import { dollars } from "./facts.js";
 
 /** The product's name as a visitor reads it, in one place. */
-export const REPAIR_JOB_NAME = "repair job";
+export const REPAIR_JOB_NAME = "quote request";
 
 /** The offer, at /check/r/:id/quotes and /repair-jobs/offer/:checkId. */
 export const OFFER_WORDS = {
   title: "Get other quotes for this repair",
-  lead: "Ambaron calls shops near you, asks each one to quote the same job and puts every quote side by side.",
-  priceLine: (price: number) => `${dollars(price)}, once.`,
+  lead: "Ambaron calls shops near you, asks each one to quote the same job, and puts every quote side by side.",
+  priceLine: (price: number) => `${dollars(price)} one-time fee.`,
   guarantee: (price: number, total: number) =>
     `If no shop quotes less than your estimate's ${dollars(total)}, you get the ${dollars(price)} back, in full and automatically.`,
   jobHeading: "The job",
@@ -27,20 +27,20 @@ export const OFFER_WORDS = {
   signIn: "Sign in",
   noTotal:
     "This estimate's total couldn't be read, so there's nothing for a quote to beat. Try a clearer photo of the page.",
-  noTotalTitle: "This estimate can't start a repair job",
+  noTotalTitle: "We can't start a quote request for this estimate",
   tooLong:
-    "This estimate lists more work than we can read to a shop on one call, so it can't start a repair job.",
+    "This estimate lists more work than we can read to a shop on one call, so we can't start a quote request for it.",
   zipRefused: "Enter a five-digit US ZIP code.",
-  mileageRefused: "Enter the mileage as a whole number, or leave it empty.",
+  mileageRefused: "Enter the mileage as a whole number, or leave it blank.",
   checkoutFailed:
     "Payment couldn't be started just now. Nothing was charged. Try again in a minute.",
   shared:
-    "We tell shops your vehicle, the work on your estimate and the mileage if you entered it. Never your name, phone number or email.",
+    "We tell shops your vehicle, the work on your estimate, and the mileage if you entered it. Never your name, phone number, or email.",
 } as const;
 
 /** The job's page, at /repair-jobs/:id. */
 export const JOB_WORDS = {
-  title: "Your repair job",
+  title: "Your repair quote request",
   estimate: (total: number) => `Your estimate: ${dollars(total)}`,
   paidLine: (price: number) => `Paid ${dollars(price)}.`,
   waitingPayment:
@@ -49,7 +49,7 @@ export const JOB_WORDS = {
   findingShops: "Paid. We're finding shops near you.",
   approveHeading: "Approve the calls",
   approveLead:
-    "We'll call each shop below, say we're an AI assistant calling for a customer and ask for a quote on this job.",
+    "We'll call each shop below, say we're an AI assistant calling for a customer, and ask for a quote on this job.",
   approveButton: "Call these shops",
   cancelButton: "Cancel and get a refund",
   cancelLine: "You can cancel for a full refund until you approve the calls.",
@@ -64,27 +64,27 @@ export const JOB_WORDS = {
   cancelled: (price: number) => `Canceled. Your ${dollars(price)} is refunded in full.`,
   notStarted: (price: number) =>
     `We couldn't find shops to call for this job, so your ${dollars(price)} is refunded in full.`,
-  refundedAtProvider: "This job was refunded, so it has ended.",
-  disputed: "This payment was disputed with your bank, so the job has stopped.",
+  refundedAtProvider: "This quote request was refunded, so it has ended.",
+  disputed: "This payment was disputed with your bank, so the quote request has stopped.",
   expired: "This checkout expired before it was paid. Nothing was charged.",
   refundOnItsWay: "Your refund is on its way. Card refunds usually show in 5 to 10 business days.",
   refundDone: "Your refund has gone through.",
   refundByHand: "Your refund needs one more step on our end, so it can take a few days longer.",
   approvedAnswer: "The calls are approved.",
   approveFailed: "The calls couldn't be started just now. Try again in a minute.",
-  notYours: "This repair job isn't on your account.",
+  notYours: "This repair quote request isn't on your account.",
   accountLink: "Your account",
   deleteRefused:
-    "We can't delete this account yet because a repair job on it is still running or being refunded. Nothing was deleted.",
-  payHeading: "Pay for your repair job",
+    "We can't delete this account yet because a quote request on it is still running or being refunded. Nothing was deleted.",
+  payHeading: "Pay for your repair quote request",
   payLead: (price: number) =>
-    `${dollars(price)}, once. You'll pay on Stripe's page, then come back here.`,
+    `${dollars(price)} one-time fee. You'll check out on Stripe, then return here.`,
   payButton: "Continue to payment",
-  back: "Back to your repair job",
+  back: "Back to your quote request",
   cancelledAnswer: "Canceled. Your refund is on its way.",
   cancelRefused:
-    "This job can't be canceled anymore. You can cancel a job until you approve its calls.",
-  notReady: "There's nothing to approve on this job right now.",
+    "This quote request can't be canceled anymore. You can cancel a quote request until you approve its calls.",
+  notReady: "There's nothing to approve on this quote request right now.",
   backToCheck: "Check another estimate",
 } as const;
 
@@ -92,9 +92,7 @@ export const JOB_WORDS = {
 export function outcomeWords(kind: RepairJobOutcomeKind, amountCents: number | null): string {
   switch (kind) {
     case "quoted":
-      return amountCents === null
-        ? "Quoted, with no total given"
-        : `Quoted ${dollars(amountCents)}`;
+      return amountCents === null ? "Answered, no price given" : `Quoted ${dollars(amountCents)}`;
     case "booked":
       return "Booked";
     case "no_answer":
@@ -112,7 +110,7 @@ export function outcomeWords(kind: RepairJobOutcomeKind, amountCents: number | n
     case "asked_not_to_call":
       return "Asked not to be called";
     case "failed":
-      return "The call didn't go through";
+      return "Call didn't go through";
   }
 }
 
@@ -120,17 +118,17 @@ export function outcomeWords(kind: RepairJobOutcomeKind, amountCents: number | n
 export function repairJobMailSubject(event: RepairJobMailEvent): string {
   switch (event) {
     case "paid":
-      return "Your repair job is paid";
+      return "Your repair quote request is paid";
     case "saving_found":
       return "A shop quoted less for your repair";
     case "no_saving":
-      return "No lower quote, so your repair job is refunded";
+      return "No lower quote, so your repair quote request is refunded";
     case "cancelled":
-      return "Your repair job is canceled";
+      return "Your repair quote request is canceled";
     case "not_started":
-      return "Your repair job is refunded";
+      return "Your repair quote request is refunded";
     case "refunded_at_provider":
-      return "Your repair job was refunded";
+      return "Your repair quote request was refunded";
   }
 }
 
@@ -147,16 +145,16 @@ export function repairJobMailLead(
   const price = dollars(job.priceCents);
   switch (event) {
     case "paid":
-      return "Your repair job is paid. We're finding shops near you. Approve the calls on your job's page once they're listed.";
+      return "Your repair quote request is paid. We're finding shops near you. Approve the calls on its page once they're listed.";
     case "saving_found":
-      return `A shop quoted ${dollars(job.bestQuoteCents ?? 0)} for your repair, ${dollars(job.savingCents ?? 0)} less than your estimate. Every quote is on your job's page.`;
+      return `A shop quoted ${dollars(job.bestQuoteCents ?? 0)} for your repair, ${dollars(job.savingCents ?? 0)} less than your estimate. Every quote is on your quote request's page.`;
     case "no_saving":
       return `No shop quoted less than your estimate of ${dollars(job.estimateTotalCents)}, so your ${price} is being refunded in full.`;
     case "cancelled":
-      return `Your repair job is canceled, and your ${price} is being refunded in full.`;
+      return `Your repair quote request is canceled, and your ${price} is being refunded in full.`;
     case "not_started":
       return `We couldn't find shops to call for your repair, so your ${price} is being refunded in full.`;
     case "refunded_at_provider":
-      return `Your repair job's ${price} was refunded, so the job has ended.`;
+      return `The ${price} for your repair quote request was refunded, so the request has ended.`;
   }
 }

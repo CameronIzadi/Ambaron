@@ -361,7 +361,9 @@ describe("a repair job's guarantee", () => {
     expect(mail?.text).toContain(
       "A shop quoted $380 for your repair, $70 less than your estimate.",
     );
-    expect(mail?.text).toContain(`See your repair job: https://ambaron.test/repair-jobs/${jobId}`);
+    expect(mail?.text).toContain(
+      `See your quote request: https://ambaron.test/repair-jobs/${jobId}`,
+    );
     expect(mail?.html).toContain(`https://ambaron.test/repair-jobs/${jobId}`);
   });
 

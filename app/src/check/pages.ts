@@ -33,7 +33,7 @@ export const CHECK_STYLES = ["css/check.css"] as const;
  */
 export const PLAN_NAME_PLACEHOLDER: Record<CheckKind, string> = {
   car_quote: "the Buying Pass",
-  repair: "a repair job",
+  repair: "a repair quote request",
 };
 
 /** How one finding reads on a page: wording.ts's headline and its longer line. */
