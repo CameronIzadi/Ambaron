@@ -9,8 +9,8 @@
 // The first text in a thread waits for the buyer's whole-message YES to a question that shows it to
 // them word for word, with the number it goes to (src/reaching/asks.ts). Code's answers to a dealer's
 // own text go without asking, at most DEALER_TEXTS_PER_THREAD_PER_DAY texts a thread in a day. A
-// first text goes only once the thread's first email has gone. A dealer's STOP holds for every
-// buyer from the moment it
+// first text goes only once the thread's first email has gone, and not when the dealership has
+// written since the buyer was shown it. A dealer's STOP holds for every buyer from the moment it
 // arrives: the router suppresses the number for texts and releases every line to it, and a retired
 // number's lines are released when it is retired, so the claim of any text still waiting finds its
 // line released and says why (DEALER_TEXT_HELD.stopped, .retired).
@@ -26,8 +26,8 @@ import type { Clock } from "../core/clock.js";
 import { idempotencyKey } from "../core/ids.js";
 import type { Db, Tx } from "../db/client.js";
 import { lockCustomer } from "../db/queries.js";
-import { dealerThreads } from "../db/schema/pass.js";
-import { dealerTextLines, dealerTexts } from "../db/schema/reaching.js";
+import { dealerEmails, dealerThreads } from "../db/schema/pass.js";
+import { dealerTextLines, dealerTexts, reachAsks } from "../db/schema/reaching.js";
 import { type ActionStatus, actions } from "../db/schema.js";
 import { type Claim, renewClaimForBuyer, type Scope, systemRun } from "../db/scope.js";
 import { passLocked } from "../dealers/acceptances.js";
@@ -62,6 +62,7 @@ export const DEALER_TEXT_HELD = {
   dailyCap: "the thread has had as many texts as it may in a day",
   accepted: "an accepted quote locks the pass, and a first text is new contact",
   noEmail: "Ambaron's first email in the thread has not gone out",
+  dealerWrote: "the dealer wrote in the thread after the buyer was shown the text",
   shape: "the text is not in the form code sends",
 } as const;
 
@@ -156,6 +157,50 @@ export async function threadEmailSent(
     )
     .limit(1);
   return emailed !== undefined;
+}
+
+/**
+ * How many times the dealership has written in the thread: its emails and Desk quotes (inbound
+ * rows of dealer_emails) and its texts (inbound rows of dealer_texts). A count and not a time,
+ * because the rows' times are the database's and the app's clocks in turn; rows are never deleted
+ * while the buyer is.
+ */
+export async function dealerRowsIn(tx: Tx, customerId: string, threadId: string): Promise<number> {
+  const [emails] = await tx
+    .select({ count: sql<number>`count(*)::int` })
+    .from(dealerEmails)
+    .where(
+      and(
+        eq(dealerEmails.customerId, customerId),
+        eq(dealerEmails.threadId, threadId),
+        eq(dealerEmails.direction, "in"),
+      ),
+    );
+  const [texts] = await tx
+    .select({ count: sql<number>`count(*)::int` })
+    .from(dealerTexts)
+    .where(
+      and(
+        eq(dealerTexts.customerId, customerId),
+        eq(dealerTexts.threadId, threadId),
+        eq(dealerTexts.direction, "in"),
+      ),
+    );
+  return (emails?.count ?? 0) + (texts?.count ?? 0);
+}
+
+/**
+ * Whether the dealership has written in the thread since the buyer was shown a first text, whose
+ * ask recorded the count then (reach_asks.inbound_basis). An ask with no count, one stored before
+ * the count was kept, is taken as written since: it approves nothing.
+ */
+export async function dealerWroteSince(
+  tx: Tx,
+  input: { customerId: string; threadId: string; basis: number | null },
+): Promise<boolean> {
+  return (
+    input.basis === null || (await dealerRowsIn(tx, input.customerId, input.threadId)) > input.basis
+  );
 }
 
 /**
@@ -287,9 +332,9 @@ export class DealerTextDesk implements DealerTextDoor {
    * the facts again, under the buyer's lock and the dealer's, then the number's stop lock and the
    * pool's, so a stop or a retirement being recorded now is committed before the line is read, and
    * one recorded after waits for this claim. A line released by a stop or a retirement is held with
-   * that reason. A first text also needs the thread's first email sent and no accepted quote
-   * locking the pass. A text held here is ended as failed with the reason, as holdDealerEmail
-   * ends an email, so it is never sent later.
+   * that reason. A first text also needs the thread's first email sent, no accepted quote locking
+   * the pass, and no word from the dealership since the buyer was shown it. A text held here is
+   * ended as failed with the reason, as holdDealerEmail ends an email, so it is never sent later.
    */
   async hold(tx: Tx, input: { customerId: string; actionId: string }): Promise<string | undefined> {
     const [row] = await tx
@@ -344,7 +389,8 @@ export class DealerTextDesk implements DealerTextDoor {
 
   /**
    * What holds a first text at its claim beyond what holds every text: the thread's first email
-   * not sent, or an accepted quote locking the pass. Undefined when neither does.
+   * not sent, an accepted quote locking the pass, or the dealership having written since the buyer
+   * was shown the text (its ask's count, reach_asks.inbound_basis). Undefined when none does.
    */
   private async holdFirst(
     tx: Tx,
@@ -359,6 +405,22 @@ export class DealerTextDesk implements DealerTextDoor {
     }
     if (await passLocked(tx, input.customerId, thread.passId)) {
       return DEALER_TEXT_HELD.accepted;
+    }
+    const [ask] = await tx
+      .select({ basis: reachAsks.inboundBasis })
+      .from(reachAsks)
+      .where(
+        and(eq(reachAsks.customerId, input.customerId), eq(reachAsks.actionId, input.actionId)),
+      )
+      .limit(1);
+    if (
+      await dealerWroteSince(tx, {
+        customerId: input.customerId,
+        threadId: thread.id,
+        basis: ask?.basis ?? null,
+      })
+    ) {
+      return DEALER_TEXT_HELD.dealerWrote;
     }
     return undefined;
   }

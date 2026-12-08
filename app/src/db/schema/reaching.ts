@@ -252,6 +252,14 @@ export const reachAsks = pgTable(
     callId: uuid("call_id"),
     /** The text that asks the buyer YES or NO; the latest, as a question sent again replaces it. */
     questionActionId: uuid("question_action_id").references(() => actions.id),
+    /**
+     * For "text": how many rows the dealer had written into the thread (its emails, its Desk rows
+     * and its texts) when the ask was recorded. A YES approves nothing once there are more, since
+     * the buyer was shown the text before the dealer's newest word. A count, never a time, because
+     * those rows are stamped by different clocks. Null for a call, and for an ask an earlier server
+     * recorded: such a text is never approved.
+     */
+    inboundBasis: integer("inbound_basis"),
     state: text("state").$type<ReachAskState>().notNull().default("waiting"),
     yesEventId: uuid("yes_event_id"),
     createdAt: ts("created_at").notNull().defaultNow(),

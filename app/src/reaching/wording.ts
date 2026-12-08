@@ -81,6 +81,9 @@ export const TEXT_ANSWERS = {
   unknown: (dealer: string) =>
     `I couldn't confirm the text to ${dealer} went out, so I won't send it again.`,
   no: (dealer: string) => `OK, I won't text ${dealer}.`,
+  /** The dealership wrote in the thread after the buyer was shown the text: the YES approves nothing. */
+  dealerWrote: (dealer: string) =>
+    `I haven't texted ${dealer}, because they've written since I asked. Ask me again if you still want the text.`,
 } as const;
 
 /** "+13055550123" as "(305) 555-0123". Code's own: a number that is not +1 and ten digits is shown as stored. */

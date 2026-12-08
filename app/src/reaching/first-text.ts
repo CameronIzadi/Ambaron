@@ -21,7 +21,13 @@ import { carName } from "../listings/wording.js";
 import type { ReachAsks } from "./asks.js";
 import { textablePhone } from "./numbers.js";
 import { DealerTextPayload } from "./payloads.js";
-import { type DealerTextDesk, heldBy, lockForText, threadEmailSent } from "./texts.js";
+import {
+  type DealerTextDesk,
+  dealerRowsIn,
+  heldBy,
+  lockForText,
+  threadEmailSent,
+} from "./texts.js";
 import { firstDealerText, textQuestion } from "./wording.js";
 
 /** Why proposeFirstText recorded nothing: fixed words the tool turns into a line for the model. */
@@ -209,6 +215,7 @@ export class FirstTexts {
         threadId: thread.id,
         actionId: text.id,
         questionActionId: question.id,
+        inboundBasis: await dealerRowsIn(tx, input.customerId, thread.id),
       });
       return { status: "created", question, again: false };
     });

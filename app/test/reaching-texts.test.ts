@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Outbox, type OutboxDeps } from "../src/actions/outbox.js";
 import { DefiniteFailure } from "../src/channels/types.js";
 import type { Tx } from "../src/db/client.js";
-import { dealerThreads } from "../src/db/schema/pass.js";
+import { dealerEmails, dealerThreads } from "../src/db/schema/pass.js";
 import {
   dealerPhones,
   dealerTextLines,
@@ -282,6 +282,49 @@ async function unsendEmails(tx: Tx, w: World): Promise<void> {
     .where(and(eq(actions.customerId, w.scope.customerId), eq(actions.kind, "email.send")));
 }
 
+/** The dealership writes in the thread: an email, or a quote typed on the Desk page. */
+async function dealerWrote(tx: Tx, w: World, via: "email" | "desk"): Promise<void> {
+  const words = {
+    customerId: w.scope.customerId,
+    threadId: w.threadId,
+    direction: "in" as const,
+    fromAddress: "sales@dealer.example",
+    toAddress: "q-test@deals.example",
+    subject: "Re: your request",
+    text: "Please call us.",
+  };
+  if (via === "desk") {
+    await tx.insert(dealerEmails).values({ ...words, via, senderMatches: true, afterClose: false });
+    return;
+  }
+  const eventId = await dealerEvent(tx, w, "dealer.message");
+  await tx
+    .insert(dealerEmails)
+    .values({ ...words, via, eventId, senderMatches: true, afterClose: false });
+}
+
+/** The stored event a dealer's email or text came as. */
+async function dealerEvent(
+  tx: Tx,
+  w: World,
+  type: "dealer.message" | "dealer.text",
+): Promise<string> {
+  const [event] = await tx
+    .insert(events)
+    .values({
+      customerId: w.scope.customerId,
+      type,
+      source: "test",
+      dedupeKey: `dealer-${randomUUID()}`,
+      trust: "dealer",
+      payload: {},
+      status: "done",
+      receivedAt: w.h.clock.now(),
+    })
+    .returning({ id: events.id });
+  return event?.id ?? "";
+}
+
 /** The thread's lines, live or released. */
 async function linesOf(w: World) {
   return systemRun(w.h.ambaron.db, (tx) =>
@@ -475,6 +518,58 @@ describe("the first text to a dealer", () => {
     );
     expect(await linesOf(w)).toHaveLength(0);
     expect(w.provider.sent).toHaveLength(0);
+  });
+
+  for (const how of ["email", "desk"] as const) {
+    it(`approves nothing at a YES when the dealership wrote by ${how} after the question`, async () => {
+      const w = await world();
+      await propose(w);
+      await systemRun(w.h.ambaron.db, (tx) => dealerWrote(tx, w, how));
+      const result = await answer(w, true);
+      expect(result.kind === "answered" ? bodyOf(result.send[0]) : "").toBe(
+        `I haven't texted ${await dealerName(w)}, because they've written since I asked. Ask me again if you still want the text.`,
+      );
+      const [ask] = await systemRun(w.h.ambaron.db, (tx) =>
+        tx.select().from(reachAsks).where(eq(reachAsks.threadId, w.threadId)),
+      );
+      expect(ask?.state).toBe("void");
+      expect(await linesOf(w)).toHaveLength(0);
+      expect(w.provider.sent).toHaveLength(0);
+    });
+  }
+
+  it("still goes when the dealership wrote before the question, not after", async () => {
+    const w = await world();
+    await systemRun(w.h.ambaron.db, (tx) => dealerWrote(tx, w, "email"));
+    await propose(w);
+    await answer(w, true);
+    expect(w.provider.sent).toHaveLength(1);
+  });
+
+  it("is held at its claim when the dealership texted after the YES", async () => {
+    const w = await world();
+    const { sent, after } = await yesThen(w, async (tx) => {
+      const [line] = await tx
+        .select()
+        .from(dealerTextLines)
+        .where(eq(dealerTextLines.threadId, w.threadId));
+      await tx.insert(dealerTexts).values({
+        customerId: w.scope.customerId,
+        threadId: w.threadId,
+        lineId: line?.id ?? "",
+        direction: "in",
+        fromPhone: w.dealerPhone,
+        toPhone: line?.ourPhone ?? "",
+        body: "call me",
+        eventId: await dealerEvent(tx, w, "dealer.text"),
+        afterRelease: false,
+      });
+    });
+    expect(sent && "error" in sent ? sent.error : "").toBe(DEALER_TEXT_HELD.dealerWrote);
+    expect(w.provider.sent).toHaveLength(0);
+    expect(after).toBe(
+      `I haven't texted ${await dealerName(w)}, because they've written since I asked. Ask me again if you still want the text.`,
+    );
   });
 
   it("records the stop for every buyer when the provider refuses for an opt-out", async () => {

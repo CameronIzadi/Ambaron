@@ -28,7 +28,7 @@ import { directlyAfter, textTime } from "../dealers/reply-asks.js";
 import { lockTextStop } from "./lines.js";
 import { lendLine, phoneSuppressed } from "./numbers.js";
 import { DealerTextPayload } from "./payloads.js";
-import { type DealerTextDesk, threadEmailSent } from "./texts.js";
+import { DEALER_TEXT_HELD, type DealerTextDesk, dealerRowsIn, threadEmailSent } from "./texts.js";
 import { CALL_ANSWERS, TEXT_ANSWERS } from "./wording.js";
 
 /** REACH_APPROVAL_HOURS's default, for a caller that passes no setting. */
@@ -110,6 +110,11 @@ export class ReachAsks {
       actionId?: string | undefined;
       callId?: string | undefined;
       questionActionId: string;
+      /**
+       * A text's: how many times the dealership had written in the thread when the buyer was shown
+       * the text (dealerRowsIn), so the YES and the claim can tell it has written since.
+       */
+      inboundBasis?: number | undefined;
     },
   ): Promise<string> {
     const waiting = await waitingReachAskOf(tx, input.customerId);
@@ -126,6 +131,7 @@ export class ReachAsks {
         actionId: input.actionId ?? null,
         callId: input.callId ?? null,
         questionActionId: input.questionActionId,
+        inboundBasis: input.kind === "text" ? (input.inboundBasis ?? null) : null,
         createdAt: this.deps.clock.now(),
       })
       .returning({ id: reachAsks.id });
@@ -241,10 +247,18 @@ export class ReachAsks {
       ? await tx.select().from(dealerThreads).where(eq(dealerThreads.id, ask.threadId)).limit(1)
       : [];
     await lockDealerKeys(tx, { dealerIds: [thread?.dealerId] });
-    // Before anything is lent: the thread's first email must have gone.
+    // Before anything is lent: the dealership must not have written since the buyer was shown the
+    // text (an ask with no count approves nothing), and the thread's first email must have gone.
     if (thread) {
-      if (!(await threadEmailSent(tx, ask.customerId, thread.id))) {
-        await this.settle(tx, ask, "void", "the thread's first email had not gone at the YES");
+      const wrote =
+        ask.inboundBasis !== null &&
+        (await dealerRowsIn(tx, ask.customerId, thread.id)) > ask.inboundBasis;
+      if (wrote) {
+        await this.settle(tx, ask, "void", "the dealer wrote in the thread after the question");
+        return { kind: "answered", send: [await record(TEXT_ANSWERS.dealerWrote(name))] };
+      }
+      if (ask.inboundBasis === null || !(await threadEmailSent(tx, ask.customerId, thread.id))) {
+        await this.settle(tx, ask, "void", "no count kept, or the thread's first email not gone");
         return { kind: "answered", send: [await record(TEXT_ANSWERS.failed(name))] };
       }
     }
@@ -351,7 +365,17 @@ export class ReachAsks {
         case "unknown":
           return { kind: "answered", send: [await record(TEXT_ANSWERS.unknown(name))] };
         default:
-          return { kind: "answered", send: [await record(TEXT_ANSWERS.failed(name))] };
+          // Held at its claim because the dealership wrote after the question: said so.
+          return {
+            kind: "answered",
+            send: [
+              await record(
+                text?.error === DEALER_TEXT_HELD.dealerWrote
+                  ? TEXT_ANSWERS.dealerWrote(name)
+                  : TEXT_ANSWERS.failed(name),
+              ),
+            ],
+          };
       }
     }
     const state =
