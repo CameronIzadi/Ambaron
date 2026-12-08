@@ -776,6 +776,9 @@ export class OwnerAlerts {
           // Unasked: the outbox checks the opt-out and quiet hours again at its claim, and the
           // day's cap counts it.
           unasked: true,
+          // Texting is for members: a plan that ends between the record and the send (or a crash
+          // that leaves the text to housekeeping) fails it unsent at the outbox.
+          needs: "texting",
         },
         status: "approved",
         grant: allowMessageToCustomer(`an alert about the customer's own saved vehicle`),

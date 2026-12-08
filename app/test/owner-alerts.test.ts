@@ -161,6 +161,16 @@ async function savedCar(
   return row.id;
 }
 
+/** A texting member: their first text, then the Plus plan, which includes texting. */
+async function textingMember(h: Harness, phone: string) {
+  await h.text(phone, "hi");
+  const scope = await h.scopeFor(phone);
+  await systemRun(h.ambaron.db, (tx) =>
+    tx.update(customers).set({ plan: "owner_small" }).where(eq(customers.id, scope.customerId)),
+  );
+  return scope;
+}
+
 const mailTo = (h: Harness, email: string) =>
   (h.ambaron.fakeBuyerMail?.sent ?? []).filter((mail) => mail.to === email);
 
@@ -302,8 +312,7 @@ describe("recall alerts", () => {
 
   it("says a do-not-drive or park-outside warning in a first lookup's text", async () => {
     const { h, alerts, recalls } = rig({}, TEXT_ALWAYS);
-    await h.text("+15555550162", "hi");
-    const scope = await h.scopeFor("+15555550162");
+    const scope = await textingMember(h, "+15555550162");
     const carId = await savedCar(h, scope.customerId, { model: "Insight" });
     recalls.answer = {
       kind: "records",
@@ -322,10 +331,57 @@ describe("recall alerts", () => {
     );
   });
 
+  it("sends no alert text once the plan has no texting, after a downgrade between record and send", async () => {
+    const h = harness(database, {
+      mayTextFor: "wired",
+      settings: { BUYER_MAIL: "stand-in", ALERT_MAIL_POSTAL_ADDRESS: POSTAL },
+    });
+    const scope = await textingMember(h, "+15555550163");
+    const carId = await savedCar(h, scope.customerId, { model: "Fit" });
+    const recalls = provider();
+    recalls.answer = { kind: "records", records: [record("19V000051", "05/12/2019")] };
+    const real = h.ambaron.outbox;
+    // The plan ends after the text is recorded and before the outbox sends it.
+    const outbox = {
+      record: real.record.bind(real),
+      dispatch: async (...args: Parameters<typeof real.dispatch>) => {
+        await systemRun(h.ambaron.db, (tx) =>
+          tx.update(customers).set({ plan: "free" }).where(eq(customers.id, scope.customerId)),
+        );
+        return real.dispatch(...args);
+      },
+    } as unknown as typeof real;
+    const alerts = new OwnerAlerts({
+      db: h.ambaron.db,
+      clock: h.clock,
+      outbox,
+      channelOf: TEXT_ALWAYS,
+      recalls: new RecallDesk({ provider: recalls, clock: h.clock, dailyMax: 300, log: () => {} }),
+      listings: prices() as unknown as ListingDesk,
+      settings: SETTINGS,
+      timers: { quietStartHour: 20, quietEndHour: 9, unaskedPerDay: 3 },
+      pacing: DEFAULT_PACING,
+    });
+    const before = h.messaging.sent.length;
+    await alerts.pass();
+    expect(h.messaging.sent.length).toBe(before);
+    const [text] = await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .select({ status: actions.status, payload: actions.payload })
+        .from(actions)
+        .where(and(eq(actions.customerId, scope.customerId), eq(actions.kind, "message.send")))
+        .orderBy(actions.createdAt),
+    ).then((rows) => rows.slice(-1));
+    expect((text?.payload as { needs?: string } | undefined)?.needs).toBe("texting");
+    expect(text?.status).toBe("failed");
+    await systemRun(h.ambaron.db, (tx) =>
+      tx.delete(householdCars).where(eq(householdCars.id, carId)),
+    );
+  });
+
   it("texts a member, waits through quiet hours, and drops news for one who said STOP", async () => {
     const { h, alerts, recalls } = rig({}, TEXT_ALWAYS);
-    await h.text("+15555550161", "hi");
-    const scope = await h.scopeFor("+15555550161");
+    const scope = await textingMember(h, "+15555550161");
     const carId = await savedCar(h, scope.customerId, { model: "Civic" });
     recalls.answer = { kind: "records", records: [record("20V000021", "03/03/2020")] };
     const before = h.messaging.sent.length;
