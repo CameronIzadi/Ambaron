@@ -110,18 +110,24 @@ export async function releaseIdleLines(tx: Tx, now: Date): Promise<number> {
              when exists (select 1 from passes p where p.id = t.pass_id and p.status <> 'live')
              then 'pass_ended' else 'thread_closed' end
       from dealer_threads t
-     where t.id = l.thread_id and l.released_at is null and t.status <> 'open'`);
+     where t.id = l.thread_id and l.released_at is null and t.status <> 'open'
+    returning l.id`);
   const retired = await tx.execute(sql`
     update dealer_text_lines l
        set released_at = ${now.toISOString()}::timestamptz, release_reason = 'number_retired'
       from text_numbers n
-     where n.id = l.number_id and l.released_at is null and n.status = 'retired'`);
-  return rowCount(closed) + rowCount(retired);
+     where n.id = l.number_id and l.released_at is null and n.status = 'retired'
+    returning l.id`);
+  return returned(closed) + returned(retired);
 }
 
-function rowCount(result: unknown): number {
-  const r = result as { rowCount?: number | null; affectedRows?: number };
-  return r.rowCount ?? r.affectedRows ?? 0;
+/**
+ * How many rows a raw statement's `returning` gave: the postgres driver answers an array and
+ * PGlite an object with `rows` (as src/dealers/directory.ts reads them). A row count is not used,
+ * because the two drivers name it differently.
+ */
+function returned(result: unknown): number {
+  return (Array.isArray(result) ? result : (result as { rows: unknown[] }).rows).length;
 }
 
 /** Whether a number may not be texted, or a dealer or shop not texted or called, for every customer. */

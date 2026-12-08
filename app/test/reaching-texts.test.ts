@@ -16,7 +16,7 @@ import {
   phoneSuppressions,
   reachAsks,
 } from "../src/db/schema/reaching.js";
-import { actions, events } from "../src/db/schema.js";
+import { events } from "../src/db/schema.js";
 import { customerScope, type Scope, systemRun } from "../src/db/scope.js";
 import type { DealerText } from "../src/events/types.js";
 import { ReachAsks } from "../src/reaching/asks.js";
@@ -153,7 +153,10 @@ async function conversationOf(h: Harness, customerId: string): Promise<string> {
       `select conversation_id from messages where customer_id = '${customerId}' limit 1` as never,
     ),
   );
-  const list = (rows as unknown as { rows: { conversation_id: string }[] }).rows;
+  // The postgres driver answers an array, PGlite an object with rows.
+  const list = (Array.isArray(rows) ? rows : (rows as unknown as { rows: unknown[] }).rows) as {
+    conversation_id: string;
+  }[];
   return list[0]?.conversation_id ?? "";
 }
 
