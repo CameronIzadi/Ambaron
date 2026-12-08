@@ -272,7 +272,7 @@ function planParts(input: ApprovalInput, listedAtMost?: number) {
       ? `${opening}, I email dealers during their business hours, ${followUp}, and reply to dealers' routine emails without asking you again.`
       : `${opening}, I email dealers during their business hours and reply to dealers' routine emails without asking you again.`;
   const nothingWithoutYou =
-    "I won't accept, counter or agree to anything, or share your name or number, without your OK.";
+    "I won't accept, counter, or agree to anything, or share your name or number, without your OK.";
   return {
     firstHead,
     firstLines,

@@ -27,7 +27,7 @@ describe("the public calculator", () => {
       "Title and registration cover both cases, since it is not known whether you have a plate to move.",
     ]);
     expect(result.notes).toEqual([
-      "It leaves out a trade-in, rebates, financing costs and add-on products.",
+      "It leaves out a trade-in, rebates, financing costs, and add-on products.",
       "This is an estimate from public tax rates and typical fees, not a quote from the dealer.",
     ]);
     expect(result.unavailable).toBeNull();
@@ -54,7 +54,7 @@ describe("the public calculator", () => {
     ]);
     expect(texas.assumptions).toEqual([]);
     expect(texas.notes[0]).toBe(
-      "Local taxes, the dealer's fees and state title and registration fees are not in it.",
+      "Local taxes, the dealer's fees, and state title and registration fees are not in it.",
     );
     const georgia = calculatorEstimate({ priceDollars: 30_000, zip: "30301" }, NOW);
     expect(georgia.lines).toEqual([]);

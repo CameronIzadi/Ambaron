@@ -237,7 +237,7 @@ describe("the Cars view", () => {
     expect(kept.status).toBe(303);
     const list = await view(buyer);
     expect(carNames(list)).toEqual(["2019 Honda CR-V"]);
-    expect(list).toContain("Added by year, make and model");
+    expect(list).toContain("Added by year, make, and model");
   });
 
   it("takes an older car or an unlisted make in the buyer's own words", async () => {

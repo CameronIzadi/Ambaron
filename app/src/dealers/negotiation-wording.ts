@@ -106,12 +106,15 @@ export function usPhone(stored: string): string {
   return `${stored.startsWith("+") ? "+" : ""}${stored.replace(/\D/g, "")}`;
 }
 
-/** "a", "a and b", "a, b and c". */
+/** "a", "a and b", "a, b, and c". */
 export function listed(items: readonly string[]): string {
   if (items.length <= 1) {
     return items[0] ?? "";
   }
-  return `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
+  if (items.length === 2) {
+    return `${items[0]} and ${items[1]}`;
+  }
+  return `${items.slice(0, -1).join(", ")}, and ${items.at(-1)}`;
 }
 
 const sumOf = (lines: readonly NamedLine[]) => lines.reduce((sum, line) => sum + line.cents, 0);

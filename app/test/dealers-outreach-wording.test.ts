@@ -94,7 +94,7 @@ function input(over: Partial<ApprovalInput> = {}): ApprovalInput {
 const EMAIL_BLOCK = `Subject: Out-the-door price request: 2023 Honda CR-V EX-L, stock H12345\n\n${APPROVED_FIRST_EMAIL.replace("{{dealer_stop_link}}", "[unsubscribe link]")}`;
 const LINK = "Approve here: {{secret:approval_link}} (the link works for 24 hours)";
 const ONCE_YOU_APPROVE =
-  "Once you approve, I email dealers during their business hours, follow up once with a dealer who doesn't answer, and reply to dealers' routine emails without asking you again. I won't accept, counter or agree to anything, or share your name or number, without your OK. I can't change this list, but until the first email goes out you can cancel for a full refund of your $199.";
+  "Once you approve, I email dealers during their business hours, follow up once with a dealer who doesn't answer, and reply to dealers' routine emails without asking you again. I won't accept, counter, or agree to anything, or share your name or number, without your OK. I can't change this list, but until the first email goes out you can cancel for a full refund of your $199.";
 
 describe("the first email to a dealer", () => {
   it("is the email Cameron approved, byte for byte, for a car with a stock number", () => {
@@ -358,7 +358,7 @@ describe("the approval page", () => {
     ]);
     expect(summary.preformatted).toBe(EMAIL_BLOCK);
     expect(summary.linesAfter).toEqual([
-      "After you approve, I email dealers during their business hours, follow up once with a dealer who doesn't answer, and reply to dealers' routine emails without asking you again. I won't accept, counter or agree to anything, or share your name or number, without your OK.",
+      "After you approve, I email dealers during their business hours, follow up once with a dealer who doesn't answer, and reply to dealers' routine emails without asking you again. I won't accept, counter, or agree to anything, or share your name or number, without your OK.",
     ]);
     expect(summary.amountCents).toBeUndefined();
     expect(OUTREACH_APPROVE_BUTTON).toBe("Approve and send");

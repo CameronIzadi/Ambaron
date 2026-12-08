@@ -104,7 +104,7 @@ describe("the figures a setting decides", () => {
       "Saved searches Up to 2 Up to 4 Up to 4",
       "Listing checks Twice a day 3 times a day 3 times a day",
       "Texts a month Not included 90 90",
-      "Buying Pass, for dealer outreach, written quotes and negotiation $129 once $129 once $129 once",
+      "Buying Pass, for dealer outreach, written quotes, and negotiation $129 once $129 once $129 once",
       `includes 80 days of ${PLAN_NAMES.plans.owner_small}, yours to start within 4 months.`,
       `Every Buying Pass includes 80 days of ${planName("owner_small")}, whether or not you buy a car.`,
       "anytime within 4 months of buying the pass. Or choose a plan, and $31 comes off its first bill. If you already pay for a plan, $31 comes off your next payment instead.",

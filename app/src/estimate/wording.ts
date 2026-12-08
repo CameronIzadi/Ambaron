@@ -117,9 +117,12 @@ const item = (kind: BreakdownItem["kind"], label: string, amount: string): Break
   text: `${label}: ${amount}`,
 });
 
-/** "A", "A or B", "A, B or C". */
+/** "A", "A or B", "A, B, or C". */
 function either(words: readonly string[]): string {
-  return words.length <= 1 ? words.join("") : `${words.slice(0, -1).join(", ")} or ${words.at(-1)}`;
+  if (words.length <= 2) {
+    return words.join(" or ");
+  }
+  return `${words.slice(0, -1).join(", ")}, or ${words.at(-1)}`;
 }
 
 /** "Lafayette, Gilchrist or Dixie County": the word County once, at the end. */
@@ -307,13 +310,13 @@ export const SHIPPING_TYPICAL =
 
 /** What a full estimate leaves out. */
 export const FULL_LEAVES_OUT =
-  "It leaves out a trade-in, rebates, financing costs and add-on products.";
+  "It leaves out a trade-in, rebates, financing costs, and add-on products.";
 /** What a full estimate is, and is not. */
 export const FULL_NOT_A_QUOTE =
   "This is an estimate from public tax rates and typical fees, not a quote from the dealer.";
 /** What a tax-only estimate leaves out. */
 export const TAX_ONLY_LEAVES_OUT =
-  "Local taxes, the dealer's fees and state title and registration fees are not in it.";
+  "Local taxes, the dealer's fees, and state title and registration fees are not in it.";
 /** What a tax-only estimate is, and is not. */
 export const TAX_ONLY_NOT_A_QUOTE =
   "This is an estimate from the state's sales tax rate, not a quote from the dealer.";

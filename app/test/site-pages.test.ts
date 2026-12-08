@@ -799,7 +799,7 @@ describe("signing in by email's pages", () => {
 describe("the footer's line about examples", () => {
   const COPYRIGHT = `${String.fromCharCode(0xa9)} 2026 Ambaron.`;
   const EXAMPLES =
-    '<span class="kt-foot__examples">All vehicle listings, messages, quotes and deal sheets shown on this page are illustrative examples.</span>';
+    '<span class="kt-foot__examples">All vehicle listings, messages, quotes, and deal sheets shown on this page are illustrative examples.</span>';
 
   function legal(html: string): string {
     return /<p class="kt-foot__legal">([\s\S]*?)<\/p>/.exec(html)?.[1] ?? "";
@@ -1273,7 +1273,7 @@ describe("the card page", () => {
       views[path] = html;
     }
     // The plan says in one line how a search is changed, since the buyer has one.
-    expect(views["/account"]).toContain("To change, pause or stop a search, open your searches.");
+    expect(views["/account"]).toContain("To change, pause, or stop a search, open your searches.");
     // The Plan view of a buyer on Free draws no form while the owner plan is not on sale: the
     // session's form token is read from the Privacy view's switch.
     const token = String(

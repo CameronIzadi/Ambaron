@@ -142,10 +142,10 @@ describe("what a plan allows", () => {
     const defaults = loadConfig(env({}));
     // The welcome names the plan from the one constant and says what texting is for.
     expect(nowPaidText("owner_small")).toBe(
-      "Welcome to Plus. Text me anytime about your vehicles, a quote, a repair or your car search.",
+      "Welcome to Plus. Text me anytime about your vehicles, a quote, a repair, or your car search.",
     );
     expect(nowPaidText("owner_household")).toBe(
-      "Welcome to Family. Text me anytime about your vehicles, a quote, a repair or your car search.",
+      "Welcome to Family. Text me anytime about your vehicles, a quote, a repair, or your car search.",
     );
     expect(nowPaidText("fleet")).toMatch(/^Welcome to Business\. /);
 

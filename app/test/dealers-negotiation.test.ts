@@ -351,7 +351,7 @@ describe("the fixed words", () => {
         ],
       }),
     ).toBe(
-      `Hello,\n\nThank you for the quote. It includes Protection package at $495, Nitrogen tires at $199.50 and Door edge guards at $99. The buyer does not want them. Could you send the itemized out-the-door price without them?${end}`,
+      `Hello,\n\nThank you for the quote. It includes Protection package at $495, Nitrogen tires at $199.50, and Door edge guards at $99. The buyer does not want them. Could you send the itemized out-the-door price without them?${end}`,
     );
     expect(
       negotiationEmailText({

@@ -272,7 +272,7 @@ describe("the words taken from the code", () => {
 
   it("give the texting consent in the sign-up page's own words", async () => {
     const consent =
-      "By texting Ambaron you agree to get texts about your car search, your account and your plan. Message frequency varies. Message and data rates may apply. Reply STOP to stop alerts, HELP for help.";
+      "By texting Ambaron you agree to get texts about your car search, your account, and your plan. Message frequency varies. Message and data rates may apply. Reply STOP to stop alerts, HELP for help.";
     expect(CONSENT_LINE).toContain(consent);
     expect(await page("/terms")).toContain(consent);
   });

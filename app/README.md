@@ -225,7 +225,7 @@ These are true of the design as it stands. Each is a decision to revisit, not a 
 **The out-the-door estimate** (`docs/estimate.md`, "Known limits", has the full list)
 
 - **It does not know the buyer's plate on a card,** so a card's range spans both cases of title and registration ($80 to $391). The buyer can narrow it only by asking, through `out_the_door`, and nothing stores what they said.
-- **It leaves out a trade-in, rebates, financing costs and add-on products,** and is an estimate from public rates and typical fees, never a dealer's quote.
+- **It leaves out a trade-in, rebates, financing costs, and add-on products,** and is an estimate from public rates and typical fees, never a dealer's quote.
 - **The county surtax is read from the buyer's ZIP code by land area,** from the Census Bureau's 2020 file, not from the buyer's address, so a ZIP code that crosses a county line gives a range, and one of post-office boxes the widest.
 - **The Florida table must be read again every November,** when the Department of Revenue publishes the next year's county surtaxes. From 2028 the 2027 figures are used until it is.
 - **The dealer's state and the dealer's fee fields have met only the stand-in.** A live dealer's state written other than as `FL` or `Florida` gives a Florida buyer the tax-only line.

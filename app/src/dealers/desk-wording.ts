@@ -48,7 +48,7 @@ export const DESK_FORM = {
     car: "Vehicle",
   },
   price: "Vehicle price",
-  priceHint: "The vehicle's selling price before fees, add-ons, discounts and taxes.",
+  priceHint: "The vehicle's selling price before fees, add-ons, discounts, and taxes.",
   feesHint: "For example, a doc fee or dealer fee. Leave any unused rows blank.",
   addOnsHint:
     "Products or packages included in the price you're quoting. Leave any unused rows blank.",
@@ -65,7 +65,7 @@ export const DESK_FORM = {
   tax: "Sales tax",
   taxHint: "Enter 0 if none.",
   govFees: "Government and registration fees",
-  govFeesHint: "Title, registration and plate fees. Enter 0 if none.",
+  govFeesHint: "Title, registration, and plate fees. Enter 0 if none.",
   total: "Total out-the-door price",
   totalHint: "The full amount the buyer would pay.",
   vinHint: "The VIN of the vehicle you're quoting.",
@@ -142,7 +142,7 @@ export const DESK_ERRORS = {
   vinMissing: "Enter the VIN of the vehicle you're quoting",
   vinOther:
     "This VIN doesn't match the vehicle the buyer asked about. Quote that vehicle, or reply to the email instead.",
-  stockForm: "Use only letters, numbers and dashes in the stock number",
+  stockForm: "Use only letters, numbers, and dashes in the stock number",
 } as const;
 
 /**

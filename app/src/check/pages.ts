@@ -47,9 +47,9 @@ export type WordsOf = (finding: Finding, options?: { share?: boolean }) => Findi
 export const CHECK_PAGE_WORDS = {
   title: "Check a quote or a repair estimate | Ambaron",
   heading: "Check a dealer quote or a repair estimate",
-  lead: "Add a photo of each page, or paste a link. Ambaron reads every figure, checks the arithmetic, the fees and the tax against the rules where the business is, and marks what to ask about.",
+  lead: "Add a photo of each page, or paste a link. Ambaron reads every figure, checks the arithmetic, the fees, and the tax against the rules where the business is, and marks what to ask about.",
   pictures: "Photos of the document",
-  picturesHint: "Up to 6 pages, in order. JPEG, PNG or WebP.",
+  picturesHint: "Up to 6 pages, in order. JPEG, PNG, or WebP.",
   link: "Or a link to it",
   kind: "What is it?",
   kindCar: "A dealer's quote or buyer's order",
@@ -59,7 +59,7 @@ export const CHECK_PAGE_WORDS = {
   zipHint:
     "For a car quote, it lets us work out the local sales tax where you will register the car.",
   button: "Check it",
-  kept: "We don't keep your photos. We keep the document's line items, with names, phone numbers, addresses and the end of the VIN taken out, to make the checks better.",
+  kept: "We don't keep your photos. We keep the document's line items, with names, phone numbers, addresses, and the end of the VIN taken out, to make the checks better.",
 } as const;
 
 /** One sentence for each reason there is no result. */
@@ -69,7 +69,7 @@ export const REFUSAL_WORDS: Record<CheckRefusal, string> = {
   too_large: "One of the photos is over 10 MB. Try a smaller photo of that page.",
   total_too_large: "The photos come to more than 30 MB total. Try smaller photos.",
   heic: "That photo is in the HEIC format. Choose it again from Photos so your phone sends a JPEG, or take a screenshot of it.",
-  not_a_picture: "One of the files isn't a photo we can read. Use JPEG, PNG or WebP.",
+  not_a_picture: "One of the files isn't a photo we can read. Use JPEG, PNG, or WebP.",
   not_a_link: "That link can't be read. Use the full https address of the page.",
   links_off: "Links can't be checked right now. Add a photo of the document instead.",
   robots_forbid:

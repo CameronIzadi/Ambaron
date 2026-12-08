@@ -43,7 +43,7 @@ const BACK = `<a class="btn btn--lg btn--block" href="${ACCOUNT_VIEW}">Back to y
 
 /** The Account view's last block: one sentence and a plain link to the page before the button. */
 export const DELETE_BLOCK_SENTENCE =
-  "Deletes your account, your searches and your conversations with Ambaron. You confirm on the next page, and it cannot be undone.";
+  "Deletes your account, your searches, and your conversations with Ambaron. You confirm on the next page, and it cannot be undone.";
 
 /** The block for the Account view, last on it. It deletes nothing: its button is a link. */
 export function deleteBlock(): string {
@@ -76,7 +76,7 @@ export const DELETE_LEAD =
 export const DELETE_HAPPENS_CLOSED =
   "Your account is closed at once, and Ambaron stops answering and texting you. It sends one last text to confirm, unless you have texted STOP.";
 export const DELETE_HAPPENS_ROWS =
-  "Your texts with Ambaron, your searches, the cars it showed you and what it remembered about you are deleted. This usually takes moments. If the payment provider cannot be reached, it finishes as soon as the provider answers, and your account stays closed meanwhile.";
+  "Your texts with Ambaron, your searches, the cars it showed you, and what it remembered about you are deleted. This usually takes moments. If the payment provider cannot be reached, it finishes as soon as the provider answers, and your account stays closed meanwhile.";
 export const DELETE_HAPPENS_PAID =
   "Your plan is canceled with your account. Nothing is refunded for the rest of the period you have paid for.";
 export const DELETE_HAPPENS_FREE =

@@ -97,7 +97,7 @@ describe("each piece of news in code's words", () => {
     ],
     [
       "visit",
-      "Coral Springs Honda asked about a visit, a test drive or an appointment for the 2023 Honda CR-V EX-L. I haven't answered it for you.",
+      "Coral Springs Honda asked about a visit, a test drive, or an appointment for the 2023 Honda CR-V EX-L. I haven't answered it for you.",
     ],
     [
       "deposit",

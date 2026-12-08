@@ -124,7 +124,7 @@ const TOPIC_SENTENCES: Record<DealerNewsTopic, (dealer: string, car: string) => 
   contact: (dealer, car) =>
     `${dealer} asked for your name or contact details about the ${car}. I haven't given them.`,
   visit: (dealer, car) =>
-    `${dealer} asked about a visit, a test drive or an appointment for the ${car}. I haven't answered it for you.`,
+    `${dealer} asked about a visit, a test drive, or an appointment for the ${car}. I haven't answered it for you.`,
   deposit: (dealer, car) =>
     `${dealer} asked about a deposit or a hold on the ${car}. I haven't agreed to anything.`,
   car_choice: (dealer, car) =>

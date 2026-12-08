@@ -50,13 +50,16 @@ export function stateName(code: string): string | undefined {
   return US_STATES.find(([listed]) => listed === code)?.[1];
 }
 
-/** "Georgia", "Georgia and Ohio", "Georgia, Ohio and Texas". */
+/** "Georgia", "Georgia and Ohio", "Georgia, Ohio, and Texas". */
 function namesInWords(codes: readonly string[]): string {
   const names = codes.map((code) => stateName(code) ?? code);
   if (names.length <= 1) {
     return names.join("");
   }
-  return `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+  if (names.length === 2) {
+    return `${names[0]} and ${names[1]}`;
+  }
+  return `${names.slice(0, -1).join(", ")}, and ${names.at(-1)}`;
 }
 
 function document(viewer: WaitlistViewer, title: string, heading: string, inner: string): string {

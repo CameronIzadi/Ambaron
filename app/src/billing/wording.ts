@@ -16,7 +16,7 @@ import { planName } from "./plan-names.js";
  * how often searches are checked, which the account page says.
  */
 export function nowPaidText(plan: PaidPlan): string {
-  return `Welcome to ${planName(plan)}. Text me anytime about your vehicles, a quote, a repair or your car search.`;
+  return `Welcome to ${planName(plan)}. Text me anytime about your vehicles, a quote, a repair, or your car search.`;
 }
 
 /**

@@ -82,7 +82,7 @@ describe("the title", () => {
     ["salvage", "salvage title"],
     ["rebuilt", "rebuilt title"],
     ["lemon", "lemon-law title"],
-    ["flood_fire_hail", "flood, fire or hail title"],
+    ["flood_fire_hail", "flood, fire, or hail title"],
     ["odometer", "odometer-brand title"],
     ["branded", "branded title"],
   ])("flags a %s title as %s, in any case and with spaces around it", (value, said) => {
@@ -101,7 +101,7 @@ describe("the title", () => {
       "flood  fire_hail",
     ]) {
       expect(words(clean({ titleStatus: written })), written).toEqual([
-        "flood, fire or hail title",
+        "flood, fire, or hail title",
       ]);
     }
     expect(words(clean({ previousUse: "Rental " }))).toEqual(["former rental"]);
