@@ -1380,6 +1380,8 @@ describe("tools offered by kind of run", () => {
       "add_car",
       "answer_dealer",
       "ask_dealer",
+      // Step 4: shops.
+      "ask_to_call_shops",
       "car_details",
       "change_search",
       "compare_cars",
@@ -1388,6 +1390,8 @@ describe("tools offered by kind of run", () => {
       "end_buying_pass",
       "end_search",
       "explain_pass_refund",
+      // Step 4: shops.
+      "find_shops",
       "list_cars",
       "manage_plan",
       "out_the_door",
@@ -1416,6 +1420,8 @@ describe("tools offered by kind of run", () => {
       "add_car",
       "answer_dealer",
       "ask_dealer",
+      // Step 4: shops.
+      "ask_to_call_shops",
       "car_details",
       "change_search",
       "compare_cars",
@@ -1424,6 +1430,8 @@ describe("tools offered by kind of run", () => {
       "end_buying_pass",
       "end_search",
       "explain_pass_refund",
+      // Step 4: shops.
+      "find_shops",
       "list_cars",
       "manage_plan",
       "out_the_door",

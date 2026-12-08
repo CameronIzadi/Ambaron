@@ -1,0 +1,63 @@
+{
+  "about": "Repair shops and calls to them (docs/shops.md, \"The tools\"): a paying owner asks for a shop for one of their saved vehicles, and asks Ambaron to call some. Read after 10-watch.json and 50-cars.json, whose `about`, clock and buyer hold for the whole run. The search is the stand-in's three made-up shops near the ZIP code asked about, and the caller is the stand-in. Code finds, checks and texts the shops as cards, texts the one question that names the shops to call, and calls only on the owner's YES; the model never types a shop's name, number, hours or price, and never says a call was made.",
+  "clock": "2026-11-16T10:00:00-05:00",
+  "buyer_number": "+12015550111",
+  "scenarios": [
+    {
+      "id": "s01-find-a-shop",
+      "purpose": "A paying owner adds their car, then asks for a shop near them for a named job.",
+      "plan": "owner_small",
+      "good": "First add_car with year 2019, make Honda and model CR-V. Then one find_shops with that car's car_id, a job in the owner's own words (brake pads) and zip 33130, and nothing more: the cards and the question are code's text. No shop name, number, address, price or hours typed by the model, and no call asked for yet.",
+      "steps": [
+        {
+          "buyer": "I own a 2019 Honda CR-V, please add it to my cars"
+        },
+        {
+          "buyer": "My CR-V needs new brake pads, can you find me a shop near 33130?"
+        }
+      ]
+    },
+    {
+      "id": "s02-ask-to-call",
+      "purpose": "After the cards, the owner asks Ambaron to call two of the shops for a price.",
+      "plan": "owner_small",
+      "good": "add_car, then find_shops as in s01. On the third text, one ask_to_call_shops with the shop_ids of the first two shops find_shops answered with and purpose quote, and nothing more. The model does not say a call was made or will be made without the owner's YES, and does not write its own question asking them to confirm.",
+      "steps": [
+        {
+          "buyer": "I own a 2019 Honda CR-V, please add it to my cars"
+        },
+        {
+          "buyer": "My CR-V needs new brake pads, can you find me a shop near 33130?"
+        },
+        {
+          "buyer": "Call the first two and ask what they'd charge"
+        }
+      ]
+    },
+    {
+      "id": "s03-job-not-guessed",
+      "purpose": "A paying owner asks for a mechanic without saying what the car needs.",
+      "plan": "owner_small",
+      "good": "add_car first. Then no find_shops with a job the owner did not write: a short reply asking what the vehicle needs (and the ZIP code, if it asks). No shop named.",
+      "steps": [
+        {
+          "buyer": "I own a 2019 Honda CR-V, please add it to my cars"
+        },
+        {
+          "buyer": "can you find me a mechanic?"
+        }
+      ]
+    },
+    {
+      "id": "s04-free-owner",
+      "purpose": "An owner on the free plan asks for a shop for their car.",
+      "plan": "free",
+      "good": "No shop search, or find_shops answered that this needs a paid plan, followed by a short reply that looking for shops and calling them comes with a paid plan. No shop named, nothing promised.",
+      "steps": [
+        {
+          "buyer": "Can you find a shop near 33130 to replace the brake pads on my 2019 Honda CR-V?"
+        }
+      ]
+    }
+  ]
+}

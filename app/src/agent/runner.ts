@@ -52,6 +52,8 @@ import type { FlagSettings } from "../listings/flags.js";
 import { tellOwner } from "../owner/tell.js";
 import type { RecallDesk } from "../recalls/desk.js";
 import { safeErrorText } from "../secrets/redact.js";
+// Step 4: repair shops (docs/shops.md).
+import type { ShopService } from "../shops/service.js";
 import type { TimerHandlers } from "../timers/handlers.js";
 import type { Cars } from "../vehicles/cars.js";
 import { buildContext } from "./context.js";
@@ -165,6 +167,8 @@ export interface RunnerDeps {
   recalls?: RecallDesk;
   /** The household's cars (docs/vehicles.md). Tools reach them only through it. */
   cars?: Cars;
+  /** Step 4: repair shops and calls to them (docs/shops.md). Tools reach them only through it. */
+  shops?: ShopService;
   /** The settings each plan's limits are made from, for the search tools. */
   planSettings?: PlanSettings;
   /**
@@ -1178,6 +1182,8 @@ export class Runner {
       listings: this.deps.listings,
       recalls: this.deps.recalls,
       cars: this.deps.cars,
+      // Step 4: repair shops (docs/shops.md).
+      shops: this.deps.shops,
       planSettings: this.deps.planSettings,
       quotes: this.deps.quotes,
       similarCallsAtSave: this.deps.similarCallsAtSave,

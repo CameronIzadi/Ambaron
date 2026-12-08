@@ -479,6 +479,10 @@ export function profileConfig(profile: Profile, apiKey: string | undefined): Con
     PASS_SALES: "on",
     // A dealer's run's reply goes to the stand-in dealer email adapter (42-dealer-run.json).
     DEALER_EMAIL: "stand-in",
+    // Step 4: shops. The stand-in search and caller, so 55-shops.json reaches find_shops and
+    // ask_to_call_shops; nothing is searched or called.
+    SHOPS: "stand-in",
+    SHOPS_CALLER: "stand-in",
     ...profile.settings,
     ...(apiKey === undefined ? {} : { OPENAI_API_KEY: apiKey }),
   } as NodeJS.ProcessEnv);

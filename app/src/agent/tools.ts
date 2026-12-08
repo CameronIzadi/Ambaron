@@ -41,6 +41,9 @@ import type { RecallDesk } from "../recalls/desk.js";
 import { searchTools } from "../searches/tools.js";
 import { holdsCardNumber, safeErrorText } from "../secrets/redact.js";
 import { secretPlaceholder } from "../secrets/vault.js";
+// Step 4: repair shops and calls to them (docs/shops.md).
+import type { ShopService } from "../shops/service.js";
+import { shopTools } from "../shops/tools.js";
 import type { Cars } from "../vehicles/cars.js";
 import { carTools } from "../vehicles/tools.js";
 import { readArguments } from "./arguments.js";
@@ -123,6 +126,12 @@ export interface ToolContext {
    * run's own scope. Left out, add_car, remove_car and list_cars change and show nothing.
    */
   cars?: Cars | undefined;
+  /**
+   * Step 4: repair shops and calls to them (docs/shops.md): the only way a tool searches for
+   * shops or asks the owner to approve calls. Left out, find_shops and ask_to_call_shops do
+   * nothing.
+   */
+  shops?: ShopService | undefined;
   /**
    * RECALL_LOOKUPS_AT_SAVE: the most recall lookups a save or change of a Plus buyer's search
    * makes for its first cards (docs/recalls.md). Left out, a save makes none.
@@ -1140,6 +1149,9 @@ const ALL_TOOLS: ToolDef<any>[] = [
   ...dealerRunTools(KIT),
   // The cars a household owns (docs/vehicles.md, "The tools").
   ...carTools(KIT),
+  // Step 4: repair shops found for a saved vehicle, and the question that asks to approve calls
+  // to them (docs/shops.md, "The tools").
+  ...shopTools(KIT),
 ];
 
 /**

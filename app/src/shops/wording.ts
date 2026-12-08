@@ -1,0 +1,159 @@
+// Every fixed sentence a customer or a shop's card shows for repair shops and calls to them
+// (docs/shops.md). Plain US English. None has been read by Cameron yet: each is on the wording list
+// of step 4, and nothing here reaches a real phone before he has read it. A vehicle is "your 2019
+// Honda CR-V", never a garage's; an amount is formatted by code (dollars), never taken as words.
+
+import type { ShopCallPurpose, ShopCallRefusal } from "./caller.js";
+import { readableNumber } from "./phone.js";
+
+/** Whole dollars, or dollars and cents when there are cents: $1,240 or $89.50. */
+export function dollars(cents: number): string {
+  const whole = cents % 100 === 0;
+  return `$${(cents / 100).toLocaleString("en-US", {
+    minimumFractionDigits: whole ? 0 : 2,
+    maximumFractionDigits: whole ? 0 : 2,
+  })}`;
+}
+
+/** What each purpose of a call is, said after "to". */
+export const PURPOSE_WORDS: Record<ShopCallPurpose, string> = {
+  quote: "ask for a price",
+  book: "book a time",
+  confirm_open: "check they're open and can take the job",
+};
+
+/** One shop of a question or an answer: its name and its number as a person reads it. */
+function shopLine(shop: { name: string; phone: string }): string {
+  return `${shop.name}, ${readableNumber(shop.phone)}`;
+}
+
+export const SHOP_WORDS = {
+  /** The text that carries the shops' cards: before the cards. */
+  resultsIntro: (count: number, vehicle: string, job: string, zip: string) =>
+    count === 1
+      ? `I found 1 repair shop near ${zip} for your ${vehicle} (${job}).`
+      : `I found ${count} repair shops near ${zip} for your ${vehicle} (${job}).`,
+  /** After the cards: the one question that invites the calls. */
+  resultsClosing:
+    "Want me to call any of them? Tell me which ones, and whether it's to ask for a price or to book a time.",
+  /** Under each card: its place, name and link (the shop's own site, or the page it was found on). */
+  cardText: (place: number, name: string, link: string) => `${place}. ${name}\n${link}`,
+  /** When no shop passed code's checks. */
+  noneFound: (zip: string) =>
+    `I couldn't find a repair shop near ${zip} for that job whose number I could check. You could try a different job description or ZIP code.`,
+  /** When the search itself failed. */
+  searchFailed:
+    "I couldn't search for repair shops just now. Please ask me again in a little while.",
+
+  /** The fixed question that asks the owner to approve calls (docs/shops.md, "The approval"). */
+  callQuestion: (input: {
+    shops: readonly { name: string; phone: string }[];
+    purpose: ShopCallPurpose;
+    vehicle: string;
+    job: string;
+  }) =>
+    [
+      `Reply YES and I'll call ${input.shops.length === 1 ? "this shop" : `these ${input.shops.length} shops`} to ${PURPOSE_WORDS[input.purpose]} for your ${input.vehicle} (${input.job}):`,
+      ...input.shops.map((shop, index) => `${index + 1}. ${shopLine(shop)}`),
+      "I'll say I'm Ambaron, an AI assistant calling for a customer, and share only your vehicle and the job. I won't give your name or number. Calls are made during each shop's open hours. Reply NO to cancel.",
+    ].join("\n"),
+
+  /** The answers to the owner's YES or NO. */
+  yes: (count: number) =>
+    count === 1
+      ? "OK, I'll call the shop during its open hours and text you what it says."
+      : `OK, I'll call the ${count} shops during their open hours and text you what each one says.`,
+  no: "OK, I won't call them.",
+  changed:
+    "Something about those shops changed since I asked, so I haven't called. Ask me again if you'd still like me to.",
+  noWindow: (name: string) =>
+    `${name} isn't open in the next week as far as I can tell, so I won't call it.`,
+  doNotCall: (name: string) =>
+    `${name} has asked not to get calls from Ambaron, so I won't call it.`,
+  capReached:
+    "You've reached the most shop calls for now, so I haven't called. You can ask again later.",
+
+  /** A call the caller refused, by its reason. */
+  refused: (refusal: ShopCallRefusal | "changed", shop: { name: string; phone: string }) => {
+    switch (refusal) {
+      case "do_not_call":
+        return `${shop.name} has asked not to get calls from Ambaron, so I didn't call. You can call them yourself at ${readableNumber(shop.phone)}.`;
+      case "mobile_number":
+        return `${shop.name}'s number is a mobile line, and I don't call those. You can call them yourself at ${readableNumber(shop.phone)}.`;
+      case "outside_window":
+        return `I couldn't call ${shop.name} while it was open, so I didn't call.`;
+      case "cap_reached":
+        return `I've made the most calls I can for now, so I didn't call ${shop.name}.`;
+      case "not_configured":
+        return `Calls to shops aren't available right now, so I didn't call ${shop.name}. You can call them yourself at ${readableNumber(shop.phone)}.`;
+      case "changed":
+        return `Something about ${shop.name} changed since you said yes, so I didn't call.`;
+    }
+  },
+
+  /** What a call came to, by its kind. A summary is the voice engine's notes, quoted and labeled. */
+  quoted: (name: string, amountCents: number | null) =>
+    amountCents === null
+      ? `${name} answered, but didn't give a price for the job.`
+      : `${name} quoted ${dollars(amountCents)} for the job.`,
+  booked: (name: string, when: string) => `${name} booked you in for ${when}.`,
+  /** The voice engine's own summary, set apart as its notes and never as ours. */
+  notes: (summary: string) => `Notes from the call: "${summary}"`,
+  noAnswer: (name: string) => `${name} didn't answer.`,
+  voicemail: (name: string) => `${name}'s line went to voicemail.`,
+  busy: (name: string) => `${name}'s line was busy.`,
+  wrongNumber: (name: string) =>
+    `The number I had for ${name} reached someone else, so I've taken it off my list.`,
+  closed: (name: string) => `${name} said it's closed.`,
+  refusedAi: (name: string, phone: string) =>
+    `${name} didn't want to talk with an AI assistant. You can call them yourself at ${readableNumber(phone)}.`,
+  askedNotToCall: (name: string, phone: string) =>
+    `${name} asked not to get calls from Ambaron, so I won't call them again. You can call them yourself at ${readableNumber(phone)}.`,
+  failed: (name: string) => `My call to ${name} didn't go through.`,
+
+  /** The plain card's words, drawn on the picture (src/shops/card-render.ts). */
+  cardConfirmed: "Number checked on the shop's own site",
+  cardUnconfirmed: "Number not yet checked on the shop's own site",
+  cardMiles: (miles: number | null) =>
+    miles === null
+      ? "Distance not known"
+      : miles === 0
+        ? "In your ZIP code"
+        : `About ${miles} mi away`,
+  cardDefaultHours: (line: string) => `Usual hours (not stated by the shop): ${line}`,
+  cardKind: {
+    independent: "Independent shop",
+    chain: "Chain shop",
+    dealer: "Dealer service",
+    unknown: "Repair shop",
+  },
+} as const;
+
+/** A booked time, as the owner reads it on the shop's clock: "Tue, Dec 9 at 10:30 AM". */
+export function bookedTime(when: Date, timeZone: string): string {
+  const day = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+  }).format(when);
+  const time = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(when);
+  return `${day} at ${time}`;
+}
+
+/**
+ * The voice engine's summary made safe to quote: one line, no control characters, no quote marks
+ * of its own, at most 280 characters. It is outside content: shown only inside SHOP_WORDS.notes.
+ */
+export function quotableSummary(summary: string): string {
+  const text = summary
+    .replace(/[\p{Cc}\p{Cf}]/gu, " ")
+    .replace(/["\u201C\u201D]/g, "'")
+    .replace(/\s+/g, " ")
+    .trim();
+  return text.length > 280 ? `${text.slice(0, 277).trimEnd()}...` : text;
+}

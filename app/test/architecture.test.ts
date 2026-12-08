@@ -156,6 +156,8 @@ describe("boundaries in the code", () => {
       "src/owner/tell.ts", // storing an owner's fault that has no transaction of its own to join, and reading the stored list and the one event a fault names for the command: the run role has no right on the table, and the command knows no customer
       "src/searches/check.ts", // the scheduled check of searches, which finds what is due across customers and writes what only the owner role may
       "src/searches/web.ts", // the search page: a search the customer's own form makes is active at once, which the run role may write only after a texted read-back
+      // Step 4: shops.
+      "src/shops/store.ts", // Ambaron's shared list of repair shops and the day's search caps, which the run role may only read or not reach, and the calls the owner's YES approves, whose state only code may move (docs/shops.md)
       "src/timers/sweep.ts", // finding timers that are due, across customers
     ]);
   });
@@ -302,6 +304,11 @@ describe("boundaries in the code", () => {
     // actually in force are asked of a migrated database in test/db-rights.test.ts and the
     // other tests of the database.
     const shared: string[] = ["dealers", "dealer_suppressions"];
+    // Step 4: Ambaron's own list of repair shops (docs/shops.md), on the same footing as dealers:
+    // a shop, its number, its hours and its "do not call" are facts about the business, the same
+    // for every customer, and a "do not call" must hold across customers. Every write is
+    // owner-role code in src/shops/store.ts.
+    shared.push("shops");
     // The tables behind the website that no run may touch at all. signups is nobody's yet
     // (a name waiting for a first text), so it has no customer_id and no policy to write.
     // Its rule is stricter than the shared table's: row security on, no policy, and no
@@ -341,6 +348,9 @@ describe("boundaries in the code", () => {
       "check_attempts",
       "check_lines_kept",
       "check_demand",
+      // Step 4: the day's record of what shop searches cost (docs/shops.md): no customer and no
+      // shop, only when and how much; only owner-role code in src/shops/store.ts reaches it.
+      "shop_lookups",
     ];
     // deletions (a buyer's deletion, docs/deletion.md) is closed the same way, and is the one
     // closed table that names a customer: its customer_id is a plain uuid with no foreign key,

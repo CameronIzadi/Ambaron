@@ -150,6 +150,13 @@ export const MessagePayload = z.object({
    * `replaced`. A text that fails or cannot be confirmed leaves the search pending.
    */
   readBack: z.object({ search: z.uuid(), replaces: z.uuid().optional() }).optional(),
+  /**
+   * Step 4: the repair shops a search of the customer's found (docs/shops.md, "The cards"), named
+   * by the search alone. At send time the outbox reads the search's shops in the customer's own
+   * scope, draws each one's card and sends it as a picture with its link under it, the body's
+   * words first and the one closing question last. Never set with `cars`.
+   */
+  shopCards: z.object({ searchId: z.uuid() }).optional(),
 });
 export type MessagePayload = z.infer<typeof MessagePayload>;
 
