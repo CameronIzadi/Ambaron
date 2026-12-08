@@ -1,0 +1,96 @@
+// Step 4: owner agent (docs/owner-agent.md, "Loan arithmetic"). The figures are read exactly as the
+// owner wrote them and taken only when they stand in the owner's own words; the payment is the free
+// check's formula, and a refinance is set beside the loan now.
+
+import { describe, expect, it } from "vitest";
+import { monthlyPaymentCents } from "../src/check/payment.js";
+import {
+  amountInWords,
+  amountsIn,
+  isTerm,
+  loanFigures,
+  monthsInWords,
+  rateInWords,
+  readAmount,
+  readRate,
+  refinanceFigures,
+} from "../src/owner-agent/loan.js";
+import { percentWords } from "../src/owner-agent/wording.js";
+
+describe("the loan arithmetic's figures", () => {
+  it("reads amounts and rates exactly as written, and refuses anything else", () => {
+    expect(amountsIn("I owe $18,500.50 and 2k more, 14000 total")).toEqual([
+      1_850_050, 200_000, 1_400_000,
+    ]);
+    expect(readAmount("$18,500")).toBe(1_850_000);
+    expect(readAmount("18.5k")).toBe(1_850_000);
+    for (const bad of ["", "abc", "$0", "18,50", "1e5", "$10,000,000.01", "-500"]) {
+      expect(readAmount(bad), bad).toBeUndefined();
+    }
+    expect(readRate("6.9")).toBe(690);
+    expect(readRate("6.9%")).toBe(690);
+    expect(readRate("6.125")).toBe(612.5);
+    expect(readRate("100")).toBeUndefined();
+    expect(readRate("six")).toBeUndefined();
+    expect(percentWords(690)).toBe("6.9%");
+    expect(percentWords(612.5)).toBe("6.125%");
+  });
+
+  it("takes a figure only when it stands in the owner's own words", () => {
+    const words = ["refinance $14,000 at 9.5% with 3 years left, or 48 months at 6.4"];
+    expect(amountInWords(words, 1_400_000)).toBe(true);
+    expect(amountInWords(words, 1_500_000)).toBe(false);
+    expect(rateInWords(words, 950)).toBe(true);
+    expect(rateInWords(words, 640)).toBe(true);
+    expect(rateInWords(words, 690)).toBe(false);
+    expect(monthsInWords(words, 36)).toBe(true);
+    expect(monthsInWords(words, 48)).toBe(true);
+    expect(monthsInWords(words, 60)).toBe(false);
+    // A rate is not read out of an amount.
+    expect(rateInWords(["$14,000"], 1400)).toBe(false);
+    expect(isTerm(0)).toBe(false);
+    expect(isTerm(84)).toBe(true);
+  });
+
+  it("works the payment by the free check's formula and the totals from it", () => {
+    const loan = loanFigures(1_850_000, 690, 60);
+    expect(loan.paymentCents).toBe(monthlyPaymentCents(1_850_000, 690, 60));
+    expect(loan.totalCents).toBe(loan.paymentCents * 60);
+    expect(loan.interestCents).toBe(loan.totalCents - 1_850_000);
+    expect(loanFigures(1_200_000, 0, 48).paymentCents).toBe(25_000);
+  });
+
+  it("sets a refinance beside the loan now, with the fees' payback and a longer term flagged", () => {
+    const longer = refinanceFigures({
+      balanceCents: 1_400_000,
+      aprBp: 950,
+      months: 36,
+      newAprBp: 640,
+      newMonths: 48,
+      feesCents: 30_000,
+    });
+    expect(longer.monthlyChangeCents).toBeLessThan(0);
+    expect(longer.longer).toBe(true);
+    expect(longer.nextTotalCents).toBe(longer.next.totalCents + 30_000);
+    expect(longer.breakEvenMonths).toBe(Math.ceil(30_000 / -longer.monthlyChangeCents));
+    const higher = refinanceFigures({
+      balanceCents: 1_400_000,
+      aprBp: 500,
+      months: 36,
+      newAprBp: 700,
+      newMonths: 36,
+      feesCents: 10_000,
+    });
+    expect(higher.breakEvenMonths).toBe("never");
+    expect(
+      refinanceFigures({
+        balanceCents: 1_400_000,
+        aprBp: 500,
+        months: 36,
+        newAprBp: 400,
+        newMonths: 36,
+        feesCents: 0,
+      }).breakEvenMonths,
+    ).toBeNull();
+  });
+});

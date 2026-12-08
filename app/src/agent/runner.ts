@@ -50,6 +50,8 @@ import {
 import type { ListingDesk } from "../listings/desk.js";
 import type { FlagSettings } from "../listings/flags.js";
 import { tellOwner } from "../owner/tell.js";
+// Step 4: owner agent.
+import type { OwnerAgentContext } from "../owner-agent/tools.js";
 import type { RecallDesk } from "../recalls/desk.js";
 import { safeErrorText } from "../secrets/redact.js";
 // Step 4: repair shops (docs/shops.md).
@@ -169,6 +171,8 @@ export interface RunnerDeps {
   cars?: Cars;
   /** Step 4: repair shops and calls to them (docs/shops.md). Tools reach them only through it. */
   shops?: ShopService;
+  /** Step 4: owner agent (docs/owner-agent.md): the free check's address for check_estimate. */
+  ownerAgent?: OwnerAgentContext;
   /** The settings each plan's limits are made from, for the search tools. */
   planSettings?: PlanSettings;
   /**
@@ -1184,6 +1188,8 @@ export class Runner {
       cars: this.deps.cars,
       // Step 4: repair shops (docs/shops.md).
       shops: this.deps.shops,
+      // Step 4: owner agent (docs/owner-agent.md).
+      ownerAgent: this.deps.ownerAgent,
       planSettings: this.deps.planSettings,
       quotes: this.deps.quotes,
       similarCallsAtSave: this.deps.similarCallsAtSave,

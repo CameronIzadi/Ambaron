@@ -16,6 +16,8 @@ import { CAR_RULE_LINES } from "../src/agent/rules/cars.js";
 import { DEALER_RUN_RULES } from "../src/agent/rules/dealer-run.js";
 import { DEALER_RULE_LINES } from "../src/agent/rules/dealers.js";
 import { FEATURE_RULE_LINES } from "../src/agent/rules/features.js";
+// Step 4: owner agent.
+import { OWNER_RULE_LINES } from "../src/agent/rules/owner.js";
 import { PASS_RULE_LINES } from "../src/agent/rules/pass.js";
 import { SHIPPING_RULE_LINES } from "../src/agent/rules/shipping.js";
 // Step 4: shops.
@@ -33,7 +35,7 @@ const KINDS = ["customer", "third_party", "system", "alert"] as const;
 
 describe("what the model is sent that does not vary", () => {
   it("has the rules of a buyer's run and of an alert run, word for word", () => {
-    expect(hash(RULES)).toBe("45703881db2602e9d34273960e77112ad3d46c34f5aa0029846af24b8ab2f827");
+    expect(hash(RULES)).toBe("a78d42431e903830ca2e720dd00c4a5c87169c232fa0b18010bf9030cbe26ff1");
     expect(hash(ALERT_RULES)).toBe(
       "3cb0ad9319da555602ae9f15258ff61557cfc2a629df4d862aadad1409b6ae99",
     );
@@ -68,7 +70,7 @@ describe("what the model is sent that does not vary", () => {
       [`${kind}+pay`, toolsFor(kind, { payOnBehalf: true })],
     ]);
     expect(hash(JSON.stringify(offered))).toBe(
-      "900f6751628ef65803d730526454da0e6c1c989322b14e3c5c6de11c42c94429",
+      "ff439be82ffce614565eec04c89fa23d38ca2c6eb062af4b3ecbd31a47a4a255",
     );
   });
 
@@ -124,9 +126,9 @@ describe("the rules as buildContext puts them together", () => {
       systems[trust] = hash(built.system);
     }
     expect(systems).toEqual({
-      customer: "607784c2db8090c4635ef7f3c00d4c915435879dce19fbf2d0d69737cda6e2f7",
-      third_party: "b1462e4f7039670abea6c99c45cc128c3b5bfa7ecbe7e22473398f1033595310",
-      system: "43d8a97bfc04babfb2c64d1ef9b7272bba6e2469ee23269152d5dce7d4f123b6",
+      customer: "8842401c90111dd0a11961f763866932c9f7fba3f7d945349bebb4ededbf9052",
+      third_party: "f2ebe3f43165130e0e49f1afaf73f7998955a325b5df9937ae90a119608c256f",
+      system: "ec337126f7eb2b88f3c31d1ff93daee2dd52ce9094fafd3d20bf85e6eae33664",
       alert: "7e2a650f2d3cffa120e215aaf84c85b9009bcdaabda46505a5ef45cb7bdf0ad1",
     });
   });
@@ -142,6 +144,8 @@ describe("the rule lines each part of phase 1 adds", () => {
       "cars",
       // Step 4: shops.
       "shops",
+      // Step 4: owner agent.
+      "owner",
     ]);
   });
 
@@ -154,6 +158,8 @@ describe("the rule lines each part of phase 1 adds", () => {
       "cars",
       // Step 4: shops.
       "shops",
+      // Step 4: owner agent.
+      "owner",
     ]);
     // The features' fifth buyer line is the one on a stop in words code does not read.
     expect(FEATURE_RULE_LINES.buyer).toHaveLength(5);
@@ -195,11 +201,14 @@ describe("the rule lines each part of phase 1 adds", () => {
         ...CAR_RULE_LINES.buyer,
         // Step 4: shops.
         ...SHOP_RULE_LINES.buyer,
+        // Step 4: owner agent.
+        ...OWNER_RULE_LINES.buyer,
       ].join("\n"),
     );
     expect(
       RULES.endsWith(
-        `\n${CAR_RULE_LINES.buyer[0]}\n${CAR_RULE_LINES.buyer[1]}\n${SHOP_RULE_LINES.buyer[0]}`,
+        // Step 4: owner agent: its lines come after the shops' one.
+        `\n${CAR_RULE_LINES.buyer[0]}\n${CAR_RULE_LINES.buyer[1]}\n${SHOP_RULE_LINES.buyer[0]}\n${OWNER_RULE_LINES.buyer.join("\n")}`,
       ),
     ).toBe(true);
     expect(ALERT_RULES).toBe([BASE_ALERT_RULES, ...FEATURE_RULE_LINES.alert].join("\n"));
@@ -213,6 +222,10 @@ describe("the rule lines each part of phase 1 adds", () => {
     expect(SHOP_RULE_LINES.buyer).toHaveLength(1);
     expect(SHOP_RULE_LINES.alert).toEqual([]);
     expect(SHOP_RULE_LINES.buyer.join(" ")).not.toMatch(/\d|\$/);
+    // Step 4: owner agent. Seven lines, for a buyer run only, with nothing that varies.
+    expect(OWNER_RULE_LINES.buyer).toHaveLength(7);
+    expect(OWNER_RULE_LINES.alert).toEqual([]);
+    expect(OWNER_RULE_LINES.buyer.join(" ")).not.toMatch(/\d|\$/);
   });
 
   it("are the dealers' four lines, word for word: answer about dealers and the plan from the note alone, quotes only through show_quotes, and nothing here writes to a dealer", () => {

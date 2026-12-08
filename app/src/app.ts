@@ -58,6 +58,8 @@ import { type LinqHealthReading, LinqMessaging } from "./channels/linq.js";
 import type { Adapters, PictureSource } from "./channels/types.js";
 import { codeExaminer } from "./check/examine.js";
 import { LinkReader } from "./check/intake.js";
+// Step 4: owner agent.
+import { CHECK_PATH } from "./check/pages.js";
 import type { DocumentReader } from "./check/reader.js";
 import { OpenAIDocumentReader } from "./check/reader-openai.js";
 import { CheckService } from "./check/service.js";
@@ -1169,6 +1171,11 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     cars,
     // Step 4: shops. find_shops and ask_to_call_shops reach the shop list only through this.
     shops,
+    // Step 4: owner agent. The free check's page, which check_estimate texts while it is on.
+    ownerAgent: {
+      checkAddress:
+        config.CHECK === "off" ? undefined : new URL(CHECK_PATH, config.PUBLIC_BASE_URL).toString(),
+    },
     planSettings: config,
     // A dealer's written quotes, stored with code's own check. Only record_quote reaches it, and
     // only a dealer's run is offered that, which nothing starts yet.
