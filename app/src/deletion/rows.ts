@@ -48,6 +48,12 @@ export const DELETION_ORDER: readonly DeletionEntry[] = [
   { table: "searches", found: "customer_id", does: "delete" },
   // The cars the household keeps (docs/vehicles.md), which name nothing but the buyer.
   { table: "household_cars", found: "customer_id", does: "delete" },
+  // Step 4: the customer's searches for repair shops, the questions that asked to approve calls
+  // and the calls (docs/shops.md). Before actions, which the questions and calls point at. The
+  // shared shop list keeps the shops and what calls came to, which names no customer.
+  { table: "shop_calls", found: "customer_id", does: "delete" },
+  { table: "shop_call_asks", found: "customer_id", does: "delete" },
+  { table: "shop_searches", found: "customer_id", does: "delete" },
   { table: "actions", found: "customer_id", does: "delete" },
   { table: "runs", found: "customer_id", does: "delete" },
   { table: "events", found: "customer_id", does: "delete" },

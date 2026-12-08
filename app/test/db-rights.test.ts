@@ -231,6 +231,10 @@ const SCOPED_TABLES = [
   "run_steps",
   "runs",
   "searches",
+  // Step 4: a customer's searches for repair shops, questions and calls (docs/shops.md).
+  "shop_call_asks",
+  "shop_calls",
+  "shop_searches",
   "signin_links",
   "tasks",
   "timers",
@@ -241,7 +245,12 @@ const SCOPED_TABLES = [
  * The shared tables: no customer id, the same for every buyer, each with one policy that lets the
  * run role read every row and nothing else (docs/dealers.md, "The dealer list").
  */
-const SHARED_TABLES = ["dealer_suppressions", "dealers"];
+const SHARED_TABLES = [
+  "dealer_suppressions",
+  "dealers",
+  // Step 4: Ambaron's own list of repair shops (docs/shops.md).
+  "shops",
+];
 
 describe("the run role after the migrations", () => {
   it("is ambaron_app, and the user that migrated is a member of it", async () => {

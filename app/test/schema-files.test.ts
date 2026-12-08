@@ -26,6 +26,7 @@ describe("the files the tables are declared in", () => {
       "live.ts",
       "pass.ts",
       "shipping.ts",
+      "shops.ts",
       "vehicles.ts",
     ]);
   });
