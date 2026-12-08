@@ -41,6 +41,7 @@ import { MAX_ATTEMPTS, STALE_CLAIM_MINUTES } from "../events/router.js";
 import {
   ApprovalGranted,
   BillingChanged,
+  DealerText,
   MessageReceived,
   OutsideReport,
   PassChanged,
@@ -152,6 +153,18 @@ export interface RunnerDeps {
     asks?: Pick<ReplyAsks, "create"> | undefined;
     /** DEALER_DRAFT_MAX_CHARS. Left out, DRAFT_MAX_CHARS_DEFAULT. */
     draftMaxChars?: number | undefined;
+  };
+  /**
+   * What a dealer's text does (docs/reaching.md, "A dealer's text"): code stores it in its thread,
+   * reads it for a stop and answers in fixed words, with no model asked. Left out, a dealer's text
+   * changes nothing.
+   */
+  dealerTexts?: {
+    handle(input: {
+      scope: Scope;
+      eventId: string;
+      event: DealerText;
+    }): Promise<{ replied: boolean }>;
   };
   approvals: Approvals;
   /**
@@ -1097,6 +1110,21 @@ export class Runner {
           await dealer.news.settle(scope.customerId);
         }
         return summary;
+      }
+      case "dealer.text": {
+        // No model here: code stores the text in its thread once, keeps a stop for every buyer and
+        // answers in fixed words (docs/reaching.md).
+        const text = DealerText.parse(payload);
+        if (!this.deps.dealerTexts) {
+          console.warn("reaching: a dealer's text came in with nothing wired to handle it");
+          return { status: "done", steps: 0, toolsUsed: [], replied: false };
+        }
+        const handled = await this.deps.dealerTexts.handle({
+          scope,
+          eventId: event.id,
+          event: text,
+        });
+        return { status: "done", steps: 0, toolsUsed: [], replied: handled.replied };
       }
       default:
         throw new Error(`no handler for event type ${String(payload.type)}`);

@@ -24,6 +24,7 @@ import {
 import { systemRun } from "../db/scope.js";
 import { comparedAddress } from "../dealers/threads.js";
 import { standingOf } from "../deletion/closing.js";
+import { isTextStop, lineOwner, recordTextStop } from "../reaching/lines.js";
 import { redactInbound } from "../secrets/redact.js";
 import type { EventQueue } from "../workflows/queue.js";
 import { ExternalEvent, type InboundEvent } from "./types.js";
@@ -162,6 +163,9 @@ const TRUST: Record<InboundEvent["type"], Trust> = {
   "dealer.message": "dealer",
   // A payment provider's word about a Buying Pass. Like a change of plan, it asks no model.
   "pass.changed": "system",
+  // A dealer's text to one of our numbers (docs/reaching.md): code stores it and answers in
+  // fixed words, and no model is asked.
+  "dealer.text": "system",
 };
 
 /**
@@ -176,6 +180,8 @@ export const NOT_TAKEN_IN: ReadonlySet<InboundEvent["type"]> = new Set<InboundEv
 export const NOT_TAKEN_IN_REASON = "this kind of event is not taken in yet";
 /** What the router answers for a dealer's email to an address that is no thread's. */
 export const NO_THREAD_REASON = "no thread has this address";
+/** What the router answers for a text to our number from a number no line of ours paired it with. */
+export const NO_LINE_REASON = "no line pairs these numbers";
 /**
  * What the router answers for an event about a customer who does not exist or whose account is
  * closing (docs/deletion.md): the same words for both, and nothing of it is stored.
@@ -271,6 +277,23 @@ export class Router {
         }
         // The buyer is known here, from the thread, before the event is inserted: the buyer's
         // arrival lock is taken on it below, as for a text, in this same transaction.
+      }
+      // A dealer's text likewise, from the line its two numbers name (docs/reaching.md). A stop
+      // from a number no line knows is still kept, for every buyer, and nothing else of it.
+      if (input.type === "dealer.text") {
+        texter = await lineOwner(tx, input.to, input.from);
+        if (texter === undefined) {
+          if (isTextStop(input)) {
+            await recordTextStop(tx, {
+              phone: input.from,
+              sourceRef: `${input.source}:${input.externalId}`,
+            });
+          }
+          console.info(
+            "router: a text to our number from a number no line pairs it with was not kept",
+          );
+          return { status: "dropped", reason: NO_LINE_REASON };
+        }
       }
       // Cleaned before anything is written, so the stored event never holds these.
       // A dealer's email may hold a forwarded sign-up code: it is removed from its subject and
@@ -856,6 +879,10 @@ export class Router {
     if (event.type === "outside.report") {
       return { ...event, summary: redactInbound(storable(event.summary)) };
     }
+    if (event.type === "dealer.text") {
+      // The reader made the words fit to store and capped them (src/reaching/telnyx-inbound.ts).
+      return { ...event, text: redactInbound(storable(event.text)) };
+    }
     if (event.type === "dealer.message") {
       // The reader made the words fit to store and capped them (src/dealers/ses-inbound.ts).
       return {
@@ -874,6 +901,9 @@ export class Router {
         return undefined;
       case "dealer.message":
         // Settled by threadOwner before the event was stored, from the address it was sent to.
+        return undefined;
+      case "dealer.text":
+        // Settled by lineOwner before the event was stored, from the numbers it went between.
         return undefined;
       case "pass.changed":
       case "outside.report":
@@ -904,6 +934,9 @@ function claimedCustomer(event: InboundEvent): string | undefined {
     case "dealer.message":
       // Known from the thread its address names (threadOwner), never from the event: the
       // arrival lock is taken on that buyer, as on a texter.
+      return undefined;
+    case "dealer.text":
+      // Known from the line its numbers name (lineOwner), never from the event.
       return undefined;
     case "pass.changed":
     case "outside.report":
