@@ -541,6 +541,28 @@ describe("the email at send time", () => {
   });
 });
 
+describe("in housekeeping", () => {
+  it("runs the passes with the app's own desks and channels: a saved vehicle's first lookup is told once", async () => {
+    const h = harness(database, {
+      settings: { BUYER_MAIL: "stand-in", ALERT_MAIL_POSTAL_ADDRESS: POSTAL },
+    });
+    const { customerId, email } = await webCustomer(h.ambaron.db);
+    const carId = await savedCar(h, customerId, { model: "Pilot", modelYear: 2017 });
+    h.ambaron.fakeRecalls?.setAnswer({ year: 2017, make: "HONDA", model: "Pilot" }, [
+      record("17V123000", "05/12/2019"),
+    ]);
+    await h.ambaron.housekeeping();
+    const [watch] = await systemRun(h.ambaron.db, (tx) =>
+      tx.select().from(vehicleWatch).where(eq(vehicleWatch.carId, carId)),
+    );
+    expect(watch).toMatchObject({ recallsMatched: true, recallsListed: 1 });
+    expect(mailTo(h, email)).toHaveLength(1);
+    // A second pass tells nothing again.
+    await h.ambaron.housekeeping();
+    expect(mailTo(h, email)).toHaveLength(1);
+  });
+});
+
 describe("the dates", () => {
   it("counts days on the owner's clock", async () => {
     const { todayOn, daysBetween, stepFor } = await import("../src/owner-alerts/days.js");

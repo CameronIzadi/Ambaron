@@ -127,7 +127,7 @@ import { SesOwnerMail } from "./owner/ses-mail.js";
 import { tellOwnerNow } from "./owner/tell.js";
 // Step 4: owner alerts: recalls, renewals and prices of the vehicles owners saved.
 import { readVehicleStopToken } from "./owner-alerts/mail.js";
-import { stopVehicleMail } from "./owner-alerts/owner.js";
+import { OwnerAlerts, stopVehicleMail } from "./owner-alerts/owner.js";
 import { accountVehicleAlerts } from "./owner-alerts/web.js";
 // End of step 4: owner alerts.
 import { RecallDesk } from "./recalls/desk.js";
@@ -1182,6 +1182,34 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
         baseUrl: config.PUBLIC_BASE_URL,
       })
     : undefined;
+  // Step 4: owner alerts (docs/owner-alerts.md): the recall, renewal and price alerts of the
+  // vehicles owners saved, by email on every plan and to a member by text, code alone. A failure
+  // is logged in fixed words and leaves the rest of housekeeping to go on: every message is
+  // recorded once under its key, and a lookup that failed wrote nothing, so the next pass does
+  // what this one could not.
+  const ownerAlerts = new OwnerAlerts({
+    db,
+    clock,
+    outbox,
+    channelOf,
+    recalls,
+    listings,
+    settings: config,
+    timers: timerSettings,
+    pacing: pacingSettings,
+    onProgress: beat,
+  });
+  const ownerAlertsStep = async (): Promise<void> => {
+    try {
+      await ownerAlerts.pass();
+    } catch (error) {
+      const kind = error instanceof Error ? error.constructor.name : typeof error;
+      console.error(
+        `vehicle alerts: the pass failed, and the next housekeeping runs it again (${/^\w{1,60}$/.test(kind) ? kind : "Error"})`,
+      );
+    }
+  };
+  // End of step 4: owner alerts.
   // A failure is logged in fixed words and leaves the rest of housekeeping to go on: each email is
   // recorded once under its key, so the next pass does what this one could not.
   const mailStep = async (what: string, run: () => Promise<number>): Promise<number> => {
@@ -1258,6 +1286,10 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
         mailHousekeeping.creditReminders(),
       ).finally(beat);
     }
+    // Step 4: owner alerts: after the checks and the emails above, so a customer's day's cap
+    // already counts what they were sent today.
+    await ownerAlertsStep().finally(beat);
+    // End of step 4: owner alerts.
     // Old sign-ups, links and ended sessions are removed. Nothing waits on this.
     await account.sweep().finally(beat);
     // And the Buying Pass's waitlist rows from the website that have been kept long enough
