@@ -9,6 +9,8 @@ import type { Tx } from "../db/client.js";
 import { lockCustomer } from "../db/queries.js";
 import { type DeletionStep, deletions } from "../db/schema/live.js";
 import { actions, approvals, customerIdentities, customers, events } from "../db/schema.js";
+// Step 4: a repair job whose money is not settled holds the door (docs/repair-job.md).
+import { hasOpenJob } from "../repair-jobs/open.js";
 import type { Vault } from "../secrets/vault.js";
 import { CLOSING_NOT_RUN, CLOSING_NOT_SENT } from "./closing.js";
 
@@ -50,7 +52,7 @@ export async function hasPassRows(tx: Tx, customerId: string): Promise<boolean> 
 
 export type DoorAnswer =
   | { kind: "closed"; deletionId: string; step: DeletionStep }
-  | { kind: "refused" }
+  | { kind: "refused"; reason: "has_pass_rows" | "has_repair_job" }
   | { kind: "not_found" };
 
 /**
@@ -89,7 +91,11 @@ export async function closeDoor(
     }
   }
   if (await hasPassRows(tx, customerId)) {
-    return { kind: "refused" };
+    return { kind: "refused", reason: "has_pass_rows" };
+  }
+  // Step 4: the refund a running or ended repair job owes is recorded only on its rows.
+  if (await hasOpenJob(tx, customerId)) {
+    return { kind: "refused", reason: "has_repair_job" };
   }
   await tx.update(customers).set({ closingAt: now }).where(eq(customers.id, customerId));
   const [phone] = await tx
