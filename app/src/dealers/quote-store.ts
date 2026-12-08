@@ -309,6 +309,182 @@ function storedLines(printed: readonly QuoteLine[]): { lines: QuoteLine[]; signA
   return { lines, signAssumed };
 }
 
+/** How the car of a reading is found: from a VIN in the source's words, or the thread's own car. */
+export type CarOfReading =
+  /** An email's: a whole VIN in its words that one unexpired stored car has (matchCar). */
+  | { kind: "match"; vinHint: string | null }
+  /**
+   * A Desk row's (src/dealers/desk-store.ts): the thread's own stored car, which the dealership's
+   * typed VIN was checked against before the row was written; matched while it has not run out.
+   */
+  | { kind: "thread"; listingId: string };
+
+/** One reading of a source, as code stores it, whoever found the source. */
+export interface Reading {
+  customerId: string;
+  threadId: string;
+  /** The stored inbound row the reading rests on: an email, or a row typed on the Desk page. */
+  email: { id: string; seq: number; text: string };
+  /** The attachment's reference on the stored row; null for the row's own words. */
+  attachmentRef: string | null;
+  /** The lines as printed or typed, in the dealer's order, each amount already read into cents. */
+  printed: readonly QuoteLine[];
+  statedTotalCents: number | null;
+  car: CarOfReading;
+}
+
+/** What one reading came to: stored, the same as before, or not the better established. */
+export type ReadingAnswer = Extract<
+  RecordAnswer,
+  { status: "recorded" | "replaced" | "already_recorded" | "different_reading" }
+>;
+
+/**
+ * Stores one reading of a source, as the owner, in the transaction it is given, which holds the
+ * buyer's lock and has already held the source to its thread and to the dealership: the email
+ * path (QuoteStore.record) and the Desk's (DeskStore.submit) both come here, so a quote is written
+ * by one function whichever way it came. It cleans the labels, takes an unsigned credit as one,
+ * finds the amounts in the source's own words, works out checkQuote's answer and the facts, keeps a
+ * second reading of one source only when it is the better established, and finds the car.
+ */
+export async function storeReading(
+  tx: Tx,
+  deps: { clock: Clock; toleranceCents: number },
+  input: Reading,
+): Promise<ReadingAnswer> {
+  const { customerId, email, attachmentRef } = input;
+  const { lines, signAssumed } = storedLines(input.printed);
+  const total = input.statedTotalCents;
+  const source = and(
+    eq(dealerQuotes.customerId, customerId),
+    eq(dealerQuotes.emailId, email.id),
+    attachmentRef === null
+      ? isNull(dealerQuotes.attachmentRef)
+      : eq(dealerQuotes.attachmentRef, attachmentRef),
+  );
+  const earlier = await loadQuotes(tx, source);
+  const same = earlier.find((quote) => sameReading(quote, total, lines));
+  if (same) {
+    return { status: "already_recorded", quote: same };
+  }
+
+  // What code establishes about the source: every amount found printed in its own words, as
+  // printed (before an unsigned credit is taken as one).
+  const printed = amountsIn(email.text);
+  const allFound =
+    input.printed.every((line) => printed.has(line.cents)) &&
+    (total === null || printed.has(total));
+  const sourceCheck =
+    attachmentRef === null && allFound ? ("amounts_in_text" as const) : ("not_checked" as const);
+
+  const recordedAt = deps.clock.now();
+  const quote: WrittenQuote = {
+    lines,
+    statedTotalCents: total,
+    source:
+      attachmentRef === null
+        ? { kind: "email_text", emailRef: email.id }
+        : { kind: "attachment", emailRef: email.id, attachmentRef },
+  };
+  const check: QuoteCheck = checkQuote(quote);
+
+  let supersedesId: string | null = null;
+  const first = earlier.find((row) => row.supersedesId === null);
+  if (first) {
+    // A source is read at most twice, and the second reading stands only when it is the better
+    // established: its amounts were found in the source and the first's were not, or the first
+    // did not pass checkQuote and it does.
+    const replaced = earlier.some((row) => row.supersedesId === first.id);
+    const passesNow = check.itemised && check.sums && total !== null;
+    const better =
+      (sourceCheck === "amounts_in_text" && first.sourceCheck !== "amounts_in_text") ||
+      (!passes(first) && passesNow);
+    if (replaced || !better) {
+      return { status: "different_reading", quote: earlier.at(-1) ?? first };
+    }
+    supersedesId = first.id;
+  }
+
+  const { listingId, car } =
+    input.car.kind === "match"
+      ? await matchCar(tx, customerId, email.text, input.car.vinHint, recordedAt)
+      : await threadCar(tx, customerId, input.car.listingId, recordedAt);
+  const listing = listingId === null ? null : await listingFacts(tx, customerId, listingId);
+  const facts = quoteFacts({
+    lines,
+    check,
+    listing,
+    asOf: recordedAt,
+    toleranceCents: deps.toleranceCents,
+    signAssumed,
+  });
+  const [row] = await tx
+    .insert(dealerQuotes)
+    .values({
+      customerId,
+      threadId: input.threadId,
+      listingId: listing === null ? null : listingId,
+      emailId: email.id,
+      attachmentRef,
+      supersedesId,
+      sourceCheck,
+      statedTotalCents: total,
+      itemised: check.itemised,
+      sums: check.sums,
+      differenceCents: check.differenceCents,
+      problems: [...check.problems],
+      flags: [...facts.flags],
+      expectedTaxLowCents: facts.tax.judged ? facts.tax.expectedLowCents : null,
+      expectedTaxHighCents: facts.tax.judged ? facts.tax.expectedHighCents : null,
+      taxReason: facts.tax.judged ? null : facts.tax.reason,
+      lineCount: lines.length,
+      recordedAt,
+    })
+    .returning();
+  if (!row) {
+    throw new Error("a quote was not stored");
+  }
+  if (lines.length > 0) {
+    await tx.insert(dealerQuoteLines).values(
+      lines.map((line, position) => ({
+        customerId,
+        quoteId: row.id,
+        position,
+        kind: line.kind,
+        label: line.label,
+        cents: line.cents,
+      })),
+    );
+  }
+  return {
+    status: supersedesId === null ? "recorded" : "replaced",
+    quote: storedQuote(row, email.seq, lines),
+    facts,
+    car,
+  };
+}
+
+/** The thread's own stored car, while it has not run out: the car of a Desk row's reading. */
+async function threadCar(
+  tx: Tx,
+  customerId: string,
+  listingId: string,
+  now: Date,
+): Promise<{ listingId: string | null; car: CarMatch }> {
+  const [car] = await tx
+    .select({ id: listings.id })
+    .from(listings)
+    .where(
+      and(
+        eq(listings.id, listingId),
+        eq(listings.customerId, customerId),
+        gt(listings.expiresAt, now),
+      ),
+    )
+    .limit(1);
+  return car ? { listingId: car.id, car: "matched" } : { listingId: null, car: "no_stored_car" };
+}
+
 /** Stores written quotes, as the owner role, with the check and the facts code works out. */
 export class QuoteStore implements QuoteRecorder {
   constructor(private readonly deps: { db: Db; clock: Clock; toleranceCents: number }) {}
@@ -371,121 +547,16 @@ export class QuoteStore implements QuoteRecorder {
         }
         attachmentRef = listed.ref;
       }
-
-      const { lines, signAssumed } = storedLines(input.lines);
-      const total = input.statedTotalCents;
-      const source = and(
-        eq(dealerQuotes.customerId, customerId),
-        eq(dealerQuotes.emailId, email.id),
-        attachmentRef === null
-          ? isNull(dealerQuotes.attachmentRef)
-          : eq(dealerQuotes.attachmentRef, attachmentRef),
-      );
-      const earlier = await loadQuotes(tx, source);
-      const same = earlier.find((quote) => sameReading(quote, total, lines));
-      if (same) {
-        return { status: "already_recorded", quote: same };
-      }
-
-      // What code establishes about the source: every amount found printed in the email's own
-      // words, as printed (before an unsigned credit is taken as one).
-      const printed = amountsIn(email.text);
-      const allFound =
-        input.lines.every((line) => printed.has(line.cents)) &&
-        (total === null || printed.has(total));
-      const sourceCheck =
-        attachmentRef === null && allFound
-          ? ("amounts_in_text" as const)
-          : ("not_checked" as const);
-
-      const recordedAt = this.deps.clock.now();
-      const quote: WrittenQuote = {
-        lines,
-        statedTotalCents: total,
-        source:
-          attachmentRef === null
-            ? { kind: "email_text", emailRef: email.id }
-            : { kind: "attachment", emailRef: email.id, attachmentRef },
-      };
-      const check: QuoteCheck = checkQuote(quote);
-
-      let supersedesId: string | null = null;
-      const first = earlier.find((row) => row.supersedesId === null);
-      if (first) {
-        // A source is read at most twice, and the second reading stands only when it is the
-        // better established: its amounts were found in the email and the first's were not, or
-        // the first did not pass checkQuote and it does.
-        const replaced = earlier.some((row) => row.supersedesId === first.id);
-        const passesNow = check.itemised && check.sums && total !== null;
-        const better =
-          (sourceCheck === "amounts_in_text" && first.sourceCheck !== "amounts_in_text") ||
-          (!passes(first) && passesNow);
-        if (replaced || !better) {
-          return { status: "different_reading", quote: earlier.at(-1) ?? first };
-        }
-        supersedesId = first.id;
-      }
-
-      const { listingId, car } = await matchCar(
-        tx,
+      // Everything after the source is held to the thread and the dealership is the Desk's too.
+      return storeReading(tx, this.deps, {
         customerId,
-        email.text,
-        input.vinHint,
-        recordedAt,
-      );
-      const listing = listingId === null ? null : await listingFacts(tx, customerId, listingId);
-      const facts = quoteFacts({
-        lines,
-        check,
-        listing,
-        asOf: recordedAt,
-        toleranceCents: this.deps.toleranceCents,
-        signAssumed,
+        threadId: own.threadId,
+        email,
+        attachmentRef,
+        printed: input.lines,
+        statedTotalCents: input.statedTotalCents,
+        car: { kind: "match", vinHint: input.vinHint },
       });
-      const [row] = await tx
-        .insert(dealerQuotes)
-        .values({
-          customerId,
-          threadId: own.threadId,
-          listingId: listing === null ? null : listingId,
-          emailId: email.id,
-          attachmentRef,
-          supersedesId,
-          sourceCheck,
-          statedTotalCents: total,
-          itemised: check.itemised,
-          sums: check.sums,
-          differenceCents: check.differenceCents,
-          problems: [...check.problems],
-          flags: [...facts.flags],
-          expectedTaxLowCents: facts.tax.judged ? facts.tax.expectedLowCents : null,
-          expectedTaxHighCents: facts.tax.judged ? facts.tax.expectedHighCents : null,
-          taxReason: facts.tax.judged ? null : facts.tax.reason,
-          lineCount: lines.length,
-          recordedAt,
-        })
-        .returning();
-      if (!row) {
-        throw new Error("a quote was not stored");
-      }
-      if (lines.length > 0) {
-        await tx.insert(dealerQuoteLines).values(
-          lines.map((line, position) => ({
-            customerId,
-            quoteId: row.id,
-            position,
-            kind: line.kind,
-            label: line.label,
-            cents: line.cents,
-          })),
-        );
-      }
-      return {
-        status: supersedesId === null ? "recorded" : "replaced",
-        quote: storedQuote(row, email.seq, lines),
-        facts,
-        car,
-      };
     });
   }
 }
