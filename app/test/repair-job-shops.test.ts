@@ -12,9 +12,14 @@ import type { Database } from "../src/db/client.js";
 import { repairJobOutcomes, repairJobs } from "../src/db/schema/repair.js";
 import { shopCalls } from "../src/db/schema/shops.js";
 import { systemRun } from "../src/db/scope.js";
-import type { RepairJobs } from "../src/repair-jobs/service.js";
 import { callJob } from "../src/repair-jobs/facts.js";
-import { jobWords, placeWords, REPAIR_JOB_ORIGIN } from "../src/repair-jobs/shops-work.js";
+import type { RepairJobs } from "../src/repair-jobs/service.js";
+import {
+  jobWords,
+  placeWords,
+  REPAIR_JOB_ORIGIN,
+  repairJobShopHook,
+} from "../src/repair-jobs/shops-work.js";
 import { SHOP_JOB_MAX_CHARS } from "../src/voice/shop-caller.js";
 import { freshDatabase, type Harness, harness } from "./helpers.js";
 import { paidState } from "./pass-helpers.js";
@@ -185,6 +190,52 @@ describe("approving a repair job's calls", () => {
     const calls = await callsOf(h, jobId);
     expect(calls.length).toBeGreaterThan(0);
     expect(calls.every((call) => call.job === whole)).toBe(true);
+  });
+
+  it("settles only from the hook that finds every outcome copied, when two last outcomes race", async () => {
+    const h = joined();
+    const { customerId, jobId } = await paidJob(h);
+    expect(await jobsOf(h).approve(customerId, jobId)).toBe("approved");
+    const results = h.ambaron.shopResults;
+    if (!results) {
+      throw new Error("the shops' results should be on");
+    }
+    const [first, second, third] = await callsOf(h, jobId);
+    if (!first || !second || !third) {
+      throw new Error("three calls");
+    }
+    await results.record(first.id, { kind: "no_answer", transcriptId: null });
+    // The second call's quote is committed on the shops side, and its hook has not run yet.
+    const quote = {
+      kind: "quoted" as const,
+      amountCents: 30_000,
+      summary: "Front pads and labor, $300.",
+      transcriptId: "t-2",
+    };
+    await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .update(shopCalls)
+        .set({
+          state: "done",
+          outcomeKind: "quoted",
+          outcome: quote as unknown as Record<string, unknown>,
+          outcomeAt: h.clock.now(),
+        })
+        .where(eq(shopCalls.id, second.id)),
+    );
+    // The third call's outcome and hook: every call is final, but the quote is not copied yet.
+    await results.record(third.id, { kind: "voicemail", transcriptId: null });
+    expect((await jobRow(h, jobId)).status).toBe("working");
+    // The second call's hook copies the quote, and it is the one that settles.
+    const hook = repairJobShopHook({ shops: () => h.ambaron.shops, jobs: () => jobsOf(h) });
+    const stored = (await callsOf(h, jobId)).find((call) => call.id === second.id);
+    if (!stored) {
+      throw new Error("the second call");
+    }
+    await hook.outcome(stored, quote);
+    const ended = await jobRow(h, jobId);
+    expect([ended.status, ended.endReason]).toEqual(["ended", "saving_found"]);
+    expect(ended.bestQuoteCents).toBe(30_000);
   });
 
   it("ends the job with no saving when the caller refuses every call", async () => {

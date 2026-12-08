@@ -160,9 +160,12 @@ export function repairJobShopHook(deps: {
 }
 
 /**
- * Tells the job its calls are done once every call stored for it is refused or has its outcome.
- * A call the caller threw on stays "placing" for good (docs/shops.md), so such a job ends when its
- * days run out instead.
+ * Tells the job its calls are done once every call stored for it is refused or has its outcome,
+ * and every call that has its outcome has it copied to the job's own record. A call's outcome is
+ * committed before its hook copies it, so two last outcomes can see each other's call done: only
+ * the hook that finds every copy made settles, and the job is never settled without a quote that
+ * came in. A call the caller threw on stays "placing" for good (docs/shops.md), so such a job ends
+ * when its days run out instead.
  */
 async function callsDoneIfFinal(
   shops: ShopService,
@@ -173,7 +176,11 @@ async function callsDoneIfFinal(
     return;
   }
   const calls = await shops.store.callsOfOrigin(REPAIR_JOB_ORIGIN, jobId);
-  if (calls.every((call) => FINAL_STATES.has(call.state))) {
+  if (!calls.every((call) => FINAL_STATES.has(call.state))) {
+    return;
+  }
+  const copied = new Set((await jobs.outcomes(jobId)).map((outcome) => outcome.callId));
+  if (calls.every((call) => call.state === "refused" || copied.has(call.callId))) {
     await jobs.callsDone(jobId);
   }
 }
