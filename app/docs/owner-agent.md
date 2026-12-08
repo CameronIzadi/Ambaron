@@ -100,6 +100,7 @@ All are offered only at trust `customer`, carry label `cars`, take a `strictObje
 - Vehicles saved at the same instant (the tests' harness adds them so) are ordered by id for the default, which is arbitrary; real use saves them at different times.
 - The time a booking names is checked only as the owner's own words, never as a date; a shop may book another time, which its outcome reports.
 - The tally trusts the price the owner said they were quoted elsewhere: code checks that the figure is in their message, not that the quote existed.
+- A saving is counted at the booking and is not taken back when the owner cancels or the shop charges more, since nothing tells Ambaron what was paid. So the words tie each saving to its fact, the price the owner was first quoted ("In 2026, I've saved you $150.50 on 1 repair:", each line ending "less than you were first quoted"), and never say what the owner paid.
 - `show_shop_quotes` reads only the last answered shop search; calls for an earlier one are not shown.
 - The run role may insert and delete its own `covered_cars` rows, so a run could write the choice if a tool were ever added; the 30-day wait is code's, under the lock, not the database's.
 - Between `dc59181` and `9e04362` the shared tests (`tool-args`, `model-text`) do not pass, because the first changes `ask_to_call_shops`'s arguments and the second updates the lists.

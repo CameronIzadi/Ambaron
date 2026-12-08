@@ -205,7 +205,7 @@ describe("the year's savings on the Vehicles view", () => {
     expect(html).toContain(SAVINGS_VIEW_WORDS.name);
     expect(html).toContain(escapeHtml(SAVINGS_VIEW_WORDS.line(15_050, 1)));
     expect(SAVINGS_VIEW_WORDS.line(15_050, 1)).toBe(
-      "$150.50 on 1 repair booked through Ambaron, against prices you were quoted elsewhere.",
+      "$150.50 saved on 1 repair booked through Ambaron, compared with the prices you were first quoted.",
     );
   });
 });

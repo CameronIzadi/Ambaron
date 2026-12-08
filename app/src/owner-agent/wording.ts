@@ -152,7 +152,7 @@ export const OWNER_AGENT_WORDS = {
 
   /** savings_tally: what Ambaron saved the owner this calendar year. */
   savingsHead: (year: number, totalCents: number, count: number) =>
-    `In ${year}, Ambaron has saved you ${dollars(totalCents)} on ${plural(count, "repair", "repairs")}:`,
+    `In ${year}, I've saved you ${dollars(totalCents)} on ${plural(count, "repair", "repairs")}:`,
   savingsLine: (input: {
     job: string;
     vehicle: string;
@@ -161,7 +161,7 @@ export const OWNER_AGENT_WORDS = {
     paidCents: number;
     savedCents: number;
   }) =>
-    `For ${input.job} on your ${input.vehicle}: ${dollars(input.baselineCents)} quoted elsewhere, ${dollars(input.paidCents)} at ${input.shop}, ${dollars(input.savedCents)} saved.`,
+    `For ${input.job} on your ${input.vehicle}: ${dollars(input.baselineCents)} quoted elsewhere, ${dollars(input.paidCents)} at ${input.shop}, ${dollars(input.savedCents)} less than you were first quoted.`,
   savingsNone: (year: number) =>
     `No savings counted yet in ${year}. I count one when a shop I call quotes less than a price you were given elsewhere, and you book that shop through me.`,
   savingsHow:
@@ -172,5 +172,5 @@ export const OWNER_AGENT_WORDS = {
 export const SAVINGS_VIEW_WORDS = {
   name: "Savings this year",
   line: (totalCents: number, count: number) =>
-    `${dollars(totalCents)} on ${plural(count, "repair", "repairs")} booked through Ambaron, against prices you were quoted elsewhere.`,
+    `${dollars(totalCents)} saved on ${plural(count, "repair", "repairs")} booked through Ambaron, compared with the prices you were first quoted.`,
 } as const;
