@@ -483,6 +483,9 @@ export function profileConfig(profile: Profile, apiKey: string | undefined): Con
     // ask_to_call_shops; nothing is searched or called.
     SHOPS: "stand-in",
     SHOPS_CALLER: "stand-in",
+    // Step 4: owner agent. The check's stand-in, so 56-owner-agent.json reaches
+    // check_estimate's link; nothing is read or checked.
+    CHECK: "stand-in",
     ...profile.settings,
     ...(apiKey === undefined ? {} : { OPENAI_API_KEY: apiKey }),
   } as NodeJS.ProcessEnv);
