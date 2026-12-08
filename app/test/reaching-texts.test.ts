@@ -386,7 +386,14 @@ describe("a dealer's text", () => {
     const { handled } = await texted(w, "Call me, I have a better one on the lot");
     expect(handled.replied).toBe(true);
     expect(w.provider.sent).toHaveLength(2);
-    expect(w.provider.sent[1]?.text).toContain("itemized out-the-door price in writing");
+    // Word for word, with the thread's address written in: it thanks the dealer and asks for the
+    // price, and never says the dealer's words will reach the buyer, who is told only that they texted.
+    const [thread] = await systemRun(w.h.ambaron.db, (tx) =>
+      tx.select().from(dealerThreads).where(eq(dealerThreads.id, w.threadId)),
+    );
+    expect(w.provider.sent[1]?.text).toBe(
+      `Thanks for the reply. Please send the itemized out-the-door price in writing by email to ${thread?.ourAddress}.`,
+    );
     const stored = await systemRun(w.h.ambaron.db, (tx) =>
       tx
         .select()

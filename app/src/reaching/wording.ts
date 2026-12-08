@@ -38,12 +38,13 @@ export function firstDealerText(input: { car: TextCar; zip: string; deskLink: bo
 
 /**
  * Code's one answer to a dealer's text, at most DEALER_TEXTS_PER_THREAD_PER_DAY a day in a thread:
- * a dealer's text is passed on to the buyer, and a quote is asked for in writing.
+ * a quote is asked for in writing. It promises nothing about the dealer's words, which the buyer
+ * is never shown: the buyer hears only that the dealer texted (dealerTextedNews).
  */
 export function dealerTextAnswer(input: { deskLink: boolean }): string {
   return input.deskLink
-    ? `Thanks, I'll pass this on to the buyer. Please send the itemized out-the-door price in writing here: ${TEXT_DESK_MARKER} or by email to ${TEXT_ADDRESS_MARKER}.`
-    : `Thanks, I'll pass this on to the buyer. Please send the itemized out-the-door price in writing by email to ${TEXT_ADDRESS_MARKER}.`;
+    ? `Thanks for the reply. Please send the itemized out-the-door price in writing here: ${TEXT_DESK_MARKER} or by email to ${TEXT_ADDRESS_MARKER}.`
+    : `Thanks for the reply. Please send the itemized out-the-door price in writing by email to ${TEXT_ADDRESS_MARKER}.`;
 }
 
 /** Code's answer to a dealer's HELP. */
