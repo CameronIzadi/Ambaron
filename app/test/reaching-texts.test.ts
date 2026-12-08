@@ -417,3 +417,24 @@ describe("a dealer's text", () => {
     );
   });
 });
+
+describe("housekeeping's release of idle lines", () => {
+  it("lets go of a line once its thread has closed, so the number serves another buyer", async () => {
+    const w = await world();
+    await propose(w);
+    await answer(w, true);
+    await systemRun(w.h.ambaron.db, (tx) =>
+      tx
+        .update(dealerThreads)
+        .set({ status: "closed", closedAt: new Date() })
+        .where(eq(dealerThreads.id, w.threadId)),
+    );
+    expect(await w.desk.releaseIdle()).toBeGreaterThanOrEqual(1);
+    const [line] = await systemRun(w.h.ambaron.db, (tx) =>
+      tx.select().from(dealerTextLines).where(eq(dealerTextLines.threadId, w.threadId)),
+    );
+    // The pass is still live, so the thread was closed on its own.
+    expect(line?.releaseReason).toBe("thread_closed");
+    expect(await w.desk.releaseIdle()).toBe(0);
+  });
+});

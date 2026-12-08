@@ -125,6 +125,15 @@ import type { OwnerMail } from "./owner/mail.js";
 import { sendOwnerFaults } from "./owner/send.js";
 import { SesOwnerMail } from "./owner/ses-mail.js";
 import { tellOwnerNow } from "./owner/tell.js";
+import { ReachAsks } from "./reaching/asks.js";
+import type { DealerTextDoor } from "./reaching/door.js";
+import { StandInDealerTexts } from "./reaching/fake.js";
+import { FirstTexts } from "./reaching/first-text.js";
+import type { DealerTextProvider } from "./reaching/provider.js";
+import { reachAskGate } from "./reaching/reach-ask-gate.js";
+import { TelnyxDealerTexts } from "./reaching/telnyx.js";
+import { TelnyxDeliveries } from "./reaching/telnyx-inbound.js";
+import { DealerTextDesk } from "./reaching/texts.js";
 import { RecallDesk } from "./recalls/desk.js";
 import { FakeRecalls } from "./recalls/fake.js";
 import { NhtsaRecalls } from "./recalls/nhtsa.js";
@@ -392,6 +401,8 @@ export interface Ambaron {
   fakes: { messaging: FakeMessaging } | undefined;
   /** The dealer channel's stand-in, when DEALER_EMAIL is "stand-in". Never in production. */
   fakeDealerEmail: FakeDealerEmail | undefined;
+  /** The stand-in for texts to dealers, when DEALER_TEXT is "stand-in". Never in production. */
+  fakeDealerTexts: StandInDealerTexts | undefined;
   /** The owner's alerts' stand-in, when OWNER_ALERTS is "stand-in". Never in production. */
   fakeOwnerMail: FakeOwnerMail | undefined;
   /** Sign-in mail's stand-in, when BUYER_MAIL is "stand-in". Never in production. */
@@ -725,6 +736,24 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     throw new SettingsError("production needs BUYER_MAIL to be ses");
   }
   const buyerMail = config.BUYER_MAIL === "ses" ? buyerSesFrom(config, overrides) : fakeBuyerMail;
+  // Texts to dealers (docs/reaching.md): off unless DEALER_TEXT names a provider. The desk is made
+  // after the outbox, which sends through it, hence the door that forwards to it.
+  const fakeDealerTexts =
+    !overrides.adapters && config.DEALER_TEXT === "stand-in" ? new StandInDealerTexts() : undefined;
+  const dealerTextProvider: DealerTextProvider | undefined =
+    config.DEALER_TEXT === "telnyx" &&
+    config.TELNYX_API_KEY !== undefined &&
+    config.TELNYX_MESSAGING_PROFILE_ID !== undefined
+      ? new TelnyxDealerTexts({
+          apiKey: config.TELNYX_API_KEY,
+          messagingProfileId: config.TELNYX_MESSAGING_PROFILE_ID,
+        })
+      : fakeDealerTexts;
+  let dealerTextDesk: DealerTextDesk | undefined;
+  const dealerTextDoor: DealerTextDoor | undefined = dealerTextProvider && {
+    hold: (tx, input) => (dealerTextDesk as DealerTextDesk).hold(tx, input),
+    send: (text) => (dealerTextDesk as DealerTextDesk).send(text),
+  };
   const outbox = new Outbox({
     onProgress: beat,
     db,
@@ -743,6 +772,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     // The dealer channel asks the Buying Pass this when an email to a dealer is claimed for
     // sending: yes only while the buyer's pass is live, read on the database's clock.
     dealerOutreach,
+    // A text to a dealer is asked again and sent only through this door (docs/reaching.md).
+    dealerTexts: dealerTextDoor,
     // A Buying Pass's refund is sent by reading the pass's own payment (docs/pass.md).
     refunds: new PassRefunder({
       db,
@@ -955,6 +986,39 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
           emailsPerDay: config.DEALER_EMAILS_PER_THREAD_PER_DAY,
           approvalHours: config.PASS_REPLY_APPROVAL_HOURS,
         });
+  // Texts to dealers (docs/reaching.md): the desk that sends and answers them, the buyer's YES to a
+  // first text, and the tool that offers one. All absent while DEALER_TEXT is off.
+  dealerTextDesk = dealerTextProvider
+    ? new DealerTextDesk({
+        db,
+        clock,
+        outbox,
+        provider: dealerTextProvider,
+        outreach: dealerOutreach,
+        settings: {
+          textsPerThreadPerDay: config.DEALER_TEXTS_PER_THREAD_PER_DAY,
+          deskLink: config.DESK_LINK === "on",
+        },
+      })
+    : undefined;
+  // Telnyx's signed webhooks. The stand-in has none: tests hand the desk events through the router.
+  const dealerTextReader =
+    dealerTextDesk && config.DEALER_TEXT === "telnyx" && config.TELNYX_PUBLIC_KEY !== undefined
+      ? new TelnyxDeliveries(config.TELNYX_PUBLIC_KEY)
+      : undefined;
+  const reachAsks = dealerTextDesk
+    ? new ReachAsks({
+        db,
+        clock,
+        outbox,
+        texts: dealerTextDesk,
+        approvalHours: config.REACH_APPROVAL_HOURS,
+      })
+    : undefined;
+  const firstTexts =
+    dealerTextDesk && reachAsks
+      ? new FirstTexts({ db, outbox, texts: dealerTextDesk, asks: reachAsks })
+      : undefined;
   const passes = new Passes({
     onProgress: beat,
     db,
@@ -1016,6 +1080,9 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     // after the pass's end gate, so its question is answered first when it is the text before, and
     // before the allowance, so a buyer past their month's messages can still answer.
     ...(replyAsks ? [replyAskGate({ ...gateDeps, asks: replyAsks })] : []),
+    // The buyer's YES or NO to a first text to a dealer, shown word for word (docs/reaching.md):
+    // beside the reply asks, since only one question of either kind waits at a time.
+    ...(reachAsks ? [reachAskGate({ ...gateDeps, asks: reachAsks })] : []),
     // The whole-message plan commands ("manage plan", "cancel my subscription" and the rest):
     // before the members gate, so a buyer whose subscription the provider stopped retrying, who is
     // stored as Free and so no member, can still reach the page that changes the card or cancels.
@@ -1109,6 +1176,9 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     recalls,
     // The household's cars: add_car, remove_car and list_cars reach them only through this.
     cars,
+    // A dealer's text, stored and answered in code's fixed words, and the first text's tool.
+    dealerTexts: dealerTextDesk,
+    reaching: { firstTexts },
     planSettings: config,
     // A dealer's written quotes, stored with code's own check. Only record_quote reaches it, and
     // only a dealer's run is offered that, which nothing starts yet.
@@ -1329,6 +1399,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   };
   const dealerListPass = async () => {
     try {
+      // Our numbers lent to threads that have since closed go back to the pool (docs/reaching.md).
+      await dealerTextDesk?.releaseIdle();
       if (dealerAdapter) {
         await sendDealerConfirmations(db, {
           adapter: dealerAdapter,
@@ -1680,6 +1752,17 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
             onOutcome: (outcome) => applyDeliveryReport(db, dealerAdapter.name, outcome),
           }
         : undefined,
+    // Telnyx's reports of texts to and from dealers (docs/reaching.md).
+    reaching: {
+      texts:
+        dealerTextDesk && dealerTextReader
+          ? {
+              inbound: dealerTextReader,
+              onStatus: (input) => (dealerTextDesk as DealerTextDesk).markDelivery(input),
+            }
+          : undefined,
+      now: () => clock.now(),
+    },
     now: () => clock.now(),
     siteSettings: config,
     // Unhealthy from the moment a stop begins, so the host sends this instance nothing more.
@@ -1738,6 +1821,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     pool,
     fakes,
     fakeDealerEmail,
+    fakeDealerTexts,
     fakeOwnerMail,
     fakeBuyerMail,
     channelOf,

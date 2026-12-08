@@ -106,7 +106,9 @@ export async function releaseIdleLines(tx: Tx, now: Date): Promise<number> {
   const closed = await tx.execute(sql`
     update dealer_text_lines l
        set released_at = ${now.toISOString()}::timestamptz,
-           release_reason = case when t.close_reason = 'pass_ended' then 'pass_ended' else 'thread_closed' end
+           release_reason = case
+             when exists (select 1 from passes p where p.id = t.pass_id and p.status <> 'live')
+             then 'pass_ended' else 'thread_closed' end
       from dealer_threads t
      where t.id = l.thread_id and l.released_at is null and t.status <> 'open'`);
   const retired = await tx.execute(sql`

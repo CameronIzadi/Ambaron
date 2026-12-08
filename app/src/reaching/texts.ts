@@ -39,7 +39,7 @@ import { isSuppressed } from "../dealers/reach.js";
 import type { DealerText } from "../events/types.js";
 import type { ClaimedDealerText, DealerTextDoor } from "./door.js";
 import { isTextStop, recordTextStop } from "./lines.js";
-import { releaseLinesTo } from "./numbers.js";
+import { releaseIdleLines, releaseLinesTo } from "./numbers.js";
 import { DealerTextPayload } from "./payloads.js";
 import { type DealerTextProvider, DealerTextStopped } from "./provider.js";
 import {
@@ -491,6 +491,14 @@ export class DealerTextDesk implements DealerTextDoor {
    * The provider's final word on a text we sent: stored once on the text, never changed after. A
    * report for a text no row names (one that is not ours, or arrived before its mark) changes nothing.
    */
+  /**
+   * Housekeeping's step: lets go of every line whose thread has closed or whose number was
+   * retired, so that number can serve the same dealership for another buyer. The count released.
+   */
+  async releaseIdle(): Promise<number> {
+    return systemRun(this.deps.db, (tx) => releaseIdleLines(tx, this.deps.clock.now()));
+  }
+
   async markDelivery(input: {
     providerRef: string;
     delivery: "delivered" | "failed";
