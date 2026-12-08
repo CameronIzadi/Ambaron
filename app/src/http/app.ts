@@ -32,6 +32,8 @@ import { registerDevViewer } from "./dev-viewer.js";
 import type { HealthCheck } from "./health.js";
 import { type MailPagesDeps, registerMailPages } from "./mail-pages.js";
 import { type PassWaitlistHttpDeps, registerPassWaitlist } from "./pass-waitlist.js";
+// Step 4: the repair job's pages (docs/repair-job.md).
+import { type RepairJobHttpDeps, registerRepairJobs } from "./repair-jobs.js";
 import { registerSite, type SiteHttpDeps } from "./site.js";
 import { registerWaitlist, type WaitlistHttpDeps } from "./waitlist.js";
 
@@ -69,6 +71,13 @@ export interface HttpDeps {
          * webhook"). Left out, every checkout goes the way a plan's does.
          */
         passFor?: ((prompt: PassPrompt) => Promise<PassChanged | undefined>) | undefined;
+        /**
+         * Step 4: a delivery about a checkout or a payment a stored repair job names, found from
+         * the checkout's or the payment's id alone, prompts an ask of the provider about that job
+         * (docs/repair-job.md, "The payment"). True when a job names it. Left out, such a delivery
+         * goes on as any other.
+         */
+        repairJobFor?: ((prompt: PassPrompt) => Promise<boolean>) | undefined;
         /**
          * What a delivery about a card set-up is handed to (docs/billing.md, "The webhook"): the
          * buyer its provider customer is bound to, found without marking an ask owed, and the
@@ -130,6 +139,8 @@ export interface HttpDeps {
   mailPages?: MailPagesDeps | undefined;
   /** The free check's pages (docs/check.md). Present only while CHECK is set. */
   check?: CheckHttpDeps | undefined;
+  /** Step 4: the repair job's offer and page (docs/repair-job.md). Present only while REPAIR_JOB is set. */
+  repairJobs?: RepairJobHttpDeps | undefined;
   /** The app's clock. Defaults to the system's. */
   now?: (() => Date) | undefined;
   /** The settings the pricing and policy pages state. Left out, they state the defaults. */
@@ -474,6 +485,15 @@ export function createHttpApp(deps: HttpDeps): Hono {
             return c.json({ status: result.status === "dropped" ? "ignored" : "received" });
           }
         }
+        // Step 4: a checkout or a payment a stored repair job names is the job's alone, and only
+        // prompts an ask of the provider: nothing in the delivery is applied.
+        if (stripe.repairJobFor) {
+          const jobPrompt = readPassPrompt(payload);
+          if (jobPrompt && (await stripe.repairJobFor(jobPrompt))) {
+            console.info("stripe: repair job asked");
+            return c.json({ status: "received" });
+          }
+        }
         // A card set-up that succeeded: the backstop for a browser that closed after Stripe took
         // the card and before the card page's form came back. Applied by code at once, with no
         // event for the router and no run: what it is comes from asking Stripe, never from here.
@@ -711,6 +731,10 @@ export function createHttpApp(deps: HttpDeps): Hono {
     }
     if (deps.check) {
       registerCheck(app, deps.check);
+    }
+    // Step 4: the repair job's pages.
+    if (deps.repairJobs) {
+      registerRepairJobs(app, deps.repairJobs);
     }
   }
   if (deps.waitlist) {

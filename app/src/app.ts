@@ -129,6 +129,11 @@ import { RecallDesk } from "./recalls/desk.js";
 import { FakeRecalls } from "./recalls/fake.js";
 import { NhtsaRecalls } from "./recalls/nhtsa.js";
 import type { RecallProvider } from "./recalls/types.js";
+// Step 4: the repair job (docs/repair-job.md).
+import { RepairJobRefunder } from "./repair-jobs/refunds.js";
+import { RepairJobs } from "./repair-jobs/service.js";
+import { JOB_WORDS } from "./repair-jobs/wording.js";
+import { type RepairJobWork, StandInRepairJobWork } from "./repair-jobs/work.js";
 import { type CheckPass, type PaceClock, RequestPace, SearchCheck } from "./searches/check.js";
 import { registerSearchCommands } from "./searches/commands.js";
 import { WebSearches } from "./searches/web.js";
@@ -254,6 +259,11 @@ export interface Overrides {
    * visitor sees it. A connected line's own number comes first, and src/server.ts passes none.
    */
   lineNumber?: string;
+  /**
+   * Step 4: the shops side of a repair job (src/repair-jobs/work.ts), in place of the stand-in.
+   * The lead joins it to the shop-call port at the merge; until then REPAIR_JOB=on needs it.
+   */
+  repairJobWork?: RepairJobWork;
 }
 
 /** How often the background work runs. Left out, the pool's POLL_EVERY_MS and HOUSEKEEPING_EVERY_MS. */
@@ -444,6 +454,11 @@ export interface Ambaron {
   recordChatHealth: (reading: LinqHealthReading) => Promise<ChatHealthRecorded>;
   /** The check of buyers' searches, by itself. For tests. */
   searchCheck: SearchCheck;
+  /**
+   * Step 4: the repair job (docs/repair-job.md), undefined while REPAIR_JOB is off. The shops side
+   * reports through recordJobOutcome and callsDone.
+   */
+  repairJobs: RepairJobs | undefined;
   /**
    * Starts the background work, when the app was built with `background`: the pool's poll and
    * housekeeping, a pass of each at once and then on their schedules. A second call does
@@ -640,6 +655,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       // The owner plan's four prices, or none (checkPlanSettings in src/config.ts).
       planPrices: planPricesFrom(config),
       pricePass: config.STRIPE_PRICE_PASS,
+      // Step 4: the repair job's one price (docs/repair-job.md).
+      priceRepairJob: config.STRIPE_PRICE_REPAIR_JOB,
       returnUrl: config.PUBLIC_BASE_URL,
       ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
     });
@@ -750,6 +767,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       payments,
       marginMinutes: config.PASS_REFUND_REPLAY_MARGIN_MINUTES,
     }),
+    // Step 4: a repair job's refund, read from the job's own payment (docs/repair-job.md).
+    repairJobRefunds: new RepairJobRefunder({ db, clock, payments }),
     // Waits on counsel: off unless set, and nothing turns it on (docs/pass.md, rule 14).
     moneyNoticesAfterStop: config.PASS_NOTICES_AFTER_STOP === "on",
     // Pacing holds a notice about money as it holds dealers' news: the one function decides both.
@@ -869,6 +888,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     flags: config,
   });
 
+  // Step 4: the repair job, built once billing is (below). Undefined while REPAIR_JOB is off.
+  let repairJobs: RepairJobs | undefined;
   const billing = new Billing({
     db,
     outbox,
@@ -1201,6 +1222,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     channelOf,
     ...(overrides.checkPace ? { pace: new RequestPace(overrides.checkPace) } : {}),
   });
+  repairJobs = repairJobsFrom({ config, overrides, db, clock, outbox, payments, billing });
   const housekeeping = async () => {
     // News from dealers' runs that waited for the morning, the cap or a pass of its own: sent
     // first, oldest first, so the sweeps below see its texts. Never to a buyer who said STOP.
@@ -1285,6 +1307,17 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     // wait on the provider for its ten seconds, so nothing above waits on them. A text it
     // writes and cannot send now is sent by the outbox's sweep of the next pass.
     // The Buying Pass's checkouts are asked about in the same step and by the same rules.
+    // Step 4: and the repair jobs' asks, the shops side asked and the jobs to end.
+    if (repairJobs) {
+      await repairJobs
+        .housekeeping()
+        .catch(() =>
+          console.error(
+            "repair job: housekeeping's step failed, and the next housekeeping runs it again",
+          ),
+        )
+        .finally(beat);
+    }
     return {
       ...done,
       deletions: deleting,
@@ -1602,6 +1635,10 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
             provider: payments.name,
             buyerFor: (change: ProviderChange) => billing.buyerFor(change),
             passFor: (prompt: PassPrompt) => passes.passFor(prompt),
+            // Step 4: a delivery about a repair job's checkout or payment.
+            repairJobFor: repairJobs
+              ? (prompt: PassPrompt) => (repairJobs as RepairJobs).prompt(prompt)
+              : undefined,
             cardSetups: {
               buyerOf: (providerCustomerId: string) =>
                 billing.buyerOfProviderCustomer(providerCustomerId),
@@ -1628,6 +1665,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
         check: (customerId: string) => deletions.check(customerId),
         deleteBuyer: (customerId: string) => deletions.deleteBuyer(customerId),
         refusedText: PASS_REFUSAL_TEXT,
+        // Step 4: a buyer refused for a repair job's unsettled money (docs/repair-job.md).
+        repairJobRefusedText: JOB_WORDS.deleteRefused,
       },
       baseUrl: config.PUBLIC_BASE_URL,
       // The number the buyer texts is shown only when a real line is connected.
@@ -1664,7 +1703,21 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     // The Buying Pass's waitlist from the website (docs/pass-waitlist.md).
     passWaitlist: { db, now: () => clock.now(), settings: config, vault },
     // The free check (docs/check.md): served only while CHECK is set.
-    check: checkHttpFrom(config, overrides, db, vault, () => clock.now()),
+    check: withRepairJobOffer(
+      checkHttpFrom(config, overrides, db, vault, () => clock.now()),
+      repairJobs,
+    ),
+    // Step 4: the repair job's pages, served only while REPAIR_JOB is set.
+    repairJobs: repairJobs
+      ? {
+          db,
+          now: () => clock.now(),
+          baseUrl: config.PUBLIC_BASE_URL,
+          account,
+          jobs: repairJobs,
+          priceCents: config.REPAIR_JOB_PRICE_CENTS,
+        }
+      : undefined,
     dealerPages: dealerInvitePage,
     mailPages,
     onDeliveryFailed: (providerRef) => outbox.markUndelivered("linq", providerRef),
@@ -1747,6 +1800,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     passSending,
     recordChatHealth: chatHealthFromWebhook,
     searchCheck,
+    // Step 4: the repair job, and its seam for the shops side (recordJobOutcome, callsDone).
+    repairJobs,
     start,
     stop,
     stopping: () => stopped !== undefined,
@@ -1969,4 +2024,49 @@ function checkHttpFrom(
     },
     keepDays: config.CHECK_KEEP_DAYS,
   };
+}
+
+// Step 4: the repair job (docs/repair-job.md).
+
+/**
+ * The repair job's service, or undefined while REPAIR_JOB is off. The shops side is the
+ * override's, else the stand-in with REPAIR_JOB=stand-in (which loadConfig refuses in
+ * production); REPAIR_JOB=on needs the real shops side, which the lead joins at the merge.
+ */
+function repairJobsFrom(input: {
+  config: Config;
+  overrides: Overrides;
+  db: Database["db"];
+  clock: Clock;
+  outbox: Outbox;
+  payments: PaymentsAdapter | undefined;
+  billing: Billing;
+}): RepairJobs | undefined {
+  const { config } = input;
+  if (config.REPAIR_JOB === "off") {
+    return undefined;
+  }
+  const work =
+    input.overrides.repairJobWork ??
+    (config.REPAIR_JOB === "stand-in" ? new StandInRepairJobWork() : undefined);
+  if (!work) {
+    throw new SettingsError("REPAIR_JOB=on needs the shops side, which is not connected");
+  }
+  return new RepairJobs({
+    db: input.db,
+    clock: input.clock,
+    outbox: input.outbox,
+    payments: input.payments,
+    billing: input.billing,
+    work,
+    settings: config,
+  });
+}
+
+/** The free check's routes, told to lead a repair estimate to the job's offer while it is on. */
+function withRepairJobOffer(
+  check: CheckHttpDeps | undefined,
+  repairJobs: RepairJobs | undefined,
+): CheckHttpDeps | undefined {
+  return check && repairJobs ? { ...check, repairJobOffer: true } : check;
 }

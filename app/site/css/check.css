@@ -974,3 +974,71 @@ a.kt-card__fig:hover .kt-card__flabel {
 .kt-res__foot--eg {
   justify-items: center;
 }
+
+/* --- Step 4: the repair job's offer and page (src/repair-jobs/pages.ts) --- */
+.kt-job__price {
+  display: grid;
+  gap: 6px;
+  padding: 20px 24px;
+  border-radius: 16px;
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.kt-job__amount {
+  font-size: 28px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.kt-job__facts {
+  display: grid;
+  gap: 8px;
+}
+.kt-job__vehicle {
+  font-weight: 600;
+  color: var(--ink);
+}
+.kt-job__lines {
+  padding-left: 20px;
+  display: grid;
+  gap: 4px;
+}
+.kt-job__form {
+  display: grid;
+  gap: 20px;
+  max-width: 520px;
+}
+.kt-job__note {
+  font-size: 16px;
+  color: var(--ink-2);
+}
+.kt-job__notice {
+  font-weight: 600;
+  color: var(--ink);
+}
+.kt-job__buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.kt-job__shops {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  border-top: 1px solid var(--line);
+}
+.kt-job__shops li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 16px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+}
+.kt-job__shop {
+  font-weight: 600;
+  color: var(--ink);
+}
+.kt-job__place,
+.kt-job__said {
+  color: var(--ink-2);
+}
