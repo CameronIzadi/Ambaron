@@ -1254,6 +1254,8 @@ export class ShopStore {
     outcome: ShopCallOutcome,
   ): Promise<
     | { kind: "unknown_call" }
+    | { kind: "not_placed" }
+    | { kind: "not_a_booking" }
     | { kind: "recorded" | "already"; call: CallRow; text: ActionRow | undefined }
   > {
     return systemRun(this.deps.db, async (tx) => {
@@ -1271,6 +1273,14 @@ export class ShopStore {
           ? await actionById(tx, call.customerId, call.toldActionId)
           : undefined;
         return { kind: "already" as const, call, text: told };
+      }
+      // Only a call handed to the caller can have an outcome, and only a call to book can be
+      // booked: anything else is a bad or forged report, and is never told or counted.
+      if (call.state !== "placing" && call.state !== "placed") {
+        return { kind: "not_placed" as const };
+      }
+      if (outcome.kind === "booked" && call.purpose !== "book") {
+        return { kind: "not_a_booking" as const };
       }
       const now = this.deps.clock.now();
       await tx

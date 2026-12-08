@@ -35,6 +35,7 @@ afterAll(async () => {
 const FIND = "find a shop for brake pads near 33130";
 const CALL_TWO = "call the first two for a price";
 const CHAT = "when do they open";
+const BOOK = "book the first one for tuesday morning";
 
 /** What the scripted model is told to pass, filled in by each test as rows are made. */
 interface Picks {
@@ -53,6 +54,16 @@ function shopHarness(picks: Picks, settings: Record<string, string> = {}): Harne
       [CALL_TWO]: (_request, outputs) =>
         outputs.length === 0
           ? [call("ask_to_call_shops", { shop_ids: picks.shopIds.slice(0, 2), purpose: "quote" })]
+          : undefined,
+      [BOOK]: (_request, outputs) =>
+        outputs.length === 0
+          ? [
+              call("ask_to_call_shops", {
+                shop_ids: picks.shopIds.slice(0, 1),
+                purpose: "book",
+                when: "tuesday morning",
+              }),
+            ]
           : undefined,
       [CHAT]: (_request, outputs) =>
         outputs.length === 0
@@ -207,10 +218,13 @@ describe("a YES that does not directly follow the question", () => {
 });
 
 describe("a call's outcome", () => {
-  async function placedCalls() {
+  async function placedCalls(ask: string = CALL_TWO) {
     const picks: Picks = { carId: "", shopIds: [] };
     const h = shopHarness(picks);
-    const owner = await foundAndAsked(h, picks);
+    const owner = await ownerWithCar(h, picks);
+    await h.text(owner.phone, FIND);
+    picks.shopIds = await shownShops(h, owner.customerId);
+    await h.text(owner.phone, ask);
     await h.text(owner.phone, "YES");
     const calls = await callsOf(h, owner.customerId);
     const results = h.ambaron.shopResults;
@@ -258,8 +272,35 @@ describe("a call's outcome", () => {
     ).rejects.toBeInstanceOf(ShopCallReportRefused);
   });
 
-  it("tells a booked time on the shop's clock", async () => {
+  it("refuses a booking for a call made for a price, and an outcome for a call never placed", async () => {
     const { h, owner, calls, results } = await placedCalls();
+    const sent = h.messaging.bodies(owner.phone).length;
+    await expect(
+      results.record(calls[0]?.id ?? "", {
+        kind: "booked",
+        when: "2026-11-17T15:30:00.000Z",
+        summary: "Tuesday",
+        transcriptId: "t-9",
+      }),
+    ).rejects.toBeInstanceOf(ShopCallReportRefused);
+    // A call still approved was never handed to the caller.
+    await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .update(shopCalls)
+        .set({ state: "approved" })
+        .where(eq(shopCalls.id, calls[1]?.id ?? "")),
+    );
+    await expect(
+      results.record(calls[1]?.id ?? "", { kind: "busy", transcriptId: null }),
+    ).rejects.toBeInstanceOf(ShopCallReportRefused);
+    expect(h.messaging.bodies(owner.phone).length).toBe(sent);
+    const stored = await callsOf(h, owner.customerId);
+    expect(stored.map((one) => one.outcomeKind)).toEqual([null, null]);
+  });
+
+  it("tells a booked time on the shop's clock", async () => {
+    const { h, owner, calls, results } = await placedCalls(BOOK);
+    expect(calls.map((one) => one.purpose)).toEqual(["book"]);
     const when = "2026-11-17T15:30:00.000Z";
     await results.record(calls[0]?.id ?? "", {
       kind: "booked",

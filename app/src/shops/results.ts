@@ -44,7 +44,10 @@ export const ShopCallOutcomeShape: z.ZodType<ShopCallOutcome> = z.union([
   z.strictObject({ kind: z.literal("failed"), cause: z.string().min(1).max(200) }),
 ]);
 
-/** Thrown for a report this part cannot take: an unknown call, or an outcome of the wrong shape. */
+/**
+ * Thrown for a report this part cannot take: an unknown call, an outcome of the wrong shape, an
+ * outcome for a call never handed to the caller, or a booking for a call not made to book.
+ */
 export class ShopCallReportRefused extends Error {}
 
 export class ShopCallResultsService implements ShopCallResults {
@@ -61,6 +64,12 @@ export class ShopCallResultsService implements ShopCallResults {
     const recorded = await this.service.store.recordOutcome(callId, checked.data);
     if (recorded.kind === "unknown_call") {
       throw new ShopCallReportRefused("a call's outcome names no call of ours");
+    }
+    if (recorded.kind === "not_placed") {
+      throw new ShopCallReportRefused("a call's outcome is for a call never handed to the caller");
+    }
+    if (recorded.kind === "not_a_booking") {
+      throw new ShopCallReportRefused("a booking was reported for a call not made to book");
     }
     // Sent now, or found sent: dispatch of a text already sent sends nothing.
     await this.service.tell(recorded.call, recorded.text);
