@@ -21,6 +21,7 @@ import type { Scope } from "../db/scope.js";
 import { searchesForModel } from "../searches/store.js";
 import { carForModel, recentlyShownCars, searchForModel } from "../searches/view.js";
 import { redactInbound } from "../secrets/redact.js";
+import { lastShopSearchForModel } from "../shops/note.js";
 import { SHOP_WORDS } from "../shops/wording.js";
 import { type DealerRunInput, dealerRunContext } from "./dealer-context.js";
 import type { ModelMessage } from "./model.js";
@@ -318,7 +319,11 @@ export async function buildContext(
         : undefined;
     // What the buyer has (the stored plan, a live grant and the pass), read in this scope.
     const standing = customer ? await readStanding(tx, customer.id) : undefined;
+    // The owner's latest shop cards, for a run of their own: the next text may name shops to call.
+    const shopSearch =
+      trust === "customer" && customer ? await lastShopSearchForModel(tx, customer.id) : undefined;
     return {
+      shopSearch,
       pass,
       standing,
       searchRows,
@@ -356,6 +361,8 @@ export async function buildContext(
     // Cars a text has shown the buyer in the last two weeks. A listings provider's facts,
     // cleaned by code before they were stored.
     cars_shown_recently: state.cars.map(carForModel),
+    // The owner's latest shop cards, by place, so that shops can be named for a call by shop_id.
+    ...(state.shopSearch ? { last_shop_search: state.shopSearch } : {}),
     waiting_for_buyer_approval: state.waiting.map((row) => row.summary.title),
     texts_to_buyer_that_did_not_go_through: state.undelivered.map((row) =>
       typeof row.payload.body === "string" ? withoutCallNotes(row.payload.body) : "",

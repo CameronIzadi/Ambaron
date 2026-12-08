@@ -7,9 +7,12 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { buildContext } from "../src/agent/context.js";
+import { stateNoteOf } from "../src/agent/model.js";
 import { executeTool, type ToolContext } from "../src/agent/tools.js";
 import { loadConfig } from "../src/config.js";
 import { idempotencyKey } from "../src/core/ids.js";
+import { ensureCustomerConversation } from "../src/db/queries.js";
 import { shopCalls } from "../src/db/schema/shops.js";
 import { householdCars } from "../src/db/schema/vehicles.js";
 import { systemRun } from "../src/db/scope.js";
@@ -234,5 +237,54 @@ describe("another part's calls", () => {
         job: "brake pads",
       }),
     ).rejects.toThrow(/origin of its own/);
+  });
+});
+
+describe("the note of the owner's next run", () => {
+  it("lists the latest cards' shops by place, id and name, with no number or link, in their own runs only", async () => {
+    const harnessed = harness(database, { settings: { SHOPS: "stand-in" } });
+    const shops = service(harnessed);
+    const owner = await ownerRun(harnessed, ["brake pads"], shops);
+    owner.ctx.conversationId = await owner.ctx.scope.run((tx) =>
+      ensureCustomerConversation(tx, owner.customerId),
+    );
+    const noteOf = async (trust: "customer" | "third_party") =>
+      stateNoteOf(
+        await buildContext(owner.ctx.scope, {
+          trust,
+          clock: harnessed.clock,
+          conversationId: owner.ctx.conversationId,
+        }),
+      );
+    expect(await noteOf("customer")).not.toContain("last_shop_search");
+    const found = await shops.findShops({
+      customerId: owner.customerId,
+      searchKey: idempotencyKey("test.search", randomUUID()),
+      carId: owner.carId,
+      vehicle: { modelYear: 2019, make: "Honda", model: "CR-V", trim: null },
+      job: "brake pads",
+      zip: "33130",
+    });
+    if (found.kind !== "found" || found.shown.length < 2) {
+      throw new Error(`the search did not find two shops: ${found.kind}`);
+    }
+    const note = await noteOf("customer");
+    const known = JSON.parse(
+      note.slice(note.indexOf("{", note.indexOf("What you know, as JSON:"))),
+    );
+    expect(known.last_shop_search).toEqual({
+      job: "brake pads",
+      shops: found.shown.map((shop) => ({
+        shop_id: shop.shopId,
+        place: shop.place,
+        name: shop.name,
+      })),
+    });
+    for (const shop of found.shown) {
+      expect(note).not.toContain(shop.link);
+    }
+    expect(note).not.toMatch(/\+1\d{10}/);
+    // A report from outside is not where shops are called from.
+    expect(await noteOf("third_party")).not.toContain("last_shop_search");
   });
 });

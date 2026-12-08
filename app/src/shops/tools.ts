@@ -269,7 +269,9 @@ export function shopTools(kit: ToolKit): ToolDef<any>[] {
         .array(z.uuid())
         .min(1)
         .max(5)
-        .describe("The shops to call, by shop_id from find_shops, in the owner's order."),
+        .describe(
+          "The shops to call, by shop_id from find_shops or from last_shop_search in the note, in the owner's order.",
+        ),
       purpose: z
         .enum(["quote", "book", "confirm_open"])
         .describe(
