@@ -677,7 +677,7 @@ Each named from stored rows (Coral Springs Honda and the 2023 Honda CR-V EX-L he
   - payment: "Coral Springs Honda asked how you plan to pay for the 2023 Honda CR-V EX-L. I haven't answered it for you."
   - trade-in: "Coral Springs Honda asked whether you have a trade-in for the 2023 Honda CR-V EX-L. I haven't answered it for you."
   - contact: "Coral Springs Honda asked for your name or contact details about the 2023 Honda CR-V EX-L. I haven't given them."
-  - visit: "Coral Springs Honda asked about a visit, a test drive or an appointment for the 2023 Honda CR-V EX-L. I haven't answered it for you."
+  - visit: "Coral Springs Honda asked about a visit, a test drive, or an appointment for the 2023 Honda CR-V EX-L. I haven't answered it for you."
   - deposit: "Coral Springs Honda asked about a deposit or a hold on the 2023 Honda CR-V EX-L. I haven't agreed to anything."
   - car choice: "Coral Springs Honda asked about the color or options you want, or about another car than the 2023 Honda CR-V EX-L. I haven't answered it for you."
   - program: "Coral Springs Honda asked whether you qualify for any programs, such as a military or recent-graduate offer, on the 2023 Honda CR-V EX-L. I haven't answered it for you."
