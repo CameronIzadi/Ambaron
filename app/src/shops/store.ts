@@ -6,7 +6,19 @@
 // records the text it owes the customer in the same transaction, keyed, so a second try of the same
 // event records nothing new and finds what the first recorded.
 
-import { and, count, eq, gte, inArray, isNotNull, isNull, ne, sql, sum } from "drizzle-orm";
+import {
+  and,
+  count,
+  eq,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  ne,
+  type SQL,
+  sql,
+  sum,
+} from "drizzle-orm";
 import type { ActionRow, Outbox } from "../actions/outbox.js";
 import { allowMessageToCustomer } from "../agent/policy.js";
 import { anotherTextBetween } from "../billing/pass-store.js";
@@ -414,12 +426,15 @@ export class ShopStore {
 
   /**
    * Puts a checked shop on the shared list by its number, or brings the row there up to date. What
-   * holds for every customer is never undone here: a "do not call", a wrong number, a closing, a
-   * number once confirmed on the shop's own site. Hours from a page replace any; default hours
-   * replace only default hours.
+   * holds for every customer is never undone here: a "do not call", a wrong number, a closing.
+   * A number once confirmed on the shop's own site stays confirmed only while the search names the
+   * same site (by host): a number found again under another site, or none, takes this search's own
+   * check, so a new name or site is never shown as checked on a site that was not read for it.
+   * Hours from a page replace any; default hours replace only default hours.
    */
   private async putShop(tx: Tx, shop: CheckedShop, now: Date): Promise<ShopRow> {
     const confirmed = shop.siteState === "confirmed" ? now : null;
+    const sameSite = sql`(${siteHost(sql`excluded.website`)} = ${siteHost(sql`${shops.website}`)})`;
     const [row] = await tx
       .insert(shops)
       .values({
@@ -448,8 +463,8 @@ export class ShopStore {
           website: sql`coalesce(excluded.website, ${shops.website})`,
           sourceUrl: sql`coalesce(excluded.source_url, ${shops.sourceUrl})`,
           kind: shop.kind,
-          phoneConfirmedAt: sql`coalesce(${shops.phoneConfirmedAt}, excluded.phone_confirmed_at)`,
-          siteState: sql`case when ${shops.phoneConfirmedAt} is not null and excluded.site_state <> 'confirmed' then 'confirmed' else excluded.site_state end`,
+          phoneConfirmedAt: sql`case when ${sameSite} is true then coalesce(${shops.phoneConfirmedAt}, excluded.phone_confirmed_at) else excluded.phone_confirmed_at end`,
+          siteState: sql`case when ${sameSite} is true and ${shops.phoneConfirmedAt} is not null and excluded.site_state <> 'confirmed' then 'confirmed' else excluded.site_state end`,
           hours: sql`case when excluded.hours_source = 'page' or ${shops.hoursSource} = 'default' then excluded.hours else ${shops.hours} end`,
           hoursSource: sql`case when excluded.hours_source = 'page' or ${shops.hoursSource} = 'default' then excluded.hours_source else ${shops.hoursSource} end`,
           timeZone: shop.timeZone,
@@ -1428,6 +1443,11 @@ export function outcomeWords(
     case "failed":
       return SHOP_WORDS.failed(shop.name);
   }
+}
+
+/** A site's host in SQL, lower-cased and without "www.": null for no site or no host. */
+function siteHost(url: SQL): SQL {
+  return sql`regexp_replace(lower(substring(${url} from '^[A-Za-z][A-Za-z0-9+.-]*://(?:[^/?#@]*@)?([^/:?#]+)')), '^www[.]', '')`;
 }
 
 async function actionById(tx: Tx, customerId: string, id: string): Promise<ActionRow | undefined> {

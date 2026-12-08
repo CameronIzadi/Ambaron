@@ -12,6 +12,8 @@ import { householdCars } from "../src/db/schema/vehicles.js";
 import { events } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
 import type { ShopCallOutcome } from "../src/shops/caller.js";
+import type { CheckedShop } from "../src/shops/checks.js";
+import { defaultHours } from "../src/shops/hours.js";
 import { ShopCallReportRefused } from "../src/shops/results.js";
 import { ShopStore } from "../src/shops/store.js";
 import { bookedTime, dollars, quotableSummary, SHOP_WORDS } from "../src/shops/wording.js";
@@ -513,6 +515,88 @@ describe("another part's calls", () => {
     expect((await service.store.claimCall(mine.calls[1]?.callId ?? "")).kind).toBe("not_placeable");
     expect(await service.store.refuseOrigin("repair_job", "job-a")).toEqual([]);
     await expect(service.store.refuseOrigin("text", "job-a")).rejects.toThrow();
+  });
+});
+
+describe("the shop list", () => {
+  /** A checked shop as a search would hand it on, with a number of its own. */
+  function checked(over: Partial<CheckedShop>): CheckedShop {
+    return {
+      name: "List Test Auto",
+      street: "1 Main St",
+      city: "Miami",
+      zip: "33130",
+      phone: "+13055550199",
+      website: "https://list-test-auto.example/",
+      sourceUrl: null,
+      kind: "independent",
+      siteState: "confirmed",
+      hours: defaultHours("Mo-Fr 08:00-17:00") ?? [],
+      hoursSource: "default",
+      timeZone: "America/New_York",
+      miles: 1,
+      ...over,
+    };
+  }
+
+  async function putThrough(h: Harness, customerId: string, key: string, shop: CheckedShop) {
+    const store = new ShopStore({ db: h.ambaron.db, outbox: h.ambaron.outbox, clock: h.clock });
+    const started = await store.startSearch({
+      customerId,
+      searchKey: key.padEnd(40, "0"),
+      carId: null,
+      vehicle: { modelYear: 2019, make: "Honda", model: "CR-V", trim: null },
+      job: "brake pads",
+      zip: "33130",
+      caps: { dailyMax: 1000, dailySpendMicros: 1_000_000_000, perCustomerDay: 100 },
+    });
+    if (started.kind !== "started") {
+      throw new Error("the search was not started");
+    }
+    await store.finishSearch({
+      customerId,
+      searchId: started.searchId,
+      searchKey: key.padEnd(40, "0"),
+      lookupId: started.lookupId,
+      kept: [shop],
+      leftOut: [],
+      costMicros: 0,
+    });
+    const [row] = await systemRun(h.ambaron.db, (tx) =>
+      tx.select().from(shops).where(eq(shops.phone, shop.phone)),
+    );
+    return row;
+  }
+
+  it("keeps a number's confirmation only while the search names the same site", async () => {
+    const picks: Picks = { carId: "", shopIds: [] };
+    const h = shopHarness(picks);
+    const owner = await ownerWithCar(h, picks);
+    const first = await putThrough(h, owner.customerId, "a1", checked({}));
+    expect(first?.phoneConfirmedAt).not.toBeNull();
+    // The same site again, not read this time: still confirmed.
+    const again = await putThrough(
+      h,
+      owner.customerId,
+      "a2",
+      checked({ website: "https://www.list-test-auto.example/contact", siteState: "not_checked" }),
+    );
+    expect(again?.phoneConfirmedAt).not.toBeNull();
+    expect(again?.siteState).toBe("confirmed");
+    // The number under another name and site, which was not read for it: no longer confirmed.
+    const moved = await putThrough(
+      h,
+      owner.customerId,
+      "a3",
+      checked({
+        name: "Other Name Garage",
+        website: "https://other-name-garage.example/",
+        siteState: "not_checked",
+      }),
+    );
+    expect(moved?.name).toBe("Other Name Garage");
+    expect(moved?.phoneConfirmedAt).toBeNull();
+    expect(moved?.siteState).toBe("not_checked");
   });
 });
 
