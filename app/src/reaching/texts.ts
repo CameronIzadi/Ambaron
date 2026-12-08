@@ -488,10 +488,6 @@ export class DealerTextDesk implements DealerTextDoor {
   }
 
   /**
-   * The provider's final word on a text we sent: stored once on the text, never changed after. A
-   * report for a text no row names (one that is not ours, or arrived before its mark) changes nothing.
-   */
-  /**
    * Housekeeping's step: lets go of every line whose thread has closed or whose number was
    * retired, so that number can serve the same dealership for another buyer. The count released.
    */
@@ -499,6 +495,10 @@ export class DealerTextDesk implements DealerTextDoor {
     return systemRun(this.deps.db, (tx) => releaseIdleLines(tx, this.deps.clock.now()));
   }
 
+  /**
+   * The provider's final word on a text we sent: stored once on the text, never changed after. A
+   * report for a text no row names (one that is not ours, or arrived before its mark) changes nothing.
+   */
   async markDelivery(input: {
     providerRef: string;
     delivery: "delivered" | "failed";

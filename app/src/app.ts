@@ -130,6 +130,7 @@ import { tellOwnerNow } from "./owner/tell.js";
 import { ReachAsks } from "./reaching/asks.js";
 import type { DealerTextDoor } from "./reaching/door.js";
 import { StandInDealerTexts } from "./reaching/fake.js";
+import { DealerCalls } from "./reaching/first-call.js";
 import { FirstTexts } from "./reaching/first-text.js";
 import type { DealerTextProvider } from "./reaching/provider.js";
 import { reachAskGate } from "./reaching/reach-ask-gate.js";
@@ -154,6 +155,13 @@ import { VinDesk } from "./vehicles/desk.js";
 import { FakeVinDecoder } from "./vehicles/fake.js";
 import { NhtsaVpic } from "./vehicles/nhtsa.js";
 import type { VinDecoder } from "./vehicles/types.js";
+import { VoiceEngine } from "./voice/engine.js";
+import type { CallPlacer, LineLookup } from "./voice/provider.js";
+import { RetellCalls } from "./voice/retell.js";
+import { RetellReports } from "./voice/retell-inbound.js";
+import { SimulatedCalls } from "./voice/simulated.js";
+import { StandInLineLookup } from "./voice/stand-in-lookup.js";
+import { TelnyxLineLookup } from "./voice/telnyx-lookup.js";
 import { type PoolStopped, WorkerPool } from "./workflows/pool.js";
 import { type EventQueue, InlineQueue } from "./workflows/queue.js";
 import { Ticker } from "./workflows/ticker.js";
@@ -405,6 +413,11 @@ export interface Ambaron {
   fakeDealerEmail: FakeDealerEmail | undefined;
   /** The stand-in for texts to dealers, when DEALER_TEXT is "stand-in". Never in production. */
   fakeDealerTexts: StandInDealerTexts | undefined;
+  /** The voice engine (docs/voice.md): every call, and the shop-call port's engine. */
+  voiceEngine: VoiceEngine;
+  /** The simulated calls and line lookup, when VOICE and LINE_LOOKUP are "stand-in". Never in production. */
+  fakeCalls: SimulatedCalls | undefined;
+  fakeLineLookup: StandInLineLookup | undefined;
   /** The owner's alerts' stand-in, when OWNER_ALERTS is "stand-in". Never in production. */
   fakeOwnerMail: FakeOwnerMail | undefined;
   /** Sign-in mail's stand-in, when BUYER_MAIL is "stand-in". Never in production. */
@@ -1012,15 +1025,78 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     dealerTextDesk && config.DEALER_TEXT === "telnyx" && config.TELNYX_PUBLIC_KEY !== undefined
       ? new TelnyxDeliveries(config.TELNYX_PUBLIC_KEY)
       : undefined;
-  const reachAsks = dealerTextDesk
-    ? new ReachAsks({
-        db,
-        clock,
-        outbox,
-        texts: dealerTextDesk,
-        approvalHours: config.REACH_APPROVAL_HOURS,
-      })
-    : undefined;
+  // The voice engine (docs/voice.md): every call to a shop or a dealer. With VOICE or LINE_LOOKUP
+  // off it records each call as refused "not_configured" and places none.
+  const fakeCalls =
+    !overrides.adapters && config.VOICE === "stand-in"
+      ? new SimulatedCalls({ now: () => clock.now() })
+      : undefined;
+  const callPlacer: CallPlacer | undefined =
+    config.VOICE === "retell" &&
+    config.RETELL_API_KEY !== undefined &&
+    config.RETELL_AGENT_ID !== undefined &&
+    config.RETELL_FROM_NUMBER !== undefined
+      ? new RetellCalls({
+          apiKey: config.RETELL_API_KEY,
+          agentId: config.RETELL_AGENT_ID,
+          fromNumber: config.RETELL_FROM_NUMBER,
+        })
+      : fakeCalls;
+  const fakeLineLookup =
+    !overrides.adapters && config.LINE_LOOKUP === "stand-in" ? new StandInLineLookup() : undefined;
+  const lineLookup: LineLookup | undefined =
+    config.LINE_LOOKUP === "telnyx" && config.TELNYX_API_KEY !== undefined
+      ? new TelnyxLineLookup({ apiKey: config.TELNYX_API_KEY })
+      : fakeLineLookup;
+  let dealerCalls: DealerCalls | undefined;
+  const voiceEngine = new VoiceEngine({
+    db,
+    clock,
+    placer: callPlacer,
+    lookup: lineLookup,
+    settings: {
+      callVoip: config.VOICE_CALL_VOIP === "on",
+      perBusinessPerDay: config.VOICE_CALLS_PER_BUSINESS_PER_DAY,
+      unreachedPerBusinessPerDay: config.VOICE_UNREACHED_PER_BUSINESS_PER_DAY,
+      perCustomerPerDay: config.VOICE_CALLS_PER_CUSTOMER_PER_DAY,
+      dailySpendCents: config.VOICE_DAILY_SPEND_CENTS,
+      maxCallSeconds: config.VOICE_MAX_CALL_SECONDS,
+      startHour: config.VOICE_CALL_START_HOUR,
+      endHour: config.VOICE_CALL_END_HOUR,
+    },
+    // A dealer's call goes to the buyer as news. A shop's goes to step 4's results, which the lead
+    // wires at the merge through the shop-call port (src/voice/shop-caller.ts); until then it stays
+    // on the call's row, handed on.
+    deliver: async (call, outcome) => {
+      if (call.partyKind === "dealer") {
+        await dealerCalls?.deliver(call, outcome);
+      }
+    },
+  });
+  const reachAsks =
+    dealerTextDesk || (voiceEngine.on && config.VOICE_CALLBACK_NUMBER !== undefined)
+      ? new ReachAsks({
+          db,
+          clock,
+          outbox,
+          texts: dealerTextDesk,
+          calls: voiceEngine,
+          approvalHours: config.REACH_APPROVAL_HOURS,
+        })
+      : undefined;
+  dealerCalls =
+    reachAsks && voiceEngine.on && config.VOICE_CALLBACK_NUMBER !== undefined
+      ? new DealerCalls({
+          db,
+          clock,
+          outbox,
+          engine: voiceEngine,
+          asks: reachAsks,
+          outreach: dealerOutreach,
+          callbackNumber: config.VOICE_CALLBACK_NUMBER,
+          deskLink: config.DESK_LINK === "on",
+        })
+      : undefined;
   const firstTexts =
     dealerTextDesk && reachAsks
       ? new FirstTexts({ db, outbox, texts: dealerTextDesk, asks: reachAsks })
@@ -1088,7 +1164,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     ...(replyAsks ? [replyAskGate({ ...gateDeps, asks: replyAsks })] : []),
     // The buyer's YES or NO to a first text to a dealer, shown word for word (docs/reaching.md):
     // beside the reply asks, since only one question of either kind waits at a time.
-    ...(reachAsks ? [reachAskGate({ ...gateDeps, asks: reachAsks })] : []),
+    ...(reachAsks ? [reachAskGate({ ...gateDeps, asks: reachAsks, calls: voiceEngine })] : []),
     // The whole-message plan commands ("manage plan", "cancel my subscription" and the rest):
     // before the members gate, so a buyer whose subscription the provider stopped retrying, who is
     // stored as Free and so no member, can still reach the page that changes the card or cancels.
@@ -1194,7 +1270,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     cars,
     // A dealer's text, stored and answered in code's fixed words, and the first text's tool.
     dealerTexts: dealerTextDesk,
-    reaching: { firstTexts },
+    reaching: { firstTexts, dealerCalls },
     planSettings: config,
     // A dealer's written quotes, stored with code's own check. Only record_quote reaches it, and
     // only a dealer's run is offered that, which nothing starts yet.
@@ -1417,6 +1493,10 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     try {
       // Our numbers lent to threads that have since closed go back to the pool (docs/reaching.md).
       await dealerTextDesk?.releaseIdle();
+      // The stand-in's call reports, as Retell's webhook would bring them, then the engine's own
+      // step: calls due, unknown calls past their wait, outcomes not yet handed on (docs/voice.md).
+      await fakeCalls?.drain((report) => voiceEngine.report(report));
+      await voiceEngine.housekeeping();
       if (dealerAdapter) {
         await sendDealerConfirmations(db, {
           adapter: dealerAdapter,
@@ -1785,6 +1865,13 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
               onStatus: (input) => (dealerTextDesk as DealerTextDesk).markDelivery(input),
             }
           : undefined,
+      calls:
+        config.VOICE === "retell" && config.RETELL_API_KEY !== undefined
+          ? {
+              inbound: new RetellReports({ apiKey: config.RETELL_API_KEY }),
+              onReport: (report) => voiceEngine.report(report),
+            }
+          : undefined,
       now: () => clock.now(),
     },
     now: () => clock.now(),
@@ -1846,6 +1933,9 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     fakes,
     fakeDealerEmail,
     fakeDealerTexts,
+    voiceEngine,
+    fakeCalls,
+    fakeLineLookup,
     fakeOwnerMail,
     fakeBuyerMail,
     channelOf,

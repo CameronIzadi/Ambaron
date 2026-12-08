@@ -1,17 +1,19 @@
 // The buyer's tools for reaching a dealer by phone (docs/reaching.md, "The tools"): text_dealer, and
-// call_dealer once the voice engine is wired (src/voice/pass-calls.ts). For a run the buyer's own
+// call_dealer (src/reaching/first-call.ts, docs/voice.md). For a run the buyer's own
 // message started (trust ["customer"]), not marked `acts`: neither reaches a dealer. Each takes one
 // thread id and nothing else: code writes every word, chooses the number and the line, and texts the
 // buyer one fixed question; the text or the call goes only on their YES by itself.
 
 import { z } from "zod";
 import type { ToolContext, ToolDef, ToolKit, ToolOutput } from "../agent/tools.js";
+import { type DealerCalls, dealerCallKey, FIRST_CALL_REFUSED } from "./first-call.js";
 import type { FirstTexts } from "./first-text.js";
 import { FIRST_TEXT_REFUSED, firstTextKey } from "./first-text.js";
 
 /** What reaches the tools from the app: each part left out is off. */
 export interface ReachingTools {
   firstTexts?: FirstTexts | undefined;
+  dealerCalls?: DealerCalls | undefined;
 }
 
 /** What the model is told when no more texts may go to the buyer in the run. */
@@ -116,5 +118,48 @@ export function reachingTools(kit: ToolKit): ToolDef<any>[] {
       return reportQuestion(await kit.dispatchText(ctx, result.question), "text");
     },
   };
-  return [textDealer];
+  const callDealer: ToolDef<{ thread: string }> = {
+    name: "call_dealer",
+    description:
+      "Have Ambaron's AI voice call one dealer of the buyer's Buying Pass, on the dealer's published sales line, to ask whether the car is still for sale and to ask the dealer to send its itemized out-the-door price in writing. The call says it is an AI calling for a buyer and that it is transcribed; it never agrees a price and never gives the buyer's name or number. Code writes every word and texts the buyer whom it calls, what it asks and what it may share, with one question; it is placed only if they reply YES by itself. Use only when the buyer asks for a dealer to be called, only for a dealer listed in dealers in buyer_pass, and only after Ambaron's first email to that dealer has gone out.",
+    args: z.strictObject({
+      thread: z.uuid().describe("The dealer's thread, as its thread id in dealers in buyer_pass."),
+    }),
+    trust: ["customer"],
+    label: "plan",
+    // Code's question is the buyer's next step, as with text_dealer.
+    endsRun: true,
+    run: async (ctx: ToolContext, args) => {
+      if (!kit.mayText(ctx)) {
+        return NO_MORE_TEXTS;
+      }
+      const calls = ctx.reaching?.dealerCalls;
+      if (!calls) {
+        return {
+          ok: false,
+          error: `${FIRST_CALL_REFUSED.off}, so no call was placed. Tell the buyer email goes on as before.`,
+        };
+      }
+      const result = await calls.offer({
+        customerId: ctx.scope.customerId,
+        claim: ctx.scope.claim,
+        runId: ctx.runId,
+        threadId: args.thread,
+        callKey: dealerCallKey(args.thread, ctx.eventId),
+        questionKey: ctx.nextKey("call_dealer"),
+        conversationId: ctx.conversationId,
+      });
+      if (result.status === "other_waiting") {
+        return otherWaiting(result.name);
+      }
+      if (result.status === "refused") {
+        return {
+          ok: false,
+          error: `${FIRST_CALL_REFUSED[result.reason]}, so no call was placed. Tell the buyer briefly, and never say a call was made.`,
+        };
+      }
+      return reportQuestion(await kit.dispatchText(ctx, result.question), "call");
+    },
+  };
+  return [textDealer, callDealer];
 }

@@ -156,6 +156,7 @@ describe("boundaries in the code", () => {
       "src/owner/send.ts", // claiming and settling the owner's faults across all of them, in housekeeping: the run role has no right on the table
       "src/owner/tell.ts", // storing an owner's fault that has no transaction of its own to join, and reading the stored list and the one event a fault names for the command: the run role has no right on the table, and the command knows no customer
       "src/reaching/asks.ts", // the buyer's YES to a text or call to a dealer: it lends one of our numbers, which the run role may only read, and approves what the run role may not
+      "src/reaching/first-call.ts", // a call to a dealer: the dealer list, the do-not-call list across customers and the voice engine's rows, which the run role may not write
       "src/reaching/first-text.ts", // the first text to a dealer, waiting for the buyer's YES: the run role may record no text to a dealer
       "src/reaching/texts.ts", // texts to and from dealers, their stops for every buyer and the lines lent from our numbers: shared rows the run role may only read
       "src/searches/check.ts", // the scheduled check of searches, which finds what is due across customers and writes what only the owner role may

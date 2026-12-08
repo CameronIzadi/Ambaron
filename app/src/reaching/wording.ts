@@ -99,4 +99,6 @@ export const CALL_ANSWERS = {
   unknown: (name: string) =>
     `I couldn't confirm the call to ${name} was placed, so I won't place it again.`,
   no: (name: string) => `OK, I won't call ${name}.`,
+  later: (name: string) =>
+    `${name} is closed now. I'll call them when they open and text you what they say.`,
 } as const;

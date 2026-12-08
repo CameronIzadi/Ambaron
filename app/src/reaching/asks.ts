@@ -45,7 +45,7 @@ export interface ReachCallDoor {
   /** In a NO's or an expiry's owner transaction: withdraws a call still waiting. */
   withdraw(tx: Tx, input: { customerId: string; callId: string; reason: string }): Promise<void>;
   /** After the YES's commit: places an approved call, once. */
-  place(callId: string): Promise<void>;
+  place(callId: string): Promise<unknown>;
   /** Where the call stands now and whom it is to, for the buyer's answer. */
   stateOf(tx: Tx, callId: string): Promise<{ status: string; name: string } | undefined>;
 }
@@ -80,7 +80,8 @@ export interface ReachAsksDeps {
   db: Db;
   clock: Clock;
   outbox: Outbox;
-  texts: DealerTextDesk;
+  /** Absent while DEALER_TEXT is off: a text's ask is then never approved. */
+  texts?: DealerTextDesk | undefined;
   calls?: ReachCallDoor | undefined;
   /** REACH_APPROVAL_HOURS. */
   approvalHours?: number | undefined;
@@ -270,9 +271,10 @@ export class ReachAsks {
         lent = !("refused" in line) && line.theirPhone === toPhone;
       }
     }
-    const facts = await this.deps.texts.factsOf(tx, ask.customerId, thread, text?.id);
+    const texts = this.deps.texts;
+    const facts = texts ? await texts.factsOf(tx, ask.customerId, thread, text?.id) : undefined;
     const grant =
-      lent && text?.status === "awaiting_approval" && thread?.passId
+      facts && lent && text?.status === "awaiting_approval" && thread?.passId
         ? allowBuyerApprovedText({
             ...facts,
             answeredYes: true,
@@ -346,7 +348,9 @@ export class ReachAsks {
       ask.callId && this.deps.calls ? await this.deps.calls.stateOf(tx, ask.callId) : undefined;
     switch (state?.status) {
       case "approved":
-        return ask.callId ? { kind: "call", callId: ask.callId } : { kind: "in_flight" };
+        // Placed once at the YES and still approved: it waits for the business day (or a crash came
+        // before its claim), and housekeeping places it. Never asked to be placed again from here.
+        return { kind: "answered", send: [await record(CALL_ANSWERS.later(name))] };
       case "placing":
         return { kind: "in_flight" };
       case "placed":

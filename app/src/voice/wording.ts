@@ -96,6 +96,8 @@ export function dealerCallWords(input: {
   vin: string;
   stockNumber: string | null;
   zip: string;
+  /** DESK_LINK is on, so Ambaron's email carries the Desk link. */
+  deskLink: boolean;
 }): Pick<CallBrief, "purpose" | "mayShare" | "questions"> {
   const car = carWords(input.car);
   const stock = input.stockNumber ? `, stock number ${input.stockNumber}` : "";
@@ -105,12 +107,16 @@ export function dealerCallWords(input: {
       `The car is ${car}, VIN ${input.vin}${stock}.`,
       `The buyer would register the car in ZIP code ${input.zip}.`,
       "The buyer is ready to buy.",
-      "Ambaron emailed your sales team about this car. That email has a link where you can type your price.",
+      input.deskLink
+        ? "Ambaron emailed your sales team about this car. That email has a link where you can type your price."
+        : "Ambaron emailed your sales team about this car.",
       "Ambaron can't agree a price on the phone or give out the buyer's name or number.",
     ],
     questions: [
       "Is the car still for sale?",
-      "Could you send your itemized out-the-door price in writing, by replying to Ambaron's email or through the link in it?",
+      input.deskLink
+        ? "Could you send your itemized out-the-door price in writing, by replying to Ambaron's email or through the link in it?"
+        : "Could you send your itemized out-the-door price in writing, by replying to Ambaron's email?",
     ],
   };
 }
