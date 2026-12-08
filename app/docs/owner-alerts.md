@@ -30,9 +30,9 @@ None of them is in the phone fold's list (`FOLDABLE` in `src/account/phone-fold.
 ## Recalls
 
 - **The lookup.** Housekeeping looks up each distinct model year, make and model of the saved vehicles that are due (never looked up, or not for `VEHICLE_RECALLS_EVERY_DAYS`), once a pass and at most `VEHICLE_RECALL_LOOKUPS_PER_PASS` of them, through `RecallDesk.lookUpCampaigns` (`docs/recalls.md`, "The campaigns behind a count"), which keeps the desk's cache and `RECALLS_DAILY_MAX`. The make and model are asked as they are saved, and two spellings are two lookups. A vehicle of a customer whose deletion has begun is not looked up.
-- **What is stored.** For `listed`: the count and every counted campaign not already stored for the vehicle. For `not_matched`: matched false and no count. For `not_asked`: nothing, and the step ends.
+- **What is stored.** For `listed`: the count and every counted campaign not already stored for the vehicle. For `not_matched`: matched false and no count. For `not_asked` because the query is one no provider would take (`bad_query`, a model year before NHTSA's list starts, say): the vehicle is stored as not matched, checked now, and the step goes on, so it does not hold back the vehicles behind it. For any other `not_asked` (off, the day's cap, a failure): nothing, and the step ends.
 - **What is news** (`newsOf`). At a vehicle's first lookup every campaign listed is found first: with `VEHICLE_RECALLS_FIRST=summary` (the default) they are told once as one summary ("NHTSA, the federal safety agency, lists 3 safety recalls for 2019 Honda CR-V vehicles."), and with `baseline` they are stored and never told. At a later lookup each new campaign is news with `VEHICLE_RECALLS_TELL=all` (the default), or only one with a do-not-drive or park-outside warning with `warning`; the rest are baseline.
-- **The message.** One message a vehicle for all its pending campaigns: the newest five named by number and report date, the rest counted, the warning marked when any has one, the caveat of rule 2 and NHTSA's button.
+- **The message.** One message a vehicle for all its pending campaigns: the newest five named by number and report date, the rest counted, the warning marked when any has one (in the text as well as the email, a first lookup's summary included), the caveat of rule 2 and NHTSA's button.
 
 ## Renewals
 
@@ -114,6 +114,7 @@ Rests on nothing found: the $500 and 3% minimums (KBB's 2% is the only published
 - The price is for the model year, make and model, with no trim and no mileage, so it spans versions a buyer would price apart.
 - The ZIP code taken from a search is the newest search's, ended or not.
 - A message's words are written when it is recorded: a renewal date changed between the record and the send keeps the old words in that one message (the email is failed only when the vehicle is gone).
+- A renewal reminder recorded and then left waiting in the outbox (a crash between the record and the send) is still sent after its date is cleared or replaced, within the outbox's six hours for an approved action (`STALE_APPROVED_MS`). The pass that records it re-reads the date under the customer's lock, so only that crash window is open; re-reading `vehicle_renewals` at send time would close it, and is left for when the outbox's send step takes a check of its own for vehicle emails.
 - The date field's latest day is about five years on, counted as 5 × 365 days for the page's `max` and by the calendar for the check, so the field can offer a day or two that the check refuses.
 - The alert rows' class on the Vehicles view (`kt-account__way--alert`) has no style of its own; they look like the view's other rows.
 - One recall lookup that is refused ends the step for that pass, so a cap reached early holds every later vehicle to the next pass.
