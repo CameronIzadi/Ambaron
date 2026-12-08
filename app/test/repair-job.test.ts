@@ -506,6 +506,30 @@ describe("a repair job that does not go ahead", () => {
     expect(refundsAt(h, jobId)).toEqual([]);
   });
 
+  it("starts no work for a payment first seen already disputed or refunded in full", async () => {
+    for (const over of [{ disputed: true }, { refundedCents: 1500 }]) {
+      const h = jobHarness();
+      const s = await setup(h);
+      const jobId = await paid(h, s, over);
+      const job = await jobRow(h, jobId);
+      expect(job.status).toBe("ended");
+      expect(job.endReason).toBe(over.disputed ? "disputed" : "refunded_at_provider");
+      expect(job.amountPaidCents).toBe(1500);
+      expect(s.work.started).toEqual([]);
+      expect(job.shops).toBeNull();
+      expect(refundsAt(h, jobId)).toEqual([]);
+      expect(await mailEvents(h, s.customerId)).toEqual(
+        over.disputed ? [] : ["refunded_at_provider"],
+      );
+      const faults = await systemRun(h.ambaron.db, (tx) =>
+        tx.select().from(ownerFaults).where(eq(ownerFaults.about, jobId)),
+      );
+      expect(faults.map((fault) => fault.fault)).toEqual(
+        over.disputed ? ["repair_job_disputed"] : [],
+      );
+    }
+  });
+
   it("hands a refund Stripe refused to the owner, and never sends it again", async () => {
     const h = jobHarness();
     const s = await setup(h);

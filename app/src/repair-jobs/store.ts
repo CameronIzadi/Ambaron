@@ -470,7 +470,8 @@ export function ourJobRefund(
  * the answer, or undefined when there is no payment or they could not be read.
  *
  * - An offered job: paid makes it paid (its days start), expired ends it unpaid, open or
- *   processing asks again later.
+ *   processing asks again later. A payment first seen already disputed or refunded in full ends
+ *   the job for that cause at once, with no "paid" email and no work started.
  * - A paid job's payment disputed ends it as disputed (the owner told), or, for a job whose
  *   refund is not settled, hands the refund to the owner: Stripe refunds nothing while a dispute
  *   is open.
@@ -545,9 +546,21 @@ export async function applyJobAnswer(
       if (!paid) {
         return { applied: false, recorded };
       }
+      // A payment already disputed or refunded in full when it is first seen paid starts no work:
+      // the job ends for that cause in this same step, with no "paid" email, so no shop search is
+      // paid for and no call is listed for a payment that is not there.
+      if (present.disputed) {
+        const ended = await endJob(tx, outbox, paid, "disputed", now, recorded);
+        await tellOwner(tx, { fault: "repair_job_disputed", about: job.id });
+        return { applied: true, recorded, job: ended ?? paid };
+      }
+      if (present.capturedCents > 0 && present.refundedCents >= present.capturedCents) {
+        const ended = await endJob(tx, outbox, paid, "refunded_at_provider", now, recorded);
+        return { applied: true, recorded, job: ended ?? paid };
+      }
       await recordMail(tx, outbox, paid, "paid", recorded);
-      // A payment disputed or refunded at once is followed by the next ask, at once.
-      if (present.disputed || present.refundedCents > 0) {
+      // A payment refunded in part at once is followed by the next ask, at once.
+      if (present.refundedCents > 0) {
         await tx.update(repairJobs).set({ reconcileDueAt: now }).where(eq(repairJobs.id, job.id));
       }
       return { applied: true, recorded, job: paid };
