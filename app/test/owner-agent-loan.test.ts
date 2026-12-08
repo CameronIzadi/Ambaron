@@ -48,6 +48,31 @@ describe("the loan arithmetic's figures", () => {
     expect(monthsInWords(words, 60)).toBe(false);
     // A rate is not read out of an amount.
     expect(rateInWords(["$14,000"], 1400)).toBe(false);
+  });
+
+  it("takes each figure only with its own unit: no ZIP as an amount, no term as a rate", () => {
+    const words = ["I'm in 33130. I owe 18500 at 6% APR for 48 months, about 2.5 years left"];
+    // A ZIP code is not an amount: after "in", after a state, or one the owner gave.
+    expect(amountInWords(words, 3_313_000)).toBe(false);
+    expect(amountInWords(["Miami, FL 33130"], 3_313_000)).toBe(false);
+    expect(amountInWords(["33130"], 3_313_000, ["33130"])).toBe(false);
+    expect(amountInWords(["33130"], 3_313_000)).toBe(true);
+    expect(amountInWords(["$33,130"], 3_313_000, ["33130"])).toBe(true);
+    expect(amountInWords(words, 1_850_000)).toBe(true);
+    // A term or a rate is not an amount.
+    expect(amountInWords(words, 4_800)).toBe(false);
+    expect(amountInWords(words, 600)).toBe(false);
+    // "48 months" is not 48% APR, and "6% APR" is not six months.
+    expect(rateInWords(words, 4_800)).toBe(false);
+    expect(rateInWords(words, 600)).toBe(true);
+    expect(monthsInWords(words, 6)).toBe(false);
+    expect(monthsInWords(words, 48)).toBe(true);
+    expect(monthsInWords(words, 30)).toBe(true);
+    // A bare number is no term, and a bare decimal no rate.
+    expect(monthsInWords(["for 60"], 60)).toBe(false);
+    expect(rateInWords(["about 6.9 or so"], 690)).toBe(false);
+    expect(rateInWords(["the rate is 6.9"], 690)).toBe(true);
+    expect(monthsInWords(["a 60-month loan"], 60)).toBe(true);
     expect(isTerm(0)).toBe(false);
     expect(isTerm(84)).toBe(true);
   });

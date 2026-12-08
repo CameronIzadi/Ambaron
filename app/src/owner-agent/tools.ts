@@ -20,7 +20,7 @@ import type { ToolContext, ToolDef, ToolKit, ToolOutput } from "../agent/tools.j
 import { textingIn } from "../billing/standing.js";
 import { idempotencyKey } from "../core/ids.js";
 import { shopEstimates } from "../db/schema/household.js";
-import { vehicleRenewals } from "../db/schema/ownership.js";
+import { vehicleAlertPrefs, vehicleRenewals } from "../db/schema/ownership.js";
 import { shopCallAsks, shopCalls, shopSearches, shops } from "../db/schema/shops.js";
 import { householdCars } from "../db/schema/vehicles.js";
 import { CAMPAIGNS_SHOWN } from "../owner-alerts/store.js";
@@ -124,6 +124,26 @@ async function lastShopSearch(ctx: ToolContext) {
       .orderBy(desc(shopSearches.createdAt))
       .limit(1);
     return row;
+  });
+}
+
+/**
+ * The ZIP codes the owner has given: the Vehicles view's and their shop searches'. A loan's amount
+ * is never one of them written bare (src/owner-agent/loan.ts, amountInWords).
+ */
+async function ownersZips(ctx: ToolContext): Promise<string[]> {
+  return ctx.scope.run(async (tx) => {
+    const prefs = await tx
+      .select({ zip: vehicleAlertPrefs.postalCode })
+      .from(vehicleAlertPrefs)
+      .where(eq(vehicleAlertPrefs.customerId, ctx.scope.customerId));
+    const searched = await tx
+      .selectDistinct({ zip: shopSearches.zip })
+      .from(shopSearches)
+      .where(eq(shopSearches.customerId, ctx.scope.customerId));
+    return [...prefs, ...searched]
+      .map((row) => row.zip)
+      .filter((zip): zip is string => typeof zip === "string");
   });
 }
 
@@ -465,13 +485,14 @@ export function ownerAgentTools(kit: ToolKit): ToolDef<any>[] {
       const notTheirs = (what: string): ToolOutput => ({
         ok: false,
         status: "figure_not_in_owners_words",
-        error: `the ${what} is not in the owner's own messages. Nothing was worked out. Ask them for it, and pass it as they wrote it; never work a figure out yourself.`,
+        error: `the ${what} is not in the owner's own messages with its unit. Nothing was worked out. Code takes a rate only with a % sign or "APR" beside it, a term only in months or years, and never a ZIP code as an amount. Ask them for it with its unit, and pass it as they wrote it; never work a figure out yourself.`,
       });
       const amount = readAmount(args.amount);
       if (amount === undefined) {
         return notTheirs("amount");
       }
-      if (!amountInWords(ctx.buyerWords, amount)) {
+      const zips = await ownersZips(ctx);
+      if (!amountInWords(ctx.buyerWords, amount, zips)) {
         return notTheirs("amount");
       }
       const rate = readRate(args.rate);
@@ -509,7 +530,7 @@ export function ownerAgentTools(kit: ToolKit): ToolDef<any>[] {
         let fees = 0;
         if (args.fees !== undefined) {
           const read = readAmount(args.fees);
-          if (read === undefined || !amountInWords(ctx.buyerWords, read)) {
+          if (read === undefined || !amountInWords(ctx.buyerWords, read, zips)) {
             return notTheirs("fees");
           }
           fees = read;

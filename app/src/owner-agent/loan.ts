@@ -43,9 +43,90 @@ export function readAmount(value: string): number | undefined {
   return cents !== undefined && cents > 0 && cents <= LOAN_AMOUNT_MAX_CENTS ? cents : undefined;
 }
 
-/** Whether a money figure stands in one of the owner's own messages. */
-export function amountInWords(words: readonly string[], cents: number): boolean {
-  return words.some((message) => amountsIn(message).includes(cents));
+/**
+ * One number as it stands in a message, with what is written beside it. Each figure checks the
+ * words around it for its own unit, so that "33130" in a ZIP code is not taken for $33,130, "48" in
+ * "48 months" for 48% APR, or "6" in "6% APR" for six months.
+ */
+interface Figure {
+  digits: string;
+  decimals: string;
+  dollar: boolean;
+  comma: boolean;
+  k: boolean;
+  before: string;
+  after: string;
+}
+
+const FIGURE = /(?<![\d.,])(\$\s?)?(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?(\s?[kK]\b)?/g;
+/** A percent sign, "percent" or "APR" just after a number: it is a rate. */
+const RATE_AFTER = /^\s*(?:%|per\s?cent\b|apr\b|a\.p\.r\.)/i;
+/** "rate", "APR", "interest" or "at" just before a number: it may be a rate ("at 6.4"). */
+const RATE_BEFORE = /\b(?:apr|rate|interest|at)\s*(?:of|is|was|:)?\s*$/i;
+/** A month or year unit just after a number: it is a term. */
+const TERM_AFTER = /^\s*-?\s*(months?|mos?|years?|yrs?)\b/i;
+const MONEY_AFTER = /^\s*(?:dollars?|bucks)\b/i;
+/** Words that put a ZIP code after them: "zip 33130", "in 33130", "near 33130". */
+const ZIP_BEFORE = /\b(?:zip|zip\s?code|postal\s?code|near|in|around)\s*(?:is|:|#)?\s*$/i;
+/** A state's two capitals before the number: "Miami, FL 33130". */
+const STATE_BEFORE = /\b[A-Z]{2},?\s*$/;
+
+function figuresIn(message: string): Figure[] {
+  const found: Figure[] = [];
+  for (const match of message.matchAll(FIGURE)) {
+    const at = match.index ?? 0;
+    const end = at + match[0].length;
+    const digits = match[2] ?? "";
+    found.push({
+      digits: digits.replaceAll(",", ""),
+      decimals: match[3] ?? "",
+      dollar: match[1] !== undefined,
+      comma: digits.includes(","),
+      k: match[4] !== undefined,
+      before: message.slice(Math.max(0, at - 24), at),
+      after: message.slice(end, end + 16),
+    });
+  }
+  return found;
+}
+
+/**
+ * Whether a money figure stands in one of the owner's own messages as an amount: never a number
+ * written as a rate or a term, and never a bare five digits that read as a ZIP code (one of the
+ * owner's own, or one written after a state or a word such as "zip" or "in"). An amount with a
+ * dollar sign, a comma, a "k" or "dollars" is always one.
+ */
+export function amountInWords(
+  words: readonly string[],
+  cents: number,
+  zips: readonly string[] = [],
+): boolean {
+  return words.some((message) =>
+    figuresIn(message).some((figure) => {
+      if (RATE_AFTER.test(figure.after) || TERM_AFTER.test(figure.after)) {
+        return false;
+      }
+      if (figure.decimals.length > 2) {
+        return false;
+      }
+      let value = Number(figure.digits) * 100 + Number(figure.decimals.padEnd(2, "0"));
+      if (figure.k) {
+        value *= 1000;
+      }
+      if (value !== cents) {
+        return false;
+      }
+      const marked = figure.dollar || figure.comma || figure.k || MONEY_AFTER.test(figure.after);
+      if (!marked && figure.decimals === "" && /^\d{5}$/.test(figure.digits)) {
+        return !(
+          zips.includes(figure.digits) ||
+          ZIP_BEFORE.test(figure.before) ||
+          STATE_BEFORE.test(figure.before)
+        );
+      }
+      return true;
+    }),
+  );
 }
 
 /**
@@ -65,37 +146,53 @@ export function readRate(value: string): number | undefined {
   return bp <= LOAN_RATE_MAX_BP ? bp : undefined;
 }
 
-/** Whether a rate stands in one of the owner's own messages as a number of its own. */
+/**
+ * Whether a rate stands in one of the owner's own messages as a rate: a number with a percent sign,
+ * "percent" or "APR" after it, or "rate", "APR", "interest" or "at" before it, and never one
+ * written as money or as a term.
+ */
 export function rateInWords(words: readonly string[], bp: number): boolean {
-  return words.some((message) => {
-    for (const match of message.matchAll(/(?<![\d.,$])(\d{1,2}(?:\.\d{1,4})?)(?![\d,])/g)) {
-      if (readRate(match[1] ?? "") === bp) {
-        return true;
+  return words.some((message) =>
+    figuresIn(message).some((figure) => {
+      if (figure.dollar || figure.comma || figure.k || figure.digits.length > 2) {
+        return false;
       }
-    }
-    return false;
-  });
+      if (TERM_AFTER.test(figure.after) || MONEY_AFTER.test(figure.after)) {
+        return false;
+      }
+      const text = figure.decimals === "" ? figure.digits : `${figure.digits}.${figure.decimals}`;
+      if (readRate(text) !== bp) {
+        return false;
+      }
+      return RATE_AFTER.test(figure.after) || RATE_BEFORE.test(figure.before);
+    }),
+  );
 }
 
 /**
- * Whether a term in months stands in one of the owner's own messages: as that many months ("60
- * months", "60 mo", or the number alone), or as whole or half years ("5 years", "2.5 yrs").
+ * Whether a term in months stands in one of the owner's own messages with its unit: as that many
+ * months ("60 months", "60-month", "60 mo"), or as whole or half years ("5 years", "2.5 yrs"). A
+ * number with no unit is not a term.
  */
 export function monthsInWords(words: readonly string[], months: number): boolean {
-  return words.some((raw) => {
-    const message = raw.toLowerCase();
-    for (const match of message.matchAll(/(?<![\d.,$])(\d{1,3})(?![\d.,])/g)) {
-      if (Number(match[1]) === months) {
-        return true;
+  return words.some((message) =>
+    figuresIn(message).some((figure) => {
+      if (figure.dollar || figure.comma || figure.k) {
+        return false;
       }
-    }
-    for (const match of message.matchAll(/(\d{1,2}(?:\.5)?)\s*-?\s*(?:years?|yrs?)\b/g)) {
-      if (Number(match[1]) * 12 === months) {
-        return true;
+      const unit = TERM_AFTER.exec(figure.after)?.[1]?.toLowerCase();
+      if (!unit) {
+        return false;
       }
-    }
-    return false;
-  });
+      if (unit.startsWith("y")) {
+        if (figure.decimals !== "" && figure.decimals !== "5") {
+          return false;
+        }
+        return Number(`${figure.digits}.${figure.decimals || "0"}`) * 12 === months;
+      }
+      return figure.decimals === "" && Number(figure.digits) === months;
+    }),
+  );
 }
 
 /** Whether a term is one the arithmetic takes. */
