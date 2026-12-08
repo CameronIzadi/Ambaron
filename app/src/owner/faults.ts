@@ -150,7 +150,7 @@ export const OWNER_FAULTS = {
   // its outcome is still unknown as its key's day runs out, or the payment carries refunds that
   // are not ours. Its id is the job's, so once for a job.
   repair_job_refund_needs_owner: {
-    says: "A repair job's refund cannot be settled by code. The job's row holds the reason.",
+    says: "Code can't settle a repair job's refund. The job's row holds the reason.",
     toDo: "Read the job's refund_reason and refund_detail, and settle the refund at the payment provider or pay the customer another way.",
     about: "id",
   },

@@ -12,14 +12,14 @@ export const REPAIR_JOB_NAME = "repair job";
 /** The offer, at /check/r/:id/quotes and /repair-jobs/offer/:checkId. */
 export const OFFER_WORDS = {
   title: "Get other quotes for this repair",
-  lead: "Ambaron calls shops near you, asks each one to quote the same job, and puts every quote side by side.",
+  lead: "Ambaron calls shops near you, asks each one to quote the same job and puts every quote side by side.",
   priceLine: (price: number) => `${dollars(price)}, once.`,
   guarantee: (price: number, total: number) =>
     `If no shop quotes less than your estimate's ${dollars(total)}, you get the ${dollars(price)} back, in full and automatically.`,
   jobHeading: "The job",
   estimateLine: (total: number) => `Your estimate: ${dollars(total)}`,
   zipLabel: "Your ZIP code",
-  zipHint: "Shops near it are called.",
+  zipHint: "We'll call shops near it.",
   mileageLabel: "Mileage (optional)",
   pay: (price: number) => `Pay ${dollars(price)} and start`,
   signedOut: "Sign in or create a free account to start. Then come back to this page.",
@@ -35,7 +35,7 @@ export const OFFER_WORDS = {
   checkoutFailed:
     "Payment couldn't be started just now. Nothing was charged. Try again in a minute.",
   shared:
-    "Shops are told your vehicle, its mileage if you gave it, and the work on your estimate. Never your name, phone number or email.",
+    "We tell shops your vehicle, the work on your estimate and the mileage if you entered it. Never your name, phone number or email.",
 } as const;
 
 /** The job's page, at /repair-jobs/:id. */
@@ -46,10 +46,10 @@ export const JOB_WORDS = {
   waitingPayment:
     "Your payment hasn't come through yet. If you've paid, this page updates within a minute.",
   payAgain: (price: number) => `Pay ${dollars(price)}`,
-  findingShops: "Paid. Ambaron is finding shops near you.",
+  findingShops: "Paid. We're finding shops near you.",
   approveHeading: "Approve the calls",
   approveLead:
-    "Ambaron calls each shop below, says it's an AI calling for a customer, and asks for a quote for this job.",
+    "We'll call each shop below, say we're an AI assistant calling for a customer and ask for a quote on this job.",
   approveButton: "Call these shops",
   cancelButton: "Cancel and get a refund",
   cancelLine: "You can cancel for a full refund until you approve the calls.",
@@ -61,15 +61,15 @@ export const JOB_WORDS = {
     `${shop} quoted ${dollars(amount)}, ${dollars(saving)} less than your estimate.`,
   noSaving: (price: number) =>
     `No shop quoted less than your estimate, so your ${dollars(price)} is refunded in full.`,
-  cancelled: (price: number) => `Cancelled. Your ${dollars(price)} is refunded in full.`,
+  cancelled: (price: number) => `Canceled. Your ${dollars(price)} is refunded in full.`,
   notStarted: (price: number) =>
-    `Ambaron couldn't find shops to call for this job, so your ${dollars(price)} is refunded in full.`,
+    `We couldn't find shops to call for this job, so your ${dollars(price)} is refunded in full.`,
   refundedAtProvider: "This job was refunded, so it has ended.",
   disputed: "This payment was disputed with your bank, so the job has stopped.",
   expired: "This checkout expired before it was paid. Nothing was charged.",
   refundOnItsWay: "Your refund is on its way. Card refunds usually show in 5 to 10 business days.",
   refundDone: "Your refund has gone through.",
-  refundByHand: "Your refund needs one more step at our end, so it can take a few days longer.",
+  refundByHand: "Your refund needs one more step on our end, so it can take a few days longer.",
   approvedAnswer: "The calls are approved.",
   approveFailed: "The calls couldn't be started just now. Try again in a minute.",
   notYours: "This repair job isn't on your account.",
@@ -81,9 +81,9 @@ export const JOB_WORDS = {
     `${dollars(price)}, once. You'll pay on Stripe's page, then come back here.`,
   payButton: "Continue to payment",
   back: "Back to your repair job",
-  cancelledAnswer: "Cancelled. Your refund is on its way.",
+  cancelledAnswer: "Canceled. Your refund is on its way.",
   cancelRefused:
-    "This job can't be cancelled now. A job can be cancelled until its calls are approved.",
+    "This job can't be canceled anymore. You can cancel a job until you approve its calls.",
   notReady: "There's nothing to approve on this job right now.",
   backToCheck: "Check another estimate",
 } as const;
@@ -126,7 +126,7 @@ export function repairJobMailSubject(event: RepairJobMailEvent): string {
     case "no_saving":
       return "No lower quote, so your repair job is refunded";
     case "cancelled":
-      return "Your repair job is cancelled";
+      return "Your repair job is canceled";
     case "not_started":
       return "Your repair job is refunded";
     case "refunded_at_provider":
@@ -147,15 +147,15 @@ export function repairJobMailLead(
   const price = dollars(job.priceCents);
   switch (event) {
     case "paid":
-      return "Your repair job is paid. Ambaron is finding shops near you. Approve the calls on your job's page when they're listed.";
+      return "Your repair job is paid. We're finding shops near you. Approve the calls on your job's page once they're listed.";
     case "saving_found":
       return `A shop quoted ${dollars(job.bestQuoteCents ?? 0)} for your repair, ${dollars(job.savingCents ?? 0)} less than your estimate. Every quote is on your job's page.`;
     case "no_saving":
       return `No shop quoted less than your estimate of ${dollars(job.estimateTotalCents)}, so your ${price} is being refunded in full.`;
     case "cancelled":
-      return `Your repair job is cancelled, and your ${price} is being refunded in full.`;
+      return `Your repair job is canceled, and your ${price} is being refunded in full.`;
     case "not_started":
-      return `Ambaron couldn't find shops to call for your repair, so your ${price} is being refunded in full.`;
+      return `We couldn't find shops to call for your repair, so your ${price} is being refunded in full.`;
     case "refunded_at_provider":
       return `Your repair job's ${price} was refunded, so the job has ended.`;
   }
