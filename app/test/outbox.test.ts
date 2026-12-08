@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { Outbox, type OutboxDeps, UNASKED_HELD } from "../src/actions/outbox.js";
 import { allowMessageToCustomer } from "../src/agent/policy.js";
@@ -6,8 +6,9 @@ import type { Database } from "../src/db/client.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
 import { actions } from "../src/db/schema.js";
 import type { Scope } from "../src/db/scope.js";
-import { systemRun } from "../src/db/scope.js";
+import { customerScope, systemRun } from "../src/db/scope.js";
 import { freshDatabase, type Harness, harness, newPhone, paymentGrant } from "./helpers.js";
+import { webCustomer } from "./watch-mail-fixtures.js";
 
 let database: Database;
 beforeAll(async () => {
@@ -512,5 +513,40 @@ describe("the sweeps' signs of progress", () => {
     } finally {
       await own.close();
     }
+  });
+});
+
+describe("an email the provider refused", () => {
+  it("records no text to the customer about it: only a payment raises a notice", async () => {
+    const h = harness(database, {
+      settings: { BUYER_MAIL: "stand-in", ALERT_MAIL_POSTAL_ADDRESS: "100 Example Street" },
+    });
+    const fake = h.ambaron.fakeBuyerMail;
+    if (!fake) {
+      throw new Error("the stand-in should be on");
+    }
+    const { customerId } = await webCustomer(h.ambaron.db);
+    for (const answer of ["failed", "unknown"] as const) {
+      fake.answer = answer;
+      const scope = customerScope(h.ambaron.db, customerId);
+      const { action } = await scope.run((tx) =>
+        h.ambaron.outbox.record(tx, {
+          customerId,
+          kind: "mail.send",
+          idempotencyKey: `mail-refused-${answer}`,
+          payload: { kind: "credit_reminder", lead: "x y" },
+          status: "approved",
+          grant: allowMessageToCustomer("an email to the customer's own address, for a test"),
+        }),
+      );
+      expect(await h.ambaron.outbox.dispatch(scope, action.id)).toMatchObject({ status: answer });
+    }
+    const texts = await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .select()
+        .from(actions)
+        .where(and(eq(actions.customerId, customerId), eq(actions.kind, "message.send"))),
+    );
+    expect(texts).toEqual([]);
   });
 });

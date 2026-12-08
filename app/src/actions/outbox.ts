@@ -2976,8 +2976,14 @@ export class Outbox {
     if (action.kind === "outreach.start") {
       return undefined;
     }
-    // A payment is the one action left that raises a notice. Its payee was cleaned when
-    // it was recorded.
+    // An email to a customer (an alert, a reminder, a repair job's receipt) and a text to a dealer
+    // raise none: neither is a payment, and a customer on email alone has no thread to text.
+    // Anything but a payment ends here, so a kind added later never sends the payment's words.
+    if (action.kind !== "payment.make") {
+      return undefined;
+    }
+    // A payment is the one action that raises a notice. Its payee was cleaned when it was
+    // recorded.
     const payment = PaymentPayload.safeParse(action.payload);
     const body = noticeText(outcome, payment.success ? payment.data.payee : "the payee");
     const conversationId = await ensureCustomerConversation(tx, action.customerId);
