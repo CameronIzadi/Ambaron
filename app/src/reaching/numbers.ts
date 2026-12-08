@@ -177,3 +177,52 @@ export async function textablePhone(tx: Tx, dealerId: string): Promise<string | 
   }
   return undefined;
 }
+
+/** What adding one of our numbers did (the owner's command, docs/reaching.md, "The owner's command"). */
+export type NumberAdded = "added" | "already" | "full";
+
+/**
+ * Adds one of our numbers, or brings a retired one back, never past `max` active numbers. Under
+ * the pool's lock, so the count and the write are one step against a lender or another add.
+ */
+export async function addTextNumber(tx: Tx, phone: string, max: number): Promise<NumberAdded> {
+  await lockKey(tx, POOL_LOCK);
+  const [existing] = await tx
+    .select({ status: textNumbers.status })
+    .from(textNumbers)
+    .where(eq(textNumbers.phone, phone))
+    .limit(1);
+  if (existing?.status === "active") {
+    return "already";
+  }
+  const [active] = await tx
+    .select({ n: sql<number>`count(*)::int` })
+    .from(textNumbers)
+    .where(eq(textNumbers.status, "active"));
+  if ((active?.n ?? 0) >= max) {
+    return "full";
+  }
+  if (existing) {
+    await tx
+      .update(textNumbers)
+      .set({ status: "active", retiredAt: null })
+      .where(eq(textNumbers.phone, phone));
+  } else {
+    await tx.insert(textNumbers).values({ phone });
+  }
+  return "added";
+}
+
+/**
+ * Retires one of our active numbers: no new line is lent from it, and housekeeping lets its live
+ * lines go (releaseIdleLines). Answers whether a number was retired.
+ */
+export async function retireTextNumber(tx: Tx, phone: string, now: Date): Promise<boolean> {
+  await lockKey(tx, POOL_LOCK);
+  const retired = await tx
+    .update(textNumbers)
+    .set({ status: "retired", retiredAt: now })
+    .where(and(eq(textNumbers.phone, phone), eq(textNumbers.status, "active")))
+    .returning({ id: textNumbers.id });
+  return retired.length > 0;
+}
