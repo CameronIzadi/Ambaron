@@ -12,7 +12,7 @@ import { dealerPhones, phoneSuppressions, voiceCalls } from "../src/db/schema/re
 import { actions } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
 import { FIRST_CALL_REFUSED } from "../src/reaching/first-call.js";
-import { CALL_ANSWERS } from "../src/reaching/wording.js";
+import { CALL_ANSWERS, formatPhone } from "../src/reaching/wording.js";
 import { script } from "../src/voice/simulated.js";
 import { DEALER_CALL_NEWS } from "../src/voice/wording.js";
 import { dealerBuyer, finishEvent } from "./dealer-run-fixtures.js";
@@ -94,7 +94,7 @@ describe("a call to a dealer, through the app", () => {
     h.ambaron.fakeCalls?.setScript(phone, script.carAvailable(true, true));
 
     const question = await offer(h, buyer.phone, buyer.threadId);
-    expect(question).toContain(`I can call Coral Springs Honda at ${phone} for you.`);
+    expect(question).toContain(`I can call Coral Springs Honda at ${formatPhone(phone)} for you.`);
     expect(question).toContain(
       "I'll say I'm an AI calling for you and that the call is transcribed.",
     );

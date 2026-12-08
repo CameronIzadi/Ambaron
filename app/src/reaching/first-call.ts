@@ -39,6 +39,7 @@ import {
 import type { ReachAsks } from "./asks.js";
 import { phoneSuppressed } from "./numbers.js";
 import { lockForText } from "./texts.js";
+import { formatPhone } from "./wording.js";
 
 /** How long after the buyer's YES a call to a dealer may still be placed. */
 export const DEALER_CALL_WINDOW_HOURS = 72;
@@ -151,7 +152,7 @@ export class DealerCalls {
           conversationId: input.conversationId,
           body: callQuestion({
             business: prepared.dealer,
-            phone: prepared.request.phone,
+            phone: formatPhone(prepared.request.phone),
             purpose: prepared.request.brief.purpose,
             shares: prepared.request.brief.mayShare,
           }),
