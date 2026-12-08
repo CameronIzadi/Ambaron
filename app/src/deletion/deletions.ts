@@ -29,7 +29,8 @@ import {
 } from "../db/schema.js";
 import { customerScope, systemRun } from "../db/scope.js";
 import { tellOwner } from "../owner/tell.js";
-// Step 4: the repair job's own test, asked beside the pass's.
+// Step 4: the repair job's own test, asked beside the pass's, and its open checkout closed first.
+import { closeOfferedJob } from "../repair-jobs/offered.js";
 import { hasOpenJob } from "../repair-jobs/open.js";
 import type { Vault } from "../secrets/vault.js";
 import { CLOSING_NOT_RUN, lastTextKey, standingOf } from "./closing.js";
@@ -96,6 +97,17 @@ export class Deletions {
     if (!UUID.test(customerId)) {
       return { status: "not_found" };
     }
+    // Step 4: a repair job's checkout still open at Stripe is expired and its job ended first, so
+    // nothing can be paid after the rows are gone; one that cannot be closed so holds the door.
+    await closeOfferedJob(
+      {
+        db: this.deps.db,
+        outbox: this.deps.outbox,
+        payments: this.deps.payments,
+        clock: this.deps.clock,
+      },
+      customerId,
+    ).catch(() => this.log("deletion: a repair job's open checkout could not be closed"));
     const door = await systemRun(this.deps.db, (tx) =>
       closeDoor(tx, { customerId, now: this.deps.clock.now(), vault: this.deps.vault }),
     );
@@ -138,8 +150,9 @@ export class Deletions {
       if (await hasPassRows(tx, customerId)) {
         return { allowed: false, reason: "has_pass_rows" };
       }
-      // Step 4: a repair job whose money is not settled (docs/repair-job.md, "Deletion").
-      if (await hasOpenJob(tx, customerId)) {
+      // Step 4: a repair job whose money is not settled (docs/repair-job.md, "Deletion"). An
+      // offered job is closed by the button itself, so it does not keep the button away.
+      if (await hasOpenJob(tx, customerId, { offered: false })) {
         return { allowed: false, reason: "has_repair_job" };
       }
       const [buyer] = await tx

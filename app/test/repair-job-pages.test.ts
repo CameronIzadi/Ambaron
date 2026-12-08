@@ -402,12 +402,44 @@ describe("deleting the account while a job's money is open", () => {
     expect(left).toEqual([]);
   });
 
-  it("is not held back by a checkout that was never paid", async () => {
+  it("expires a checkout that was never paid at Stripe before the door, and goes ahead", async () => {
     const h = harness(database, { script: replyOnce("Hi!"), settings: SETTINGS });
     const buyer = await signedIn(h);
     const { customerId } = await h.scopeFor(buyer.phone);
     const checkId = await storedRepairCheck(h);
-    await post(h, buyer, `/repair-jobs/offer/${checkId}`, { zip: "33101" });
-    expect((await deletionsOf(h, { log: () => {} }).check(customerId)).allowed).toBe(true);
+    const answer = await post(h, buyer, `/repair-jobs/offer/${checkId}`, { zip: "33101" });
+    const jobId = jobIdOf(await answer.text());
+    const made = fake(h).repairJobCheckouts.find((one) => one.jobId === jobId);
+    const deletions = deletionsOf(h, { log: () => {} });
+    // The button is offered: pressing it is what closes the checkout.
+    expect((await deletions.check(customerId)).allowed).toBe(true);
+    expect((await deletions.deleteBuyer(customerId)).status).toBe("deleted");
+    expect(fake(h).expired).toContain(made?.sessionId);
+    expect(fake(h).passPresent.get(made?.sessionId ?? "")).toEqual({ kind: "expired" });
+  });
+
+  it("holds the door when the open checkout turns out paid, and deletes nothing", async () => {
+    const h = harness(database, { script: replyOnce("Hi!"), settings: SETTINGS });
+    const buyer = await signedIn(h);
+    const { customerId } = await h.scopeFor(buyer.phone);
+    const checkId = await storedRepairCheck(h);
+    const answer = await post(h, buyer, `/repair-jobs/offer/${checkId}`, { zip: "33101" });
+    const jobId = jobIdOf(await answer.text());
+    const made = fake(h).repairJobCheckouts.find((one) => one.jobId === jobId);
+    // Paid at Stripe, and the delivery not yet here: our row still says offered.
+    fake(h).passPresent.set(
+      made?.sessionId ?? "",
+      paidState({ amountPaidCents: 1500, providerPaymentId: "pi_paid_late" }),
+    );
+    const deletions = deletionsOf(h, { log: () => {} });
+    expect(await deletions.deleteBuyer(customerId)).toEqual({
+      status: "refused",
+      reason: "has_repair_job",
+    });
+    const [job] = await systemRun(h.ambaron.db, (tx) =>
+      tx.select().from(repairJobs).where(eq(repairJobs.id, jobId)),
+    );
+    expect(job?.status).toBe("offered");
+    expect(job?.reconcileDueAt).not.toBeNull();
   });
 });

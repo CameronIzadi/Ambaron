@@ -41,7 +41,7 @@ Every page is private (`PRIVATE_CSP`, no script, `no-store`), built with `sitePa
 
 ## Deletion
 
-While a customer has a job that is paid or working, or whose refund is owed, requested or waiting for the owner (`hasOpenJob`, `src/repair-jobs/open.ts`), the deletion's door refuses them with `has_repair_job` and the account page says "We can't delete this account yet because a repair job on it is still running or being refunded. Nothing was deleted." That is the door's rule for a Buying Pass's buyer, and Uber's ("You won't be able to delete your Uber account if you have an outstanding payment"). Cancelling and refunding at the door was not chosen: a refund's outcome can be unknown for minutes, and a deleted customer could not be told what became of it. An offered job does not hold deletion. `repair_jobs` and `repair_job_outcomes` cascade from `customers` and are in `DELETION_ORDER`.
+While a customer has a job that is paid or working, or whose refund is owed, requested or waiting for the owner (`hasOpenJob`, `src/repair-jobs/open.ts`), the deletion's door refuses them with `has_repair_job` and the account page says "We can't delete this account yet because a repair job on it is still running or being refunded. Nothing was deleted." That is the door's rule for a Buying Pass's buyer, and Uber's ("You won't be able to delete your Uber account if you have an outstanding payment"). Cancelling and refunding at the door was not chosen: a refund's outcome can be unknown for minutes, and a deleted customer could not be told what became of it. An offered job's checkout could still be paid after the rows are gone, so pressing the button first expires it at Stripe and reads Stripe's answer fresh (`closeOfferedJob`, `src/repair-jobs/offered.ts`): expired ends the job `checkout_expired` and the deletion goes ahead; any other answer (paid, processing, or none) leaves the job offered with an ask owed, and the door and the rows step count an offered job, so the deletion is refused with `has_repair_job` until a fresh ask has settled it. The page's question before the button does not count an offered job, since the button is what closes it. `repair_jobs` and `repair_job_outcomes` cascade from `customers` and are in `DELETION_ORDER`.
 
 ## The database
 
@@ -57,7 +57,7 @@ Stripe (checkout, its answer, refunds, the refunds list, deliveries about a job)
 
 ## Known limits
 
-- An offered checkout can still be paid after the deletion's door has closed. The provider step then waits on the customer's Stripe customer as it does for a pass, and the owner's `deletion_stuck` fault tells him.
+- A customer whose open checkout turned out paid, or could not be expired, is refused at the button with the sentence for a job that is running or being refunded, though the job is not yet marked paid; housekeeping's next ask settles it, and the button then works or the job runs.
 - A visitor sent to sign in from the offer is not brought back to it by itself: they open the result's link again. The sign-in pages take no return address in this build.
 - A job's emails go as alert emails do, so a customer who stopped the alert emails with the one-click stop gets none of a job's either; the job's page still shows everything.
 - A refund cancelled by hand in Stripe (`stopped`) is shown on the job's page with the sentence for a refund that needs one more step.
