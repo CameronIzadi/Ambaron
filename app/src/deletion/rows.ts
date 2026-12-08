@@ -48,6 +48,10 @@ export const DELETION_ORDER: readonly DeletionEntry[] = [
   { table: "searches", found: "customer_id", does: "delete" },
   // The cars the household keeps (docs/vehicles.md), which name nothing but the buyer.
   { table: "household_cars", found: "customer_id", does: "delete" },
+  // The voice engine's calls (docs/voice.md). A call to a dealer names a pass's thread, whose
+  // buyer the door refuses; a call to a shop names nothing but the buyer. The buyer's YES that a
+  // call waited for (reach_asks) cascades with it.
+  { table: "voice_calls", found: "customer_id", does: "delete" },
   { table: "actions", found: "customer_id", does: "delete" },
   { table: "runs", found: "customer_id", does: "delete" },
   { table: "events", found: "customer_id", does: "delete" },

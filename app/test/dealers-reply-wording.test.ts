@@ -27,7 +27,7 @@ describe("each reply in code's words", () => {
     ["ask_again", `Hello,\n\nThank you for your reply.\n\n${REQUEST}\n\n${END}`],
     [
       "email_only",
-      `Hello,\n\nThank you for getting back to me. I'm an AI assistant and I work by email only, so I can't take a call or a text. Please reply to this email.\n\n${REQUEST}\n\n${END}`,
+      `Hello,\n\nThank you for getting back to me. I'm an AI assistant, and I need the price in writing to share it with the buyer. Please reply to this email with your itemized out-the-door price.\n\n${END}`,
     ],
     [
       "in_the_email",

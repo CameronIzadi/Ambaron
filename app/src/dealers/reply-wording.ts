@@ -109,17 +109,31 @@ export function optOutLine(kind: DealerEmailKind): string {
   return EMAILS_WITH_STOP_LINK.includes(kind) ? REPLY_OPT_OUT : REPLY_OPT_OUT_NO_LINK;
 }
 
-/** An email's words as the buyer is shown them: the marker as DEALER_STOP_SHOWN, never a link. */
+/**
+ * The marker code's first email and follow-ups carry where the thread's Desk link goes, while the
+ * Desk link is on (docs/desk.md). Like the stop link's, it is replaced by the link at send time
+ * (dealerEmailFor), so no link is stored, approved or digested.
+ */
+export const DEALER_DESK_MARKER = "{{dealer_desk_link}}";
+
+/** What the buyer is shown in the Desk marker's place, on the approval page and in its text. */
+export const DEALER_DESK_SHOWN = "[quote form link]";
+
+/**
+ * An email's words as the buyer is shown them: the stop link's marker as DEALER_STOP_SHOWN and
+ * the Desk link's as DEALER_DESK_SHOWN, never a link.
+ */
 export function withStopLinkShown(text: string): string {
-  return text.replaceAll(DEALER_STOP_MARKER, DEALER_STOP_SHOWN);
+  return text
+    .replaceAll(DEALER_STOP_MARKER, DEALER_STOP_SHOWN)
+    .replaceAll(DEALER_DESK_MARKER, DEALER_DESK_SHOWN);
 }
 
 /** The paragraphs of each reply, before the opt-out line and the sign-off. */
 export const REPLY_PARAGRAPHS: Record<DealerReplyKind, (facts: ReplyFacts) => string[]> = {
   ask_again: (facts) => ["Thank you for your reply.", request(facts, "writing")],
-  email_only: (facts) => [
-    "Thank you for getting back to me. I'm an AI assistant and I work by email only, so I can't take a call or a text. Please reply to this email.",
-    request(facts, "writing"),
+  email_only: () => [
+    "Thank you for getting back to me. I'm an AI assistant, and I need the price in writing to share it with the buyer. Please reply to this email with your itemized out-the-door price.",
   ],
   in_the_email: (facts) => [
     "Thank you for sending this. I can't open attachments yet.",

@@ -13,6 +13,7 @@
     "dealers": "tsx scripts/dealers.ts",
     "passes": "tsx scripts/passes.ts",
     "faults": "tsx scripts/faults.ts",
+    "reaching": "tsx scripts/reaching.ts",
     "deletions": "tsx scripts/deletions.ts",
     "eval": "tsx scripts/eval.ts",
     "eval:check": "tsx scripts/eval-check.ts",

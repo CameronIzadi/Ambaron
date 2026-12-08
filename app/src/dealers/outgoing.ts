@@ -23,7 +23,7 @@ import { carName } from "../listings/wording.js";
 import type { DealerOutreach } from "./outreach.js";
 import { closingNote, type OutreachCar } from "./outreach-wording.js";
 import { isSuppressed } from "./reach.js";
-import { DEALER_STOP_MARKER, type DealerReplyKind } from "./reply-wording.js";
+import { DEALER_DESK_MARKER, DEALER_STOP_MARKER, type DealerReplyKind } from "./reply-wording.js";
 import { threadById } from "./threads.js";
 import { type OutboundEmail, REFERENCES_MAX } from "./types.js";
 
@@ -216,14 +216,25 @@ async function emailOfThread(tx: Tx, threadId: string, emailId: string) {
  * (DEALER_STOP_MARKER) is replaced by the link of the thread's dealer that `stopLink` makes, which
  * is also the email's unsubscribeUrl; the payload, and so the stored email, keep the marker. An
  * email with the marker and no way to write its link (no `stopLink`, or a thread with no dealer) is
- * never sent with the marker in it. Anything that cannot be written is a DefiniteFailure, since
+ * never sent with the marker in it. The Desk link's marker (DEALER_DESK_MARKER) is replaced the
+ * same way by the thread's link that `deskLink` makes, and returned as deskUrl so the caller can
+ * keep it out of an error. Anything that cannot be written is a DefiniteFailure, since
  * nothing has been offered to a provider. Call it in the buyer's scope.
  */
 export async function dealerEmailFor(
   tx: Tx,
   payload: DealerEmailPayload,
-  options: { stopLink?: ((dealerId: string) => string) | undefined } = {},
-): Promise<{ email: OutboundEmail; thread: typeof dealerThreads.$inferSelect }> {
+  options: {
+    stopLink?: ((dealerId: string) => string) | undefined;
+    /** Makes the thread's Desk link (deskUrl in src/dealers/desk-link.ts), for its marker. */
+    deskLink?: ((threadId: string) => string) | undefined;
+  } = {},
+): Promise<{
+  email: OutboundEmail;
+  thread: typeof dealerThreads.$inferSelect;
+  /** The Desk link written into the email's words, when its marker was there. */
+  deskUrl?: string | undefined;
+}> {
   const thread = await threadById(tx, payload.threadId);
   if (!thread) {
     throw new DefiniteFailure("the email's thread is not one of the buyer's");
@@ -261,7 +272,18 @@ export async function dealerEmailFor(
     unsubscribeUrl = options.stopLink(thread.dealerId);
     text = text.replaceAll(DEALER_STOP_MARKER, unsubscribeUrl);
   }
+  // The Desk link's marker (docs/desk.md), held as the stop link's is: an email that carries it
+  // and has no way to write the link is never sent with the marker in it.
+  let deskUrl: string | undefined;
+  if (text.includes(DEALER_DESK_MARKER)) {
+    if (!options.deskLink || thread.counterparty !== "dealer") {
+      throw new DefiniteFailure("the email's quote form link cannot be written");
+    }
+    deskUrl = options.deskLink(thread.id);
+    text = text.replaceAll(DEALER_DESK_MARKER, deskUrl);
+  }
   return {
+    deskUrl,
     thread,
     email: {
       from: thread.ourAddress,

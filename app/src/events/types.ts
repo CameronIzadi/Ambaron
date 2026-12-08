@@ -218,8 +218,40 @@ export const PassChanged = z.object({
 });
 export type PassChanged = z.infer<typeof PassChanged>;
 
+/** The most of a dealer's text kept: longer ones are replaced whole by a marker. */
+export const DEALER_TEXT_BODY_MAX = 2000;
+
+/**
+ * A text from a dealer to one of our numbers (docs/reaching.md, "A dealer's text"). The buyer is
+ * found from the line the pair of numbers names, and from nothing in the text. Raised by our own
+ * code from a delivery whose signature was checked first. Asks no model: code stores it, reads it
+ * for a stop and answers in fixed words.
+ */
+export const DealerText = z.object({
+  type: z.literal("dealer.text"),
+  /** Which texting provider delivered it. */
+  source: z.string().min(1).max(40),
+  /** The provider's own id for its delivery. A repeat with the same id is dropped. */
+  externalId: z.string().min(1).max(200),
+  /** Our number it was sent to, in E.164. */
+  to: z.string().regex(/^\+1[2-9][0-9]{2}[2-9][0-9]{6}$/),
+  /** The sender's number, in E.164. */
+  from: z.string().regex(/^\+1[2-9][0-9]{2}[2-9][0-9]{6}$/),
+  /** The text's words, made fit to store by the reader, at most DEALER_TEXT_BODY_MAX. */
+  text: z.string().min(1).max(DEALER_TEXT_BODY_MAX),
+  /** How many pictures came with it. None is fetched or kept. */
+  media: z.number().int().nonnegative().max(20),
+  /** The provider's word that the text was one of its opt-out keywords, when it said so. */
+  providerStop: z.boolean(),
+});
+export type DealerText = z.infer<typeof DealerText>;
+
 /** The only events a webhook may deliver. */
-export const ExternalEvent = z.discriminatedUnion("type", [MessageReceived, DealerMessage]);
+export const ExternalEvent = z.discriminatedUnion("type", [
+  MessageReceived,
+  DealerMessage,
+  DealerText,
+]);
 export type ExternalEvent = z.infer<typeof ExternalEvent>;
 
 export const InboundEvent = z.discriminatedUnion("type", [
@@ -231,5 +263,6 @@ export const InboundEvent = z.discriminatedUnion("type", [
   BillingChanged,
   DealerMessage,
   PassChanged,
+  DealerText,
 ]);
 export type InboundEvent = z.infer<typeof InboundEvent>;

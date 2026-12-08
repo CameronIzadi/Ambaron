@@ -28,10 +28,12 @@ import { PRIVATE_CSP, registerEveryAnswersHeaders } from "../site/policy.js";
 import { type AccountHttpDeps, registerAccount } from "./account.js";
 import { type CheckHttpDeps, registerCheck } from "./check.js";
 import { type DealerPagesDeps, registerDealerPages } from "./dealer-pages.js";
+import { type DeskDeps, registerDeskRoutes } from "./desk.js";
 import { registerDevViewer } from "./dev-viewer.js";
 import type { HealthCheck } from "./health.js";
 import { type MailPagesDeps, registerMailPages } from "./mail-pages.js";
 import { type PassWaitlistHttpDeps, registerPassWaitlist } from "./pass-waitlist.js";
+import { type ReachingHttpDeps, registerReachingWebhooks } from "./reaching.js";
 import { registerSite, type SiteHttpDeps } from "./site.js";
 import { registerWaitlist, type WaitlistHttpDeps } from "./waitlist.js";
 
@@ -114,6 +116,10 @@ export interface HttpDeps {
     | undefined;
   /** The website: the home and pricing pages, signing up, signing in and the buyer's settings. */
   account?: AccountHttpDeps | undefined;
+  /** Telnyx's and Retell's webhooks for texts and calls (docs/reaching.md, docs/voice.md). */
+  reaching?: ReachingHttpDeps | undefined;
+  /** The Desk link's pages, where a dealership types its quote (docs/desk.md). */
+  desk?: DeskDeps | undefined;
   /** The waitlist's state form and invitation links (docs/signup-cap.md). */
   waitlist?: WaitlistHttpDeps | undefined;
   /**
@@ -622,6 +628,11 @@ export function createHttpApp(deps: HttpDeps): Hono {
     );
   }
 
+  // Texts to and from dealers, and calls (src/http/reaching.ts): each checks its own signature.
+  if (deps.reaching) {
+    registerReachingWebhooks(app, deps.router, deps.reaching);
+  }
+
   if (deps.dev?.messaging) {
     // Pretend a customer sent a text. Anyone who can reach this can pose as any customer,
     // so it exists only in development with the texting stand-in, and the server then
@@ -705,6 +716,9 @@ export function createHttpApp(deps: HttpDeps): Hono {
     }
     if (deps.dealerPages) {
       registerDealerPages(app, { ...deps.dealerPages, baseUrl: deps.account.baseUrl });
+    }
+    if (deps.desk) {
+      registerDeskRoutes(app, { ...deps.desk, baseUrl: deps.account.baseUrl });
     }
     if (deps.mailPages) {
       registerMailPages(app, { ...deps.mailPages, baseUrl: deps.account.baseUrl });

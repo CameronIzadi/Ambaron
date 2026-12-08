@@ -67,7 +67,7 @@ export const REFUSAL_WORDS: Record<CheckRefusal, string> = {
   no_picture: "Add a photo of the document, or paste a link to it.",
   too_many: "That's more than 6 photos. Add up to 6 pages of one document.",
   too_large: "One of the photos is over 10 MB. Try a smaller photo of that page.",
-  total_too_large: "The photos come to more than 30 MB in all. Try smaller photos.",
+  total_too_large: "The photos come to more than 30 MB total. Try smaller photos.",
   heic: "That photo is in the HEIC format. Choose it again from Photos so your phone sends a JPEG, or take a screenshot of it.",
   not_a_picture: "One of the files isn't a photo we can read. Use JPEG, PNG or WebP.",
   not_a_link: "That link can't be read. Use the full https address of the page.",
@@ -128,7 +128,7 @@ export const EXAMPLE_WORDS = {
 export const QUOTES_WORDS = {
   title: "Other quotes | Ambaron",
   heading: "Other quotes",
-  car: `Ambaron asks other dealers for itemised written quotes for you, with ${PLAN_NAME_PLACEHOLDER.car_quote}. Start with a free account.`,
+  car: `Ambaron asks other dealers for itemized written quotes for you, with ${PLAN_NAME_PLACEHOLDER.car_quote}. Start with a free account.`,
   repair: `Ambaron asks other shops for quotes for you, with ${PLAN_NAME_PLACEHOLDER.repair}. Start with a free account.`,
   button: "Create a free account",
 } as const;

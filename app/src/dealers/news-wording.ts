@@ -3,9 +3,13 @@
 // names are (cleanLabel). No word of a model's is in any of them: a run chooses a kind, and for a
 // question only the buyer can answer a topic from a closed list.
 //
-// A second sentence that says Ambaron did something ("I work by email and told them so", "I've
+// A second sentence that says Ambaron did something ("I asked them to send their price in writing", "I've
 // asked once more") is said only when the matching reply to the dealer was recorded as sent: its
 // action's status, read when the text is written.
+//
+// News of a dealer's text and of a call to a dealer (docs/dealers.md, "News of a dealer's text or
+// call") is worded here too, so that the news desk writes it from stored rows and imports nothing
+// of src/reaching/ or src/voice/.
 
 import { cleanLabel } from "../core/clean.js";
 import type { DealerNewsKind, DealerNewsTopic } from "../db/schema/pass.js";
@@ -54,6 +58,34 @@ export interface NewsFacts {
    * askQuestionText (src/dealers/negotiation-wording.ts) from the stored email. Always sent alone.
    */
   question?: string | undefined;
+  /**
+   * For dealer_called: the call as stored (voice_calls), from which its sentence is chosen. For
+   * dealer_texted, replySent says whether code's answer to the dealer's text was recorded as sent.
+   */
+  call?: StoredCall | undefined;
+  /**
+   * For dealer_called: whether the call's email thread is open when the news is worded, read by
+   * the caller from the thread it already has. Only then does a call that came to nothing say
+   * "I'm still working with them by email."
+   */
+  threadOpen?: boolean | undefined;
+}
+
+/**
+ * What a call's sentence is chosen from: the stored row's status, its outcome as code read it from
+ * the provider's report (CallOutcome in src/voice/engine.ts; only the fields read here), and its
+ * refusal. The shape is written here so that the news desk imports nothing of src/voice/.
+ */
+export interface StoredCall {
+  status: string;
+  outcome: {
+    kind: string;
+    carAvailable?: boolean | null | undefined;
+    writtenQuoteAgreed?: boolean | null | undefined;
+  } | null;
+  refusal: string | null;
+  /** Whether the buyer's YES approved it (approved_at is set). */
+  approved: boolean;
 }
 
 /**
@@ -108,7 +140,7 @@ export const NEWS_SENTENCES = {
   askedToTalk: (dealer: string, car: string) =>
     `${dealer} asked to talk by phone about the ${car}.`,
   askedToText: (dealer: string, car: string) => `${dealer} asked to text about the ${car}.`,
-  toldEmailOnly: "I work by email and told them so.",
+  toldEmailOnly: "I asked them to send their price in writing.",
   callThemWithLink: (link: string) =>
     `If you'd like to call them yourself, their number is on the listing: ${link}`,
   callThem: "If you'd like to call them yourself, their number is on the listing.",
@@ -128,6 +160,107 @@ export const NEWS_SENTENCES = {
   /** For second_wave when no plan's rows give its numbers. */
   secondWaveNoNumbers: "I'm now emailing the second group of dealers, as you approved.",
 } as const;
+
+/** The buyer's news when a dealer texts back. Their words are not passed on: the thread keeps them. */
+export const DEALER_TEXTED_NEWS = {
+  /** Code's answer to the dealer, which asks for the price in writing, was recorded as sent. */
+  answered: (dealer: string) =>
+    `${dealer} texted back. I asked them to send their itemized price in writing, and I'll send it over when it comes in.`,
+  /** No answer of code's went (the thread's cap for the day, or its send failed). */
+  notAnswered: (dealer: string) =>
+    `${dealer} texted back. I'll send over their written quote when it comes in.`,
+} as const;
+
+/** Said after a call that came to nothing, only while the call's email thread is open. */
+export const STILL_BY_EMAIL = " I'm still working with them by email.";
+
+const still = (open: boolean) => (open ? STILL_BY_EMAIL : "");
+
+/**
+ * The buyer's news of a call to a dealer, by what the call's stored row says. `stillByEmail` is
+ * true only while the call's email thread is open when the news is worded.
+ */
+export const DEALER_CALL_NEWS = {
+  confirmedWriting: (dealer: string) =>
+    `I called ${dealer}. They confirmed the car is still available and agreed to send a written quote. I'll send it over when it comes in.`,
+  confirmedNoWriting: (dealer: string) =>
+    `I called ${dealer}. They confirmed the car is still available, but they didn't agree to send a written quote.`,
+  /** They answered and said nothing of the car (carAvailable null). */
+  answeredWriting: (dealer: string) =>
+    `I spoke with ${dealer}. They agreed to send a written quote, and I'll send it over when it comes in.`,
+  answeredNoWriting: (dealer: string) =>
+    `I spoke with ${dealer}, but they didn't agree to send a written quote.`,
+  sold: (dealer: string) => `I called ${dealer}. They said the car is no longer available.`,
+  unreached: (dealer: string, stillByEmail: boolean) =>
+    `I called ${dealer} but couldn't reach anyone.${still(stillByEmail)}`,
+  refused: (dealer: string, stillByEmail: boolean) =>
+    `I called ${dealer}, but they don't take calls from AI assistants, so I won't call them again.${still(stillByEmail)}`,
+  askedNotToCall: (dealer: string) => `${dealer} asked me not to call again, so I won't.`,
+  wrongNumber: (dealer: string, stillByEmail: boolean) =>
+    `The number listed for ${dealer} turned out to be wrong, so I won't call it again.${still(stillByEmail)}`,
+  /** The call was never placed: refused before it was dialed, or by the provider. */
+  failed: (dealer: string, stillByEmail: boolean) =>
+    `I wasn't able to place the call to ${dealer}.${still(stillByEmail)}`,
+  /** The call was placed, or may have been, and nothing could be read from it. */
+  noResult: (dealer: string, stillByEmail: boolean) =>
+    `My call to ${dealer} didn't get me an answer.${still(stillByEmail)}`,
+} as const;
+
+/**
+ * The sentence of a call's news, from its stored row alone, or undefined when it has none to tell:
+ * a call the buyer never approved, whose end they were already told of in the answer to their
+ * text (refused when it was offered or at their YES, or withdrawn by their NO or a lapsed ask). A
+ * call approved and then never placed (refused at its claim, or by the provider) is said not to
+ * have been placed; one that ended with no reading is said to have given no answer, never that it
+ * was not placed.
+ */
+export function dealerCallSentence(
+  dealer: string,
+  call: StoredCall,
+  stillByEmail: boolean,
+): string | undefined {
+  if (!call.approved) {
+    return undefined;
+  }
+  if (call.status === "refused") {
+    return DEALER_CALL_NEWS.failed(dealer, stillByEmail);
+  }
+  const outcome = call.outcome;
+  if (!outcome) {
+    return undefined;
+  }
+  switch (outcome.kind) {
+    case "confirmed":
+      if (outcome.carAvailable === false) {
+        return DEALER_CALL_NEWS.sold(dealer);
+      }
+      if (outcome.carAvailable === true) {
+        return outcome.writtenQuoteAgreed === true
+          ? DEALER_CALL_NEWS.confirmedWriting(dealer)
+          : DEALER_CALL_NEWS.confirmedNoWriting(dealer);
+      }
+      return outcome.writtenQuoteAgreed === true
+        ? DEALER_CALL_NEWS.answeredWriting(dealer)
+        : DEALER_CALL_NEWS.answeredNoWriting(dealer);
+    case "no_answer":
+    case "voicemail":
+    case "busy":
+    case "closed":
+      return DEALER_CALL_NEWS.unreached(dealer, stillByEmail);
+    case "refused_ai":
+      return DEALER_CALL_NEWS.refused(dealer, stillByEmail);
+    case "asked_not_to_call":
+      return DEALER_CALL_NEWS.askedNotToCall(dealer);
+    case "wrong_number":
+      return DEALER_CALL_NEWS.wrongNumber(dealer, stillByEmail);
+    case "failed":
+      return call.status === "failed"
+        ? DEALER_CALL_NEWS.failed(dealer, stillByEmail)
+        : DEALER_CALL_NEWS.noResult(dealer, stillByEmail);
+    default:
+      return DEALER_CALL_NEWS.noResult(dealer, stillByEmail);
+  }
+}
 
 /** What the car is called when its stored row has gone. */
 const THE_CAR = "car you asked about";
@@ -181,6 +314,14 @@ export function newsText(facts: NewsFacts): string {
         : NEWS_SENTENCES.secondWaveNoNumbers;
     case "reply_question":
       return facts.question ?? "";
+    case "dealer_texted":
+      return facts.replySent
+        ? DEALER_TEXTED_NEWS.answered(dealer)
+        : DEALER_TEXTED_NEWS.notAnswered(dealer);
+    case "dealer_called":
+      return (
+        (facts.call && dealerCallSentence(dealer, facts.call, facts.threadOpen === true)) ?? ""
+      );
   }
 }
 

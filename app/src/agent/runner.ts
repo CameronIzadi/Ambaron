@@ -41,6 +41,7 @@ import { MAX_ATTEMPTS, STALE_CLAIM_MINUTES } from "../events/router.js";
 import {
   ApprovalGranted,
   BillingChanged,
+  DealerText,
   MessageReceived,
   OutsideReport,
   PassChanged,
@@ -50,6 +51,7 @@ import {
 import type { ListingDesk } from "../listings/desk.js";
 import type { FlagSettings } from "../listings/flags.js";
 import { tellOwner } from "../owner/tell.js";
+import type { ReachingTools } from "../reaching/tools.js";
 import type { RecallDesk } from "../recalls/desk.js";
 import { safeErrorText } from "../secrets/redact.js";
 import type { TimerHandlers } from "../timers/handlers.js";
@@ -153,6 +155,20 @@ export interface RunnerDeps {
     /** DEALER_DRAFT_MAX_CHARS. Left out, DRAFT_MAX_CHARS_DEFAULT. */
     draftMaxChars?: number | undefined;
   };
+  /**
+   * What a dealer's text does (docs/reaching.md, "A dealer's text"): code stores it in its thread,
+   * reads it for a stop and answers in fixed words, with no model asked. Left out, a dealer's text
+   * changes nothing.
+   */
+  dealerTexts?: {
+    handle(input: {
+      scope: Scope;
+      eventId: string;
+      event: DealerText;
+    }): Promise<{ replied: boolean }>;
+  };
+  /** Texts and calls to dealers that wait for the buyer's YES (docs/reaching.md). Left out, none. */
+  reaching?: ReachingTools | undefined;
   approvals: Approvals;
   /**
    * True when PAY_ON_BEHALF is "stand-in": the payment tool is offered to a run the buyer's own
@@ -1098,6 +1114,21 @@ export class Runner {
         }
         return summary;
       }
+      case "dealer.text": {
+        // No model here: code stores the text in its thread once, keeps a stop for every buyer and
+        // answers in fixed words (docs/reaching.md).
+        const text = DealerText.parse(payload);
+        if (!this.deps.dealerTexts) {
+          console.warn("reaching: a dealer's text came in with nothing wired to handle it");
+          return { status: "done", steps: 0, toolsUsed: [], replied: false };
+        }
+        const handled = await this.deps.dealerTexts.handle({
+          scope,
+          eventId: event.id,
+          event: text,
+        });
+        return { status: "done", steps: 0, toolsUsed: [], replied: handled.replied };
+      }
       default:
         throw new Error(`no handler for event type ${String(payload.type)}`);
     }
@@ -1178,6 +1209,7 @@ export class Runner {
       listings: this.deps.listings,
       recalls: this.deps.recalls,
       cars: this.deps.cars,
+      reaching: this.deps.reaching,
       planSettings: this.deps.planSettings,
       quotes: this.deps.quotes,
       similarCallsAtSave: this.deps.similarCallsAtSave,

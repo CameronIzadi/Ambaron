@@ -211,6 +211,8 @@ const SCOPED_TABLES = [
   "dealer_reply_asks",
   "dealer_send_receipts",
   "dealer_suppression_sources",
+  "dealer_text_lines",
+  "dealer_texts",
   "dealer_threads",
   "events",
   "google_accounts",
@@ -228,12 +230,14 @@ const SCOPED_TABLES = [
   "pass_plans",
   "passes",
   "plan_grants",
+  "reach_asks",
   "run_steps",
   "runs",
   "searches",
   "signin_links",
   "tasks",
   "timers",
+  "voice_calls",
   "web_sessions",
 ];
 

@@ -171,11 +171,11 @@ describe("joining as a visitor", () => {
   it("stores nothing for a bad address or no state, and writes back only the state chosen", async () => {
     const email = address("typed.back");
     const cases: [Record<string, string>, string][] = [
-      [{ state: "GA", email: "not an address" }, "Please type your email address"],
+      [{ state: "GA", email: "not an address" }, "Please enter your email address"],
       [{ state: "", email }, "Please choose your state."],
       [{ state: "XX", email }, "Please choose your state."],
-      [{ email: "nope" }, "Please choose your state and type your email address"],
-      [{}, "Please choose your state and type your email address"],
+      [{ email: "nope" }, "Please choose your state and enter your email address"],
+      [{}, "Please choose your state and enter your email address"],
     ];
     for (const [fields, line] of cases) {
       const answer = await page("/waitlist", form(fields));
@@ -458,7 +458,7 @@ describe("leaving", () => {
     // An address that is not one is asked for again, and nothing is said of the list.
     const bad = await page("/waitlist/leave", form({ email: "not an address" }));
     expect(bad.status).toBe(400);
-    expect(bad.html).toContain("Please type your email address");
+    expect(bad.html).toContain("Please enter your email address");
     expect(bad.html).not.toContain("not an address");
   });
 

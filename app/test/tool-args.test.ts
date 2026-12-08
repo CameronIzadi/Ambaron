@@ -70,6 +70,7 @@ describe("how an optional argument is declared to the model", () => {
       "add_car",
       "answer_dealer",
       "ask_dealer",
+      "call_dealer",
       "car_details",
       "change_search",
       "compare_cars",
@@ -95,6 +96,7 @@ describe("how an optional argument is declared to the model", () => {
       "show_matches",
       "show_quotes",
       "start_buying_pass",
+      "text_dealer",
       "turn_off_texts",
       "update_card",
     ]);
@@ -413,6 +415,7 @@ describe("every tool's arguments go through that one step", () => {
       "accept_quote.thread",
       "answer_dealer.thread",
       "ask_dealer.thread",
+      "call_dealer.thread",
       "car_details.listing_id",
       "change_search.search_id",
       "end_search.search_id",
@@ -421,6 +424,7 @@ describe("every tool's arguments go through that one step", () => {
       "remove_car.car_id",
       "resume_search.search_id",
       "show_matches.search_id",
+      "text_dealer.thread",
     ]);
   });
 });

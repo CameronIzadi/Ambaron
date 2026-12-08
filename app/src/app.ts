@@ -79,6 +79,8 @@ import { tellProgress } from "./core/progress.js";
 import { createDatabase, type Database, type Db } from "./db/client.js";
 import { customerScope } from "./db/scope.js";
 import { DealerRuns } from "./dealers/dealer-runs.js";
+import { deskUrl } from "./dealers/desk-link.js";
+import { DeskStore } from "./dealers/desk-store.js";
 import {
   acceptDealerInvite,
   applyDeliveryReport,
@@ -125,6 +127,16 @@ import type { OwnerMail } from "./owner/mail.js";
 import { sendOwnerFaults } from "./owner/send.js";
 import { SesOwnerMail } from "./owner/ses-mail.js";
 import { tellOwnerNow } from "./owner/tell.js";
+import { ReachAsks } from "./reaching/asks.js";
+import type { DealerTextDoor } from "./reaching/door.js";
+import { StandInDealerTexts } from "./reaching/fake.js";
+import { DealerCalls, dealerCallStands } from "./reaching/first-call.js";
+import { FirstTexts } from "./reaching/first-text.js";
+import type { DealerTextProvider } from "./reaching/provider.js";
+import { reachAskGate } from "./reaching/reach-ask-gate.js";
+import { TelnyxDealerTexts } from "./reaching/telnyx.js";
+import { TelnyxDeliveries } from "./reaching/telnyx-inbound.js";
+import { DealerTextDesk } from "./reaching/texts.js";
 import { RecallDesk } from "./recalls/desk.js";
 import { FakeRecalls } from "./recalls/fake.js";
 import { NhtsaRecalls } from "./recalls/nhtsa.js";
@@ -143,6 +155,13 @@ import { VinDesk } from "./vehicles/desk.js";
 import { FakeVinDecoder } from "./vehicles/fake.js";
 import { NhtsaVpic } from "./vehicles/nhtsa.js";
 import type { VinDecoder } from "./vehicles/types.js";
+import { VoiceEngine } from "./voice/engine.js";
+import type { CallPlacer, LineLookup } from "./voice/provider.js";
+import { RetellCalls } from "./voice/retell.js";
+import { RetellReports } from "./voice/retell-inbound.js";
+import { SimulatedCalls } from "./voice/simulated.js";
+import { StandInLineLookup } from "./voice/stand-in-lookup.js";
+import { TelnyxLineLookup } from "./voice/telnyx-lookup.js";
 import { type PoolStopped, WorkerPool } from "./workflows/pool.js";
 import { type EventQueue, InlineQueue } from "./workflows/queue.js";
 import { Ticker } from "./workflows/ticker.js";
@@ -392,6 +411,13 @@ export interface Ambaron {
   fakes: { messaging: FakeMessaging } | undefined;
   /** The dealer channel's stand-in, when DEALER_EMAIL is "stand-in". Never in production. */
   fakeDealerEmail: FakeDealerEmail | undefined;
+  /** The stand-in for texts to dealers, when DEALER_TEXT is "stand-in". Never in production. */
+  fakeDealerTexts: StandInDealerTexts | undefined;
+  /** The voice engine (docs/voice.md): every call, and the shop-call port's engine. */
+  voiceEngine: VoiceEngine;
+  /** The simulated calls and line lookup, when VOICE and LINE_LOOKUP are "stand-in". Never in production. */
+  fakeCalls: SimulatedCalls | undefined;
+  fakeLineLookup: StandInLineLookup | undefined;
   /** The owner's alerts' stand-in, when OWNER_ALERTS is "stand-in". Never in production. */
   fakeOwnerMail: FakeOwnerMail | undefined;
   /** Sign-in mail's stand-in, when BUYER_MAIL is "stand-in". Never in production. */
@@ -725,6 +751,24 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     throw new SettingsError("production needs BUYER_MAIL to be ses");
   }
   const buyerMail = config.BUYER_MAIL === "ses" ? buyerSesFrom(config, overrides) : fakeBuyerMail;
+  // Texts to dealers (docs/reaching.md): off unless DEALER_TEXT names a provider. The desk is made
+  // after the outbox, which sends through it, hence the door that forwards to it.
+  const fakeDealerTexts =
+    !overrides.adapters && config.DEALER_TEXT === "stand-in" ? new StandInDealerTexts() : undefined;
+  const dealerTextProvider: DealerTextProvider | undefined =
+    config.DEALER_TEXT === "telnyx" &&
+    config.TELNYX_API_KEY !== undefined &&
+    config.TELNYX_MESSAGING_PROFILE_ID !== undefined
+      ? new TelnyxDealerTexts({
+          apiKey: config.TELNYX_API_KEY,
+          messagingProfileId: config.TELNYX_MESSAGING_PROFILE_ID,
+        })
+      : fakeDealerTexts;
+  let dealerTextDesk: DealerTextDesk | undefined;
+  const dealerTextDoor: DealerTextDoor | undefined = dealerTextProvider && {
+    hold: (tx, input) => (dealerTextDesk as DealerTextDesk).hold(tx, input),
+    send: (text) => (dealerTextDesk as DealerTextDesk).send(text),
+  };
   const outbox = new Outbox({
     onProgress: beat,
     db,
@@ -743,6 +787,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     // The dealer channel asks the Buying Pass this when an email to a dealer is claimed for
     // sending: yes only while the buyer's pass is live, read on the database's clock.
     dealerOutreach,
+    // A text to a dealer is asked again and sent only through this door (docs/reaching.md).
+    dealerTexts: dealerTextDoor,
     // A Buying Pass's refund is sent by reading the pass's own payment (docs/pass.md).
     refunds: new PassRefunder({
       db,
@@ -760,6 +806,9 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     // The dealership's stop link, put into every email of code's at send time (docs/dealers.md,
     // "The stop link").
     dealerStopLink: (dealerId) => dealerStopUrl(config.PUBLIC_BASE_URL, vault, dealerId),
+    // The thread's Desk link (docs/desk.md), put in at send time in place of its marker. Wired
+    // whatever DESK_LINK says, since an email approved with the marker is sent byte for byte.
+    dealerDeskLink: (threadId) => deskUrl(config.PUBLIC_BASE_URL, vault, threadId),
     // A closing note to a dealer goes only within these hours of its pass's end.
     closingNoteHours: config.PASS_CLOSING_NOTE_HOURS,
     onDealerEmailSent: (storedRef) => {
@@ -955,6 +1004,123 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
           emailsPerDay: config.DEALER_EMAILS_PER_THREAD_PER_DAY,
           approvalHours: config.PASS_REPLY_APPROVAL_HOURS,
         });
+  // The buyer's news from dealers (docs/dealers.md, "A dealer's run" and "News of a dealer's text
+  // or call"): a dealer's run's, a dealer's text's and a call's, which housekeeping sends when it
+  // waited.
+  const dealerNews = new DealerNewsDesk({
+    db,
+    clock,
+    outbox,
+    timerSettings,
+    newsPerDay: config.PASS_NEWS_PER_DAY,
+    secondWaveMinQuotes: config.PASS_SECOND_WAVE_MIN_QUOTES,
+    pacing: pacingSettings,
+    // A drafted reply's question is news, bound to its ask as it is recorded.
+    asks: replyAsks,
+  });
+  // Texts to dealers (docs/reaching.md): the desk that sends and answers them, the buyer's YES to a
+  // first text, and the tool that offers one. All absent while DEALER_TEXT is off.
+  dealerTextDesk = dealerTextProvider
+    ? new DealerTextDesk({
+        db,
+        clock,
+        outbox,
+        provider: dealerTextProvider,
+        outreach: dealerOutreach,
+        settings: {
+          textsPerThreadPerDay: config.DEALER_TEXTS_PER_THREAD_PER_DAY,
+          deskLink: config.DESK_LINK === "on",
+        },
+        deskLinkOf: (threadId) => deskUrl(config.PUBLIC_BASE_URL, vault, threadId),
+        news: dealerNews,
+      })
+    : undefined;
+  // Telnyx's signed webhooks. The stand-in has none: tests hand the desk events through the router.
+  const dealerTextReader =
+    dealerTextDesk && config.DEALER_TEXT === "telnyx" && config.TELNYX_PUBLIC_KEY !== undefined
+      ? new TelnyxDeliveries(config.TELNYX_PUBLIC_KEY)
+      : undefined;
+  // The voice engine (docs/voice.md): every call to a shop or a dealer. With VOICE or LINE_LOOKUP
+  // off it records each call as refused "not_configured" and places none.
+  const fakeCalls =
+    !overrides.adapters && config.VOICE === "stand-in"
+      ? new SimulatedCalls({ now: () => clock.now() })
+      : undefined;
+  const callPlacer: CallPlacer | undefined =
+    config.VOICE === "retell" &&
+    config.RETELL_API_KEY !== undefined &&
+    config.RETELL_AGENT_ID !== undefined &&
+    config.RETELL_FROM_NUMBER !== undefined
+      ? new RetellCalls({
+          apiKey: config.RETELL_API_KEY,
+          agentId: config.RETELL_AGENT_ID,
+          fromNumber: config.RETELL_FROM_NUMBER,
+        })
+      : fakeCalls;
+  const fakeLineLookup =
+    !overrides.adapters && config.LINE_LOOKUP === "stand-in" ? new StandInLineLookup() : undefined;
+  const lineLookup: LineLookup | undefined =
+    config.LINE_LOOKUP === "telnyx" && config.TELNYX_API_KEY !== undefined
+      ? new TelnyxLineLookup({ apiKey: config.TELNYX_API_KEY })
+      : fakeLineLookup;
+  let dealerCalls: DealerCalls | undefined;
+  const voiceEngine = new VoiceEngine({
+    db,
+    clock,
+    placer: callPlacer,
+    lookup: lineLookup,
+    settings: {
+      callVoip: config.VOICE_CALL_VOIP === "on",
+      perBusinessPerDay: config.VOICE_CALLS_PER_BUSINESS_PER_DAY,
+      unreachedPerBusinessPerDay: config.VOICE_UNREACHED_PER_BUSINESS_PER_DAY,
+      perCustomerPerDay: config.VOICE_CALLS_PER_CUSTOMER_PER_DAY,
+      dailySpendCents: config.VOICE_DAILY_SPEND_CENTS,
+      maxCallSeconds: config.VOICE_MAX_CALL_SECONDS,
+      startHour: config.VOICE_CALL_START_HOUR,
+      endHour: config.VOICE_CALL_END_HOUR,
+      lineFreshHours: config.VOICE_LINE_LOOKUP_FRESH_HOURS,
+      centsPerMinuteCeiling: config.VOICE_CENTS_PER_MINUTE_CEILING,
+    },
+    // A pass's call is asked again at the buyer's YES and at its claim (docs/voice.md).
+    dealerCallStands: dealerCallStands(dealerOutreach),
+    // A dealer's call goes to the buyer as news. A shop's goes to step 4's results, which the lead
+    // wires at the merge through the shop-call port (src/voice/shop-caller.ts); until then it stays
+    // on the call's row, handed on.
+    deliver: async (call, outcome) => {
+      if (call.partyKind === "dealer") {
+        await dealerCalls?.deliver(call, outcome);
+      }
+    },
+  });
+  const reachAsks =
+    dealerTextDesk || (voiceEngine.on && config.VOICE_CALLBACK_NUMBER !== undefined)
+      ? new ReachAsks({
+          db,
+          clock,
+          outbox,
+          texts: dealerTextDesk,
+          calls: voiceEngine,
+          approvalHours: config.REACH_APPROVAL_HOURS,
+        })
+      : undefined;
+  dealerCalls =
+    reachAsks && voiceEngine.on && config.VOICE_CALLBACK_NUMBER !== undefined
+      ? new DealerCalls({
+          db,
+          clock,
+          outbox,
+          engine: voiceEngine,
+          asks: reachAsks,
+          outreach: dealerOutreach,
+          callbackNumber: config.VOICE_CALLBACK_NUMBER,
+          deskLink: config.DESK_LINK === "on",
+          news: dealerNews,
+        })
+      : undefined;
+  const firstTexts =
+    dealerTextDesk && reachAsks
+      ? new FirstTexts({ db, outbox, texts: dealerTextDesk, asks: reachAsks })
+      : undefined;
   const passes = new Passes({
     onProgress: beat,
     db,
@@ -1016,6 +1182,9 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     // after the pass's end gate, so its question is answered first when it is the text before, and
     // before the allowance, so a buyer past their month's messages can still answer.
     ...(replyAsks ? [replyAskGate({ ...gateDeps, asks: replyAsks })] : []),
+    // The buyer's YES or NO to a first text to a dealer, shown word for word (docs/reaching.md):
+    // beside the reply asks, since only one question of either kind waits at a time.
+    ...(reachAsks ? [reachAskGate({ ...gateDeps, asks: reachAsks, calls: voiceEngine })] : []),
     // The whole-message plan commands ("manage plan", "cancel my subscription" and the rest):
     // before the members gate, so a buyer whose subscription the provider stopped retrying, who is
     // stored as Free and so no member, can still reach the page that changes the card or cancels.
@@ -1025,27 +1194,26 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     membersGate({ ...gateDeps, mayTextFor }),
     allowanceGate({ ...gateDeps, plans, commands }),
   ];
-  // A dealer's run (docs/dealers.md, "A dealer's run"): the owner's gate and class desk, and the
-  // buyer's news from it, which housekeeping sends when it waited.
+  // A dealer's run (docs/dealers.md, "A dealer's run"): the owner's gate and class desk. The
+  // buyer's news from it (dealerNews) is made above, beside the texts' desk and the calls.
   const dealerRunDesk = new DealerRuns({
     db,
     outreach: dealerOutreach,
     runsPerDay: config.DEALER_RUNS_PER_THREAD_PER_DAY,
   });
-  const dealerNews = new DealerNewsDesk({
-    db,
-    clock,
-    outbox,
-    timerSettings,
-    newsPerDay: config.PASS_NEWS_PER_DAY,
-    secondWaveMinQuotes: config.PASS_SECOND_WAVE_MIN_QUOTES,
-    pacing: pacingSettings,
-    // A drafted reply's question is news, bound to its ask as it is recorded.
-    asks: replyAsks,
-  });
   // Every end of a pass records the dealers' closing notes in its own transaction (docs/dealers.md,
   // "The closing note"). Handed to the pass's store here, since it records through the outbox.
   useClosingNotes(closingNoteRecorder({ outbox, channelOn: config.DEALER_EMAIL !== "off" }));
+  // The Desk link's store (docs/desk.md): a quote a dealership types, written as an emailed one is.
+  const deskStore = new DeskStore({
+    db,
+    clock,
+    vault,
+    toleranceCents: config.QUOTE_TAX_TOLERANCE_CENTS,
+    outreach: dealerOutreach,
+    news: dealerNews,
+    submitsPerDay: config.DESK_SUBMITS_PER_THREAD_PER_DAY,
+  });
   // The Buying Pass's free quarter (docs/billing.md, "The free quarter with a Buying Pass"): how
   // long it runs, how long it can be redeemed, and when its reminder is due.
   usePassCredits({
@@ -1109,6 +1277,9 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     recalls,
     // The household's cars: add_car, remove_car and list_cars reach them only through this.
     cars,
+    // A dealer's text, stored and answered in code's fixed words, and the first text's tool.
+    dealerTexts: dealerTextDesk,
+    reaching: { firstTexts, dealerCalls },
     planSettings: config,
     // A dealer's written quotes, stored with code's own check. Only record_quote reaches it, and
     // only a dealer's run is offered that, which nothing starts yet.
@@ -1329,6 +1500,12 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   };
   const dealerListPass = async () => {
     try {
+      // Our numbers lent to threads that have since closed go back to the pool (docs/reaching.md).
+      await dealerTextDesk?.releaseIdle();
+      // The stand-in's call reports, as Retell's webhook would bring them, then the engine's own
+      // step: calls due, unknown calls past their wait, outcomes not yet handed on (docs/voice.md).
+      await fakeCalls?.drain((report) => voiceEngine.report(report));
+      await voiceEngine.housekeeping();
       if (dealerAdapter) {
         await sendDealerConfirmations(db, {
           adapter: dealerAdapter,
@@ -1680,6 +1857,32 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
             onOutcome: (outcome) => applyDeliveryReport(db, dealerAdapter.name, outcome),
           }
         : undefined,
+    // The Desk link's pages (docs/desk.md), served only while DESK_LINK is on.
+    desk:
+      config.DESK_LINK === "on"
+        ? {
+            readDesk: (token) => deskStore.read(token),
+            submitDesk: (token, quote) => deskStore.submit(token, quote),
+          }
+        : undefined,
+    // Telnyx's reports of texts to and from dealers (docs/reaching.md).
+    reaching: {
+      texts:
+        dealerTextDesk && dealerTextReader
+          ? {
+              inbound: dealerTextReader,
+              onStatus: (input) => (dealerTextDesk as DealerTextDesk).markDelivery(input),
+            }
+          : undefined,
+      calls:
+        config.VOICE === "retell" && config.RETELL_API_KEY !== undefined
+          ? {
+              inbound: new RetellReports({ apiKey: config.RETELL_API_KEY }),
+              onReport: (report) => voiceEngine.report(report),
+            }
+          : undefined,
+      now: () => clock.now(),
+    },
     now: () => clock.now(),
     siteSettings: config,
     // Unhealthy from the moment a stop begins, so the host sends this instance nothing more.
@@ -1738,6 +1941,10 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     pool,
     fakes,
     fakeDealerEmail,
+    fakeDealerTexts,
+    voiceEngine,
+    fakeCalls,
+    fakeLineLookup,
     fakeOwnerMail,
     fakeBuyerMail,
     channelOf,

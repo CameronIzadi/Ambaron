@@ -13,13 +13,23 @@ import * as check from "./schema/check.js";
 import * as features from "./schema/features.js";
 import * as live from "./schema/live.js";
 import * as pass from "./schema/pass.js";
+import * as reaching from "./schema/reaching.js";
 import * as shipping from "./schema/shipping.js";
 import * as vehicles from "./schema/vehicles.js";
 import * as core from "./schema.js";
 
 // Every table, from src/db/schema.ts and from each part's own file in src/db/schema/. A new
 // file there is added here and nowhere else in the code: drizzle.config.ts reads the folder.
-const schema = { ...core, ...check, ...features, ...live, ...pass, ...shipping, ...vehicles };
+const schema = {
+  ...core,
+  ...check,
+  ...features,
+  ...live,
+  ...pass,
+  ...reaching,
+  ...shipping,
+  ...vehicles,
+};
 
 /** The modules the schema is made of, by their file under src/db/. For the test that checks them. */
 export const SCHEMA_MODULES: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
@@ -28,6 +38,7 @@ export const SCHEMA_MODULES: Readonly<Record<string, Readonly<Record<string, unk
   "schema/features.ts": features,
   "schema/live.ts": live,
   "schema/pass.ts": pass,
+  "schema/reaching.ts": reaching,
   "schema/shipping.ts": shipping,
   "schema/vehicles.ts": vehicles,
 };

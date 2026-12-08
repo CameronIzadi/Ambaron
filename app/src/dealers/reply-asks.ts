@@ -11,7 +11,7 @@
 // inside it, as QuoteStore's is. One question waits for a buyer at a time: a new one about the same
 // dealer replaces the waiting one, and one about another dealer is refused until it is answered.
 
-import { and, desc, eq, isNull } from "drizzle-orm";
+import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import type { ActionRow, Outbox } from "../actions/outbox.js";
 import { DEALER_EMAIL_HELD, threadStillBound } from "../actions/outbox.js";
 import {
@@ -32,6 +32,7 @@ import {
   passAcceptances,
   passes,
 } from "../db/schema/pass.js";
+import { reachAsks } from "../db/schema/reaching.js";
 import { actions, events } from "../db/schema.js";
 import { type Claim, renewClaimForBuyer, systemRun } from "../db/scope.js";
 import {
@@ -269,6 +270,18 @@ export class ReplyAsks {
           status: "refused",
           reason: "otherWaiting",
           dealer: (await threadNames(tx, input.customerId, waiting.threadId)).dealer,
+        };
+      }
+      // One question waits for a buyer at a time, a first text's or a call's included
+      // (docs/reaching.md, "The buyer's YES").
+      const reach = waiting ? undefined : await liveReachAskOf(tx, input.customerId);
+      if (reach) {
+        return {
+          status: "refused",
+          reason: "otherWaiting",
+          dealer: reach.threadId
+            ? (await threadNames(tx, input.customerId, reach.threadId)).dealer
+            : undefined,
         };
       }
       if (waiting) {
@@ -795,7 +808,7 @@ async function actionById(
  * the provider's own sending time, which the texting adapter stores on the event only for a text it
  * delivers late (`sentAt`, src/channels/linq.ts). Undefined when the event is not found.
  */
-async function textTime(
+export async function textTime(
   tx: Tx,
   input: { customerId: string; eventId: string },
 ): Promise<Date | undefined> {
@@ -838,7 +851,7 @@ function lastSentBefore(
  * Whether the buyer's text directly follows a question: the question was sent and not reported
  * undelivered, the text was sent at or after it, and no other text of ours came between.
  */
-async function directlyAfter(
+export async function directlyAfter(
   tx: Tx,
   customerId: string,
   at: Date | undefined,
@@ -922,6 +935,31 @@ export async function waitingAskOf(
     .select({ threadId: dealerReplyAsks.threadId, kind: dealerReplyAsks.kind })
     .from(dealerReplyAsks)
     .where(and(eq(dealerReplyAsks.customerId, customerId), eq(dealerReplyAsks.state, "waiting")))
+    .limit(1);
+  return row;
+}
+
+/**
+ * A first text's or a call's question that still waits for this buyer's YES or NO (reach_asks), its
+ * question not ended unsent and not sent more than a day ago, or undefined. Read here from the rows,
+ * so this file does not import src/reaching/asks.ts, which reads the email's own asks.
+ */
+async function liveReachAskOf(
+  tx: Tx,
+  customerId: string,
+): Promise<{ threadId: string | null } | undefined> {
+  const [row] = await tx
+    .select({ threadId: reachAsks.threadId })
+    .from(reachAsks)
+    .innerJoin(actions, eq(actions.id, reachAsks.questionActionId))
+    .where(
+      and(
+        eq(reachAsks.customerId, customerId),
+        eq(reachAsks.state, "waiting"),
+        sql`${actions.status} not in ('failed', 'cancelled')`,
+        sql`(${actions.sentAt} is null or ${actions.sentAt} > now() - interval '24 hours')`,
+      ),
+    )
     .limit(1);
   return row;
 }

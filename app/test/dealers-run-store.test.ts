@@ -591,6 +591,7 @@ describe("news for the buyer", () => {
         "id",
         "kind",
         "quoteId",
+        "ref",
         "refusedAt",
         "state",
         "threadId",

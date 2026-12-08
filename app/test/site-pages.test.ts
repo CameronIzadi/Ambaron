@@ -15,6 +15,7 @@ import type {
 import type { PlanManagement } from "../src/billing/plan-management.js";
 import type { Database } from "../src/db/client.js";
 import { registerAccount } from "../src/http/account.js";
+import { registerDeskRoutes } from "../src/http/desk.js";
 import { registerSite } from "../src/http/site.js";
 import { SITE_FOLDER, siteAssets, siteFolderTouched } from "../src/site/assets.js";
 import {
@@ -1504,5 +1505,87 @@ describe("the Google sign-in pages", () => {
       const html = await (await h.ambaron.http.request(path)).text();
       expect(html, path).not.toMatch(GOOGLE_HOSTS);
     }
+  });
+});
+
+// The Desk link's pages (docs/desk.md) are private pages, served only while DESK_LINK is on. The
+// app's wiring is the lead's, so they are served here as the app will serve them: the site's
+// headers on every answer and the Desk's routes on stub functions. When the app registers them,
+// `/desk/<token>` joins PRIVATE_GETS and PRIVATE_POSTS above.
+describe("the Desk link's pages", () => {
+  const TOKEN = `00000000-0000-4000-8000-000000000000.${"a".repeat(32)}`;
+  const PATH = `/desk/${TOKEN}`;
+  const FILLED = {
+    price: "28,500",
+    fee_label_1: "Doc fee",
+    fee_amount_1: "999",
+    tax: "1,770",
+    gov_fees: "425.10",
+    total: "31,694.10",
+    vin: "1HGCV1F30PA000123",
+  };
+  function deskApp(open: boolean) {
+    const app = new Hono();
+    registerEveryAnswersHeaders(app);
+    registerDeskRoutes(app, {
+      baseUrl: "https://ambaron.test",
+      readDesk: async () =>
+        open
+          ? {
+              status: "open",
+              dealershipName: "Coral Springs Honda",
+              car: {
+                year: 2023,
+                make: "Honda",
+                model: "CR-V",
+                trim: "EX-L",
+                vin: "1HGCV1F30PA000123",
+                stockNumber: "H1234",
+              },
+              zip: "33101",
+              current: null,
+            }
+          : { status: "closed" },
+      submitDesk: async () => ({ status: "stored" }),
+    });
+    return app;
+  }
+
+  it("answers every page and form with the private class's headers, and no script or style", async () => {
+    const app = deskApp(true);
+    const answers: [string, Response][] = [
+      ["GET", await app.request(PATH)],
+      ["review", await app.request(PATH, form({ ...FILLED, step: "review" }))],
+      ["refusal", await app.request(PATH, form({ step: "review" }))],
+      ["edit", await app.request(PATH, form({ ...FILLED, step: "edit" }))],
+      ["send", await app.request(PATH, form({ ...FILLED, step: "send" }))],
+      ["closed", await deskApp(false).request(PATH)],
+      ["no token", await app.request("/desk/")],
+    ];
+    for (const [label, response] of answers) {
+      expectPrivate(response, label);
+      expect(response.headers.get("x-robots-tag"), label).toBe("noindex");
+      const html = await response.text();
+      expect(html, label).not.toMatch(/<script/i);
+      expect(html, label).not.toMatch(/<style|\sstyle=/i);
+      expect(html, label).toContain('<meta name="robots" content="noindex">');
+      expect(html, label).not.toContain("a".repeat(32));
+    }
+    expect(answers.map(([, response]) => response.status)).toEqual([
+      200, 200, 400, 200, 200, 404, 404,
+    ]);
+  });
+
+  it("refuses a form posted from another site", async () => {
+    const response = await deskApp(true).request(PATH, {
+      ...form({ ...FILLED, step: "send" }),
+      headers: {
+        "content-type": "application/x-www-form-urlencoded",
+        "sec-fetch-site": "cross-site",
+      },
+    });
+    expect(response.status).toBe(403);
+    expectPrivate(response, "refused");
+    expect(await response.text()).toContain("Nothing was changed");
   });
 });

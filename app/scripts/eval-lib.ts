@@ -34,6 +34,7 @@ import {
   passes,
   passPlans,
 } from "../src/db/schema/pass.js";
+import { dealerPhones, textNumbers } from "../src/db/schema/reaching.js";
 import {
   actions,
   billingAccounts,
@@ -479,6 +480,12 @@ export function profileConfig(profile: Profile, apiKey: string | undefined): Con
     PASS_SALES: "on",
     // A dealer's run's reply goes to the stand-in dealer email adapter (42-dealer-run.json).
     DEALER_EMAIL: "stand-in",
+    // Texts and calls to dealers go to their stand-ins (44-reaching-dealers.json): nothing is texted
+    // or dialled, and the line lookup answers what a scenario's seeded thread says.
+    DEALER_TEXT: "stand-in",
+    VOICE: "stand-in",
+    LINE_LOOKUP: "stand-in",
+    VOICE_CALLBACK_NUMBER: "+13055550100",
     ...profile.settings,
     ...(apiKey === undefined ? {} : { OPENAI_API_KEY: apiKey }),
   } as NodeJS.ProcessEnv);
@@ -611,6 +618,17 @@ const DealerThreadSeed = z
         topic: z.enum(NEWS_TOPICS).optional(),
       })
       .optional(),
+    /**
+     * The dealership's published sales number and what kind of line the stand-in lookup says it
+     * is (docs/voice.md, docs/reaching.md), so call_dealer and text_dealer can reach it. Left out,
+     * the dealer publishes no number.
+     */
+    phone: z.enum(["landline", "mobile"]).optional(),
+    /** The dealer's site says its sales number takes texts. Given with phone, and only then. */
+    takes_texts: z.boolean().optional(),
+  })
+  .refine((seed) => seed.takes_texts === undefined || seed.phone !== undefined, {
+    message: "takes_texts goes with phone",
   })
   .refine((seed) => (seed.text === undefined) === (seed.class === undefined), {
     message: "give the dealer's text and its class together, or neither",
@@ -1549,6 +1567,26 @@ async function runDealerThread(
         reachedBy: "published_sales_address",
       })
       .where(eq(dealerThreads.id, made.id));
+    // The dealer's published sales number, a made-up one in the 555 area code, and one of our
+    // sending numbers when it takes texts (docs/reaching.md).
+    if (seed.phone && dealer) {
+      const phone = `+1555${String(2_000_000 + Math.floor(Math.random() * 7_999_999))}`;
+      await tx.insert(dealerPhones).values({
+        dealerId: dealer.id,
+        phone,
+        purpose: "sales",
+        source: "site",
+        sourceUrl: "https://dealer.example/contact",
+        takesTexts: seed.takes_texts === true,
+      });
+      ambaron.fakeLineLookup?.set(phone, seed.phone);
+      if (seed.takes_texts) {
+        await tx
+          .insert(textNumbers)
+          .values({ phone: `+1555${String(2_000_000 + Math.floor(Math.random() * 7_999_999))}` })
+          .onConflictDoNothing();
+      }
+    }
     // Our first email in the thread, recorded as sent, as the outbox leaves one once it went out
     // (runDealerEmailed's form): a thread a dealer answers is one Ambaron wrote to first, and the
     // note counts the dealer as written to. Nothing reaches any provider.

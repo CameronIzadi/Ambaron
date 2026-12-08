@@ -142,6 +142,7 @@ describe("boundaries in the code", () => {
       "src/check/store.ts", // the free check's tables: a visitor of /check has no account, and the run role has no right on any of them
       "src/db/scope.ts", // where it is defined
       "src/dealers/dealer-runs.ts", // whether a dealer's email starts a run, and an email's and a thread's class: the run role may change no email and no thread
+      "src/dealers/desk-store.ts", // the Desk link: a row typed on the Desk page, its quote and the buyer's news, which the run role may not write (docs/desk.md)
       "src/dealers/directory.ts", // Ambaron's own list of dealers and their no: shared tables the run role may only read, and the invites and opt-ins it has no right on (docs/dealers.md, "The dealer list")
       "src/dealers/news.ts", // news for the buyer from a dealer's run, and housekeeping's sending of what waited: the run role may write no news
       "src/dealers/open-thread.ts", // opening a pass's thread with a dealer, which only the owner may write after its checks: the run role may not insert a thread
@@ -154,9 +155,14 @@ describe("boundaries in the code", () => {
       "src/listings/sweep.ts", // deleting stored cars whose time is up, across customers
       "src/owner/send.ts", // claiming and settling the owner's faults across all of them, in housekeeping: the run role has no right on the table
       "src/owner/tell.ts", // storing an owner's fault that has no transaction of its own to join, and reading the stored list and the one event a fault names for the command: the run role has no right on the table, and the command knows no customer
+      "src/reaching/asks.ts", // the buyer's YES to a text or call to a dealer: it lends one of our numbers, which the run role may only read, and approves what the run role may not
+      "src/reaching/first-call.ts", // a call to a dealer: the dealer list, the do-not-call list across customers and the voice engine's rows, which the run role may not write
+      "src/reaching/first-text.ts", // the first text to a dealer, waiting for the buyer's YES: the run role may record no text to a dealer
+      "src/reaching/texts.ts", // texts to and from dealers, their stops for every buyer and the lines lent from our numbers: shared rows the run role may only read
       "src/searches/check.ts", // the scheduled check of searches, which finds what is due across customers and writes what only the owner role may
       "src/searches/web.ts", // the search page: a search the customer's own form makes is active at once, which the run role may write only after a texted read-back
       "src/timers/sweep.ts", // finding timers that are due, across customers
+      "src/voice/engine.ts", // every call placed, for every customer: the do-not-call list, the caps across customers and the line types are shared, and the run role may write no call
     ]);
   });
 
@@ -341,6 +347,14 @@ describe("boundaries in the code", () => {
       "check_attempts",
       "check_lines_kept",
       "check_demand",
+      // Reaching a dealer or a shop by phone (docs/reaching.md, docs/voice.md): the numbers
+      // dealers publish, what a line-type lookup said, the do-not-text and do-not-call list that
+      // holds across every customer, and our own sending numbers. None names a customer, and only
+      // owner-role code in src/reaching/ and src/voice/ reaches them.
+      "dealer_phones",
+      "phone_lines",
+      "phone_suppressions",
+      "text_numbers",
     ];
     // deletions (a buyer's deletion, docs/deletion.md) is closed the same way, and is the one
     // closed table that names a customer: its customer_id is a plain uuid with no foreign key,
