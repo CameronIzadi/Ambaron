@@ -55,6 +55,11 @@ export function telnyxPublicKey(base64: string): KeyObject {
   });
 }
 
+/** The body as the bytes that were signed: a route hands the bytes as they came, a test a string. */
+function bytesOf(rawBody: Uint8Array | string): Uint8Array {
+  return typeof rawBody === "string" ? Buffer.from(rawBody, "utf8") : rawBody;
+}
+
 /**
  * Whether a delivery is Telnyx's: the two headers present, the timestamp unix seconds within
  * TELNYX_TIMESTAMP_TOLERANCE_SECONDS of `now` either way (a captured delivery cannot be given a
@@ -63,7 +68,7 @@ export function telnyxPublicKey(base64: string): KeyObject {
  */
 export function verifyTelnyxSignature(input: {
   key: KeyObject;
-  rawBody: string;
+  rawBody: Uint8Array | string;
   headers: Headers;
   now: Date;
 }): boolean {
@@ -89,7 +94,7 @@ export function verifyTelnyxSignature(input: {
   try {
     return verify(
       null,
-      Buffer.concat([Buffer.from(`${timestamp}|`, "utf8"), Buffer.from(input.rawBody, "utf8")]),
+      Buffer.concat([Buffer.from(`${timestamp}|`, "utf8"), bytesOf(input.rawBody)]),
       input.key,
       given,
     );
@@ -117,11 +122,11 @@ export class TelnyxDeliveries implements DealerTextInbound {
   }
 
   async read(input: {
-    rawBody: string;
+    rawBody: Uint8Array | string;
     headers: Headers;
     now: Date;
   }): Promise<DealerTextDelivery | undefined> {
-    if (Buffer.byteLength(input.rawBody, "utf8") > TELNYX_MAX_BODY_BYTES) {
+    if (bytesOf(input.rawBody).byteLength > TELNYX_MAX_BODY_BYTES) {
       return undefined;
     }
     if (!verifyTelnyxSignature({ key: this.key, ...input })) {
@@ -129,7 +134,8 @@ export class TelnyxDeliveries implements DealerTextInbound {
     }
     let body: unknown;
     try {
-      body = JSON.parse(input.rawBody);
+      // Read only after the signature passed over these same bytes.
+      body = JSON.parse(Buffer.from(bytesOf(input.rawBody)).toString("utf8"));
     } catch {
       return undefined;
     }

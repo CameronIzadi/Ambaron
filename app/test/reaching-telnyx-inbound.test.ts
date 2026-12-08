@@ -66,6 +66,41 @@ describe("the signature", () => {
     expect((await delivered(body, SECONDS + 300))?.kind).toBe("text");
   });
 
+  it("is checked over the bytes as they came, not over a decoding of them", async () => {
+    const bytes = (text: string) => new Uint8Array(Buffer.from(text, "utf8"));
+    // The same body as bytes passes, as the route hands it.
+    expect(
+      (
+        await reader.read({
+          rawBody: bytes(body),
+          headers: signTelnyxDelivery(keys.privateKey, body, SECONDS),
+          now: NOW,
+        })
+      )?.kind,
+    ).toBe("text");
+    // A byte that is not UTF-8, inside the words: a decoding replaces it with U+FFFD, so a
+    // signature over the decoded text would have passed. Over the bytes it does not.
+    const at = body.indexOf("available");
+    const bad = new Uint8Array([...bytes(body.slice(0, at)), 0xff, ...bytes(body.slice(at))]);
+    const decoded = new TextDecoder().decode(bad);
+    expect(
+      await reader.read({
+        rawBody: bad,
+        headers: signTelnyxDelivery(keys.privateKey, decoded, SECONDS),
+        now: NOW,
+      }),
+    ).toBeUndefined();
+    // A byte-order mark: a text decoding drops it. Signed without it, the body with it is refused.
+    const withMark = new Uint8Array([0xef, 0xbb, 0xbf, ...bytes(body)]);
+    expect(
+      await reader.read({
+        rawBody: withMark,
+        headers: signTelnyxDelivery(keys.privateKey, body, SECONDS),
+        now: NOW,
+      }),
+    ).toBeUndefined();
+  });
+
   it("refuses missing headers, a timestamp that is not seconds, and a signature not 64 bytes", async () => {
     const good = signTelnyxDelivery(keys.privateKey, body, SECONDS);
     const without = (name: string) => {

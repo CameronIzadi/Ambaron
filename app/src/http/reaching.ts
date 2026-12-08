@@ -44,7 +44,8 @@ export function registerReachingWebhooks(app: Hono, router: Router, deps: Reachi
       "/webhooks/dealer-text",
       bodyLimit({ maxSize: TELNYX_MAX_BODY_BYTES, onError: (c) => c.json(refused, 400) }),
       async (c) => {
-        const rawBody = await c.req.text();
+        // The bytes as they came: the signature is checked over them, never over a decoding.
+        const rawBody = new Uint8Array(await c.req.arrayBuffer());
         const delivery = await texts.inbound.read({
           rawBody,
           headers: c.req.raw.headers,

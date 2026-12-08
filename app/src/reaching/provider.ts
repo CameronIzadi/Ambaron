@@ -53,7 +53,8 @@ export interface DealerTextInbound {
    * logged or kept then.
    */
   read(input: {
-    rawBody: string;
+    /** The body as the bytes that came (a route), or a string (a test): never a re-encoding. */
+    rawBody: Uint8Array | string;
     headers: Headers;
     now: Date;
   }): Promise<DealerTextDelivery | undefined>;
