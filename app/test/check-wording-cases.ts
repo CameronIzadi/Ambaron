@@ -48,7 +48,7 @@ export const WORDING_CASES: readonly (readonly [Finding, string, string])[] = [
       { part: "whole" },
     ),
     "Lines and subtotal differ",
-    "The parts, labour and fees add up to $450, and the subtotal printed is $460, $10 apart. Ask which figure is right before you agree to it.",
+    "The parts, labour, and fees add up to $450, and the subtotal printed is $460, $10 apart. Ask which figure is right before you agree to it.",
   ],
   [
     f("total_does_not_add_up", "check", {
@@ -123,7 +123,7 @@ export const WORDING_CASES: readonly (readonly [Finding, string, string])[] = [
   [
     f("payment_not_checkable", "note", { paymentCents: 56_771 }),
     "Payment not checked",
-    "This page shows a monthly payment of $567.71 without all of its rate, term and amount financed, so the payment is not checked against them. Ask for all three in writing to check it.",
+    "This page shows a monthly payment of $567.71 without all of its rate, term, and amount financed, so the payment is not checked against them. Ask for all three in writing to check it.",
   ],
   [
     f(
@@ -343,7 +343,7 @@ export const WORDING_CASES: readonly (readonly [Finding, string, string])[] = [
       highCents: 39_100,
     }),
     "Title and registration",
-    "The title, registration and plate lines come to $650, more than the $391 Florida's own title and registration fees reach for a car. Ask what the rest is for.",
+    "The title, registration, and plate lines come to $650, more than the $391 Florida's own title and registration fees reach for a car. Ask what the rest is for.",
   ],
   [
     f(
@@ -469,6 +469,6 @@ export const WORDING_CASES: readonly (readonly [Finding, string, string])[] = [
   [
     f("fields_unreadable", "note", { count: 3 }, { fields: "subtotal,total,monthly_payment" }),
     "Not read",
-    "Some figures on this page cannot be read: the subtotal, the total and the monthly payment. The checks that need them are left out, and a clearer photo of those lines lets them be checked.",
+    "Some figures on this page cannot be read: the subtotal, the total, and the monthly payment. The checks that need them are left out, and a clearer photo of those lines lets them be checked.",
   ],
 ];

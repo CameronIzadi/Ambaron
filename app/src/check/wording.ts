@@ -65,12 +65,15 @@ export function quantity(milli: number): string {
   return fraction === "" ? `${sign}${whole}` : `${sign}${whole}.${fraction}`;
 }
 
-/** "a", "a and b", "a, b and c". */
+/** "a", "a and b", "a, b, and c". */
 function list(items: readonly string[]): string {
   if (items.length <= 1) {
     return items.join("");
   }
-  return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+  if (items.length === 2) {
+    return `${items[0]} and ${items[1]}`;
+  }
+  return `${items.slice(0, -1).join(", ")}, and ${items[items.length - 1]}`;
 }
 
 /** The names of the fields fields_unreadable can carry, as words. */
@@ -174,7 +177,7 @@ function sentenceOf(finding: Finding, share: boolean): string {
       const lead = {
         parts: "The parts lines add up to",
         labour: "The labour lines add up to",
-        whole: "The parts, labour and fees add up to",
+        whole: "The parts, labour, and fees add up to",
       }[maybe("part") ?? ""];
       const subtotal =
         maybe("part") === "parts"
@@ -205,7 +208,7 @@ function sentenceOf(finding: Finding, share: boolean): string {
       if (maybe("reason") === "schedule") {
         return `This page's total of payments, ${money("totalOfPaymentsCents")}, is not ${figure("termMonths")} payments of ${money("paymentCents")}, so the payments are not all the same (a larger last payment, for one) and the payment is not checked against its rate and term. Ask for the payment schedule in writing to check it.`;
       }
-      return `This page shows a monthly payment of ${money("paymentCents")} without all of its rate, term and amount financed, so the payment is not checked against them. Ask for all three in writing to check it.`;
+      return `This page shows a monthly payment of ${money("paymentCents")} without all of its rate, term, and amount financed, so the payment is not checked against them. Ask for all three in writing to check it.`;
     case "line_does_not_multiply": {
       const label = maybe("label");
       const labour = word("line") === "labour";
@@ -282,7 +285,7 @@ function sentenceOf(finding: Finding, share: boolean): string {
       return `The tax on this quote is ${money("taxCents")}. Florida's ${percent(figure("rateBp"))} sales tax and the county surtax on the first ${money("surtaxCapCents")} come to ${range} on the amounts printed here. Ask how the tax was worked out.`;
     }
     case "florida_state_fees_outside_range":
-      return `The title, registration and plate lines come to ${money("feesCents")}, more than the ${money("highCents")} Florida's own title and registration fees reach for a car. Ask what the rest is for.`;
+      return `The title, registration, and plate lines come to ${money("feesCents")}, more than the ${money("highCents")} Florida's own title and registration fees reach for a car. Ask what the rest is for.`;
     case "state_base_tax": {
       const state = word("state");
       const rate = percent(figure("rateBp"));
