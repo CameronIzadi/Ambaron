@@ -34,3 +34,23 @@ export function repairResult(totalCents = 45_000): CheckResult {
     checkedAt: new Date("2026-12-08T12:00:00Z").toISOString(),
   };
 }
+
+/** The same estimate with these labor lines in place of its two, and its total of $450. */
+export function repairWithLines(lines: readonly string[], totalCents = 45_000): CheckResult {
+  const result = repairResult(totalCents);
+  if (result.kind !== "repair") {
+    throw new Error("a repair estimate");
+  }
+  const [template] = result.reading.labour;
+  if (!template) {
+    throw new Error("a labor line");
+  }
+  return {
+    ...result,
+    reading: {
+      ...result.reading,
+      parts: [],
+      labour: lines.map((line) => ({ ...template, description: text(line) })),
+    },
+  };
+}

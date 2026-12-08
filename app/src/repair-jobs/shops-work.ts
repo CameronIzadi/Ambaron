@@ -9,13 +9,14 @@ import { idempotencyKey } from "../core/ids.js";
 import type { ShopCallOutcome, ShopCallRefusal } from "../shops/caller.js";
 import { zipPlace } from "../shops/distance.js";
 import type { ShopCallHook, ShopService } from "../shops/service.js";
+import { callJob } from "./facts.js";
 import type { JobCallOutcome, RepairJobs } from "./service.js";
 import type { ProposedShop, RepairJobFacts, RepairJobWork } from "./work.js";
 
 /** The origin a repair job's calls carry on the shops side. */
 export const REPAIR_JOB_ORIGIN = "repair_job";
 
-/** The longest job the search is given, as the thread's tool allows. */
+/** The longest job the search is given, as the thread's tool allows. The calls get the whole job. */
 const JOB_MAX = 120;
 
 /** A call that will change no more: its outcome is stored, or it was refused. */
@@ -29,7 +30,10 @@ export function placeWords(city: string | null, zip: string | null, miles: numbe
   return [where, far].filter((part) => part.length > 0).join(", ");
 }
 
-/** The job's lines as one short job for the search and the calls. */
+/**
+ * The job's lines as one short job for the search only: which shops do the work. What a shop is
+ * asked to quote is the whole job (callJob in facts.ts), never this.
+ */
 export function jobWords(lines: readonly string[]): string {
   const joined = lines
     .map((line) => line.trim())
@@ -88,6 +92,11 @@ export class ShopsRepairJobWork implements RepairJobWork {
     if (vehicleYear === null || !vehicleMake || !vehicleModel) {
       throw new Error("a repair job with no vehicle cannot be called about");
     }
+    const whole = callJob(job.jobLines);
+    if (whole === undefined) {
+      // A quote for part of the estimate would be measured against its whole total: never asked.
+      throw new Error("a repair job's work is longer than a call can ask a shop to quote");
+    }
     const approved = await this.deps.shops.approveFor({
       customerId: job.customerId,
       origin: REPAIR_JOB_ORIGIN,
@@ -101,7 +110,7 @@ export class ShopsRepairJobWork implements RepairJobWork {
         trim: null,
         mileage: job.mileage,
       },
-      job: jobWords(job.jobLines),
+      job: whole,
     });
     if (approved.kind === "capped") {
       // Over the customer's call caps: the job stays paid and unapproved, and its days decide it.

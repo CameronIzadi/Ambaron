@@ -13,10 +13,12 @@ import { repairJobOutcomes, repairJobs } from "../src/db/schema/repair.js";
 import { shopCalls } from "../src/db/schema/shops.js";
 import { systemRun } from "../src/db/scope.js";
 import type { RepairJobs } from "../src/repair-jobs/service.js";
+import { callJob } from "../src/repair-jobs/facts.js";
 import { jobWords, placeWords, REPAIR_JOB_ORIGIN } from "../src/repair-jobs/shops-work.js";
+import { SHOP_JOB_MAX_CHARS } from "../src/voice/shop-caller.js";
 import { freshDatabase, type Harness, harness } from "./helpers.js";
 import { paidState } from "./pass-helpers.js";
-import { repairResult } from "./repair-job-fixtures.js";
+import { repairResult, repairWithLines } from "./repair-job-fixtures.js";
 import { webCustomer } from "./watch-mail-fixtures.js";
 
 let database: Database;
@@ -58,10 +60,13 @@ function fake(h: Harness): FakePayments {
 }
 
 /** A web customer's job for a checked estimate of $450, paid at the stand-in Stripe. */
-async function paidJob(h: Harness): Promise<{ customerId: string; jobId: string }> {
+async function paidJob(
+  h: Harness,
+  lines?: readonly string[],
+): Promise<{ customerId: string; jobId: string }> {
   const { customerId } = await webCustomer(h.ambaron.db);
   const check = await saveCheck(h.ambaron.db, {
-    result: repairResult(45_000),
+    result: lines ? repairWithLines(lines) : repairResult(45_000),
     now: h.clock.now(),
     settings: h.ambaron.config,
   });
@@ -165,6 +170,23 @@ describe("approving a repair job's calls", () => {
     expect(ended.endReason).toBe("saving_found");
   });
 
+  it("asks each shop to quote the whole estimate, past what the search is given", async () => {
+    const h = joined();
+    const lines = [
+      "Front brake pads and hardware kit",
+      "Resurface front rotors both sides",
+      "Replace rear brake shoes and drums",
+      "Brake fluid flush and bleed system",
+    ];
+    const { customerId, jobId } = await paidJob(h, lines);
+    const whole = lines.join("; ");
+    expect(whole.length).toBeGreaterThan(120);
+    expect(await jobsOf(h).approve(customerId, jobId)).toBe("approved");
+    const calls = await callsOf(h, jobId);
+    expect(calls.length).toBeGreaterThan(0);
+    expect(calls.every((call) => call.job === whole)).toBe(true);
+  });
+
   it("ends the job with no saving when the caller refuses every call", async () => {
     const h = joined({ SHOPS_CALLER: "off" });
     const { customerId, jobId } = await paidJob(h);
@@ -207,11 +229,20 @@ describe("approving a repair job's calls", () => {
 });
 
 describe("the job's words for the shops side", () => {
-  it("joins the estimate's lines into one short job", () => {
+  it("joins the estimate's lines into one short job for the search", () => {
     expect(jobWords(["Front brake pads", " ", "Replace front brake pads"])).toBe(
       "Front brake pads; Replace front brake pads",
     );
     expect(jobWords(["x".repeat(200)])).toHaveLength(120);
+  });
+
+  it("asks a shop to quote every line of the estimate, and offers no job past what a call says", () => {
+    const lines = ["Front brake pads", "Rear rotors", "Brake fluid flush", "Labor"];
+    expect(callJob(lines)).toBe("Front brake pads; Rear rotors; Brake fluid flush; Labor");
+    const long = ["a".repeat(100), "b".repeat(98)];
+    expect(callJob(long)).toHaveLength(SHOP_JOB_MAX_CHARS);
+    expect(callJob([...long, "c"])).toBeUndefined();
+    expect(callJob([" ", ""])).toBeUndefined();
   });
 
   it("writes a shop's place from its town, its ZIP's state and its distance", () => {

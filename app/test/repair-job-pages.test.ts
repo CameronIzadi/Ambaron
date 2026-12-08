@@ -17,7 +17,7 @@ import { PRIVATE_CSP } from "../src/site/policy.js";
 import { deletionsOf } from "./deletion-fixtures.js";
 import { freshDatabase, type Harness, harness, replyOnce, type TestDatabase } from "./helpers.js";
 import { paidState } from "./pass-helpers.js";
-import { repairResult } from "./repair-job-fixtures.js";
+import { repairResult, repairWithLines } from "./repair-job-fixtures.js";
 
 let database: TestDatabase;
 beforeAll(async () => {
@@ -180,6 +180,23 @@ describe("the offer", () => {
     expect(html).toContain('href="/signin"');
     expect(html).not.toContain("<form");
     expect(html).not.toContain("<script");
+  });
+
+  it("offers no job for an estimate longer than a call can ask a shop to quote, and starts none", async () => {
+    const h = harness(database, { script: replyOnce("Hi!"), settings: SETTINGS });
+    const buyer = await signedIn(h);
+    const check = await saveCheck(h.ambaron.db, {
+      result: repairWithLines(["a".repeat(110), "b".repeat(110)]),
+      now: h.clock.now(),
+      settings: h.ambaron.config,
+    });
+    const offer = await (await get(h, buyer, `/repair-jobs/offer/${check.id}`)).text();
+    expect(offer).toContain(escapeHtml(OFFER_WORDS.tooLong));
+    expect(offer).not.toContain(escapeHtml(OFFER_WORDS.pay(1500)));
+    const answer = await post(h, buyer, `/repair-jobs/offer/${check.id}`, { zip: "33101" });
+    expect(answer.status).not.toBe(200);
+    expect(await answer.text()).toContain(escapeHtml(OFFER_WORDS.tooLong));
+    expect(fake(h).repairJobCheckouts).toHaveLength(0);
   });
 
   it("answers a check that is not there with the not-found page", async () => {

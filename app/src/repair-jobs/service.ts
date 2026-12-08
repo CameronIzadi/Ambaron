@@ -13,7 +13,7 @@ import type { RepairJobSettings } from "../config.js";
 import type { Clock } from "../core/clock.js";
 import type { Db } from "../db/client.js";
 import { customerScope } from "../db/scope.js";
-import { type JobFacts, jobFactsOf } from "./facts.js";
+import { callJob, type JobFacts, jobFactsOf } from "./facts.js";
 import {
   applyJobAnswer,
   cancelJob,
@@ -98,7 +98,11 @@ export type CheckoutStart =
   | { kind: "checkout"; url: string; jobId: string }
   /** The customer's earlier checkout turned out paid: their job's page. */
   | { kind: "job"; jobId: string }
-  | { kind: "refused"; why: "no_total" | "processing" | "failed" };
+  /**
+   * "too_long": the estimate's work is longer than a call can ask a shop to quote whole, so no
+   * job is offered for it (the offer page says so and shows no form).
+   */
+  | { kind: "refused"; why: "no_total" | "too_long" | "processing" | "failed" };
 
 export interface RepairJobsDeps {
   db: Db;
@@ -162,6 +166,9 @@ export class RepairJobs {
     const facts = jobFactsOf(input.check);
     if (!facts) {
       return { kind: "refused", why: "no_total" };
+    }
+    if (callJob(facts.jobLines) === undefined) {
+      return { kind: "refused", why: "too_long" };
     }
     // A job already paid for this check is the answer: the same estimate is never charged twice.
     const live = await liveJobForCheck(this.deps.db, input.customerId, input.check.id);

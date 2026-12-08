@@ -5,6 +5,7 @@
 
 import { keptLabel } from "../check/normalize.js";
 import type { StoredCheck } from "../check/store.js";
+import { SHOP_JOB_MAX_CHARS } from "../voice/shop-caller.js";
 
 /** The most lines a job keeps, in the order the estimate printed them. */
 export const JOB_LINES_MAX = 20;
@@ -66,6 +67,20 @@ export function jobFactsOf(check: StoredCheck): JobFacts | undefined {
     estimateTotalCents: total.amountCents,
     state: state !== null && /^[A-Z]{2}$/.test(state) ? state : null,
   };
+}
+
+/**
+ * The job a shop is asked to quote: every line of the estimate, joined, so a quote is always for
+ * the whole of what the estimate's total covers. Undefined when that is longer than the caller can
+ * say (SHOP_JOB_MAX_CHARS) or there is nothing to say: such an estimate starts no job, since a
+ * quote for part of it would be measured against its whole total.
+ */
+export function callJob(lines: readonly string[]): string | undefined {
+  const joined = lines
+    .map((line) => line.replace(/\s+/g, " ").trim())
+    .filter((line) => line.length > 0)
+    .join("; ");
+  return joined.length > 0 && joined.length <= SHOP_JOB_MAX_CHARS ? joined : undefined;
 }
 
 /** "2019 Honda CR-V", or as much of it as was read, or "Your vehicle". */

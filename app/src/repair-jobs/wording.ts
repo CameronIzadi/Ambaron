@@ -28,6 +28,8 @@ export const OFFER_WORDS = {
   noTotal:
     "This estimate's total couldn't be read, so there's nothing for a quote to beat. Try a clearer photo of the page.",
   noTotalTitle: "This estimate can't start a repair job",
+  tooLong:
+    "This estimate lists more work than we can read to a shop on one call, so it can't start a repair job.",
   zipRefused: "Enter a five-digit US ZIP code.",
   mileageRefused: "Enter the mileage as a whole number, or leave it empty.",
   checkoutFailed:

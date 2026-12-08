@@ -9,7 +9,7 @@ import type { RepairJobShop } from "../db/schema/repair.js";
 import { timezoneOfZip } from "../searches/timezone.js";
 import { escapeHtml } from "../site/html.js";
 import { sitePage } from "../site/layout.js";
-import { type JobFacts, vehicleWords } from "./facts.js";
+import { callJob, type JobFacts, vehicleWords } from "./facts.js";
 import type { JobRow, OutcomeRow } from "./store.js";
 import { JOB_WORDS, OFFER_WORDS, outcomeWords } from "./wording.js";
 
@@ -92,8 +92,15 @@ export function offerPage(input: OfferPageInput): string {
   const signedIn = input.formToken !== undefined;
   const zip = input.zip ?? "";
   const mileage = input.mileage ?? "";
-  const start = signedIn
-    ? `<form class="kt-job__form" method="post" action="${escapeHtml(offerPath(input.checkId))}">
+  // An estimate whose whole work cannot be asked of a shop on one call starts no job: no form.
+  const tooLong = callJob(input.facts.jobLines) === undefined;
+  const start = tooLong
+    ? `<div class="kt-job__form">
+      <p>${escapeHtml(w.tooLong)}</p>
+      <p><a class="btn btn--lg" href="/check">${escapeHtml(JOB_WORDS.backToCheck)}</a></p>
+    </div>`
+    : signedIn
+      ? `<form class="kt-job__form" method="post" action="${escapeHtml(offerPath(input.checkId))}">
       ${hidden(input.formToken ?? "")}
       <div class="kt-field">
         <label for="job-zip">${escapeHtml(w.zipLabel)}</label>
@@ -107,7 +114,7 @@ export function offerPage(input: OfferPageInput): string {
       <p class="kt-job__note">${escapeHtml(w.shared)}</p>
       <p><button class="btn btn--lg" type="submit">${escapeHtml(w.pay(input.priceCents))}</button></p>
     </form>`
-    : `<div class="kt-job__form">
+      : `<div class="kt-job__form">
       <p>${escapeHtml(w.signedOut)}</p>
       <p class="kt-job__buttons"><a class="btn btn--lg" href="/signup">${escapeHtml(w.signUp)}</a> <a class="btn btn--lg btn--line" href="/signin">${escapeHtml(w.signIn)}</a></p>
     </div>`;
@@ -121,7 +128,7 @@ export function offerPage(input: OfferPageInput): string {
       <p class="kt-job__amount">${escapeHtml(w.priceLine(input.priceCents))}</p>
       <p>${escapeHtml(w.guarantee(input.priceCents, total))}</p>
     </div>
-    ${problemLine(input.problem)}
+    ${tooLong ? "" : problemLine(input.problem)}
     ${jobFacts({ ...input.facts })}
     ${start}`,
     ),
