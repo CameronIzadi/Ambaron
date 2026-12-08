@@ -1046,6 +1046,56 @@ const Env = z.object({
   CHECK_KEEP_DAYS: wholeNumber(1, 365, 30),
   /** Days the kept line items are kept. 1 to 3,650. */
   CHECK_LINES_KEEP_DAYS: wholeNumber(1, 3650, 365),
+  // --- Step 4: shops. Repair shops found by web search and calls to them (docs/shops.md). ---
+  /**
+   * Who searches for repair shops: "off", no search and no shop tools; "openai", the model named
+   * by SHOPS_MODEL with OpenAI's web search tool through the Responses API, which needs
+   * OPENAI_API_KEY; or "stand-in", made-up shops on .example names, for tests and the demo. Off
+   * unless set. Production refuses the stand-in.
+   */
+  SHOPS: z.enum(["off", "stand-in", "openai"]).default("off"),
+  /** The model that searches. Code alone checks what it found (rule 25). */
+  SHOPS_MODEL: z.string().min(1).default("gpt-6.1-terra"),
+  /** The most web searches one answer may make (the request's max_tool_calls). 1 to 20. */
+  SHOPS_MAX_TOOL_CALLS: wholeNumber(1, 20, 6),
+  /** How long one search may take, its answer included, in milliseconds. 10 s to 5 minutes. */
+  SHOPS_SEARCH_TIMEOUT_MS: wholeNumber(10_000, 300_000, 90_000),
+  /** Searches by everyone together in the last 24 hours. 1 to 100,000. */
+  SHOPS_SEARCHES_DAILY_MAX: wholeNumber(1, 100_000, 300),
+  /**
+   * What the searches of the last 24 hours may cost together, in millionths of a dollar, before
+   * no more are asked. 1 to 1,000,000,000 ($1,000). The default is $10.
+   */
+  SHOPS_DAILY_SPEND_MICROS: wholeNumber(1, 1_000_000_000, 10_000_000),
+  /** One customer's searches in the last 24 hours. 1 to 100. */
+  SHOPS_SEARCHES_PER_CUSTOMER_DAY: wholeNumber(1, 100, 5),
+  /** The most shops a search shows. 1 to 5, the most the search's answer holds. */
+  SHOPS_RESULTS_MAX: wholeNumber(1, 5, 3),
+  /** How far a shop may be, in miles between ZIP code centres, to be shown. 1 to 200. */
+  SHOPS_RADIUS_MILES: wholeNumber(1, 200, 25),
+  /**
+   * A shop's hours when its own page states none, in schema.org's openingHours form. Rests on no
+   * survey of shop hours (docs/shops.md, "Hours"), so it is a setting.
+   */
+  SHOPS_DEFAULT_HOURS: z.string().min(1).max(200).default("Mo-Fr 08:00-17:00"),
+  /**
+   * Whether a shop's own site is read for its number and hours: "off", or "own-site", our honest
+   * reader (the dealer reader's request), which needs DEALER_SITE_USER_AGENT. Off unless set: every
+   * number is then stored unconfirmed, and step 3 checks it on the call.
+   */
+  SHOPS_SITE_READER: z.enum(["off", "own-site"]).default("off"),
+  /**
+   * Who places an approved call: "off", every call refused as not configured, and the owner told;
+   * or "stand-in", a caller that calls nobody and accepts. Step 3's voice engine takes its place
+   * at merge. Production refuses the stand-in.
+   */
+  SHOPS_CALLER: z.enum(["off", "stand-in"]).default("off"),
+  /** A customer's shop calls in the last 24 hours. 1 to 100. */
+  SHOPS_CALLS_PER_DAY: wholeNumber(1, 100, 5),
+  /** A customer's shop calls in the last 30 days. 1 to 1,000. */
+  SHOPS_CALLS_PER_MONTH: wholeNumber(1, 1000, 20),
+  /** Hours a question that asks to approve calls waits for its YES. 1 to 72. */
+  SHOPS_APPROVAL_HOURS: wholeNumber(1, 72, 24),
 });
 
 /**
@@ -1367,6 +1417,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   checkVehicleSettings(config);
   checkPlanSettings(config);
   checkCheckSettings(config);
+  // Step 4: shops.
+  checkShopSettings(config);
   return config;
 }
 
@@ -1813,5 +1865,56 @@ function checkCheckSettings(config: Config): void {
   if (config.CHECK_PER_ADDRESS_10MIN > config.CHECK_PER_ADDRESS_DAY) {
     // A ten-minute limit above the day's would never be the one that holds.
     throw new SettingsError("CHECK_PER_ADDRESS_10MIN must not be above CHECK_PER_ADDRESS_DAY");
+  }
+}
+
+// --- Step 4: shops (docs/shops.md). ---
+
+/** Repair shops' settings, as the shop service is handed them. */
+export type ShopSettings = Pick<
+  Config,
+  | "SHOPS"
+  | "SHOPS_MODEL"
+  | "SHOPS_MAX_TOOL_CALLS"
+  | "SHOPS_SEARCH_TIMEOUT_MS"
+  | "SHOPS_SEARCHES_DAILY_MAX"
+  | "SHOPS_DAILY_SPEND_MICROS"
+  | "SHOPS_SEARCHES_PER_CUSTOMER_DAY"
+  | "SHOPS_RESULTS_MAX"
+  | "SHOPS_RADIUS_MILES"
+  | "SHOPS_DEFAULT_HOURS"
+  | "SHOPS_SITE_READER"
+  | "SHOPS_CALLER"
+  | "SHOPS_CALLS_PER_DAY"
+  | "SHOPS_CALLS_PER_MONTH"
+  | "SHOPS_APPROVAL_HOURS"
+>;
+
+/** One "Mo-Fr 08:00-17:00" entry of SHOPS_DEFAULT_HOURS; entries are joined by ";". */
+const HOURS_ENTRY = /^[A-Za-z]{2}(?:[-,][A-Za-z]{2})* \d{1,2}:\d{2}-\d{1,2}:\d{2}$/;
+
+/** The checks of the shops' settings (docs/shops.md). Throws a SettingsError, as loadConfig does. */
+function checkShopSettings(config: Config): void {
+  if (config.AMBARON_ENV === "production" && config.SHOPS === "stand-in") {
+    // Made-up shops have no place in front of a real customer.
+    throw new SettingsError("production needs SHOPS to be off or openai");
+  }
+  if (config.AMBARON_ENV === "production" && config.SHOPS_CALLER === "stand-in") {
+    // The stand-in calls nobody and reports nothing: a customer would wait on calls never made.
+    throw new SettingsError("production needs SHOPS_CALLER to be off until the voice engine");
+  }
+  if (config.SHOPS === "openai" && !config.OPENAI_API_KEY) {
+    throw new SettingsError("SHOPS=openai needs OPENAI_API_KEY");
+  }
+  if (config.SHOPS_SITE_READER === "own-site" && !config.DEALER_SITE_USER_AGENT) {
+    // The same honest name the dealer reader gives, held to its own test when the reader is made.
+    throw new SettingsError("SHOPS_SITE_READER=own-site needs DEALER_SITE_USER_AGENT");
+  }
+  if (!config.SHOPS_DEFAULT_HOURS.split(/\s*;\s*/).every((entry) => HOURS_ENTRY.test(entry))) {
+    throw new SettingsError('SHOPS_DEFAULT_HOURS must read like "Mo-Fr 08:00-17:00"');
+  }
+  if (config.SHOPS_CALLS_PER_DAY > config.SHOPS_CALLS_PER_MONTH) {
+    // A day's cap above the month's would never be the one that holds.
+    throw new SettingsError("SHOPS_CALLS_PER_DAY must not be above SHOPS_CALLS_PER_MONTH");
   }
 }
