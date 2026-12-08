@@ -76,7 +76,7 @@ import {
 } from "./config.js";
 import { type Clock, systemClock } from "./core/clock.js";
 import { tellProgress } from "./core/progress.js";
-import { createDatabase, type Database, type Db } from "./db/client.js";
+import { createDatabase, type Database, type Db, type Tx } from "./db/client.js";
 import { customerScope } from "./db/scope.js";
 import { DealerRuns } from "./dealers/dealer-runs.js";
 import {
@@ -133,6 +133,20 @@ import { type CheckPass, type PaceClock, RequestPace, SearchCheck } from "./sear
 import { registerSearchCommands } from "./searches/commands.js";
 import { WebSearches } from "./searches/web.js";
 import { Vault } from "./secrets/vault.js";
+import { shopCallGate } from "./shops/call-gate.js";
+import {
+  FakeShopCaller,
+  NoShopCaller,
+  type ShopCaller,
+  type ShopCallResults,
+} from "./shops/caller.js";
+import { renderShopCard } from "./shops/card-render.js";
+import { ShopCallResultsService } from "./shops/results.js";
+import { FakeShopSearcher } from "./shops/searcher-fake.js";
+import { OpenAIShopSearcher } from "./shops/searcher-openai.js";
+import { type ShopCallHook, ShopService, type ShopServiceDeps } from "./shops/service.js";
+import { OwnShopSiteReader, type ShopSiteReader } from "./shops/site-check.js";
+import type { ShopSearcher } from "./shops/types.js";
 import { strictTransportHeader } from "./site/policy.js";
 import { TimerHandlers } from "./timers/handlers.js";
 import { pacingSettingsFrom } from "./timers/pacing.js";
@@ -149,6 +163,13 @@ import { Ticker } from "./workflows/ticker.js";
 
 /** Parts a test or a script may swap in. Anything left out gets its default. */
 export interface Overrides {
+  // Step 4: shops (docs/shops.md). Tests pass their own search, site reader, caller, hooks for
+  // other parts' calls and coverage seam; left out, the settings choose.
+  shopSearcher?: ShopSearcher;
+  shopSiteReader?: ShopSiteReader;
+  shopCaller?: ShopCaller;
+  shopHooks?: Record<string, ShopCallHook>;
+  coveredCar?: (tx: Tx, customerId: string, carId: string) => Promise<boolean>;
   database?: Database;
   model?: ModelClient;
   adapters?: Adapters;
@@ -384,6 +405,12 @@ export interface Ambaron {
   fakeVins: FakeVinDecoder | undefined;
   /** The cars a household keeps (docs/vehicles.md): the page's and a payer's tools' one way in. */
   cars: Cars;
+  /**
+   * Step 4: repair shops and calls to them (docs/shops.md), when SHOPS is not off: the service the
+   * tools, the gate and the repair job reach, and the ShopCallResults step 3's caller reports to.
+   */
+  shops: ShopService | undefined;
+  shopResults: ShopCallResults | undefined;
   /** The in-process queue, when one is in use. */
   inlineQueue: InlineQueue | undefined;
   /** The server's worker pool, when it is built with `background`. */
@@ -770,6 +797,9 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       });
     },
     shippingFromMiles: config.SHIPPING_FROM_MILES,
+    // Step 4: shops. A text of repair shops draws each shop's card at send time from the stored
+    // rows (docs/shops.md, "The cards"); with SHOPS off no such text is ever recorded.
+    ...(config.SHOPS !== "off" ? { shopCardPicture: renderShopCard } : {}),
     // Email to customers, through the buyer mail sender (docs/alerts.md, "Alerts by email").
     customerMail: buyerMail && {
       mail: buyerMail,
@@ -799,6 +829,22 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       updatedAt: reading.updatedAt,
       now: clock.now(),
     });
+  // Step 4: shops (docs/shops.md). Built only when SHOPS is on: the search, the site reader, the
+  // caller (step 3's voice engine is wired here at merge; until then none, or the stand-in), and
+  // the service the tools, the gate and the repair job reach. Members only, by mayTextFor's rule.
+  const shops =
+    config.SHOPS === "off"
+      ? undefined
+      : shopServiceFrom(config, overrides, {
+          db,
+          outbox,
+          clock,
+          // mayTextFor's own rule, read in the caller's transaction; a test's answer in its place.
+          mayUse: overrides.mayTextFor
+            ? (_tx, customerId) => overrides.mayTextFor?.(customerId) ?? Promise.resolve(false)
+            : (tx, customerId) => textingIn(tx, customerId, config),
+        });
+  const shopResults = shops ? new ShopCallResultsService(shops) : undefined;
   const approvals = new Approvals({
     db,
     clock,
@@ -1016,6 +1062,10 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     // after the pass's end gate, so its question is answered first when it is the text before, and
     // before the allowance, so a buyer past their month's messages can still answer.
     ...(replyAsks ? [replyAskGate({ ...gateDeps, asks: replyAsks })] : []),
+    // Step 4: shops. The owner's YES or NO to the question that names the shops to call: after
+    // every other YES-taking gate, so their questions are answered first, and before the members
+    // gate, which answers a YES that is not ours (docs/shops.md, "How a YES finds its question").
+    ...(shops ? [shopCallGate({ ...gateDeps, shops })] : []),
     // The whole-message plan commands ("manage plan", "cancel my subscription" and the rest):
     // before the members gate, so a buyer whose subscription the provider stopped retrying, who is
     // stored as Free and so no member, can still reach the page that changes the card or cancels.
@@ -1109,6 +1159,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     recalls,
     // The household's cars: add_car, remove_car and list_cars reach them only through this.
     cars,
+    // Step 4: shops. find_shops and ask_to_call_shops reach the shop list only through this.
+    shops,
     planSettings: config,
     // A dealer's written quotes, stored with code's own check. Only record_quote reaches it, and
     // only a dealer's run is offered that, which nothing starts yet.
@@ -1734,6 +1786,9 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     vins,
     fakeVins,
     cars,
+    // Step 4: shops.
+    shops,
+    shopResults,
     inlineQueue,
     pool,
     fakes,
@@ -1884,6 +1939,50 @@ function buyerSesFrom(config: Config, overrides: Overrides): SesBuyerMail {
     secretAccessKey,
     from,
     ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
+  });
+}
+
+// Step 4: shops (docs/shops.md). The search is OpenAI's web search or the stand-in's made-up
+// shops; a shop's own site is read only under our own agent name; and the caller is step 3's
+// voice engine once the lead wires it, the stand-in outside production, or none, which refuses
+// every call in fixed words.
+function shopServiceFrom(
+  config: Config,
+  overrides: Overrides,
+  base: Pick<ShopServiceDeps, "db" | "outbox" | "clock" | "mayUse">,
+): ShopService {
+  const searcher =
+    overrides.shopSearcher ??
+    (config.SHOPS === "openai"
+      ? new OpenAIShopSearcher({
+          apiKey: config.OPENAI_API_KEY ?? "",
+          model: config.SHOPS_MODEL,
+          maxToolCalls: config.SHOPS_MAX_TOOL_CALLS,
+          timeoutMs: config.SHOPS_SEARCH_TIMEOUT_MS,
+          ...(config.OPENAI_BASE_URL ? { baseUrl: config.OPENAI_BASE_URL } : {}),
+          ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
+        })
+      : new FakeShopSearcher());
+  const siteReader =
+    overrides.shopSiteReader ??
+    (config.SHOPS_SITE_READER === "own-site" && config.DEALER_SITE_USER_AGENT
+      ? new OwnShopSiteReader({
+          userAgent: config.DEALER_SITE_USER_AGENT,
+          pageMaxBytes: config.DEALER_SITE_PAGE_MAX_BYTES,
+          pauseMs: config.DEALER_SITE_PAUSE_MS,
+        })
+      : undefined);
+  const caller =
+    overrides.shopCaller ??
+    (config.SHOPS_CALLER === "stand-in" ? new FakeShopCaller() : new NoShopCaller());
+  return new ShopService({
+    ...base,
+    settings: config,
+    searcher,
+    siteReader,
+    caller,
+    coveredCar: overrides.coveredCar,
+    hooks: overrides.shopHooks,
   });
 }
 
