@@ -16,8 +16,17 @@ import {
   textNumbers,
 } from "../db/schema/reaching.js";
 
-/** The one lock every lending and retiring of a number takes, after the buyer's and the dealer's. */
+/**
+ * The one lock every lending and retiring of a number takes, after the buyer's, the dealer's and
+ * a number's stop's (lockTextStop in src/reaching/lines.ts). The claim of a text takes it too, so a
+ * number retired after the claim read its line waits for that claim.
+ */
 const POOL_LOCK = "reaching:text-number-pool";
+
+/** Takes the pool's lock (POOL_LOCK), in the order it names. */
+export async function lockPool(tx: Tx): Promise<void> {
+  await lockKey(tx, POOL_LOCK);
+}
 
 /** Why lendLine lent nothing. */
 export type LendRefusal = "no_number" | "dealer_phone_taken";
@@ -220,8 +229,10 @@ export async function addTextNumber(tx: Tx, phone: string, max: number): Promise
 }
 
 /**
- * Retires one of our active numbers: no new line is lent from it, and housekeeping lets its live
- * lines go (releaseIdleLines). Answers whether a number was retired.
+ * Retires one of our active numbers: no new line is lent from it, and its live lines are let go at
+ * once, in the same transaction, so the claim of a text still waiting on one of them finds it
+ * released (DEALER_TEXT_HELD.retired) and nothing goes from a retired number. Answers whether a
+ * number was retired.
  */
 export async function retireTextNumber(tx: Tx, phone: string, now: Date): Promise<boolean> {
   await lockKey(tx, POOL_LOCK);
@@ -230,5 +241,11 @@ export async function retireTextNumber(tx: Tx, phone: string, now: Date): Promis
     .set({ status: "retired", retiredAt: now })
     .where(and(eq(textNumbers.phone, phone), eq(textNumbers.status, "active")))
     .returning({ id: textNumbers.id });
+  for (const number of retired) {
+    await tx
+      .update(dealerTextLines)
+      .set({ releasedAt: now, releaseReason: "number_retired" })
+      .where(and(eq(dealerTextLines.numberId, number.id), isNull(dealerTextLines.releasedAt)));
+  }
   return retired.length > 0;
 }

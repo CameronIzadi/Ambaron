@@ -9,8 +9,10 @@
 // The first text in a thread waits for the buyer's whole-message YES to a question that shows it to
 // them word for word, with the number it goes to (src/reaching/asks.ts). Code's answers to a dealer's
 // own text go without asking, at most DEALER_TEXTS_PER_THREAD_PER_DAY texts a thread in a day. A
-// dealer's STOP holds for every buyer: the number is suppressed for texts and every line to it is
-// released, so the claim of any text still waiting for it finds no line.
+// dealer's STOP holds for every buyer from the moment it
+// arrives: the router suppresses the number for texts and releases every line to it, and a retired
+// number's lines are released when it is retired, so the claim of any text still waiting finds its
+// line released and says why (DEALER_TEXT_HELD.stopped, .retired).
 //
 // Owner-role code, but for hold(), which the outbox's claim calls in its own transaction in the
 // buyer's scope, and the finalize of send(), which runs in the transaction that marks the text sent.
@@ -34,8 +36,8 @@ import type { DealerOutreach } from "../dealers/outreach.js";
 import { isSuppressed } from "../dealers/reach.js";
 import type { DealerText } from "../events/types.js";
 import type { ClaimedDealerText, DealerTextDoor } from "./door.js";
-import { isTextStop, recordTextStop } from "./lines.js";
-import { releaseIdleLines, releaseLinesTo } from "./numbers.js";
+import { isTextStop, lockTextStop, recordTextStop } from "./lines.js";
+import { lockPool, releaseIdleLines, releaseLinesTo } from "./numbers.js";
 import { DealerTextPayload } from "./payloads.js";
 import { type DealerTextProvider, DealerTextStopped } from "./provider.js";
 import {
@@ -51,7 +53,9 @@ export const DEALER_TEXT_HELD = {
   off: "texts to dealers are off",
   thread: "the thread is not the buyer's dealer thread of a Buying Pass",
   closed: "the thread is closed",
-  noLine: "the thread has no live line: its number said stop, or the line was released",
+  noLine: "the thread has no live line",
+  stopped: "the dealer's number said stop to texts",
+  retired: "the number the text would go from was retired",
   suppressed: "the dealer asked not to be contacted",
   outreach: "the Buying Pass does not allow dealer outreach for the buyer now",
   dailyCap: "the thread has had as many texts as it may in a day",
@@ -101,6 +105,30 @@ export async function liveLineOf(tx: Tx, threadId: string): Promise<LineRow | un
     .where(and(eq(dealerTextLines.threadId, threadId), isNull(dealerTextLines.releasedAt)))
     .limit(1);
   return line;
+}
+
+/** The thread's live line, else the one released last, or undefined when it never had one. */
+async function newestLineOf(tx: Tx, threadId: string): Promise<LineRow | undefined> {
+  const [line] = await tx
+    .select()
+    .from(dealerTextLines)
+    .where(eq(dealerTextLines.threadId, threadId))
+    .orderBy(sql`${dealerTextLines.releasedAt} is null desc`, desc(dealerTextLines.releasedAt))
+    .limit(1);
+  return line;
+}
+
+/**
+ * Why a thread has no live line, from its newest line's release: a stop and a retirement each
+ * release the lines in the transaction that records them (the router, retireTextNumber), so the
+ * claim reads them here, in the buyer's scope, which may not read the stops or the numbers.
+ */
+function releasedBy(line: LineRow | undefined): string {
+  return line?.releaseReason === "stopped"
+    ? DEALER_TEXT_HELD.stopped
+    : line?.releaseReason === "number_retired"
+      ? DEALER_TEXT_HELD.retired
+      : DEALER_TEXT_HELD.noLine;
 }
 
 /**
@@ -229,9 +257,11 @@ export class DealerTextDesk implements DealerTextDoor {
 
   /**
    * The claim's check (Outbox.holdDealerText), in the claim's own transaction in the buyer's scope:
-   * the facts again, under the buyer's lock and the dealer's, and for a first text that no accepted
-   * quote locks the pass. A text held here is ended as failed with the reason, as holdDealerEmail
-   * ends an email, so it is never sent later.
+   * the facts again, under the buyer's lock and the dealer's, then the number's stop lock and the
+   * pool's, so a stop or a retirement being recorded now is committed before the line is read, and
+   * one recorded after waits for this claim. A line released by a stop or a retirement is held with
+   * that reason. A first text also needs no accepted quote locking the pass. A text held here is
+   * ended as failed with the reason, as holdDealerEmail ends an email, so it is never sent later.
    */
   async hold(tx: Tx, input: { customerId: string; actionId: string }): Promise<string | undefined> {
     const [row] = await tx
@@ -246,23 +276,33 @@ export class DealerTextDesk implements DealerTextDoor {
     await lockCustomer(tx, input.customerId);
     const thread = payload.success ? await threadOf(tx, payload.data.threadId) : undefined;
     await lockDealerKeys(tx, { dealerIds: [thread?.dealerId] });
+    const before = thread ? await newestLineOf(tx, thread.id) : undefined;
+    if (before) {
+      await lockTextStop(tx, before.theirPhone);
+      await lockPool(tx);
+    }
     const facts = await this.factsOf(tx, input.customerId, thread, input.actionId);
-    const reason = !payload.success
-      ? DEALER_TEXT_HELD.shape
-      : (heldBy({ ...facts, underDailyCap: true }) ??
-        // The day's cap counts only texts already on their way here, as the email's claim does.
-        ((await textsInDay(tx, {
-          threadId: payload.data.threadId,
-          now: this.deps.clock.now(),
-          approved: false,
-          except: input.actionId,
-        })) >= this.deps.settings.textsPerThreadPerDay
-          ? DEALER_TEXT_HELD.dailyCap
-          : payload.data.textKind === "first" &&
-              thread?.passId &&
-              (await passLocked(tx, input.customerId, thread.passId))
-            ? DEALER_TEXT_HELD.accepted
-            : undefined));
+    const held = heldBy({ ...facts, underDailyCap: true });
+    let reason: string | undefined;
+    if (!payload.success || !thread) {
+      reason = !payload.success ? DEALER_TEXT_HELD.shape : held;
+    } else if (held === DEALER_TEXT_HELD.noLine) {
+      reason = releasedBy(await newestLineOf(tx, thread.id));
+    } else if (held !== undefined) {
+      reason = held;
+    } else if (
+      // The day's cap counts only texts already on their way here, as the email's claim does.
+      (await textsInDay(tx, {
+        threadId: thread.id,
+        now: this.deps.clock.now(),
+        approved: false,
+        except: input.actionId,
+      })) >= this.deps.settings.textsPerThreadPerDay
+    ) {
+      reason = DEALER_TEXT_HELD.dailyCap;
+    } else if (payload.data.textKind === "first") {
+      reason = await this.holdFirst(tx, input, thread);
+    }
     if (!reason) {
       return undefined;
     }
@@ -272,6 +312,24 @@ export class DealerTextDesk implements DealerTextDoor {
       .where(and(eq(actions.id, input.actionId), eq(actions.status, "approved")))
       .returning({ id: actions.id });
     return ended ? reason : undefined;
+  }
+
+  /**
+   * What holds a first text at its claim beyond what holds every text: an accepted quote locking
+   * the pass. Undefined when nothing does.
+   */
+  private async holdFirst(
+    tx: Tx,
+    input: { customerId: string; actionId: string },
+    thread: ThreadRow,
+  ): Promise<string | undefined> {
+    if (!thread.passId) {
+      return DEALER_TEXT_HELD.thread;
+    }
+    if (await passLocked(tx, input.customerId, thread.passId)) {
+      return DEALER_TEXT_HELD.accepted;
+    }
+    return undefined;
   }
 
   /**
@@ -389,9 +447,15 @@ export class DealerTextDesk implements DealerTextDoor {
           body: input.event.text,
           providerRef: input.event.externalId,
           eventId: input.eventId,
-          afterRelease: line.releasedAt !== null,
+          // The router let a stop's lines go before this ran: a stop is after a release only when
+          // its line had been let go for another reason.
+          afterRelease:
+            line.releasedAt !== null &&
+            !(isTextStop(input.event) && line.releaseReason === "stopped"),
         })
         .onConflictDoNothing({ target: dealerTexts.eventId });
+      // The router has recorded the stop and released the lines already; done again here, it
+      // changes nothing (an event stored by a router that did not do it is still kept to it).
       if (isTextStop(input.event)) {
         await recordTextStop(tx, { phone: input.event.from, sourceRef: input.event.externalId });
         await releaseLinesTo(tx, input.event.from, "stopped", now);

@@ -25,6 +25,7 @@ import { passLocked } from "../dealers/acceptances.js";
 import { lockDealerKeys } from "../dealers/locks.js";
 import { threadNames } from "../dealers/news.js";
 import { directlyAfter, textTime } from "../dealers/reply-asks.js";
+import { lockTextStop } from "./lines.js";
 import { lendLine, phoneSuppressed } from "./numbers.js";
 import { DealerTextPayload } from "./payloads.js";
 import type { DealerTextDesk } from "./texts.js";
@@ -241,10 +242,12 @@ export class ReachAsks {
       : [];
     await lockDealerKeys(tx, { dealerIds: [thread?.dealerId] });
     // The number the buyer was shown must still be the dealer's own, still take texts and still not
-    // have said no; then a line is lent for it, and the facts are read with that line.
+    // have said no; then a line is lent for it, and the facts are read with that line. The number's
+    // stop lock comes first, so a stop being recorded now is read here (src/reaching/lines.ts).
     let lent = false;
     if (thread?.dealerId && payload.success && payload.data.toPhone && thread.status === "open") {
       const toPhone = payload.data.toPhone;
+      await lockTextStop(tx, toPhone);
       const [listed] = await tx
         .select({ id: dealerPhones.id })
         .from(dealerPhones)

@@ -24,7 +24,8 @@ import {
 import { systemRun } from "../db/scope.js";
 import { comparedAddress } from "../dealers/threads.js";
 import { standingOf } from "../deletion/closing.js";
-import { isTextStop, lineOwner, recordTextStop } from "../reaching/lines.js";
+import { isTextStop, lineOwner, lockTextStop, recordTextStop } from "../reaching/lines.js";
+import { releaseLinesTo } from "../reaching/numbers.js";
 import { redactInbound } from "../secrets/redact.js";
 import type { EventQueue } from "../workflows/queue.js";
 import { ExternalEvent, type InboundEvent } from "./types.js";
@@ -278,17 +279,25 @@ export class Router {
         // The buyer is known here, from the thread, before the event is inserted: the buyer's
         // arrival lock is taken on it below, as for a text, in this same transaction.
       }
-      // A dealer's text likewise, from the line its two numbers name (docs/reaching.md). A stop
-      // from a number no line knows is still kept, for every buyer, and nothing else of it.
+      // A dealer's text likewise, from the line its two numbers name (docs/reaching.md). A stop is
+      // kept here, for every buyer, whether or not a line knows the number, and every line to the
+      // number is let go with it: it holds from the moment it arrives, not from when the buyer's
+      // worker handles the stored event, and the claim of a text still waiting for that number
+      // finds its line released. Taken before the arrival lock, under the number's own stop lock
+      // (lockTextStop), which the claim of a text and the YES that lends a line also take, under
+      // the buyer's and the dealer's locks that no ingest takes; nothing that holds it waits on an
+      // arrival lock. From a number no line knows, nothing else of the text is kept.
       if (input.type === "dealer.text") {
+        if (isTextStop(input)) {
+          await lockTextStop(tx, input.from);
+          await recordTextStop(tx, {
+            phone: input.from,
+            sourceRef: `${input.source}:${input.externalId}`,
+          });
+          await releaseLinesTo(tx, input.from, "stopped", now);
+        }
         texter = await lineOwner(tx, input.to, input.from);
         if (texter === undefined) {
-          if (isTextStop(input)) {
-            await recordTextStop(tx, {
-              phone: input.from,
-              sourceRef: `${input.source}:${input.externalId}`,
-            });
-          }
           console.info(
             "router: a text to our number from a number no line pairs it with was not kept",
           );

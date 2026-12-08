@@ -8,6 +8,7 @@ import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Outbox, type OutboxDeps } from "../src/actions/outbox.js";
 import { DefiniteFailure } from "../src/channels/types.js";
+import type { Tx } from "../src/db/client.js";
 import { dealerThreads } from "../src/db/schema/pass.js";
 import {
   dealerPhones,
@@ -18,9 +19,12 @@ import {
 } from "../src/db/schema/reaching.js";
 import { events } from "../src/db/schema.js";
 import { customerScope, type Scope, systemRun } from "../src/db/scope.js";
+import { threadNames } from "../src/dealers/news.js";
 import type { DealerText } from "../src/events/types.js";
 import { ReachAsks } from "../src/reaching/asks.js";
 import { FirstTexts, firstTextKey } from "../src/reaching/first-text.js";
+import { lockTextStop, recordTextStop } from "../src/reaching/lines.js";
+import { releaseLinesTo, retireTextNumber } from "../src/reaching/numbers.js";
 import {
   type DealerTextProvider,
   DealerTextStopped,
@@ -221,6 +225,38 @@ function bodyOf(row: { payload: unknown } | undefined): string {
   return (row?.payload as { body?: string } | undefined)?.body ?? "";
 }
 
+/** The dealer's name as the buyer's texts give it. */
+async function dealerName(w: World): Promise<string> {
+  return systemRun(
+    w.h.ambaron.db,
+    async (tx) => (await threadNames(tx, w.scope.customerId, w.threadId)).dealer,
+  );
+}
+
+/**
+ * Proposes the first text and says YES to it, then runs `between` as the owner before the text's
+ * claim, dispatches the text and asks the gate again: what the claim did and the buyer's answer.
+ */
+async function yesThen(w: World, between: (tx: Tx) => Promise<void>) {
+  await propose(w);
+  w.h.clock.advanceMinutes(1);
+  const eventId = await buyerSaid(w);
+  const ask = () =>
+    w.asks.answer({
+      customerId: w.scope.customerId,
+      eventId,
+      conversationId: w.conversationId,
+      yes: true,
+    });
+  const result = await ask();
+  expect(result.kind).toBe("text");
+  await systemRun(w.h.ambaron.db, between);
+  const sent =
+    result.kind === "text" ? await w.outbox.dispatch(w.scope, result.text.id) : undefined;
+  const again = await ask();
+  return { sent, after: again.kind === "answered" ? bodyOf(again.send[0]) : "" };
+}
+
 describe("the first text to a dealer", () => {
   it("is shown to the buyer word for word with the dealer's number, and waits", async () => {
     const w = await world();
@@ -329,7 +365,7 @@ describe("the first text to a dealer", () => {
     await systemRun(w.h.ambaron.db, (tx) =>
       tx
         .update(dealerTextLines)
-        .set({ releasedAt: new Date(), releaseReason: "stopped" })
+        .set({ releasedAt: new Date(), releaseReason: "thread_closed" })
         .where(eq(dealerTextLines.threadId, w.threadId)),
     );
     const sent =
@@ -337,6 +373,38 @@ describe("the first text to a dealer", () => {
     expect(sent?.status).toBe("failed");
     expect(sent && "error" in sent ? sent.error : "").toBe(DEALER_TEXT_HELD.noLine);
     expect(w.provider.sent).toHaveLength(0);
+  });
+
+  it("is held at its claim, as stopped, when the dealer's STOP came after the YES", async () => {
+    const w = await world();
+    const { sent, after } = await yesThen(w, async (tx) => {
+      // What the router does with a STOP, in its own transaction, before any worker runs.
+      await lockTextStop(tx, w.dealerPhone);
+      await recordTextStop(tx, { phone: w.dealerPhone, sourceRef: "test:stop" });
+      await releaseLinesTo(tx, w.dealerPhone, "stopped", w.h.clock.now());
+    });
+    expect(sent?.status).toBe("failed");
+    expect(sent && "error" in sent ? sent.error : "").toBe(DEALER_TEXT_HELD.stopped);
+    expect(w.provider.sent).toHaveLength(0);
+    expect(after).toBe(TEXT_ANSWERS.failed(await dealerName(w)));
+  });
+
+  it("is held at its claim, as retired, when its number was retired after the YES", async () => {
+    const w = await world();
+    const { sent } = await yesThen(w, async (tx) => {
+      const [line] = await tx
+        .select()
+        .from(dealerTextLines)
+        .where(eq(dealerTextLines.threadId, w.threadId));
+      expect(await retireTextNumber(tx, line?.ourPhone ?? "", w.h.clock.now())).toBe(true);
+    });
+    expect(sent && "error" in sent ? sent.error : "").toBe(DEALER_TEXT_HELD.retired);
+    expect(w.provider.sent).toHaveLength(0);
+    // Retiring let the line go at once, not at housekeeping's next pass.
+    const [line] = await systemRun(w.h.ambaron.db, (tx) =>
+      tx.select().from(dealerTextLines).where(eq(dealerTextLines.threadId, w.threadId)),
+    );
+    expect(line?.releaseReason).toBe("number_retired");
   });
 
   it("records the stop for every buyer when the provider refuses for an opt-out", async () => {

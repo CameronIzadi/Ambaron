@@ -93,6 +93,29 @@ describe("a dealer's text", () => {
     expect(still).toHaveLength(1);
   });
 
+  it("keeps a stop from a number a line knows, and lets every line to it go, as it arrives", async () => {
+    const h = harness(database, { script: replyOnce("hello") });
+    const first = await buyerWithThread(database.db);
+    const second = await buyerWithThread(database.db);
+    const one = await lentLine(database.db, first);
+    const two = await lentLine(database.db, second, { theirs: one.theirs });
+    const stop = text(one.ours, one.theirs, "STOP");
+    // Only the router's own transaction: the buyer's worker has not run, and need not have.
+    const routed = await h.ambaron.router.ingest(stop);
+    expect(routed).toMatchObject({ status: "accepted", customerId: first.customerId });
+    const kept = await systemRun(database.db, (tx) =>
+      tx.select().from(phoneSuppressions).where(eq(phoneSuppressions.phone, one.theirs)),
+    );
+    expect(kept).toMatchObject([
+      { scope: "phone", channel: "text", sourceRef: `stand-in:${stop.externalId}` },
+    ]);
+    const lines = await systemRun(database.db, (tx) =>
+      tx.select().from(dealerTextLines).where(eq(dealerTextLines.theirPhone, one.theirs)),
+    );
+    expect(lines.map((line) => line.id).sort()).toEqual([one.lineId, two.lineId].sort());
+    expect(lines.every((line) => line.releaseReason === "stopped")).toBe(true);
+  });
+
   it("refuses a number that is not a whole North American number", async () => {
     const h = harness(database, { script: replyOnce("hello") });
     const result = await h.ambaron.router.ingestExternal({

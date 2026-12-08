@@ -1,9 +1,10 @@
-// Which buyer a dealer's text is for, and the stop of a number no line knows (docs/reaching.md,
-// "A dealer's text"). Owner-role code: the router calls these inside its own owner transaction,
-// before anything of the text is stored.
+// Which buyer a dealer's text is for, and a number's stop (docs/reaching.md, "A dealer's text").
+// Owner-role code: the router calls these inside its own owner transaction, before anything of the
+// text is stored, so a stop holds from the moment it arrives.
 
 import { and, desc, eq, sql } from "drizzle-orm";
 import type { Tx } from "../db/client.js";
+import { lockKey } from "../db/queries.js";
 import { dealerTextLines, phoneSuppressions } from "../db/schema/reaching.js";
 
 /**
@@ -28,9 +29,25 @@ export async function lineOwner(tx: Tx, ours: string, theirs: string): Promise<s
 }
 
 /**
+ * The lock a dealer's number's stop is recorded under, and that the claim of a text to that number
+ * (DealerTextDesk.hold) and the YES that lends a line to it (ReachAsks) take before they read
+ * whether it said stop. So a stop and a claim take turns: a text claimed first was on its way
+ * before the stop arrived, and a claim after the stop's commit finds its line released.
+ *
+ * The order: the buyer's lock and the dealer's (src/dealers/locks.ts), then this one, then the
+ * pool's (src/reaching/numbers.ts). The router takes this one alone, before the buyer's arrival
+ * lock, and nothing that holds it waits on an arrival lock.
+ */
+export async function lockTextStop(tx: Tx, phone: string): Promise<void> {
+  await lockKey(tx, `text-stop:${phone}`);
+}
+
+/**
  * Records that a number said stop to our texts, for every buyer, once: a stop is kept whatever
  * else becomes of the text, even when no line knows the number. The texting provider blocks the
- * number on its side too; this is ours, so that no code records a text to it.
+ * number on its side too; this is ours, so that no code records a text to it. Every caller
+ * releases the lines to the number in the same transaction (releaseLinesTo), which is what the
+ * claim of a text reads, since a buyer's run may not read this table.
  */
 export async function recordTextStop(
   tx: Tx,
