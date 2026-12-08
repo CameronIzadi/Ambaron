@@ -143,6 +143,7 @@ Who does what. This part decides that a call may be made (the owner's YES, the c
 
 Before `place`, the call is claimed under the customer's lock with its checks asked again (the shop's marks, its number unchanged, the question's digest for a call from the thread): a failed check refuses the call as `do_not_call` or `changed` (our own refusal, which the port does not name and the database does) and the caller is never asked.
 
+- Step 3's `VoiceShopCaller` (`src/voice/shop-caller.ts`, `docs/voice.md`) whenever the voice engine can place calls (`VOICE` and `LINE_LOOKUP` set) and `VOICE_CALLBACK_NUMBER` is given, whatever `SHOPS_CALLER` says; it reads the shop's name from the list (`shopNameOf` in `src/shops/store.ts`), and the engine hands each shop call's outcome to `ShopCallResults` (`shopResultsDelivery`). Otherwise one of the two below.
 - `NoShopCaller` (`SHOPS_CALLER=off`, the default) refuses every call as `not_configured`, so an approved call is recorded refused and the owner is told, never left waiting.
 - `FakeShopCaller` (`SHOPS_CALLER=stand-in`) calls nobody, accepts every call or answers what a test tells it, and keeps each request. Production refuses it.
 

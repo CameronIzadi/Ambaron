@@ -179,6 +179,7 @@ import { FakeShopSearcher } from "./shops/searcher-fake.js";
 import { OpenAIShopSearcher } from "./shops/searcher-openai.js";
 import { type ShopCallHook, ShopService, type ShopServiceDeps } from "./shops/service.js";
 import { OwnShopSiteReader, type ShopSiteReader } from "./shops/site-check.js";
+import { shopNameOf } from "./shops/store.js";
 import type { ShopSearcher } from "./shops/types.js";
 import { strictTransportHeader } from "./site/policy.js";
 import { TimerHandlers } from "./timers/handlers.js";
@@ -194,6 +195,7 @@ import { VoiceEngine } from "./voice/engine.js";
 import type { CallPlacer, LineLookup } from "./voice/provider.js";
 import { RetellCalls } from "./voice/retell.js";
 import { RetellReports } from "./voice/retell-inbound.js";
+import { shopResultsDelivery, VoiceShopCaller } from "./voice/shop-caller.js";
 import { SimulatedCalls } from "./voice/simulated.js";
 import { StandInLineLookup } from "./voice/stand-in-lookup.js";
 import { TelnyxLineLookup } from "./voice/telnyx-lookup.js";
@@ -913,13 +915,76 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       updatedAt: reading.updatedAt,
       now: clock.now(),
     });
+  // The voice engine (docs/voice.md): every call to a shop or a dealer. With VOICE or LINE_LOOKUP
+  // off it records each call as refused "not_configured" and places none.
+  const fakeCalls =
+    !overrides.adapters && config.VOICE === "stand-in"
+      ? new SimulatedCalls({ now: () => clock.now() })
+      : undefined;
+  const callPlacer: CallPlacer | undefined =
+    config.VOICE === "retell" &&
+    config.RETELL_API_KEY !== undefined &&
+    config.RETELL_AGENT_ID !== undefined &&
+    config.RETELL_FROM_NUMBER !== undefined
+      ? new RetellCalls({
+          apiKey: config.RETELL_API_KEY,
+          agentId: config.RETELL_AGENT_ID,
+          fromNumber: config.RETELL_FROM_NUMBER,
+        })
+      : fakeCalls;
+  const fakeLineLookup =
+    !overrides.adapters && config.LINE_LOOKUP === "stand-in" ? new StandInLineLookup() : undefined;
+  const lineLookup: LineLookup | undefined =
+    config.LINE_LOOKUP === "telnyx" && config.TELNYX_API_KEY !== undefined
+      ? new TelnyxLineLookup({ apiKey: config.TELNYX_API_KEY })
+      : fakeLineLookup;
+  let dealerCalls: DealerCalls | undefined;
+  const voiceEngine = new VoiceEngine({
+    db,
+    clock,
+    placer: callPlacer,
+    lookup: lineLookup,
+    settings: {
+      callVoip: config.VOICE_CALL_VOIP === "on",
+      perBusinessPerDay: config.VOICE_CALLS_PER_BUSINESS_PER_DAY,
+      unreachedPerBusinessPerDay: config.VOICE_UNREACHED_PER_BUSINESS_PER_DAY,
+      perCustomerPerDay: config.VOICE_CALLS_PER_CUSTOMER_PER_DAY,
+      dailySpendCents: config.VOICE_DAILY_SPEND_CENTS,
+      maxCallSeconds: config.VOICE_MAX_CALL_SECONDS,
+      startHour: config.VOICE_CALL_START_HOUR,
+      endHour: config.VOICE_CALL_END_HOUR,
+      lineFreshHours: config.VOICE_LINE_LOOKUP_FRESH_HOURS,
+      centsPerMinuteCeiling: config.VOICE_CENTS_PER_MINUTE_CEILING,
+    },
+    // A pass's call is asked again at the buyer's YES and at its claim (docs/voice.md).
+    dealerCallStands: dealerCallStands(dealerOutreach),
+    // A dealer's call goes to the buyer as news. A shop's goes to step 4's results through the
+    // shop-call port (src/voice/shop-caller.ts), once the shops service below is built.
+    deliver: async (call, outcome) => {
+      if (call.partyKind === "dealer") {
+        await dealerCalls?.deliver(call, outcome);
+      } else if (shopResults) {
+        await shopResultsDelivery(shopResults)(call, outcome);
+      }
+    },
+  });
+  // The shop-call port's caller: the voice engine, when it can place calls and a business can be
+  // given a number to call back on. Otherwise SHOPS_CALLER's stand-in or none, as before.
+  const voiceShopCaller =
+    voiceEngine.on && config.VOICE_CALLBACK_NUMBER !== undefined
+      ? new VoiceShopCaller({
+          engine: voiceEngine,
+          shopNameOf: (shopId) => shopNameOf(db, shopId),
+          callbackNumber: config.VOICE_CALLBACK_NUMBER,
+        })
+      : undefined;
   // Step 4: shops (docs/shops.md). Built only when SHOPS is on: the search, the site reader, the
-  // caller (step 3's voice engine is wired here at merge; until then none, or the stand-in), and
-  // the service the tools, the gate and the repair job reach. Members only, by mayTextFor's rule.
+  // caller (the voice engine above when it is on; otherwise none, or the stand-in), and the
+  // service the tools, the gate and the repair job reach. Members only, by mayTextFor's rule.
   const shops: ShopService | undefined =
     config.SHOPS === "off"
       ? undefined
-      : shopServiceFrom(config, overrides, {
+      : shopServiceFrom(config, overrides, voiceShopCaller, {
           db,
           outbox,
           clock,
@@ -1136,58 +1201,6 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     dealerTextDesk && config.DEALER_TEXT === "telnyx" && config.TELNYX_PUBLIC_KEY !== undefined
       ? new TelnyxDeliveries(config.TELNYX_PUBLIC_KEY)
       : undefined;
-  // The voice engine (docs/voice.md): every call to a shop or a dealer. With VOICE or LINE_LOOKUP
-  // off it records each call as refused "not_configured" and places none.
-  const fakeCalls =
-    !overrides.adapters && config.VOICE === "stand-in"
-      ? new SimulatedCalls({ now: () => clock.now() })
-      : undefined;
-  const callPlacer: CallPlacer | undefined =
-    config.VOICE === "retell" &&
-    config.RETELL_API_KEY !== undefined &&
-    config.RETELL_AGENT_ID !== undefined &&
-    config.RETELL_FROM_NUMBER !== undefined
-      ? new RetellCalls({
-          apiKey: config.RETELL_API_KEY,
-          agentId: config.RETELL_AGENT_ID,
-          fromNumber: config.RETELL_FROM_NUMBER,
-        })
-      : fakeCalls;
-  const fakeLineLookup =
-    !overrides.adapters && config.LINE_LOOKUP === "stand-in" ? new StandInLineLookup() : undefined;
-  const lineLookup: LineLookup | undefined =
-    config.LINE_LOOKUP === "telnyx" && config.TELNYX_API_KEY !== undefined
-      ? new TelnyxLineLookup({ apiKey: config.TELNYX_API_KEY })
-      : fakeLineLookup;
-  let dealerCalls: DealerCalls | undefined;
-  const voiceEngine = new VoiceEngine({
-    db,
-    clock,
-    placer: callPlacer,
-    lookup: lineLookup,
-    settings: {
-      callVoip: config.VOICE_CALL_VOIP === "on",
-      perBusinessPerDay: config.VOICE_CALLS_PER_BUSINESS_PER_DAY,
-      unreachedPerBusinessPerDay: config.VOICE_UNREACHED_PER_BUSINESS_PER_DAY,
-      perCustomerPerDay: config.VOICE_CALLS_PER_CUSTOMER_PER_DAY,
-      dailySpendCents: config.VOICE_DAILY_SPEND_CENTS,
-      maxCallSeconds: config.VOICE_MAX_CALL_SECONDS,
-      startHour: config.VOICE_CALL_START_HOUR,
-      endHour: config.VOICE_CALL_END_HOUR,
-      lineFreshHours: config.VOICE_LINE_LOOKUP_FRESH_HOURS,
-      centsPerMinuteCeiling: config.VOICE_CENTS_PER_MINUTE_CEILING,
-    },
-    // A pass's call is asked again at the buyer's YES and at its claim (docs/voice.md).
-    dealerCallStands: dealerCallStands(dealerOutreach),
-    // A dealer's call goes to the buyer as news. A shop's goes to step 4's results, which the lead
-    // wires at the merge through the shop-call port (src/voice/shop-caller.ts); until then it stays
-    // on the call's row, handed on.
-    deliver: async (call, outcome) => {
-      if (call.partyKind === "dealer") {
-        await dealerCalls?.deliver(call, outcome);
-      }
-    },
-  });
   const reachAsks =
     dealerTextDesk || (voiceEngine.on && config.VOICE_CALLBACK_NUMBER !== undefined)
       ? new ReachAsks({
@@ -2306,11 +2319,12 @@ function buyerSesFrom(config: Config, overrides: Overrides): SesBuyerMail {
 
 // Step 4: shops (docs/shops.md). The search is OpenAI's web search or the stand-in's made-up
 // shops; a shop's own site is read only under our own agent name; and the caller is step 3's
-// voice engine once the lead wires it, the stand-in outside production, or none, which refuses
-// every call in fixed words.
+// voice engine when it is on, the stand-in outside production, or none, which refuses every call
+// in fixed words.
 function shopServiceFrom(
   config: Config,
   overrides: Overrides,
+  voiceCaller: ShopCaller | undefined,
   base: Pick<ShopServiceDeps, "db" | "outbox" | "clock" | "mayUse" | "hooks">,
 ): ShopService {
   const searcher =
@@ -2336,6 +2350,7 @@ function shopServiceFrom(
       : undefined);
   const caller =
     overrides.shopCaller ??
+    voiceCaller ??
     (config.SHOPS_CALLER === "stand-in" ? new FakeShopCaller() : new NoShopCaller());
   return new ShopService({
     ...base,

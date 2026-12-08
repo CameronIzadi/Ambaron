@@ -1267,6 +1267,21 @@ export class ShopStore {
 }
 
 /**
+ * A shop's name as the list keeps it, read as the owner, for the voice engine's caller to say when
+ * the call is answered (src/voice/shop-caller.ts). Undefined when the list has no such shop.
+ */
+export async function shopNameOf(db: Db, shopId: string): Promise<string | undefined> {
+  return systemRun(db, async (tx) => {
+    const [row] = await tx
+      .select({ name: shops.name })
+      .from(shops)
+      .where(eq(shops.id, shopId))
+      .limit(1);
+    return row?.name;
+  });
+}
+
+/**
  * The words that tell the owner what a call came to, every one fixed and every amount formatted by
  * code. A summary from the voice engine is outside content: quoted and labeled as the call's notes,
  * never said as Ambaron's own claim.
