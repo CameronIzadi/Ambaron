@@ -32,6 +32,7 @@ import { registerDevViewer } from "./dev-viewer.js";
 import type { HealthCheck } from "./health.js";
 import { type MailPagesDeps, registerMailPages } from "./mail-pages.js";
 import { type PassWaitlistHttpDeps, registerPassWaitlist } from "./pass-waitlist.js";
+import { type ReachingHttpDeps, registerReachingWebhooks } from "./reaching.js";
 import { registerSite, type SiteHttpDeps } from "./site.js";
 import { registerWaitlist, type WaitlistHttpDeps } from "./waitlist.js";
 
@@ -114,6 +115,8 @@ export interface HttpDeps {
     | undefined;
   /** The website: the home and pricing pages, signing up, signing in and the buyer's settings. */
   account?: AccountHttpDeps | undefined;
+  /** Telnyx's and Retell's webhooks for texts and calls (docs/reaching.md, docs/voice.md). */
+  reaching?: ReachingHttpDeps | undefined;
   /** The waitlist's state form and invitation links (docs/signup-cap.md). */
   waitlist?: WaitlistHttpDeps | undefined;
   /**
@@ -620,6 +623,11 @@ export function createHttpApp(deps: HttpDeps): Hono {
         return c.json({ status: "received" });
       },
     );
+  }
+
+  // Texts to and from dealers, and calls (src/http/reaching.ts): each checks its own signature.
+  if (deps.reaching) {
+    registerReachingWebhooks(app, deps.router, deps.reaching);
   }
 
   if (deps.dev?.messaging) {
