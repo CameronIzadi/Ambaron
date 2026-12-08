@@ -142,6 +142,7 @@ describe("boundaries in the code", () => {
       "src/check/store.ts", // the free check's tables: a visitor of /check has no account, and the run role has no right on any of them
       "src/db/scope.ts", // where it is defined
       "src/dealers/dealer-runs.ts", // whether a dealer's email starts a run, and an email's and a thread's class: the run role may change no email and no thread
+      "src/dealers/desk-store.ts", // the Desk link: a row typed on the Desk page, its quote and the buyer's news, which the run role may not write (docs/desk.md)
       "src/dealers/directory.ts", // Ambaron's own list of dealers and their no: shared tables the run role may only read, and the invites and opt-ins it has no right on (docs/dealers.md, "The dealer list")
       "src/dealers/news.ts", // news for the buyer from a dealer's run, and housekeeping's sending of what waited: the run role may write no news
       "src/dealers/open-thread.ts", // opening a pass's thread with a dealer, which only the owner may write after its checks: the run role may not insert a thread
