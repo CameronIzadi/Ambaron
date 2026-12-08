@@ -201,4 +201,4 @@ Before `place`, the call is claimed under the customer's lock with its checks as
 - A shop the search marks closed is left out, but a `closed` outcome from a call does not set the shop's `closed_at`: the shop is only marked by its last outcome.
 - Distance is between ZIP centres, so a shop just over a ZIP line can read as farther or nearer than it is.
 - The search's answer is trusted for the shop's name, address and kind once the number and link pass; a model that merges two shops (as once in the lead's test) shows one card with one of their names. The site reader's check of the number is the only guard, and it is off by default.
-- The full eval's dry run crashed once in V8's WebAssembly code (`UnregisterWasmAllocation`), in a watch scenario before any shop scenario ran; the shop scenarios alone passed.
+- The full eval's dry run crashed once in V8's WebAssembly code (`UnregisterWasmAllocation`), in a watch scenario before any shop scenario ran, and passed whole when run again (every scenario, the four of `55-shops.json` among them, exit 0). The crash is outside this part and was not reproduced.
