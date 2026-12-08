@@ -188,7 +188,7 @@ describe("a call to a dealer, through the app", () => {
     await h.text(buyer.phone, "yes");
     await h.ambaron.housekeeping();
     expect(h.messaging.bodies(buyer.phone)).toContain(
-      DEALER_CALL_NEWS.refused("Coral Springs Honda"),
+      DEALER_CALL_NEWS.refused("Coral Springs Honda", true),
     );
     const stops = await systemRun(database.db, (tx) =>
       tx.select().from(phoneSuppressions).where(eq(phoneSuppressions.phone, phone)),

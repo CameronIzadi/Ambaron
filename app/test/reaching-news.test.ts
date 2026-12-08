@@ -178,7 +178,7 @@ describe("the news that a dealer texted", () => {
     await dealerTexts(w, "Hello?");
     expect(w.h.ambaron.fakeDealerTexts?.sent).toHaveLength(1);
     expect(told(w, DEALER_TEXTED_NEWS.notAnswered(DEALER))).toBe(1);
-    expect(told(w, "I've asked them")).toBe(1);
+    expect(told(w, "I asked them")).toBe(1);
   });
 });
 
@@ -272,7 +272,7 @@ describe("the news of a call to a dealer", () => {
     ]);
     // The dealer answered and said nothing of the car: nothing is said of it.
     expect(told(w, DEALER_CALL_NEWS.answeredWriting(DEALER))).toBe(1);
-    expect(told(w, "for sale")).toBe(0);
+    expect(told(w, "available")).toBe(0);
   });
 
   it("says a call refused at its claim was not placed, and nothing of one never approved", async () => {
@@ -282,9 +282,9 @@ describe("the news of a call to a dealer", () => {
     await finishedCall(w, { status: "failed", approved: false });
     await finishedCall(w, { outcome: { kind: "asked_not_to_call", transcriptId: null } });
     await w.h.ambaron.housekeeping();
-    expect(told(w, DEALER_CALL_NEWS.failed(DEALER))).toBe(1);
+    expect(told(w, DEALER_CALL_NEWS.failed(DEALER, true))).toBe(1);
     expect(told(w, DEALER_CALL_NEWS.askedNotToCall(DEALER))).toBe(1);
-    expect(told(w, "take calls from an AI")).toBe(0);
+    expect(told(w, "take calls from AI")).toBe(0);
     expect((await newsOf(w)).map((row) => row.state)).toEqual(["sent", "sent"]);
   });
 

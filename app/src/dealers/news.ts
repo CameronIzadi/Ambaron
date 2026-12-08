@@ -181,6 +181,7 @@ export async function threadNames(tx: Tx, customerId: string, threadId: string) 
       model: listings.model,
       trim: listings.trim,
       pageUrl: listings.pageUrl,
+      status: dealerThreads.status,
     })
     .from(dealerThreads)
     .leftJoin(dealers, eq(dealers.id, dealerThreads.dealerId))
@@ -201,6 +202,8 @@ export async function threadNames(tx: Tx, customerId: string, threadId: string) 
     dealer: row?.dealerName ?? row?.listingDealer ?? "The dealer",
     car,
     pageUrl: row?.pageUrl ?? null,
+    /** Whether the thread is open now. */
+    open: row?.status === "open",
   };
 }
 
@@ -317,7 +320,7 @@ async function withoutDropped(tx: Tx, rows: readonly NewsRow[]): Promise<NewsRow
   for (const row of rows) {
     if (row.kind === "dealer_called") {
       const call = await storedCallOf(tx, row);
-      if (!call || dealerCallSentence("", call) === undefined) {
+      if (!call || dealerCallSentence("", call, false) === undefined) {
         await tx
           .delete(dealerNews)
           .where(and(eq(dealerNews.id, row.id), eq(dealerNews.state, "waiting")));
@@ -578,7 +581,9 @@ export class DealerNewsDesk {
           row.kind === "dealer_texted"
             ? await textAnswerSent(tx, row)
             : await replySent(tx, email?.eventId ?? null, MATCHING_REPLY[row.kind]),
-        ...(row.kind === "dealer_called" ? { call: await storedCallOf(tx, row) } : {}),
+        ...(row.kind === "dealer_called"
+          ? { call: await storedCallOf(tx, row), threadOpen: names.open }
+          : {}),
         ...(quote
           ? { quoteCard: quoteText({ dealer: names.dealer, car: names.car, quote }, now) }
           : {}),

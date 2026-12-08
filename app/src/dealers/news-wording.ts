@@ -63,6 +63,12 @@ export interface NewsFacts {
    * dealer_texted, replySent says whether code's answer to the dealer's text was recorded as sent.
    */
   call?: StoredCall | undefined;
+  /**
+   * For dealer_called: whether the call's email thread is open when the news is worded, read by
+   * the caller from the thread it already has. Only then does a call that came to nothing say
+   * "I'm still working with them by email."
+   */
+  threadOpen?: boolean | undefined;
 }
 
 /**
@@ -159,38 +165,45 @@ export const NEWS_SENTENCES = {
 export const DEALER_TEXTED_NEWS = {
   /** Code's answer to the dealer, which asks for the price in writing, was recorded as sent. */
   answered: (dealer: string) =>
-    `${dealer} texted back. I've asked them to send their itemized price in writing, and I'll tell you when it comes.`,
+    `${dealer} texted back. I asked them to send their itemized price in writing, and I'll send it over when it comes in.`,
   /** No answer of code's went (the thread's cap for the day, or its send failed). */
   notAnswered: (dealer: string) =>
-    `${dealer} texted back. I'll tell you when their itemized price comes in writing.`,
+    `${dealer} texted back. I'll send over their written quote when it comes in.`,
 } as const;
 
-/** The buyer's news of a call to a dealer, by what the call's stored row says. */
+/** Said after a call that came to nothing, only while the call's email thread is open. */
+export const STILL_BY_EMAIL = " I'm still working with them by email.";
+
+const still = (open: boolean) => (open ? STILL_BY_EMAIL : "");
+
+/**
+ * The buyer's news of a call to a dealer, by what the call's stored row says. `stillByEmail` is
+ * true only while the call's email thread is open when the news is worded.
+ */
 export const DEALER_CALL_NEWS = {
   confirmedWriting: (dealer: string) =>
-    `I called ${dealer}. They said the car is still for sale and they'll send their price in writing. I'll tell you when it comes.`,
+    `I called ${dealer}. They confirmed the car is still available and agreed to send a written quote. I'll send it over when it comes in.`,
   confirmedNoWriting: (dealer: string) =>
-    `I called ${dealer}. They said the car is still for sale, but they didn't agree to send a price in writing.`,
+    `I called ${dealer}. They confirmed the car is still available, but they didn't agree to send a written quote.`,
   /** They answered and said nothing of the car (carAvailable null). */
   answeredWriting: (dealer: string) =>
-    `I called ${dealer} and they answered. They agreed to send their price in writing. I'll tell you when it comes.`,
+    `I spoke with ${dealer}. They agreed to send a written quote, and I'll send it over when it comes in.`,
   answeredNoWriting: (dealer: string) =>
-    `I called ${dealer} and they answered, but they didn't agree to send a price in writing.`,
-  sold: (dealer: string) => `I called ${dealer}. They said the car is no longer for sale.`,
-  unreached: (dealer: string) =>
-    `I called ${dealer} but didn't reach anyone. Email to them goes on as before.`,
-  refused: (dealer: string) =>
-    `I called ${dealer}. They don't take calls from an AI assistant, so I won't call them again. Email to them goes on as before.`,
-  askedNotToCall: (dealer: string) =>
-    `${dealer} asked not to be called again, so I won't call them.`,
-  wrongNumber: (dealer: string) =>
-    `I called the number listed for ${dealer}, but it wasn't theirs, so I won't call it again. Email to them goes on as before.`,
-  /** The call was never placed: refused before it was dialled, or by the provider. */
-  failed: (dealer: string) =>
-    `I couldn't place the call to ${dealer}. Email to them goes on as before.`,
+    `I spoke with ${dealer}, but they didn't agree to send a written quote.`,
+  sold: (dealer: string) => `I called ${dealer}. They said the car is no longer available.`,
+  unreached: (dealer: string, stillByEmail: boolean) =>
+    `I called ${dealer} but couldn't reach anyone.${still(stillByEmail)}`,
+  refused: (dealer: string, stillByEmail: boolean) =>
+    `I called ${dealer}, but they don't take calls from AI assistants, so I won't call them again.${still(stillByEmail)}`,
+  askedNotToCall: (dealer: string) => `${dealer} asked me not to call again, so I won't.`,
+  wrongNumber: (dealer: string, stillByEmail: boolean) =>
+    `The number listed for ${dealer} turned out to be wrong, so I won't call it again.${still(stillByEmail)}`,
+  /** The call was never placed: refused before it was dialed, or by the provider. */
+  failed: (dealer: string, stillByEmail: boolean) =>
+    `I wasn't able to place the call to ${dealer}.${still(stillByEmail)}`,
   /** The call was placed, or may have been, and nothing could be read from it. */
-  noResult: (dealer: string) =>
-    `I couldn't get an answer from my call to ${dealer}. Email to them goes on as before.`,
+  noResult: (dealer: string, stillByEmail: boolean) =>
+    `My call to ${dealer} didn't get me an answer.${still(stillByEmail)}`,
 } as const;
 
 /**
@@ -201,12 +214,16 @@ export const DEALER_CALL_NEWS = {
  * have been placed; one that ended with no reading is said to have given no answer, never that it
  * was not placed.
  */
-export function dealerCallSentence(dealer: string, call: StoredCall): string | undefined {
+export function dealerCallSentence(
+  dealer: string,
+  call: StoredCall,
+  stillByEmail: boolean,
+): string | undefined {
   if (!call.approved) {
     return undefined;
   }
   if (call.status === "refused") {
-    return DEALER_CALL_NEWS.failed(dealer);
+    return DEALER_CALL_NEWS.failed(dealer, stillByEmail);
   }
   const outcome = call.outcome;
   if (!outcome) {
@@ -229,19 +246,19 @@ export function dealerCallSentence(dealer: string, call: StoredCall): string | u
     case "voicemail":
     case "busy":
     case "closed":
-      return DEALER_CALL_NEWS.unreached(dealer);
+      return DEALER_CALL_NEWS.unreached(dealer, stillByEmail);
     case "refused_ai":
-      return DEALER_CALL_NEWS.refused(dealer);
+      return DEALER_CALL_NEWS.refused(dealer, stillByEmail);
     case "asked_not_to_call":
       return DEALER_CALL_NEWS.askedNotToCall(dealer);
     case "wrong_number":
-      return DEALER_CALL_NEWS.wrongNumber(dealer);
+      return DEALER_CALL_NEWS.wrongNumber(dealer, stillByEmail);
     case "failed":
       return call.status === "failed"
-        ? DEALER_CALL_NEWS.failed(dealer)
-        : DEALER_CALL_NEWS.noResult(dealer);
+        ? DEALER_CALL_NEWS.failed(dealer, stillByEmail)
+        : DEALER_CALL_NEWS.noResult(dealer, stillByEmail);
     default:
-      return DEALER_CALL_NEWS.noResult(dealer);
+      return DEALER_CALL_NEWS.noResult(dealer, stillByEmail);
   }
 }
 
@@ -302,7 +319,9 @@ export function newsText(facts: NewsFacts): string {
         ? DEALER_TEXTED_NEWS.answered(dealer)
         : DEALER_TEXTED_NEWS.notAnswered(dealer);
     case "dealer_called":
-      return (facts.call && dealerCallSentence(dealer, facts.call)) ?? "";
+      return (
+        (facts.call && dealerCallSentence(dealer, facts.call, facts.threadOpen === true)) ?? ""
+      );
   }
 }
 
