@@ -1,6 +1,11 @@
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { Outbox, type OutboxDeps, UNASKED_HELD } from "../src/actions/outbox.js";
+import {
+  Outbox,
+  type OutboxDeps,
+  PLAN_LACKS_FEATURE,
+  UNASKED_HELD,
+} from "../src/actions/outbox.js";
 import { allowMessageToCustomer } from "../src/agent/policy.js";
 import type { Database } from "../src/db/client.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
@@ -548,5 +553,37 @@ describe("an email the provider refused", () => {
         .where(and(eq(actions.customerId, customerId), eq(actions.kind, "message.send"))),
     );
     expect(texts).toEqual([]);
+  });
+});
+
+describe("an unasked text only a customer who may be texted may receive", () => {
+  it("is not sent once the plan no longer includes texting", async () => {
+    const h = harness(database);
+    const phone = newPhone();
+    await h.text(phone, "hello");
+    const scope = await h.scopeFor(phone);
+    const conversationId = await scope.run((tx) =>
+      ensureCustomerConversation(tx, scope.customerId),
+    );
+    const sent = h.messaging.bodies(phone).length;
+    // A Free customer: the plan has no texting, as after a downgrade between record and send.
+    const { action } = await scope.run((tx) =>
+      h.ambaron.outbox.record(tx, {
+        customerId: scope.customerId,
+        kind: "message.send",
+        idempotencyKey: "needs-texting-1",
+        payload: {
+          conversationId,
+          body: "A recall was listed for your vehicle.",
+          unasked: true,
+          needs: "texting",
+        },
+        status: "approved",
+        grant: allowMessageToCustomer("an alert about the customer's own saved vehicle"),
+      }),
+    );
+    expect(await h.ambaron.outbox.dispatch(scope, action.id)).toMatchObject({ status: "failed" });
+    expect(await errorOf(scope, action.id)).toBe(PLAN_LACKS_FEATURE);
+    expect(h.messaging.bodies(phone).length).toBe(sent);
   });
 });

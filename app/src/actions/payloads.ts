@@ -76,12 +76,15 @@ export const MessagePayload = z.object({
    */
   confirmsOptOut: z.boolean().optional(),
   /**
-   * Set for a text that only a plan with this feature may receive: today a side-by-side
-   * comparison (docs/listings.md, "The side-by-side comparison"). The outbox reads the buyer's
-   * plan again in the step that resolves the text, before the provider is reached, and a text
-   * whose feature the plan no longer has is a definite failure, never sent.
+   * Set for a text that only a plan with this feature may receive: a side-by-side comparison
+   * (docs/listings.md, "The side-by-side comparison"), or an unasked text that only a customer
+   * who may be texted may receive ("texting": an alert about a saved vehicle,
+   * docs/owner-alerts.md, since texting is for members and a plan can end between recording and
+   * sending). The outbox reads the buyer's plan again in the step that resolves the text, before
+   * the provider is reached, and a text whose feature the plan no longer has is a definite
+   * failure, never sent.
    */
-  needs: z.enum(["comparisons"]).optional(),
+  needs: z.enum(["comparisons", "texting"]).optional(),
   /**
    * Set on the one text start_buying_pass records for an event: what code decided about the
    * buyer's ask for the Buying Pass (docs/pass.md, "One decision an event"). A second call or a
