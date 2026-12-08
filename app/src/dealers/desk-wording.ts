@@ -47,7 +47,14 @@ export const DESK_FORM = {
     "Type each amount without a minus sign. It is taken off the total. Leave a row empty if you do not need it.",
   rowLabel: "What it is for",
   rowAmount: "Amount",
+  /** What opens a group's further rows, which stay folded away until they are wanted. */
+  more: {
+    fee: "More dealer fees",
+    addon: "More add-ons",
+    credit: "More discounts and rebates",
+  },
   tax: "Sales tax",
+  taxHint: "Type 0 if there is none.",
   govFees: "Government and registration fees",
   govFeesHint: "Title, registration and plate fees. Type 0 if there are none.",
   total: "Total out-the-door price",

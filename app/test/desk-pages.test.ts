@@ -5,6 +5,7 @@
 // link and a form from another site change nothing, and no token reaches a page or a log. Every
 // buyer, dealer and car is invented; nothing reaches a network or a model.
 
+import { readFileSync } from "node:fs";
 import { and, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -164,7 +165,8 @@ describe("the Desk page", () => {
     const page = await ask(form({ ...FILLED, step: "review" }));
     expect(page.status).toBe(200);
     expect(page.html).toContain(DESK_REVIEW.heading);
-    expect(page.html).toContain("Dealer fee, Doc fee");
+    expect(page.html).toContain("<title>Send an out-the-door quote | Ambaron</title>");
+    expect(page.html).toContain('<th scope="row">Doc fee</th>');
     expect(page.html).toContain("$31,694.10");
     expect(page.html).toContain(DESK_REVIEW.addsUp);
     expect(page.html).toContain('<input type="hidden" name="step" value="send">');
@@ -254,5 +256,153 @@ describe("the Desk page", () => {
     expect(page.status).toBe(403);
     expect(page.html).toContain("Nothing was changed");
     expect(await deskRows(buyer)).toEqual([]);
+  });
+});
+
+// The page's look (docs/desk.md, "The pages"): a quote sheet whose lines are each one row of label
+// and amount, a group's further rows folded away unless they hold something, the review grouped
+// by kind, and the dealership's notices on a ground that shows nothing of a buyer's.
+describe("the Desk page's quote sheet", () => {
+  const STYLES = readFileSync(new URL("../site/css/desk.css", import.meta.url), "utf8");
+
+  /** The markup between a group's fold and its end, or null when the group has no fold. */
+  function fold(html: string, kind: string): { open: boolean; body: string } | null {
+    const at = html.indexOf(
+      `<summary class="kt-desk__moresum">`,
+      html.indexOf(`desk-${kind}-hint`),
+    );
+    if (at < 0) {
+      return null;
+    }
+    const start = html.lastIndexOf("<details", at);
+    return {
+      open: /^<details[^>]*\sopen[\s>]/.test(html.slice(start, at)),
+      body: html.slice(start, html.indexOf("</details>", at)),
+    };
+  }
+
+  it("keeps a row's label and amount on one line at every width, amounts right-aligned", () => {
+    // Two columns for a row and a fixed line, and no media query that stacks them on a phone.
+    expect(STYLES).toMatch(
+      /\.kt-desk__row,\s*\.kt-desk__line \{[^}]*grid-template-columns: minmax\(0, 1fr\) var\(--amt\);/,
+    );
+    for (const block of STYLES.split("@media").slice(1)) {
+      const rules = (block.split(/\n\}\n/)[0] ?? "").matchAll(/([^{}]+)\{([^{}]*)\}/g);
+      for (const [, selector = "", body = ""] of rules) {
+        if (/\.kt-desk__(row|line)(?![\w-])/.test(selector)) {
+          expect(body, selector.trim()).not.toContain("grid-template-columns");
+        }
+      }
+    }
+    expect(STYLES).toMatch(
+      /\.kt-desk__money \.kt-desk__input \{[^}]*text-align: right;[^}]*font-variant-numeric: tabular-nums;/,
+    );
+  });
+
+  it('never shows a field\'s "Error:" on screen, at any width', async () => {
+    expect(STYLES).not.toMatch(/\.sr\b/);
+    const { ask } = await opened();
+    const page = await ask(form({ ...FILLED, step: "review", fee_amount_1: "" }));
+    expect(page.html).toContain(
+      `<p class="kt-desk__error" id="desk-fee-amount-1-error"><span class="sr">Error:</span> ${escapeHtml(DESK_ERRORS.rowAmountMissing.fee)}</p>`,
+    );
+  });
+
+  it("shows one row of each group and folds the rest away until they hold something", async () => {
+    const { ask } = await opened();
+    const first = await ask();
+    for (const [kind, rows] of [
+      ["fee", 3],
+      ["addon", 6],
+      ["credit", 3],
+    ] as const) {
+      const folded = fold(first.html, kind);
+      expect(folded, kind).not.toBeNull();
+      expect(folded?.open, kind).toBe(false);
+      expect(folded?.body).not.toContain(`name="${kind}_label_1"`);
+      for (let n = 2; n <= rows; n += 1) {
+        expect(folded?.body).toContain(`name="${kind}_label_${n}"`);
+        expect(folded?.body).toContain(`name="${kind}_amount_${n}"`);
+      }
+    }
+    expect(first.html).toContain(escapeHtml(DESK_FORM.more.fee));
+
+    // A value typed in a folded row, or a refusal of one, keeps its fold open.
+    const typed = await ask(
+      form({ ...FILLED, step: "edit", fee_label_2: "Electronic filing fee", fee_amount_2: "249" }),
+    );
+    expect(fold(typed.html, "fee")?.open).toBe(true);
+    expect(fold(typed.html, "addon")?.open).toBe(false);
+    const refused = await ask(form({ ...FILLED, step: "review", addon_label_4: "Tint" }));
+    expect(refused.status).toBe(400);
+    expect(fold(refused.html, "addon")?.open).toBe(true);
+    expect(refused.html).toContain(`<a href="#desk-addon-amount-4">`);
+    expect(fold(refused.html, "credit")?.open).toBe(false);
+  });
+
+  it("gives the sales tax a hint that says how to type none", async () => {
+    const { ask } = await opened();
+    const page = await ask();
+    expect(page.html).toContain(
+      `<p class="kt-desk__hint" id="desk-tax-hint">${escapeHtml(DESK_FORM.taxHint)}</p>`,
+    );
+    expect(page.html).toMatch(/id="desk-tax" name="tax"[^>]*aria-describedby="desk-tax-hint"/);
+  });
+
+  it("titles a review that does not add up as an error, on the review and on a refused send", async () => {
+    const { ask } = await opened();
+    for (const step of ["review", "send"]) {
+      const page = await ask(form({ ...FILLED, step, total: "31,700" }));
+      expect(page.status, step).toBe(step === "send" ? 400 : 200);
+      expect(page.html, step).toContain(
+        "<title>Error: Send an out-the-door quote | Ambaron</title>",
+      );
+    }
+  });
+
+  it("names each line of the review once, under its kind", async () => {
+    const { ask } = await opened();
+    const page = await ask(
+      form({
+        ...FILLED,
+        step: "review",
+        addon_label_1: "Paint protection",
+        addon_amount_1: "895",
+        credit_label_1: "Dealer discount",
+        credit_amount_1: "895",
+      }),
+    );
+    expect(page.status).toBe(200);
+    expect(page.html).not.toMatch(/Dealer fee, |Add-on, |Discount or rebate, /);
+    const order = [
+      '<th scope="row">Vehicle price</th>',
+      `<th scope="rowgroup" colspan="2">${DESK_FORM.sections.fees}</th>`,
+      '<th scope="row">Doc fee</th>',
+      `<th scope="rowgroup" colspan="2">${DESK_FORM.sections.addOns}</th>`,
+      '<th scope="row">Paint protection</th>',
+      `<th scope="rowgroup" colspan="2">${DESK_FORM.sections.credits}</th>`,
+      '<th scope="row">Dealer discount</th><td>-$895.00</td>',
+      `<th scope="rowgroup" colspan="2">${DESK_FORM.sections.government}</th>`,
+      '<th scope="row">Sales tax</th>',
+    ].map((part) => page.html.indexOf(part));
+    expect(order.every((at) => at >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+  });
+
+  it("puts the dealership's notices on the sky alone, with nothing of a buyer's behind them", async () => {
+    const set = setUp(1);
+    const buyer = await dealerBuyer(set.h, database);
+    const path = `/desk/${deskToken(set.h.ambaron.vault, buyer.threadId)}`;
+    const sent = await set.app.request(path, form({ ...FILLED, step: "send" }));
+    const capped = await set.app.request(path, form({ ...FILLED, step: "send" }));
+    const closed = await set.app.request(`/desk/${buyer.threadId}.${"0".repeat(32)}`);
+    expect([sent.status, capped.status, closed.status]).toEqual([200, 429, 404]);
+    for (const response of [sent, capped, closed]) {
+      const html = await response.text();
+      expect(html).toContain('<span class="kt-signin__sky"></span>');
+      expect(html).toContain('<div class="kt-signin__card">');
+      expect(html).not.toMatch(/class="pc[\s"]/);
+      expect(html).not.toContain("pictures");
+    }
   });
 });

@@ -6,12 +6,17 @@
 //
 // The form follows the GOV.UK Design System's patterns, read 2026-12-08: validation on the server
 // only; after a refusal an error summary at the top whose links go to the fields, each field's
-// own message beside it with "Error:" for a screen reader, and "Error: " before the page's title;
+// own message above it with "Error:" for a screen reader, and "Error: " before the page's title;
 // a "Check your answers" page before the one button that sends, with a way back to change. What
 // the review carries between the two pages is the typed values as hidden fields, so nothing is
 // stored before Send quote (the GOV.UK pattern keeps them in a session; this page has none).
+//
+// The look is a quote sheet (site/css/desk.css says which companies' pages it was made from):
+// what the quote is for at the left, and a white sheet at the right whose every line is its label
+// and its amount on one row, the amounts right-aligned. A group's first row is always shown and
+// its further rows sit folded in a <details>, which is open whenever one of them holds a value or
+// an error, so nothing typed is ever out of sight and nothing needs a script.
 
-import { noticePage } from "../account/pages.js";
 import { carName } from "../listings/wording.js";
 import { escapeHtml } from "../site/html.js";
 import { sitePage } from "../site/layout.js";
@@ -25,7 +30,7 @@ import {
   type DeskTyped,
   deskDollars,
   deskFieldNames,
-  deskRows,
+  deskLines,
   deskSumCents,
 } from "./desk-form.js";
 import type { DeskCar } from "./desk-store.js";
@@ -48,7 +53,7 @@ export interface DeskPageFacts {
 
 const id = (field: string) => `desk-${field.replaceAll("_", "-")}`;
 
-function page(title: string, body: string): string {
+function page(title: string, top: string, say: string, sheet: string): string {
   return sitePage({
     title: `${escapeHtml(title)} | Ambaron`,
     kind: "private",
@@ -56,19 +61,44 @@ function page(title: string, body: string): string {
     styles: ["css/desk.css"],
     body: `<section class="kt-desk">
 <div class="kt-desk__in">
-${body}
+${top}<div class="kt-desk__say">
+${say}
+</div>
+<div class="kt-desk__sheet">
+${sheet}
+</div>
 </div>
 </section>`,
   });
 }
 
+/**
+ * A notice to a dealership: the site's notice card (signin.css, after Perplexity's dialog) on the
+ * painted sky alone. The buyers' notices stand in front of a buyer's product out of focus; a
+ * dealership is not a buyer, so its notices show none of it.
+ */
 function notice(words: { title: string; heading: string; lines: readonly string[] }): string {
-  return noticePage(
-    `${escapeHtml(words.title)} | Ambaron`,
-    escapeHtml(words.heading),
-    words.lines.map((line) => `<p class="kt-signin__lead">${escapeHtml(line)}</p>`).join("\n"),
-    { brandOnly: true },
-  );
+  const lines = words.lines
+    .map((line) => `<p class="kt-signin__lead">${escapeHtml(line)}</p>`)
+    .join("\n");
+  return sitePage({
+    title: `${escapeHtml(words.title)} | Ambaron`,
+    kind: "private",
+    navLinks: false,
+    styles: ["css/signin.css"],
+    body: `<section class="kt-signin kt-signin--notice">
+<div class="kt-signin__n">
+<div class="kt-signin__ground" aria-hidden="true">
+<span class="kt-signin__sky"></span>
+</div>
+<div class="kt-signin__card">
+<span class="ip__avatar" aria-hidden="true">A</span>
+<h1 class="kt-signin__cardh1">${escapeHtml(words.heading)}</h1>
+${lines}
+</div>
+</div>
+</section>`,
+  });
 }
 
 /** The car, as every page of an open link shows it. */
@@ -78,8 +108,8 @@ function carBlock(facts: DeskPageFacts): string {
     ? `<div><dt>${escapeHtml(DESK_FORM.stockLabel)}</dt><dd>${escapeHtml(car.stockNumber)}</dd></div>`
     : "";
   return `<dl class="kt-desk__car">
-<div><dt>${escapeHtml(DESK_FORM.carLabel)}</dt><dd>${escapeHtml(carName(car))}</dd></div>
-<div><dt>${escapeHtml(DESK_FORM.vinLabel)}</dt><dd>${escapeHtml(car.vin)}</dd></div>
+<div class="kt-desk__carname"><dt>${escapeHtml(DESK_FORM.carLabel)}</dt><dd>${escapeHtml(carName(car))}</dd></div>
+<div><dt>${escapeHtml(DESK_FORM.vinLabel)}</dt><dd class="kt-desk__mono">${escapeHtml(car.vin)}</dd></div>
 ${stock}</dl>`;
 }
 
@@ -94,64 +124,137 @@ function errorSummary(errors: readonly DeskFieldError[]): string {
   return `<div class="kt-desk__summary" role="alert" aria-labelledby="desk-summary-title" tabindex="-1">
 <h2 class="kt-desk__summaryh" id="desk-summary-title">${escapeHtml(DESK_ERRORS.summaryHeading)}</h2>
 <ul class="kt-desk__summarylist">${items}</ul>
-</div>`;
+</div>
+`;
 }
 
-interface FieldInput {
-  name: string;
-  label: string;
-  hint?: string | undefined;
-  /** Hidden from sight, for a screen reader: a row's label and amount sit under one legend. */
-  labelHidden?: boolean;
-  kind: "amount" | "label" | "vin" | "stock";
-}
+type InputKind = "amount" | "credit" | "label" | "vin" | "stock";
 
-function field(input: FieldInput, typed: DeskTyped, errors: ReadonlyMap<string, string>): string {
-  const fieldId = id(input.name);
-  const error = errors.get(input.name);
-  const describedBy = [input.hint ? `${fieldId}-hint` : "", error ? `${fieldId}-error` : ""].filter(
-    Boolean,
-  );
+/** One input, its own attributes by kind, the typed value written back escaped. */
+function input(
+  name: string,
+  kind: InputKind,
+  typed: DeskTyped,
+  describedBy: readonly string[],
+  invalid: boolean,
+): string {
   const attributes =
-    input.kind === "amount"
+    kind === "amount" || kind === "credit"
       ? `type="text" inputmode="decimal" autocomplete="off" spellcheck="false" maxlength="${DESK_AMOUNT_MAX}"`
-      : input.kind === "label"
+      : kind === "label"
         ? `type="text" autocomplete="off" maxlength="${DESK_LABEL_MAX}"`
-        : input.kind === "vin"
+        : kind === "vin"
           ? 'type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="17"'
           : 'type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="40"';
-  const hint = input.hint
-    ? `<p class="kt-desk__hint" id="${fieldId}-hint">${escapeHtml(input.hint)}</p>`
+  const tag = `<input class="kt-desk__input" id="${id(name)}" name="${name}" ${attributes} value="${escapeHtml(typed[name] ?? "")}"${describedBy.length > 0 ? ` aria-describedby="${describedBy.join(" ")}"` : ""}${invalid ? ' aria-invalid="true"' : ""}>`;
+  if (kind !== "amount" && kind !== "credit") {
+    return tag;
+  }
+  // The currency mark is drawn beside the figure and read by nobody: the label says "Amount".
+  const mark = kind === "credit" ? "−$" : "$";
+  return `<span class="kt-desk__money${kind === "credit" ? " kt-desk__money--credit" : ""}"><span class="kt-desk__cur" aria-hidden="true">${mark}</span>${tag}</span>`;
+}
+
+/** A field's own message, with "Error:" for a screen reader only (GOV.UK). */
+function message(name: string, error: string): string {
+  return `<p class="kt-desk__error" id="${id(name)}-error"><span class="sr">Error:</span> ${escapeHtml(error)}</p>`;
+}
+
+/**
+ * A line the form always has (the price, the tax, the government fees, the total): its label and
+ * hint at the left and its amount at the right, on one row at every width.
+ */
+function fixedLine(
+  name: string,
+  label: string,
+  hint: string | undefined,
+  typed: DeskTyped,
+  errors: ReadonlyMap<string, string>,
+  total = false,
+): string {
+  const error = errors.get(name);
+  const describedBy = [hint ? `${id(name)}-hint` : "", error ? `${id(name)}-error` : ""].filter(
+    Boolean,
+  );
+  const hintTag = hint
+    ? `<p class="kt-desk__hint" id="${id(name)}-hint">${escapeHtml(hint)}</p>`
     : "";
-  const message = error
-    ? `<p class="kt-desk__error" id="${fieldId}-error"><span class="sr">Error:</span> ${escapeHtml(error)}</p>`
-    : "";
-  return `<div class="kt-desk__field${error ? " kt-desk__field--error" : ""}${input.kind === "amount" ? " kt-desk__field--amount" : ""}">
-<label class="${input.labelHidden ? "sr" : "kt-desk__label"}" for="${fieldId}">${escapeHtml(input.label)}</label>
-${hint}${message}<input class="kt-desk__input" id="${fieldId}" name="${input.name}" ${attributes} value="${escapeHtml(typed[input.name] ?? "")}"${describedBy.length > 0 ? ` aria-describedby="${describedBy.join(" ")}"` : ""}${error ? ' aria-invalid="true"' : ""}>
+  return `<div class="kt-desk__line${total ? " kt-desk__line--total" : ""}${error ? " kt-desk__line--error" : ""}">
+${error ? message(name, error) : ""}<div class="kt-desk__linetext"><label class="kt-desk__label" for="${id(name)}">${escapeHtml(label)}</label>${hintTag}</div>
+${input(name, "amount", typed, describedBy, error !== undefined)}
 </div>`;
 }
 
-function rowsFieldset(
+/** One row of a repeated group: what it is for and its amount, side by side. */
+function row(
+  kind: DeskRowKind,
+  n: number,
+  typed: DeskTyped,
+  errors: ReadonlyMap<string, string>,
+): string {
+  const labelName = `${kind}_label_${n}`;
+  const amountName = `${kind}_amount_${n}`;
+  const labelError = errors.get(labelName);
+  const amountError = errors.get(amountName);
+  const failed = labelError !== undefined || amountError !== undefined;
+  return `<div class="kt-desk__row${failed ? " kt-desk__row--error" : ""}">
+${labelError ? message(labelName, labelError) : ""}${amountError ? message(amountName, amountError) : ""}<div class="kt-desk__cell"><label class="sr" for="${id(labelName)}">${escapeHtml(`${DESK_FORM.rowLabel} ${n}`)}</label>${input(labelName, "label", typed, labelError ? [`${id(labelName)}-error`] : [], labelError !== undefined)}</div>
+<div class="kt-desk__cell"><label class="sr" for="${id(amountName)}">${escapeHtml(`${DESK_FORM.rowAmount} ${n}`)}</label>${input(amountName, kind === "credit" ? "credit" : "amount", typed, amountError ? [`${id(amountName)}-error`] : [], amountError !== undefined)}</div>
+</div>`;
+}
+
+/** Whether a row holds anything typed or a refusal, so its fold must stand open. */
+function rowInUse(
+  kind: DeskRowKind,
+  n: number,
+  typed: DeskTyped,
+  errors: ReadonlyMap<string, string>,
+): boolean {
+  return [`${kind}_label_${n}`, `${kind}_amount_${n}`].some(
+    (name) => (typed[name] ?? "").trim() !== "" || errors.has(name),
+  );
+}
+
+function rowsGroup(
   kind: DeskRowKind,
   legend: string,
   hint: string,
   typed: DeskTyped,
   errors: ReadonlyMap<string, string>,
 ): string {
-  const rows = Array.from({ length: DESK_ROWS[kind] }, (_, at) => {
-    const n = at + 1;
-    return `<div class="kt-desk__row">
-${field({ name: `${kind}_label_${n}`, label: `${DESK_FORM.rowLabel} ${n}`, labelHidden: true, kind: "label" }, typed, errors)}
-${field({ name: `${kind}_amount_${n}`, label: `${DESK_FORM.rowAmount} ${n}`, labelHidden: true, kind: "amount" }, typed, errors)}
-</div>`;
-  }).join("\n");
+  const rest = Array.from({ length: DESK_ROWS[kind] - 1 }, (_, at) => at + 2);
+  const open = rest.some((n) => rowInUse(kind, n, typed, errors));
+  const folded =
+    rest.length === 0
+      ? ""
+      : `<details class="kt-desk__more"${open ? " open" : ""}>
+<summary class="kt-desk__moresum">${escapeHtml(DESK_FORM.more[kind])}</summary>
+${rest.map((n) => row(kind, n, typed, errors)).join("\n")}
+</details>`;
   return `<fieldset class="kt-desk__set" aria-describedby="desk-${kind}-hint">
 <legend class="kt-desk__legend">${escapeHtml(legend)}</legend>
 <p class="kt-desk__hint" id="desk-${kind}-hint">${escapeHtml(hint)}</p>
 <div class="kt-desk__rowhead" aria-hidden="true"><span>${escapeHtml(DESK_FORM.rowLabel)}</span><span>${escapeHtml(DESK_FORM.rowAmount)}</span></div>
-${rows}
+${row(kind, 1, typed, errors)}
+${folded}
 </fieldset>`;
+}
+
+/** A field of the car's (the VIN, the stock number): its label, hint and message above it. */
+function carField(
+  name: "vin" | "stock",
+  label: string,
+  hint: string,
+  typed: DeskTyped,
+  errors: ReadonlyMap<string, string>,
+): string {
+  const error = errors.get(name);
+  const describedBy = [`${id(name)}-hint`, error ? `${id(name)}-error` : ""].filter(Boolean);
+  return `<div class="kt-desk__field${error ? " kt-desk__field--error" : ""}">
+<label class="kt-desk__label" for="${id(name)}">${escapeHtml(label)}</label>
+<p class="kt-desk__hint" id="${id(name)}-hint">${escapeHtml(hint)}</p>
+${error ? message(name, error) : ""}${input(name, name, typed, describedBy, error !== undefined)}
+</div>`;
 }
 
 /**
@@ -172,36 +275,36 @@ export function deskFormPage(
   const title = `${errors.length > 0 ? DESK_ERROR_TITLE_PREFIX : ""}${DESK_TITLE}`;
   return page(
     title,
-    `${errorSummary(errors)}
-<h1 class="kt-desk__h1">${escapeHtml(DESK_FORM.heading)}</h1>
+    errorSummary(errors),
+    `<h1 class="kt-desk__h1">${escapeHtml(DESK_FORM.heading)}</h1>
 <p class="kt-desk__lead">${escapeHtml(DESK_FORM.lead(facts.dealershipName))}</p>
 ${carBlock(facts)}
-<p class="kt-desk__small">${escapeHtml(DESK_FORM.carHint)}</p>
-<form class="kt-desk__form" method="post" novalidate>
+<p class="kt-desk__small">${escapeHtml(DESK_FORM.carHint)}</p>`,
+    `<form class="kt-desk__form" method="post" novalidate>
 <input type="hidden" name="step" value="review">
-<fieldset class="kt-desk__set">
-<legend class="kt-desk__legend">${escapeHtml(DESK_FORM.sections.price)}</legend>
-${field({ name: "price", label: DESK_FORM.price, hint: DESK_FORM.priceHint, kind: "amount" }, typed, byField)}
-</fieldset>
-${rowsFieldset("fee", DESK_FORM.sections.fees, DESK_FORM.feesHint, typed, byField)}
-${rowsFieldset("addon", DESK_FORM.sections.addOns, DESK_FORM.addOnsHint, typed, byField)}
-${rowsFieldset("credit", DESK_FORM.sections.credits, DESK_FORM.creditsHint, typed, byField)}
+<div class="kt-desk__set kt-desk__set--price">
+${fixedLine("price", DESK_FORM.price, DESK_FORM.priceHint, typed, byField)}
+</div>
+${rowsGroup("fee", DESK_FORM.sections.fees, DESK_FORM.feesHint, typed, byField)}
+${rowsGroup("addon", DESK_FORM.sections.addOns, DESK_FORM.addOnsHint, typed, byField)}
+${rowsGroup("credit", DESK_FORM.sections.credits, DESK_FORM.creditsHint, typed, byField)}
 <fieldset class="kt-desk__set">
 <legend class="kt-desk__legend">${escapeHtml(DESK_FORM.sections.government)}</legend>
-${field({ name: "tax", label: DESK_FORM.tax, kind: "amount" }, typed, byField)}
-${field({ name: "gov_fees", label: DESK_FORM.govFees, hint: DESK_FORM.govFeesHint, kind: "amount" }, typed, byField)}
+${fixedLine("tax", DESK_FORM.tax, DESK_FORM.taxHint, typed, byField)}
+${fixedLine("gov_fees", DESK_FORM.govFees, DESK_FORM.govFeesHint, typed, byField)}
 </fieldset>
-<fieldset class="kt-desk__set">
-<legend class="kt-desk__legend">${escapeHtml(DESK_FORM.sections.total)}</legend>
-${field({ name: "total", label: DESK_FORM.total, hint: DESK_FORM.totalHint, kind: "amount" }, typed, byField)}
-</fieldset>
-<fieldset class="kt-desk__set">
+<div class="kt-desk__set kt-desk__set--total">
+${fixedLine("total", DESK_FORM.total, DESK_FORM.totalHint, typed, byField, true)}
+</div>
+<fieldset class="kt-desk__set kt-desk__set--car">
 <legend class="kt-desk__legend">${escapeHtml(DESK_FORM.sections.car)}</legend>
-${field({ name: "vin", label: DESK_FORM.vinLabel, hint: DESK_FORM.vinHint, kind: "vin" }, typed, byField)}
-${field({ name: "stock", label: DESK_FORM.stockLabel, hint: DESK_FORM.stockHint, kind: "stock" }, typed, byField)}
+<div class="kt-desk__carfields">
+${carField("vin", DESK_FORM.vinLabel, DESK_FORM.vinHint, typed, byField)}
+${carField("stock", DESK_FORM.stockLabel, DESK_FORM.stockHint, typed, byField)}
+</div>
 </fieldset>
-<p class="kt-desk__small">${escapeHtml(DESK_FORM.privacy)}</p>
 <div class="kt-desk__act"><button class="btn btn--lg btn--block" type="submit">${escapeHtml(DESK_FORM.continue)}</button></div>
+<p class="kt-desk__small kt-desk__privacy">${escapeHtml(DESK_FORM.privacy)}</p>
 </form>`,
   );
 }
@@ -213,19 +316,37 @@ function carried(typed: DeskTyped): string {
     .join("\n");
 }
 
+/** The review's groups: each line under its kind, in the form's order, by the dealer's label. */
+function reviewGroups(quote: DeskQuote): string {
+  const lines = deskLines(quote);
+  const amountRow = (label: string, cents: number) =>
+    `<tr><th scope="row">${escapeHtml(label)}</th><td>${escapeHtml(deskDollars(cents))}</td></tr>`;
+  const group = (heading: string | null, rows: readonly { label: string; cents: number }[]) =>
+    rows.length === 0
+      ? ""
+      : `<tbody class="kt-desk__group">
+${heading ? `<tr class="kt-desk__grouph"><th scope="rowgroup" colspan="2">${escapeHtml(heading)}</th></tr>\n` : ""}${rows.map((line) => amountRow(line.label, line.cents)).join("\n")}
+</tbody>`;
+  const of = (...kinds: string[]) => lines.filter((line) => kinds.includes(line.kind));
+  return [
+    group(null, of("price")),
+    group(DESK_FORM.sections.fees, of("dealer_fee")),
+    group(DESK_FORM.sections.addOns, of("add_on")),
+    group(DESK_FORM.sections.credits, of("discount", "trade_in")),
+    group(DESK_FORM.sections.government, of("tax", "state_fee")),
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
 /**
- * The check before anything is stored: each line as it will be stored, the lines added up beside
- * the typed total, and whether they agree. Send quote is offered only when they do.
+ * The check before anything is stored: the total typed, each line under its kind as it will be
+ * stored, the lines added up beside the typed total, and whether they agree. Send quote is offered
+ * only when they do; when they do not, the page is a refusal and its title says so (GOV.UK).
  */
 export function deskReviewPage(facts: DeskPageFacts, quote: DeskQuote, typed: DeskTyped): string {
   const sum = deskSumCents(quote);
   const difference = Math.abs(quote.totalCents - sum);
-  const rows = deskRows(quote)
-    .map(
-      (row) =>
-        `<tr><th scope="row">${escapeHtml(row.name)}</th><td>${escapeHtml(deskDollars(row.cents))}</td></tr>`,
-    )
-    .join("\n");
   // The car as the quote will name it: the VIN typed is the car's (readDeskForm), and the stock
   // number is the one typed, which is what the Desk row's words carry.
   const shown: DeskPageFacts = {
@@ -245,15 +366,15 @@ ${carried(typed)}
 </form>`
       : "";
   return page(
-    DESK_TITLE,
+    `${difference === 0 ? "" : DESK_ERROR_TITLE_PREFIX}${DESK_TITLE}`,
+    "",
     `<h1 class="kt-desk__h1">${escapeHtml(DESK_REVIEW.heading)}</h1>
 <p class="kt-desk__lead">${escapeHtml(DESK_REVIEW.lead)}</p>
-${carBlock(shown)}
+${carBlock(shown)}`,
+    `<p class="kt-desk__big"><span>${escapeHtml(DESK_FORM.total)}</span><strong>${escapeHtml(deskDollars(quote.totalCents))}</strong></p>
 <table class="kt-desk__table">
 <caption class="sr">${escapeHtml(DESK_REVIEW.heading)}</caption>
-<tbody>
-${rows}
-</tbody>
+${reviewGroups(quote)}
 <tbody class="kt-desk__sums">
 <tr><th scope="row">${escapeHtml(DESK_REVIEW.linesTotal)}</th><td>${escapeHtml(deskDollars(sum))}</td></tr>
 <tr><th scope="row">${escapeHtml(DESK_REVIEW.statedTotal)}</th><td>${escapeHtml(deskDollars(quote.totalCents))}</td></tr>
