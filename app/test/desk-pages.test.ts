@@ -175,6 +175,8 @@ describe("the Desk page", () => {
     expect(page.html).toContain('<th scope="row">Doc fee</th>');
     expect(page.html).toContain("$31,694.10");
     expect(page.html).toContain(DESK_REVIEW.addsUp);
+    expect(page.html).toContain(DESK_REVIEW.lead);
+    expect(page.html).not.toContain(escapeHtml(DESK_REVIEW.leadMismatch));
     expect(page.html).toContain('<input type="hidden" name="step" value="send">');
     expect(page.html).toContain('<input type="hidden" name="step" value="edit">');
     expect(page.html).not.toMatch(/verified|checked/i);
@@ -183,6 +185,9 @@ describe("the Desk page", () => {
     const off = await ask(form({ ...FILLED, step: "review", total: "31,700" }));
     expect(off.html).toContain(escapeHtml(DESK_REVIEW.doesNotAddUp("$5.90")));
     expect(off.html).not.toContain('value="send"');
+    // No Submit button, so the lead names none.
+    expect(off.html).toContain(escapeHtml(DESK_REVIEW.leadMismatch));
+    expect(off.html).not.toContain(escapeHtml(DESK_REVIEW.lead));
   });
 
   it("takes the form back to change it, as typed", async () => {
@@ -365,6 +370,7 @@ describe("the Desk page's quote sheet", () => {
       expect(page.html, step).toContain(
         "<title>Error: Submit an out-the-door quote | Ambaron</title>",
       );
+      expect(page.html, step).toContain(escapeHtml(DESK_REVIEW.leadMismatch));
     }
   });
 

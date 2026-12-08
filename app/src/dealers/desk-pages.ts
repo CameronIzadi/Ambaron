@@ -348,8 +348,9 @@ ${heading ? `<tr class="kt-desk__grouph"><th scope="rowgroup" colspan="2">${esca
 
 /**
  * The check before anything is stored: the total typed, each line under its kind as it will be
- * stored, the lines added up beside the typed total, and whether they agree. Send quote is offered
- * only when they do; when they do not, the page is a refusal and its title says so (GOV.UK).
+ * stored, the lines added up beside the entered total, and whether they agree. Submit quote is
+ * offered only when they do; when they do not, the page is a refusal, its title says so, and its
+ * lead names no button (DESK_REVIEW.leadMismatch).
  */
 export function deskReviewPage(facts: DeskPageFacts, quote: DeskQuote, typed: DeskTyped): string {
   const sum = deskSumCents(quote);
@@ -377,7 +378,7 @@ ${carried(typed)}
     `${difference === 0 ? "" : DESK_ERROR_TITLE_PREFIX}${DESK_TITLE}`,
     "",
     `<h1 class="kt-desk__h1">${escapeHtml(DESK_REVIEW.heading)}</h1>
-<p class="kt-desk__lead">${escapeHtml(DESK_REVIEW.lead)}</p>
+<p class="kt-desk__lead">${escapeHtml(difference === 0 ? DESK_REVIEW.lead : DESK_REVIEW.leadMismatch)}</p>
 ${carBlock(shown)}`,
     `<p class="kt-desk__big"><span>${escapeHtml(DESK_FORM.total)}</span><strong>${escapeHtml(deskDollars(quote.totalCents))}</strong></p>
 <table class="kt-desk__table">

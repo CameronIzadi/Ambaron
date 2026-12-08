@@ -33,7 +33,7 @@ The link works only while all of these hold, read in one owner-role transaction 
 - the buyer is not being deleted (`isClosing`);
 - the thread's car is still a stored row of the buyer's.
 
-The same transaction reads the ZIP code the page shows, the one the first text and the call give the dealer: the buyer's pass ZIP (`passZipOf`), else the postal code of the search the thread's car came from, cleaned to at most 10 characters (`cleanLabel`). With none, the lead says "registered in the buyer's ZIP code" and the vehicle block has no ZIP row.
+The same transaction reads the ZIP code the page shows, the one the first text and the call give the dealer: the buyer's pass ZIP (`passZipOf`), else the postal code of the search the thread's car came from, cleaned to at most 10 characters (`cleanLabel`). With none, the lead says "registered in the buyer's ZIP code" and the vehicle block has no "Registration ZIP" row.
 
 Every way it fails gives one answer, `closed`, so a page never tells a thread that does not exist from one that has closed. The accepted-quote lock does not close it: the lock stops new dealers, not an open thread's answers, and a dealer whose quote was accepted can still send a corrected one.
 
@@ -49,7 +49,7 @@ The fields (`src/dealers/desk-form.ts`): the vehicle price; up to 3 dealer fees,
 
 The refusals are listed at the top of the page in an error summary linked to each field, each field carries `aria-invalid` and `aria-describedby`, the title starts with "Error: ", and the answer is 400.
 
-A form that passes is shown back on the review page (`deskReviewPage`): the car, every line, the lines added up and the total entered. Submit quote is offered only when they agree to the cent. The review carries the typed values as hidden fields with the step to take (`step=send` or `step=edit`, a button's `name` and `value`), so nothing of a half-made quote is stored on the server.
+A form that passes is shown back on the review page (`deskReviewPage`): the car, every line, the lines added up and the total entered. Submit quote is offered only when they agree to the cent. Its lead reads "This is what the buyer will see. Nothing is sent until you select Submit quote."; a review whose lines do not add up, and its refused send, show no Submit button and read "This is what the buyer would see. You can submit your quote once the line items and total match." (`DESK_REVIEW.leadMismatch`). The review carries the typed values as hidden fields with the step to take (`step=send` or `step=edit`, a button's `name` and `value`), so nothing of a half-made quote is stored on the server.
 
 ## The one write
 

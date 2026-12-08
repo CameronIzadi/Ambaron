@@ -36,7 +36,7 @@ export const DESK_FORM = {
   carLabel: "Vehicle",
   vinLabel: "VIN",
   stockLabel: "Stock number",
-  zipLabel: "Registration ZIP code",
+  zipLabel: "Registration ZIP",
   carHint: "Make sure this is the vehicle you're quoting. If it isn't, reply to the email instead.",
   sections: {
     price: "Price",
@@ -79,6 +79,9 @@ export const DESK_FORM = {
 export const DESK_REVIEW = {
   heading: "Review your quote",
   lead: "This is what the buyer will see. Nothing is sent until you select Submit quote.",
+  /** The review whose lines do not add up shows no Submit button, so its lead names none. */
+  leadMismatch:
+    "This is what the buyer would see. You can submit your quote once the line items and total match.",
   linesTotal: "Sum of line items",
   statedTotal: "Total you entered",
   addsUp: "Your line items add up to the total you entered.",
