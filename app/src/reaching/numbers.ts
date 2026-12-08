@@ -1,0 +1,177 @@
+// Ambaron's own texting numbers and the lines lent from them (docs/reaching.md, "The numbers").
+// One 10DLC campaign, one number at launch; a second number is used only when every number we have
+// already serves a live thread with the same dealership, so a dealer never sees one of our numbers
+// used for two buyers at once, and a dealer's text to our number names one thread. At most
+// TEXT_NUMBERS_MAX numbers (T-Mobile's 49 a campaign without a number pool). Owner-role code: the
+// run role has no right on text_numbers, dealer_phones or phone_suppressions, and reads lines only.
+
+import { and, asc, eq, isNull, notExists, or, sql } from "drizzle-orm";
+import type { Tx } from "../db/client.js";
+import { lockKey } from "../db/queries.js";
+import {
+  dealerPhones,
+  dealerTextLines,
+  phoneSuppressions,
+  type TextLineRelease,
+  textNumbers,
+} from "../db/schema/reaching.js";
+
+/** The one lock every lending and retiring of a number takes, after the buyer's and the dealer's. */
+const POOL_LOCK = "reaching:text-number-pool";
+
+/** Why lendLine lent nothing. */
+export type LendRefusal = "no_number" | "dealer_phone_taken";
+
+/**
+ * Lends the thread a line, or answers the one it has: one of our active numbers that serves no live
+ * line with this dealer and none with this dealer's number, the oldest first. Under the pool's lock,
+ * taken after the buyer's and the dealer's (src/dealers/locks.ts, then this): the database's unique
+ * indexes on the live lines hold the same rule if two lenders race.
+ */
+export async function lendLine(
+  tx: Tx,
+  input: { customerId: string; threadId: string; dealerId: string; theirPhone: string },
+): Promise<{ lineId: string; ourPhone: string; theirPhone: string } | { refused: LendRefusal }> {
+  await lockKey(tx, POOL_LOCK);
+  const [live] = await tx
+    .select()
+    .from(dealerTextLines)
+    .where(and(eq(dealerTextLines.threadId, input.threadId), isNull(dealerTextLines.releasedAt)))
+    .limit(1);
+  if (live) {
+    return { lineId: live.id, ourPhone: live.ourPhone, theirPhone: live.theirPhone };
+  }
+  const busy = (numberId: typeof textNumbers.id) =>
+    notExists(
+      tx
+        .select({ one: sql`1` })
+        .from(dealerTextLines)
+        .where(
+          and(
+            eq(dealerTextLines.numberId, numberId),
+            isNull(dealerTextLines.releasedAt),
+            or(
+              eq(dealerTextLines.dealerId, input.dealerId),
+              eq(dealerTextLines.theirPhone, input.theirPhone),
+            ),
+          ),
+        ),
+    );
+  const [number] = await tx
+    .select({ id: textNumbers.id, phone: textNumbers.phone })
+    .from(textNumbers)
+    .where(and(eq(textNumbers.status, "active"), busy(textNumbers.id)))
+    .orderBy(asc(textNumbers.addedAt), asc(textNumbers.id))
+    .limit(1);
+  if (!number) {
+    return { refused: "no_number" };
+  }
+  const [line] = await tx
+    .insert(dealerTextLines)
+    .values({
+      customerId: input.customerId,
+      threadId: input.threadId,
+      dealerId: input.dealerId,
+      numberId: number.id,
+      ourPhone: number.phone,
+      theirPhone: input.theirPhone,
+    })
+    .returning({ id: dealerTextLines.id });
+  if (!line) {
+    throw new Error("the line was not stored");
+  }
+  return { lineId: line.id, ourPhone: number.phone, theirPhone: input.theirPhone };
+}
+
+/** Releases every live line that pairs one of our numbers with this number of a dealer's. */
+export async function releaseLinesTo(
+  tx: Tx,
+  phone: string,
+  reason: TextLineRelease,
+  now: Date,
+): Promise<number> {
+  const released = await tx
+    .update(dealerTextLines)
+    .set({ releasedAt: now, releaseReason: reason })
+    .where(and(eq(dealerTextLines.theirPhone, phone), isNull(dealerTextLines.releasedAt)))
+    .returning({ id: dealerTextLines.id });
+  return released.length;
+}
+
+/**
+ * Housekeeping's release of the lines whose thread is no longer open (a pass ended, a thread closed)
+ * or whose number was retired. Owner-role, in one statement each; a line is released once, for good.
+ */
+export async function releaseIdleLines(tx: Tx, now: Date): Promise<number> {
+  const closed = await tx.execute(sql`
+    update dealer_text_lines l
+       set released_at = ${now.toISOString()}::timestamptz,
+           release_reason = case when t.close_reason = 'pass_ended' then 'pass_ended' else 'thread_closed' end
+      from dealer_threads t
+     where t.id = l.thread_id and l.released_at is null and t.status <> 'open'`);
+  const retired = await tx.execute(sql`
+    update dealer_text_lines l
+       set released_at = ${now.toISOString()}::timestamptz, release_reason = 'number_retired'
+      from text_numbers n
+     where n.id = l.number_id and l.released_at is null and n.status = 'retired'`);
+  return rowCount(closed) + rowCount(retired);
+}
+
+function rowCount(result: unknown): number {
+  const r = result as { rowCount?: number | null; affectedRows?: number };
+  return r.rowCount ?? r.affectedRows ?? 0;
+}
+
+/** Whether a number may not be texted, or a dealer or shop not texted or called, for every customer. */
+export async function phoneSuppressed(
+  tx: Tx,
+  input: {
+    channel: "text" | "call";
+    phone: string;
+    party?: { kind: "dealer" | "shop"; ref: string } | undefined;
+  },
+): Promise<boolean> {
+  const conditions = [
+    and(eq(phoneSuppressions.scope, "phone"), eq(phoneSuppressions.phone, input.phone)),
+  ];
+  if (input.party) {
+    conditions.push(
+      and(
+        eq(phoneSuppressions.scope, "party"),
+        eq(phoneSuppressions.partyKind, input.party.kind),
+        eq(phoneSuppressions.partyRef, input.party.ref),
+      ),
+    );
+  }
+  const [row] = await tx
+    .select({ id: phoneSuppressions.id })
+    .from(phoneSuppressions)
+    .where(and(eq(phoneSuppressions.channel, input.channel), or(...conditions)))
+    .limit(1);
+  return row !== undefined;
+}
+
+/**
+ * The dealership's own number to text: one it publishes, that it says takes texts, not suppressed
+ * for texts, its sales line before its main line. Never a number that is not on the list for this
+ * dealer, so never a salesperson's own mobile unless the store lists it as its sales number.
+ */
+export async function textablePhone(tx: Tx, dealerId: string): Promise<string | undefined> {
+  const phones = await tx
+    .select({ phone: dealerPhones.phone, purpose: dealerPhones.purpose })
+    .from(dealerPhones)
+    .where(and(eq(dealerPhones.dealerId, dealerId), eq(dealerPhones.takesTexts, true)))
+    .orderBy(sql`${dealerPhones.purpose} = 'sales' desc`, asc(dealerPhones.createdAt));
+  for (const one of phones) {
+    if (
+      !(await phoneSuppressed(tx, {
+        channel: "text",
+        phone: one.phone,
+        party: { kind: "dealer", ref: dealerId },
+      }))
+    ) {
+      return one.phone;
+    }
+  }
+  return undefined;
+}

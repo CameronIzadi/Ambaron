@@ -37,6 +37,7 @@ import { estimateTools } from "../estimate/tools.js";
 import { compareTools } from "../listings/compare-tool.js";
 import type { ListingDesk } from "../listings/desk.js";
 import type { FlagSettings } from "../listings/flags.js";
+import { type ReachingTools, reachingTools } from "../reaching/tools.js";
 import type { RecallDesk } from "../recalls/desk.js";
 import { searchTools } from "../searches/tools.js";
 import { holdsCardNumber, safeErrorText } from "../secrets/redact.js";
@@ -159,6 +160,11 @@ export interface ToolContext {
    * reads it.
    */
   replyFinished?: boolean | undefined;
+  /**
+   * Reaching a dealer or a shop by phone (docs/reaching.md, docs/voice.md): the first text to a
+   * dealer and the calls, each waiting for the buyer's YES. Left out, none can be proposed.
+   */
+  reaching?: ReachingTools | undefined;
   /** Tool failures, kept for the run's record. The model is told only that the tool failed. */
   toolErrors: string[];
   /** Set by executeTool for the length of one tool call: whether that tool is marked `acts`. */
@@ -1140,6 +1146,8 @@ const ALL_TOOLS: ToolDef<any>[] = [
   ...dealerRunTools(KIT),
   // The cars a household owns (docs/vehicles.md, "The tools").
   ...carTools(KIT),
+  // Texts and calls to dealers, each waiting for the buyer's YES (docs/reaching.md).
+  ...reachingTools(KIT),
 ];
 
 /**

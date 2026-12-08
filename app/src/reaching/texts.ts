@@ -1,0 +1,525 @@
+// Texts to dealers (docs/reaching.md): the door the outbox sends them through, the first text that
+// waits for the buyer's YES, a dealer's own text, and the provider's delivery reports.
+//
+// A text to a dealer is an action of kind dealer_text.send (AGENTS.md, rule 3): recorded before it
+// is sent, sent once, never again after an unknown outcome. Its payload has no number: it goes from
+// the thread's live line, one of Ambaron's numbers lent to that thread alone, to the dealership's
+// own published number the line was lent for. Every word is code's (src/reaching/wording.ts).
+//
+// The first text in a thread waits for the buyer's whole-message YES to a question that shows it to
+// them word for word, with the number it goes to (src/reaching/asks.ts). Code's answers to a dealer's
+// own text go without asking, at most DEALER_TEXTS_PER_THREAD_PER_DAY texts a thread in a day. A
+// dealer's STOP holds for every buyer: the number is suppressed for texts and every line to it is
+// released, so the claim of any text still waiting for it finds no line.
+//
+// Owner-role code, but for hold(), which the outbox's claim calls in its own transaction in the
+// buyer's scope, and the finalize of send(), which runs in the transaction that marks the text sent.
+
+import { and, desc, eq, gte, inArray, isNull, ne, sql } from "drizzle-orm";
+import type { ActionRow, Outbox } from "../actions/outbox.js";
+import {
+  allowDealerTextAnswer,
+  allowMessageToCustomer,
+  type DealerTextFacts,
+} from "../agent/policy.js";
+import { DefiniteFailure } from "../channels/types.js";
+import type { Clock } from "../core/clock.js";
+import { idempotencyKey } from "../core/ids.js";
+import type { Db, Tx } from "../db/client.js";
+import { lockCustomer } from "../db/queries.js";
+import { dealerThreads } from "../db/schema/pass.js";
+import { dealerTextLines, dealerTexts } from "../db/schema/reaching.js";
+import { type ActionStatus, actions, messages } from "../db/schema.js";
+import { type Claim, renewClaimForBuyer, type Scope, systemRun } from "../db/scope.js";
+import { passLocked } from "../dealers/acceptances.js";
+import { lockDealerKeys } from "../dealers/locks.js";
+import { threadNames } from "../dealers/news.js";
+import type { DealerOutreach } from "../dealers/outreach.js";
+import { isSuppressed } from "../dealers/reach.js";
+import type { DealerText } from "../events/types.js";
+import type { ClaimedDealerText, DealerTextDoor } from "./door.js";
+import { isTextStop, recordTextStop } from "./lines.js";
+import { releaseLinesTo } from "./numbers.js";
+import { DealerTextPayload } from "./payloads.js";
+import { type DealerTextProvider, DealerTextStopped } from "./provider.js";
+import {
+  DEALER_TEXT_HELP,
+  dealerTextAnswer,
+  dealerTextedNews,
+  TEXT_ADDRESS_MARKER,
+  TEXT_DESK_MARKER,
+  TEXT_HELP_WORDS,
+} from "./wording.js";
+
+/** Why the claim held a text to a dealer: fixed words, stored as the action's error. */
+export const DEALER_TEXT_HELD = {
+  off: "texts to dealers are off",
+  thread: "the thread is not the buyer's dealer thread of a Buying Pass",
+  closed: "the thread is closed",
+  noLine: "the thread has no live line: its number said stop, or the line was released",
+  suppressed: "the dealer asked not to be contacted",
+  outreach: "the Buying Pass does not allow dealer outreach for the buyer now",
+  dailyCap: "the thread has had as many texts as it may in a day",
+  accepted: "an accepted quote locks the pass, and a first text is new contact",
+  shape: "the text is not in the form code sends",
+} as const;
+
+/** What the outbox is told when a text needs the Desk link and none is connected. */
+export const DESK_LINK_MISSING =
+  "the Desk link is not connected, so a text that carries it is not sent";
+
+/** DEALER_TEXTS_PER_THREAD_PER_DAY's default, for a caller that passes no setting. */
+export const DEALER_TEXTS_PER_DAY_DEFAULT = 3;
+
+export interface DealerTextSettings {
+  /** DEALER_TEXTS_PER_THREAD_PER_DAY. */
+  textsPerThreadPerDay: number;
+  /** DESK_LINK is on: texts point to the Desk link as well as the thread's address. */
+  deskLink: boolean;
+}
+
+export interface DealerTextDeskDeps {
+  db: Db;
+  clock: Clock;
+  outbox: Outbox;
+  /** The texting provider for dealers. Left out, the channel is off: nothing is recorded or sent. */
+  provider?: DealerTextProvider | undefined;
+  outreach: DealerOutreach;
+  /** The thread's Desk link, written at send time (src/dealers/desk-link.ts). Left out, none. */
+  deskLinkOf?: ((threadId: string) => string) | undefined;
+  settings: DealerTextSettings;
+}
+
+type ThreadRow = typeof dealerThreads.$inferSelect;
+type LineRow = typeof dealerTextLines.$inferSelect;
+
+/** The thread's live line, or undefined. Read in whatever role the caller's transaction has. */
+export async function liveLineOf(tx: Tx, threadId: string): Promise<LineRow | undefined> {
+  const [line] = await tx
+    .select()
+    .from(dealerTextLines)
+    .where(and(eq(dealerTextLines.threadId, threadId), isNull(dealerTextLines.releasedAt)))
+    .limit(1);
+  return line;
+}
+
+/**
+ * How many texts to a dealer in this thread are on their way or gone in the 24 hours before `now`,
+ * waiting ones counted with `approved`, one action left out by `except`.
+ */
+export async function textsInDay(
+  tx: Tx,
+  input: { threadId: string; now: Date; approved: boolean; except?: string | undefined },
+): Promise<number> {
+  const since = new Date(input.now.getTime() - 24 * 60 * 60 * 1000);
+  const statuses: ActionStatus[] = input.approved
+    ? ["approved", "sending", "sent", "unknown"]
+    : ["sending", "sent", "unknown"];
+  const [row] = await tx
+    .select({ count: sql<number>`count(*)::int` })
+    .from(actions)
+    .where(
+      and(
+        eq(actions.kind, "dealer_text.send"),
+        sql`${actions.payload} ->> 'threadId' = ${input.threadId}`,
+        inArray(actions.status, statuses),
+        gte(actions.createdAt, since),
+        input.except ? ne(actions.id, input.except) : undefined,
+      ),
+    );
+  return row?.count ?? 0;
+}
+
+/**
+ * The facts a text to a dealer rests on, read under the buyer's lock and the dealer's (the caller
+ * takes them): DealerTextFacts for policy, the thread and its live line.
+ */
+export async function dealerTextFacts(
+  tx: Tx,
+  deps: { channelOn: boolean; outreach: DealerOutreach; perDay: number; now: Date },
+  input: { customerId: string; thread: ThreadRow | undefined; except?: string | undefined },
+): Promise<DealerTextFacts & { line: LineRow | undefined }> {
+  const thread = input.thread;
+  const ownThread =
+    thread !== undefined &&
+    thread.customerId === input.customerId &&
+    thread.counterparty === "dealer" &&
+    thread.passId !== null &&
+    thread.dealerId !== null;
+  const line = ownThread ? await liveLineOf(tx, thread.id) : undefined;
+  return {
+    channelOn: deps.channelOn,
+    ownThread,
+    threadOpen: thread?.status === "open",
+    outreachAllowed: await deps.outreach.mayContact(tx, input.customerId),
+    notSuppressed: ownThread ? !(await isSuppressed(tx, { dealerId: thread.dealerId })) : false,
+    lineLive: line !== undefined && line.dealerId === thread?.dealerId,
+    underDailyCap: ownThread
+      ? (await textsInDay(tx, {
+          threadId: thread.id,
+          now: deps.now,
+          approved: true,
+          except: input.except,
+        })) < deps.perDay
+      : false,
+    line,
+  };
+}
+
+/** The first reason in DEALER_TEXT_HELD the facts give, or undefined when every one holds. */
+export function heldBy(facts: DealerTextFacts): string | undefined {
+  return !facts.channelOn
+    ? DEALER_TEXT_HELD.off
+    : !facts.ownThread
+      ? DEALER_TEXT_HELD.thread
+      : !facts.threadOpen
+        ? DEALER_TEXT_HELD.closed
+        : !facts.notSuppressed
+          ? DEALER_TEXT_HELD.suppressed
+          : !facts.lineLive
+            ? DEALER_TEXT_HELD.noLine
+            : !facts.outreachAllowed
+              ? DEALER_TEXT_HELD.outreach
+              : !facts.underDailyCap
+                ? DEALER_TEXT_HELD.dailyCap
+                : undefined;
+}
+
+async function threadOf(tx: Tx, threadId: string): Promise<ThreadRow | undefined> {
+  const [thread] = await tx
+    .select()
+    .from(dealerThreads)
+    .where(eq(dealerThreads.id, threadId))
+    .limit(1);
+  return thread;
+}
+
+/** The buyer's thread with Ambaron: the conversation of their latest message. */
+async function buyerConversation(tx: Tx, customerId: string): Promise<string | undefined> {
+  const [latest] = await tx
+    .select({ conversationId: messages.conversationId })
+    .from(messages)
+    .where(and(eq(messages.customerId, customerId), eq(messages.direction, "in")))
+    .orderBy(desc(messages.seq))
+    .limit(1);
+  return latest?.conversationId;
+}
+
+/** The UTC day of an instant, "2026-12-08": one piece of news a thread a day is keyed by it. */
+function utcDay(at: Date): string {
+  return at.toISOString().slice(0, 10);
+}
+
+export class DealerTextDesk implements DealerTextDoor {
+  constructor(private readonly deps: DealerTextDeskDeps) {}
+
+  get channelOn(): boolean {
+    return this.deps.provider !== undefined;
+  }
+
+  /** Whether a Desk link can be written into a text: the setting is on and the link is wired. */
+  get deskLinkOn(): boolean {
+    return this.deps.settings.deskLink && this.deps.deskLinkOf !== undefined;
+  }
+
+  get settings(): DealerTextSettings {
+    return this.deps.settings;
+  }
+
+  /**
+   * The facts of one thread now, for the caller's transaction (the ask's YES, the inbound answer).
+   * The caller has taken the buyer's lock and the dealer's.
+   */
+  factsOf(tx: Tx, customerId: string, thread: ThreadRow | undefined, except?: string) {
+    return dealerTextFacts(
+      tx,
+      {
+        channelOn: this.channelOn,
+        outreach: this.deps.outreach,
+        perDay: this.deps.settings.textsPerThreadPerDay,
+        now: this.deps.clock.now(),
+      },
+      { customerId, thread, except },
+    );
+  }
+
+  /**
+   * The claim's check (Outbox.holdDealerText), in the claim's own transaction in the buyer's scope:
+   * the facts again, under the buyer's lock and the dealer's, and for a first text that no accepted
+   * quote locks the pass. A text held here is ended as failed with the reason, as holdDealerEmail
+   * ends an email, so it is never sent later.
+   */
+  async hold(tx: Tx, input: { customerId: string; actionId: string }): Promise<string | undefined> {
+    const [row] = await tx
+      .select({ payload: actions.payload })
+      .from(actions)
+      .where(and(eq(actions.id, input.actionId), eq(actions.status, "approved")))
+      .limit(1);
+    if (!row) {
+      return undefined;
+    }
+    const payload = DealerTextPayload.safeParse(row.payload);
+    await lockCustomer(tx, input.customerId);
+    const thread = payload.success ? await threadOf(tx, payload.data.threadId) : undefined;
+    await lockDealerKeys(tx, { dealerIds: [thread?.dealerId] });
+    const facts = await this.factsOf(tx, input.customerId, thread, input.actionId);
+    const reason = !payload.success
+      ? DEALER_TEXT_HELD.shape
+      : (heldBy({ ...facts, underDailyCap: true }) ??
+        // The day's cap counts only texts already on their way here, as the email's claim does.
+        ((await textsInDay(tx, {
+          threadId: payload.data.threadId,
+          now: this.deps.clock.now(),
+          approved: false,
+          except: input.actionId,
+        })) >= this.deps.settings.textsPerThreadPerDay
+          ? DEALER_TEXT_HELD.dailyCap
+          : payload.data.textKind === "first" &&
+              thread?.passId &&
+              (await passLocked(tx, input.customerId, thread.passId))
+            ? DEALER_TEXT_HELD.accepted
+            : undefined));
+    if (!reason) {
+      return undefined;
+    }
+    const [ended] = await tx
+      .update(actions)
+      .set({ status: "failed", error: reason, updatedAt: this.deps.clock.now() })
+      .where(and(eq(actions.id, input.actionId), eq(actions.status, "approved")))
+      .returning({ id: actions.id });
+    return ended ? reason : undefined;
+  }
+
+  /**
+   * Sends one claimed text: the line's numbers and the markers' values read now, one request to the
+   * provider under the action's key. A refusal because the number opted out at the provider records
+   * the stop for every buyer before it is reported. The finalize stores the text in its thread, as
+   * code wrote it (markers and all), in the transaction that marks it sent.
+   */
+  async send(text: ClaimedDealerText): Promise<{
+    providerRef: string;
+    finalize: (tx: Tx) => Promise<void>;
+  }> {
+    const provider = this.deps.provider;
+    if (!provider) {
+      throw new DefiniteFailure(DEALER_TEXT_HELD.off);
+    }
+    const payload = DealerTextPayload.safeParse(text.payload);
+    if (!payload.success) {
+      throw new DefiniteFailure(DEALER_TEXT_HELD.shape);
+    }
+    const found = await systemRun(this.deps.db, async (tx) => {
+      const thread = await threadOf(tx, payload.data.threadId);
+      const line = thread ? await liveLineOf(tx, thread.id) : undefined;
+      return thread && line && thread.customerId === text.customerId ? { thread, line } : undefined;
+    });
+    if (!found) {
+      throw new DefiniteFailure(DEALER_TEXT_HELD.noLine);
+    }
+    let words = payload.data.body.replaceAll(TEXT_ADDRESS_MARKER, found.thread.ourAddress);
+    if (words.includes(TEXT_DESK_MARKER)) {
+      if (!this.deps.deskLinkOf) {
+        throw new DefiniteFailure(DESK_LINK_MISSING);
+      }
+      words = words.replaceAll(TEXT_DESK_MARKER, this.deps.deskLinkOf(found.thread.id));
+    }
+    const { line } = found;
+    let sent: { providerRef: string };
+    try {
+      sent = await provider.send({
+        from: line.ourPhone,
+        to: line.theirPhone,
+        text: words,
+        idempotencyKey: text.idempotencyKey,
+      });
+    } catch (error) {
+      if (error instanceof DealerTextStopped) {
+        await systemRun(this.deps.db, async (tx) => {
+          await recordTextStop(tx, { phone: line.theirPhone, sourceRef: null });
+          await releaseLinesTo(tx, line.theirPhone, "stopped", this.deps.clock.now());
+        });
+      }
+      throw error;
+    }
+    return {
+      providerRef: sent.providerRef,
+      finalize: async (tx) => {
+        await tx.insert(dealerTexts).values({
+          customerId: text.customerId,
+          threadId: line.threadId,
+          lineId: line.id,
+          direction: "out",
+          fromPhone: line.ourPhone,
+          toPhone: line.theirPhone,
+          body: payload.data.body,
+          providerRef: sent.providerRef,
+          actionId: text.id,
+        });
+      },
+    };
+  }
+
+  /**
+   * A dealer's text (a dealer.text event the router stored for this buyer), as the owner under the
+   * buyer's lock with the event's claim renewed: stored in its thread once; a stop recorded for
+   * every buyer, every line to that number released, and nothing sent back (the provider sends its
+   * own confirmation); HELP answered in fixed words; anything else answered once in fixed words that
+   * ask for the price in writing, under the day's cap, and the buyer told once a day a thread. Code
+   * alone: no model reads a dealer's text in this build. Answers whether code replied.
+   */
+  async handle(input: { scope: Scope; eventId: string; event: DealerText }): Promise<{
+    replied: boolean;
+  }> {
+    const customerId = input.scope.customerId;
+    const now = this.deps.clock.now();
+    const recorded = await systemRun(this.deps.db, async (tx): Promise<ActionRow[]> => {
+      await lockCustomer(tx, customerId);
+      if (input.scope.claim) {
+        await renewClaimForBuyer(tx, customerId, input.scope.claim);
+      }
+      const [line] = await tx
+        .select()
+        .from(dealerTextLines)
+        .where(
+          and(
+            eq(dealerTextLines.customerId, customerId),
+            eq(dealerTextLines.ourPhone, input.event.to),
+            eq(dealerTextLines.theirPhone, input.event.from),
+          ),
+        )
+        .orderBy(sql`${dealerTextLines.releasedAt} is null desc`, desc(dealerTextLines.openedAt))
+        .limit(1);
+      if (!line) {
+        return [];
+      }
+      await lockDealerKeys(tx, { dealerIds: [line.dealerId] });
+      await tx
+        .insert(dealerTexts)
+        .values({
+          customerId,
+          threadId: line.threadId,
+          lineId: line.id,
+          direction: "in",
+          fromPhone: input.event.from,
+          toPhone: input.event.to,
+          body: input.event.text,
+          providerRef: input.event.externalId,
+          eventId: input.eventId,
+          afterRelease: line.releasedAt !== null,
+        })
+        .onConflictDoNothing({ target: dealerTexts.eventId });
+      if (isTextStop(input.event)) {
+        await recordTextStop(tx, { phone: input.event.from, sourceRef: input.event.externalId });
+        await releaseLinesTo(tx, input.event.from, "stopped", now);
+        return [];
+      }
+      if (line.releasedAt !== null) {
+        // After the line was let go, a text is kept and answered by nobody: the thread has ended.
+        return [];
+      }
+      const thread = await threadOf(tx, line.threadId);
+      const facts = await this.factsOf(tx, customerId, thread);
+      const grant = allowDealerTextAnswer({ ...facts, dealerTexted: true });
+      const help = TEXT_HELP_WORDS.includes(input.event.text.trim().toLowerCase());
+      const out: ActionRow[] = [];
+      if (grant && thread) {
+        const body = help ? DEALER_TEXT_HELP : dealerTextAnswer({ deskLink: this.deskLinkOn });
+        const { action } = await this.deps.outbox.record(tx, {
+          customerId,
+          kind: "dealer_text.send",
+          idempotencyKey: idempotencyKey("dealer_text_answer", input.eventId),
+          payload: DealerTextPayload.parse({
+            threadId: thread.id,
+            body,
+            textKind: help ? "help" : "answer",
+          }),
+          status: "approved",
+          grant,
+        });
+        out.push(action);
+      }
+      if (!help && thread) {
+        const news = await this.recordNews(tx, customerId, thread.id, now);
+        if (news) {
+          out.push(news);
+        }
+      }
+      return out;
+    });
+    let replied = false;
+    for (const action of recorded) {
+      const result = await this.deps.outbox.dispatch(input.scope, action.id);
+      replied ||= action.kind === "dealer_text.send" && result.status === "sent";
+    }
+    return { replied };
+  }
+
+  /**
+   * The buyer's news that a dealer texted: code's fixed words, unasked and counted as pass news, so
+   * the outbox holds it for STOP and quiet hours. Once a thread a UTC day, by its key.
+   */
+  private async recordNews(
+    tx: Tx,
+    customerId: string,
+    threadId: string,
+    now: Date,
+  ): Promise<ActionRow | undefined> {
+    const conversationId = await buyerConversation(tx, customerId);
+    if (!conversationId) {
+      return undefined;
+    }
+    const names = await threadNames(tx, customerId, threadId);
+    const { action, created } = await this.deps.outbox.record(tx, {
+      customerId,
+      kind: "message.send",
+      idempotencyKey: idempotencyKey("dealer_text_news", threadId, utcDay(now)),
+      payload: {
+        conversationId,
+        body: dealerTextedNews(names.dealer),
+        unasked: true,
+        passNews: true,
+      },
+      status: "approved",
+      grant: allowMessageToCustomer(
+        "news that a dealer texted, inside the limits on unasked texts",
+      ),
+    });
+    return created ? action : undefined;
+  }
+
+  /**
+   * The provider's final word on a text we sent: stored once on the text, never changed after. A
+   * report for a text no row names (one that is not ours, or arrived before its mark) changes nothing.
+   */
+  async markDelivery(input: {
+    providerRef: string;
+    delivery: "delivered" | "failed";
+  }): Promise<boolean> {
+    return systemRun(this.deps.db, async (tx) => {
+      const marked = await tx
+        .update(dealerTexts)
+        .set({ delivery: input.delivery })
+        .where(
+          and(
+            eq(dealerTexts.providerRef, input.providerRef),
+            eq(dealerTexts.direction, "out"),
+            isNull(dealerTexts.delivery),
+          ),
+        )
+        .returning({ id: dealerTexts.id });
+      return marked.length > 0;
+    });
+  }
+}
+
+/** The lock order for a text's claim and a dealer's stop, as src/dealers/locks.ts sets it. */
+export async function lockForText(
+  tx: Tx,
+  input: { customerId: string; dealerId: string | null | undefined; claim?: Claim | undefined },
+): Promise<void> {
+  await lockCustomer(tx, input.customerId);
+  if (input.claim) {
+    await renewClaimForBuyer(tx, input.customerId, input.claim);
+  }
+  await lockDealerKeys(tx, { dealerIds: [input.dealerId] });
+}

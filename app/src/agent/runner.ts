@@ -51,6 +51,7 @@ import {
 import type { ListingDesk } from "../listings/desk.js";
 import type { FlagSettings } from "../listings/flags.js";
 import { tellOwner } from "../owner/tell.js";
+import type { ReachingTools } from "../reaching/tools.js";
 import type { RecallDesk } from "../recalls/desk.js";
 import { safeErrorText } from "../secrets/redact.js";
 import type { TimerHandlers } from "../timers/handlers.js";
@@ -166,6 +167,8 @@ export interface RunnerDeps {
       event: DealerText;
     }): Promise<{ replied: boolean }>;
   };
+  /** Texts and calls to dealers that wait for the buyer's YES (docs/reaching.md). Left out, none. */
+  reaching?: ReachingTools | undefined;
   approvals: Approvals;
   /**
    * True when PAY_ON_BEHALF is "stand-in": the payment tool is offered to a run the buyer's own
@@ -1206,6 +1209,7 @@ export class Runner {
       listings: this.deps.listings,
       recalls: this.deps.recalls,
       cars: this.deps.cars,
+      reaching: this.deps.reaching,
       planSettings: this.deps.planSettings,
       quotes: this.deps.quotes,
       similarCallsAtSave: this.deps.similarCallsAtSave,
