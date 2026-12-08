@@ -476,7 +476,7 @@ describe("quotes, a booking and the year's savings", () => {
         .where(eq(shopCallAsks.purpose, "book")),
     );
     expect(booking?.shop_call_asks.bookWhen).toBe("Tuesday morning");
-    expect(booking?.shop_calls.job).toBe("brake pads, for Tuesday morning");
+    expect(booking?.shop_calls.job).toBe("brake pads. Preferred time: Tuesday morning");
     const when = "2026-11-17T14:00:00.000Z";
     await results.record(booking?.shop_calls.id ?? "", {
       kind: "booked",

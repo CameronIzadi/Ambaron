@@ -55,7 +55,7 @@ export function shopCallWords(input: {
     ...(input.mileage === null
       ? []
       : [`It has about ${input.mileage.toLocaleString("en-US")} miles.`]),
-    `The work is: ${input.job}.`,
+    `The work is: ${input.job}${/[.!?]$/u.test(input.job) ? "" : "."}`,
   ];
   switch (input.purpose) {
     case "quote":
@@ -69,7 +69,9 @@ export function shopCallWords(input: {
       };
     case "book":
       return {
-        purpose: `I'm calling to schedule ${input.job} for ${car}.`,
+        // Step 4: the job, with the owner's preferred time when they named one (jobWithTime in
+        // src/shops/wording.ts), is said once, in mayShare's "The work is:" line.
+        purpose: `I'm calling to schedule service for ${car}.`,
         mayShare,
         questions: [
           "What's your earliest opening for this work?",

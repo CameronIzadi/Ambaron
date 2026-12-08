@@ -162,14 +162,23 @@ export function quotableSummary(summary: string): string {
   return text.length > 280 ? `${text.slice(0, 277).trimEnd()}...` : text;
 }
 
+/** The words with any full stops, and the spaces before them, taken off their end. */
+function withoutEndStop(words: string): string {
+  return words.replace(/[\s.]+$/u, "");
+}
+
 // Step 4: owner agent. The job a booking call carries: the job, and the time the owner named in
 // their own words, since the shop-call port has no field for a time (docs/owner-agent.md,
-// "Booking a time"). Held to the job column's 120 characters by shortening the job, never the
-// time the owner approved; a time is at most 40 characters (src/owner-agent/booking.ts).
+// "Booking a time"). Read by the call as "The work is: an oil change. Preferred time: Tuesday
+// morning." (src/voice/wording.ts), so neither part keeps a full stop of its own. Held to the job
+// column's 120 characters by shortening the job, never the time the owner approved; a time is at
+// most 40 characters (src/owner-agent/booking.ts).
 export function jobWithTime(job: string, when: string | null | undefined): string {
   if (!when) {
     return job;
   }
-  const suffix = `, for ${when}`;
-  return `${job.slice(0, Math.max(1, 120 - suffix.length)).trimEnd()}${suffix}`;
+  const time = withoutEndStop(when);
+  const suffix = `. Preferred time: ${time}`;
+  const kept = withoutEndStop(job.slice(0, Math.max(1, 120 - suffix.length)));
+  return `${kept}${suffix}`;
 }
