@@ -2,7 +2,7 @@
 
 A dealership can type its itemized out-the-door quote into a form on Ambaron's site, in place of a reply by email. The link to that form is the Desk link, one for each thread. It is part of restructure step 3 ("reaching dealers and shops"): dealers are reached by email, voice and text, and a Desk link is a way for any of them to answer in a shape code can read without a model. This file is the contract; `docs/dealers.md` ("The Desk link") points here. Nothing of it has met a live service.
 
-What it is, in one paragraph: with `DESK_LINK=on`, code's first email and follow-ups to a dealer carry one fixed line with the thread's Desk link. The page shows the car the buyer asked about and a fixed set of fields. The dealership fills them in, checks them on a review page and presses Send quote. Code stores what was typed as one incoming row of the thread and as a written quote, by the same write a quote read from an email takes, and the buyer hears of it in the same words as a quote read from an email. No model reads what was typed.
+What it is, in one paragraph: with `DESK_LINK=on`, code's first email and follow-ups to a dealer carry one fixed line with the thread's Desk link. The page shows the car the buyer asked about, the ZIP code the car would be registered in, and a fixed set of fields. The dealership fills them in, reviews them on a second page and presses Submit quote. Code stores what was typed as one incoming row of the thread and as a written quote, by the same write a quote read from an email takes, and the buyer hears of it in the same words as a quote read from an email. No model reads what was typed.
 
 ## Sources
 
@@ -12,7 +12,8 @@ Read on 2026-12-08, with the notes in the session's research file (`research/des
 - **A stateless token tied to what it is for.** Django's `tokens.py` (an HMAC over the object and its state, which dies when the state changes); Rails' `generates_token_for` (the embedded value must still match); Laravel's `temporarySignedRoute` (its own docs name "a public unsubscribe link" as the use); Devise's `token_generator.rb` (the raw token mailed, its HMAC stored).
 - **Links sent to a business to fill in.** Stripe's hosted invoice page ("a secure, long, and random identifier"; it ends 30 days after the due date, and the expired page says to contact the business); Stripe's Payment Links (deactivated, never deleted); DocuSign and Dropbox Sign (forwarding a signing link is not supported); Ramp's vendor requests (they expire after 30 days, a cancel ends the link, the confirmation says the details went to the business that asked); Coupa's supplier sourcing, as a USPS supplier guide shows it (a fixed table of lines with a price on each, the total worked out, errors in a red banner, "you can edit your response as many times as needed until the event ends"); Jobber's quote approval (the link lives 24 hours, and an edit clears the signature).
 - **Mail scanners.** Supabase's magic links (scanners use up tokens, so an explicit click is needed); Microsoft Defender's Safe Links ("URLs are scanned prior to message delivery"). So a GET changes nothing.
-- **The form.** The GOV.UK Design System: check answers before submitting, a confirmation page that says what happens next, an error summary at the top linked to each field, the page title prefixed "Error: ", validation on the server; HMRC's add-to-a-list pattern; MDN on a `<button>`'s `name` and `value`.
+- **The form's words.** US form guides, read by the lead on 2026-12-08: Microsoft's Writing Style Guide ("Enter" is the verb for a field; no "there is" openers), Shopify Polaris's error messages (say what to do, never "invalid"; a summary heading that names the outcome and ends in a colon), the CMS Design System (no "please", "sorry" or "invalid" in an error), VA.gov's review template (the step is "Review", its control "Edit") and QuickBooks (line items that "don't add up to the total"). GOV.UK's wording ("Check your answers", "Change", "There is a problem") is not used: the product is American.
+- **The form.** The GOV.UK Design System's patterns, not its words: a review before submitting, a confirmation page that says what happens next, an error summary at the top linked to each field, the page title prefixed "Error: ", validation on the server; HMRC's add-to-a-list pattern; MDN on a `<button>`'s `name` and `value`.
 - **Not opened** (each refused an automated reader or was not reached): Coupa's own docs, Adobe Sign, Mercury, Typeform, Tally, Deel, Brex and Calendly's security page.
 
 ## The token
@@ -32,6 +33,8 @@ The link works only while all of these hold, read in one owner-role transaction 
 - the buyer is not being deleted (`isClosing`);
 - the thread's car is still a stored row of the buyer's.
 
+The same transaction reads the ZIP code the page shows, the one the first text and the call give the dealer: the buyer's pass ZIP (`passZipOf`), else the postal code of the search the thread's car came from, cleaned to at most 10 characters (`cleanLabel`). With none, the lead says "registered in the buyer's ZIP code" and the vehicle block has no ZIP row.
+
 Every way it fails gives one answer, `closed`, so a page never tells a thread that does not exist from one that has closed. The accepted-quote lock does not close it: the lock stops new dealers, not an open thread's answers, and a dealer whose quote was accepted can still send a corrected one.
 
 ## The form and its checks
@@ -46,7 +49,7 @@ The fields (`src/dealers/desk-form.ts`): the vehicle price; up to 3 dealer fees,
 
 The refusals are listed at the top of the page in an error summary linked to each field, each field carries `aria-invalid` and `aria-describedby`, the title starts with "Error: ", and the answer is 400.
 
-A form that passes is shown back on the review page (`deskReviewPage`): the car, every line, the lines added up and the total typed. Send quote is offered only when they agree to the cent. The review carries the typed values as hidden fields with the step to take (`step=send` or `step=edit`, a button's `name` and `value`), so nothing of a half-made quote is stored on the server.
+A form that passes is shown back on the review page (`deskReviewPage`): the car, every line, the lines added up and the total entered. Submit quote is offered only when they agree to the cent. The review carries the typed values as hidden fields with the step to take (`step=send` or `step=edit`, a button's `name` and `value`), so nothing of a half-made quote is stored on the server.
 
 ## The one write
 
@@ -61,7 +64,7 @@ A form that passes is shown back on the review page (`deskReviewPage`): the car,
 
 Because it is an incoming row of the thread, it does what a dealer's email does: a follow-up is held (the thread has an answer), and a reply the buyer was asked to approve with a YES and not yet approved is no longer sent (`replyMayStillGo` finds an email from the dealer since). It starts no dealer's run: no model reads it.
 
-The answers: stored (200, "Quote sent"); past the day's limit (429, "Try again tomorrow"); a VIN that is not the car's (400, on the form); lines that do not add up (400, on the review); closed (404).
+The answers: stored (200, "Quote submitted"); past the day's limit (429, "Daily limit reached"); a VIN that is not the car's (400, on the form); lines that do not add up (400, on the review); closed (404).
 
 ## The pages
 
@@ -76,8 +79,8 @@ Studied on 2026-12-08 from their public pages' code, at 1440 and 390 wide: Ramp'
 - **The form is a quote sheet.** One white card, with what it is for and the car beside it from 1080 px wide and above it on narrower screens. Every line is its label and its amount on one row at every width down to 320 px, the amount right-aligned in tabular figures with a "$" inside the field ("−$" on a discount). The total stands apart at the foot under a heavier rule. All the studied pages put label and amount on one row; the sheet apart from the page and the total at its foot are Ramp's, Shopify's and Stripe's.
 - **Empty rows are folded away, with no script.** Each of the three groups shows its first row; the others are in a `<details>` opened by "More dealer fees", "More add-ons" or "More discounts and rebates". It is open when one of its rows holds a value or an error, so nothing typed or refused is hidden. Ramp and Shopify show one row and an "add" line; a `<details>` is how that is done on a page with no script.
 - **A field's "Error:" is for screen readers only**, at every width, as GOV.UK's pattern has it.
-- **The sales tax has a hint**: "Type 0 if there is none."
-- **The review leads with the total, large,** as Stripe's and Retell's summaries do, and then lists each line once, by the dealer's own label, under its kind's heading ("Dealer fees", "Add-ons", "Discounts and rebates", "Tax and government fees"), as GOV.UK's summary list groups answers. A review whose lines do not add up is titled "Error: ", on the review and on a refused send.
+- **The sales tax has a hint**: "Enter 0 if none."
+- **The review leads with the total, large,** as Stripe's and Retell's summaries do, and then lists each line once, by the dealer's own label, under its kind's heading ("Dealer fees", "Add-ons", "Discounts and rebates", "Taxes and government fees"), as GOV.UK's summary list groups answers. A review whose lines do not add up is titled "Error: ", on the review and on a refused send.
 - **The answers (sent, closed, the day's limit) are the site's notice card on the painted dawn alone**, with no buyer's product picture behind it: a dealership sees nothing of a buyer's. The markup is the notice's own, written in `desk-pages.ts`, since `noticePage` always draws the buyer's product.
 
 Ours, from none of the studied pages: the paper ground, the serif heading, the field shape, the "$" inside the field, the column heads over the rows, the card's ring and shadow, the fold's wording and its plus mark, and the left column that stays in view at 1440.
@@ -114,14 +117,14 @@ All in `src/dealers/desk-wording.ts`: the email's line (`DESK_EMAIL_LINE`), the 
 
 ## Choices made here that Cameron should confirm
 
-- **Lines that do not add up to the total are refused, never stored.** The review shows the difference and offers only Change quote. Coupa works the total out; this form asks for it and holds it to the lines, so a dealer cannot store a quote whose sum is wrong. Ours, from no source in that form.
+- **Lines that do not add up to the total are refused, never stored.** The review shows the difference and offers only Edit quote. Coupa works the total out; this form asks for it and holds it to the lines, so a dealer cannot store a quote whose sum is wrong. Ours, from no source in that form.
 - **There is no free-text note.** A dealer who wants to say more replies to the email. This keeps every word the buyer is shown code's or a cleaned label. Ours.
 - **The VIN is filled in with the car's and held to it**; a dealer quoting another car is told to reply to the email instead. The stock number is optional.
-- **Credits are typed without a minus sign** in their own section and taken off the total.
+- **Credits are entered without a minus sign** in their own section and taken off the total.
 - **The day's limit is 5 quotes a thread**, counted on the database's clock, and the newest quote is the one the buyer sees.
 - **A missing listing row closes the link**, and the link is not closed by the accepted-quote lock.
 - **One closed page for every reason** a link cannot take a quote, as the stop link's dead page is one page.
-- **The email's line**: "If it is easier, you can type your itemized out-the-door price into this form instead of replying: {link}". Ours, from no source.
+- **The email's line**: "If it's easier, you can enter your itemized out-the-door price in this form instead of replying: {link}". Ours, from no source.
 - **The layout of the form's rows**: a label and an amount on one row, from the pages listed under "How the pages look"; the fixed number of rows, with all but the first folded away, is ours. The "Error: " register beyond GOV.UK's own pages rests on no source studied for this page.
 
 ## What has not met a live service
