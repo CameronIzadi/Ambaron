@@ -7,6 +7,7 @@
 
 import { describe, expect, expectTypeOf, it } from "vitest";
 import { loadConfig } from "../src/config.js";
+import { DESK_EMAIL_LINE } from "../src/dealers/desk-wording.js";
 import {
   type ApprovalInput,
   approvalSummary,
@@ -25,6 +26,8 @@ import {
   secondWaveText,
 } from "../src/dealers/outreach-wording.js";
 import {
+  DEALER_DESK_MARKER,
+  DEALER_DESK_SHOWN,
   DEALER_STOP_MARKER,
   DEALER_STOP_SHOWN,
   REPLY_OPT_OUT,
@@ -144,6 +147,36 @@ describe("the first email to a dealer", () => {
       expect(shown).toContain(`or open this link: ${DEALER_STOP_SHOWN}`);
     }
     expect(DEALER_STOP_SHOWN).toBe("[unsubscribe link]");
+  });
+
+  it("carries the Desk link's line before the opt-out line only when the Desk link is on", () => {
+    const firstSubject = firstEmail(FACTS).subject;
+    expect(firstEmail(FACTS).text).not.toContain(DEALER_DESK_MARKER);
+    expect(firstEmail(FACTS, { deskLink: false }).text).toBe(firstEmail(FACTS).text);
+    expect(followUpEmail({ ...FACTS, firstSubject }).text).not.toContain(DEALER_DESK_MARKER);
+    for (const text of [
+      firstEmail(FACTS, { deskLink: true }).text,
+      followUpEmail({ ...FACTS, firstSubject }, { deskLink: true }).text,
+    ]) {
+      expect(text).toContain(`\n\n${DESK_EMAIL_LINE}\n\n${REPLY_OPT_OUT}\n\n${REPLY_SIGN_OFF}`);
+      expect(text.split(DEALER_DESK_MARKER)).toHaveLength(2);
+      expect(text).not.toContain("/desk/");
+    }
+    // The first email is otherwise the one Cameron approved, word for word.
+    expect(firstEmail(FACTS, { deskLink: true }).text.replace(`${DESK_EMAIL_LINE}\n\n`, "")).toBe(
+      firstEmail(FACTS).text,
+    );
+    expect(DESK_EMAIL_LINE).toBe(
+      "If it is easier, you can type your itemized out-the-door price into this form instead of replying: {{dealer_desk_link}}",
+    );
+    // The buyer is shown fixed words in the link's place, never a link or the marker.
+    const on = input({ email: firstEmail(FACTS, { deskLink: true }) });
+    for (const shown of [approvalText(on), JSON.stringify(approvalSummary(on))]) {
+      expect(shown).not.toContain(DEALER_DESK_MARKER);
+      expect(shown).not.toContain("/desk/");
+      expect(shown).toContain(`instead of replying: ${DEALER_DESK_SHOWN}`);
+    }
+    expect(DEALER_DESK_SHOWN).toBe("[quote form link]");
   });
 });
 

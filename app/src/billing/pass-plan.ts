@@ -62,7 +62,9 @@ import type { PassAppliedBy } from "./pass-refund-store.js";
 /** The settings a plan is made and shown by. */
 export type PassPlanSettings = PlanSettings &
   ApprovalSettings &
-  Pick<Config, "PASS_DEALERS_MAX" | "PASS_WAVE_SIZE">;
+  Pick<Config, "PASS_DEALERS_MAX" | "PASS_WAVE_SIZE"> &
+  // Whether the first emails carry the Desk link's line (docs/desk.md). Left out, they do not.
+  Partial<Pick<Config, "DESK_LINK">>;
 
 /**
  * Why releasing a plan was refused, in fixed words: stored as its outreach.start action's error
@@ -608,12 +610,15 @@ export class PassPlans {
       const planId = randomUUID();
       const wave = this.deps.settings.PASS_WAVE_SIZE;
       const rows = chosen.map((dealer, index) => {
-        const email = firstEmail({
-          car: carName(dealer.car),
-          stockNumber: dealer.stockNumber,
-          vin: dealer.vin,
-          zip,
-        });
+        const email = firstEmail(
+          {
+            car: carName(dealer.car),
+            stockNumber: dealer.stockNumber,
+            vin: dealer.vin,
+            zip,
+          },
+          { deskLink: this.deps.settings.DESK_LINK === "on" },
+        );
         return {
           planDealerId: randomUUID(),
           dealerId: dealer.dealerId,

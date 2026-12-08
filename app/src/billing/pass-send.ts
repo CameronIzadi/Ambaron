@@ -75,7 +75,9 @@ export type PassSendSettings = WaveSettings &
     | "DEALER_FOLLOW_UP_AFTER_BUSINESS_DAYS"
     | "DEALER_FOLLOW_UPS_MAX"
     | "DEALER_EMAILS_PER_THREAD_PER_DAY"
-  >;
+  > &
+  // Whether a follow-up carries the Desk link's line (docs/desk.md). Left out, it does not.
+  Partial<Pick<Config, "DESK_LINK">>;
 
 export interface PassSendDeps {
   db: Db;
@@ -544,11 +546,14 @@ export class PassSending {
       },
       { customerId, thread, idempotencyKey: key },
     );
-    const words = followUpEmail({
-      ...car,
-      zip: (await planZipOf(tx, customerId, state.planId)) ?? "",
-      firstSubject: await firstSubjectOf(tx, customerId, thread.id),
-    });
+    const words = followUpEmail(
+      {
+        ...car,
+        zip: (await planZipOf(tx, customerId, state.planId)) ?? "",
+        firstSubject: await firstSubjectOf(tx, customerId, thread.id),
+      },
+      { deskLink: this.deps.settings.DESK_LINK === "on" },
+    );
     const recorded = await recordCodeEmail(tx, this.deps.outbox, {
       customerId,
       idempotencyKey: key,

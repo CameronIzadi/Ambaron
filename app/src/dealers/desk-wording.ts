@@ -8,6 +8,14 @@
 // 2026-12-08): say what is wrong and how to put it right, name the field, no "invalid", no
 // "please", no blame.
 
+import { DEALER_DESK_MARKER } from "./reply-wording.js";
+
+/**
+ * The line code's first email and follow-ups carry, before the opt-out line, only while the Desk
+ * link is on. The marker is replaced by the thread's own link at send time (dealerEmailFor).
+ */
+export const DESK_EMAIL_LINE = `If it is easier, you can type your itemized out-the-door price into this form instead of replying: ${DEALER_DESK_MARKER}`;
+
 /** The browser tab's title of every Desk page, and its prefix after a refusal (GOV.UK). */
 export const DESK_TITLE = "Send an out-the-door quote";
 export const DESK_ERROR_TITLE_PREFIX = "Error: ";
