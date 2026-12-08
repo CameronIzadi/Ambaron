@@ -112,6 +112,17 @@ export class ShopStore {
       clock: Clock;
       // Step 4: owner agent.
       afterOutcome?: AfterOutcome | undefined;
+      /**
+       * What the customer's plan allows now, asked again when a call from the thread is claimed for
+       * placing: shop calls at all (members only), and car work on the call's vehicle. Left out,
+       * both are yes.
+       */
+      entitled?:
+        | {
+            mayUse: (tx: Tx, customerId: string) => Promise<boolean>;
+            coveredCar: (tx: Tx, customerId: string, carId: string) => Promise<boolean>;
+          }
+        | undefined;
     },
   ) {}
 
@@ -706,6 +717,8 @@ export class ShopStore {
     caps: CallCaps;
     /** Whether the customer may use shop calls now (members only). */
     mayUse: (tx: Tx, customerId: string) => Promise<boolean>;
+    /** Whether the customer's plan covers the search's vehicle for car work now. */
+    coveredCar: (tx: Tx, customerId: string, carId: string) => Promise<boolean>;
   }): Promise<{ kind: "not_ours" } | { kind: "answered"; send: ActionRow[]; calls: string[] }> {
     return systemRun(this.deps.db, async (tx) => {
       await this.hold(tx, input.customerId, input.claim);
@@ -800,6 +813,16 @@ export class ShopStore {
       if (!search || !facts || facts.digest !== ask.digest) {
         await settle("void");
         return { kind: "answered" as const, send: [await record(SHOP_WORDS.changed)], calls: [] };
+      }
+      // The plan may have changed since the question (Family to Plus, a vehicle chosen off): a
+      // vehicle the plan no longer covers gets no calls.
+      if (search.carId !== null && !(await input.coveredCar(tx, input.customerId, search.carId))) {
+        await settle("void");
+        return {
+          kind: "answered" as const,
+          send: [await record(SHOP_WORDS.notCovered(vehicleName(search)))],
+          calls: [],
+        };
       }
       if (await this.overCaps(tx, input.customerId, ask.shopIds.length, input.caps, now)) {
         await settle("void");
@@ -1061,6 +1084,7 @@ export class ShopStore {
       }
       const [shop] = await tx.select().from(shops).where(eq(shops.id, call.shopId)).limit(1);
       let stop: "do_not_call" | "changed" | undefined;
+      let body: string | undefined;
       if (!shop || shop.askedNotToCallAt) {
         stop = "do_not_call";
       } else if (shop.phoneBadAt || shop.closedAt || shop.phone !== call.phone) {
@@ -1087,12 +1111,17 @@ export class ShopStore {
             : undefined;
         if (!ask || !facts || facts.digest !== ask.digest) {
           stop = "changed";
+        } else if (call.origin === TEXT_ORIGIN && !(await this.stillEntitled(tx, call, search))) {
+          // The plan changed after the YES (it ended, or no longer covers the vehicle): the call
+          // the owner approved is not one their plan allows now.
+          stop = "changed";
+          body = SHOP_WORDS.notCovered(vehicleName(search as SearchRow));
         }
       }
       if (stop) {
         return {
           kind: "stopped" as const,
-          ...(await this.refuseIn(tx, call, stop, shop)),
+          ...(await this.refuseIn(tx, call, stop, shop, body)),
           call,
         };
       }
@@ -1123,12 +1152,28 @@ export class ShopStore {
     });
   }
 
+  /**
+   * Whether the plan still allows a call from the thread at its placing: shop calls at all, and
+   * car work on the vehicle of the call's search.
+   */
+  private async stillEntitled(tx: Tx, call: CallRow, search: SearchRow | undefined) {
+    const entitled = this.deps.entitled;
+    if (!entitled) {
+      return true;
+    }
+    if (!(await entitled.mayUse(tx, call.customerId))) {
+      return false;
+    }
+    return !search?.carId || entitled.coveredCar(tx, call.customerId, search.carId);
+  }
+
   /** Marks a refusal on a call and, for a call from the thread, records the text that tells the owner. */
   private async refuseIn(
     tx: Tx,
     call: CallRow,
     refusal: ShopCallRefusal | "changed",
     shop: ShopRow | undefined,
+    body?: string,
   ): Promise<{ text: ActionRow | undefined }> {
     await tx
       .update(shopCalls)
@@ -1142,7 +1187,8 @@ export class ShopStore {
       customerId: call.customerId,
       conversationId,
       key: shopKeys.refused(call.id),
-      body: SHOP_WORDS.refused(refusal, { name: shop?.name ?? "The shop", phone: call.phone }),
+      body:
+        body ?? SHOP_WORDS.refused(refusal, { name: shop?.name ?? "The shop", phone: call.phone }),
       reason: "the fixed answer that a call the customer approved was not made",
     });
     return { text };

@@ -72,6 +72,9 @@ export const SHOP_WORDS = {
     `${name} isn't open in the next week as far as I can tell, so I won't call it.`,
   doNotCall: (name: string) =>
     `${name} has asked not to get calls from Ambaron, so I won't call it.`,
+  /** A YES, or an approved call at its placing, that the owner's plan no longer covers. */
+  notCovered: (vehicle: string) =>
+    `Your plan no longer covers shop calls for your ${vehicle}, so I didn't call. You can choose which vehicles it covers on your Vehicles page.`,
   capReached:
     "You've reached the most shop calls for now, so I haven't called. You can ask again later.",
 

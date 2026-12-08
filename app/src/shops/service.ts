@@ -89,6 +89,10 @@ export class ShopService {
       clock: deps.clock,
       // Step 4: owner agent.
       afterOutcome: deps.afterOutcome,
+      entitled: {
+        mayUse: deps.mayUse,
+        coveredCar: (tx, customerId, carId) => this.coveredCar(tx, customerId, carId),
+      },
     });
     if (!defaultHours(deps.settings.SHOPS_DEFAULT_HOURS)) {
       throw new Error("SHOPS_DEFAULT_HOURS could not be read as a week of hours");
@@ -278,6 +282,7 @@ export class ShopService {
       approvalHours: this.deps.settings.SHOPS_APPROVAL_HOURS,
       caps: this.callCaps,
       mayUse: this.deps.mayUse,
+      coveredCar: (tx, customerId, carId) => this.coveredCar(tx, customerId, carId),
     });
   }
 

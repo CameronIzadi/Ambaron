@@ -4,14 +4,16 @@
 // outcome comes back through ShopCallResults once, with a shop's "do not call" held for every
 // customer. The search and the caller are the stand-ins; nothing reaches the network.
 
-import { eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { call } from "../src/agent/models/scripted.js";
 import { shopCallAsks, shopCalls, shopSearches, shops } from "../src/db/schema/shops.js";
 import { householdCars } from "../src/db/schema/vehicles.js";
+import { events } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
 import type { ShopCallOutcome } from "../src/shops/caller.js";
 import { ShopCallReportRefused } from "../src/shops/results.js";
+import { ShopStore } from "../src/shops/store.js";
 import { bookedTime, dollars, quotableSummary, SHOP_WORDS } from "../src/shops/wording.js";
 import {
   byBuyerText,
@@ -311,6 +313,93 @@ describe("with no caller configured", () => {
         SHOP_WORDS.refused("not_configured", { name: shop?.name ?? "", phone: one.phone }),
       );
     }
+  });
+});
+
+describe("a plan that changed after the question", () => {
+  /**
+   * The question sent and a text of the owner's straight after it, with a store whose answers on
+   * the plan a test sets: the owner's word is then answered through the store itself.
+   */
+  async function askedWithStore() {
+    const picks: Picks = { carId: "", shopIds: [] };
+    const h = shopHarness(picks);
+    const owner = await foundAndAsked(h, picks);
+    // A text of the owner's directly after the question, as their YES would be (the clock stands
+    // still, so the model's answer to it is not between the two).
+    await h.text(owner.phone, CHAT);
+    const [event] = await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .select({ id: events.id })
+        .from(events)
+        .where(and(eq(events.customerId, owner.customerId), eq(events.type, "message.received")))
+        .orderBy(desc(events.receivedAt))
+        .limit(1),
+    );
+    const [ask] = await systemRun(h.ambaron.db, (tx) =>
+      tx.select().from(shopCallAsks).where(eq(shopCallAsks.customerId, owner.customerId)),
+    );
+    const plan = { member: true, covered: true };
+    const store = new ShopStore({
+      db: h.ambaron.db,
+      outbox: h.ambaron.outbox,
+      clock: h.clock,
+      entitled: {
+        mayUse: async () => plan.member,
+        coveredCar: async () => plan.covered,
+      },
+    });
+    const answer = () =>
+      store.answer({
+        customerId: owner.customerId,
+        eventId: event?.id ?? "",
+        conversationId: ask?.conversationId ?? "",
+        yes: true,
+        approvalHours: 24,
+        caps: { perDay: 10, perMonth: 40 },
+        mayUse: async () => plan.member,
+        coveredCar: async () => plan.covered,
+      });
+    return { h, owner, plan, store, answer, picks };
+  }
+
+  it("approves no call for a vehicle the plan no longer covers at the YES", async () => {
+    const { h, owner, plan, answer, picks } = await askedWithStore();
+    plan.covered = false;
+    const answered = await answer();
+    expect(answered.kind).toBe("answered");
+    if (answered.kind !== "answered") {
+      return;
+    }
+    expect(answered.calls).toEqual([]);
+    expect(answered.send.map((one) => (one.payload as { body?: string }).body)).toEqual([
+      SHOP_WORDS.notCovered("2019 Honda CR-V"),
+    ]);
+    expect(picks.carId).not.toBe("");
+    expect(await callsOf(h, owner.customerId)).toEqual([]);
+  });
+
+  it("refuses an approved call at its placing once the plan has ended or stopped covering it", async () => {
+    const { h, owner, plan, store, answer } = await askedWithStore();
+    const answered = await answer();
+    const callIds = answered.kind === "answered" ? answered.calls : [];
+    expect(callIds).toHaveLength(2);
+    plan.covered = false;
+    const first = await store.claimCall(callIds[0] ?? "");
+    expect(first.kind).toBe("stopped");
+    if (first.kind === "stopped") {
+      expect((first.text?.payload as { body?: string }).body).toBe(
+        SHOP_WORDS.notCovered("2019 Honda CR-V"),
+      );
+    }
+    plan.covered = true;
+    plan.member = false;
+    expect((await store.claimCall(callIds[1] ?? "")).kind).toBe("stopped");
+    const calls = await callsOf(h, owner.customerId);
+    expect(calls.map((one) => [one.state, one.refusal])).toEqual([
+      ["refused", "changed"],
+      ["refused", "changed"],
+    ]);
   });
 });
 
