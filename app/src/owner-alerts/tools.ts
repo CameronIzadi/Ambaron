@@ -184,7 +184,7 @@ export function ownerAlertTools(_kit: ToolKit): ToolDef<any>[] {
   const setRenewalTool: ToolDef<SetRenewalArgs> = {
     name: "set_renewal",
     description:
-      "Set or clear the date one of the owner's vehicles is due for registration renewal or insurance renewal, so that Ambaron reminds them before it. Pass the date exactly as the owner gave it in their own messages, as YYYY-MM-DD; when they gave no year, the next time that day comes. Pass a null date to clear it. Use it only when the owner gives or asks to remove such a date; call list_cars first when you do not have the vehicle's car_id. Never say what the renewal costs or what is owed.",
+      "Set or clear the date one of the owner's vehicles is due for registration renewal or insurance renewal, so that they are reminded before it. Pass the date exactly as the owner gave it in their own messages, as YYYY-MM-DD; when they gave no year, the next time that day comes. Pass a null date to clear it. Use it only when the owner gives or asks to remove such a date; call list_cars first when you do not have the vehicle's car_id. Never say what the renewal costs or what is owed.",
     args: z.strictObject({
       car_id: z.uuid().describe("The vehicle, from list_cars."),
       kind: z
@@ -241,7 +241,7 @@ export function ownerAlertTools(_kit: ToolKit): ToolDef<any>[] {
           status: "set",
           kind: outcome.set.kind,
           due_on: outcome.set.dueOn,
-          note: "Tell the owner the date is saved and Ambaron will remind them before it. Say nothing of what the renewal costs.",
+          note: "Tell the owner the date is saved and that you'll remind them before it. Say nothing of what the renewal costs.",
         };
       }
       switch (outcome.refused) {

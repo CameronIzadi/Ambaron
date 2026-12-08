@@ -36,7 +36,7 @@ const KINDS = ["customer", "third_party", "system", "alert"] as const;
 
 describe("what the model is sent that does not vary", () => {
   it("has the rules of a buyer's run and of an alert run, word for word", () => {
-    expect(hash(RULES)).toBe("e586e87415b4336a6110e7e8ff985e8aaafe00ea6c467d815b89804b634ab247");
+    expect(hash(RULES)).toBe("27d24a5ae9b794dbdeeb30aefbbec78709bbcd15f29d874a7698427c25749b55");
     expect(hash(ALERT_RULES)).toBe(
       "3cb0ad9319da555602ae9f15258ff61557cfc2a629df4d862aadad1409b6ae99",
     );
@@ -71,7 +71,7 @@ describe("what the model is sent that does not vary", () => {
       [`${kind}+pay`, toolsFor(kind, { payOnBehalf: true })],
     ]);
     expect(hash(JSON.stringify(offered))).toBe(
-      "20f1566307689b5d4211071027f84cdfa1ea12be3c24aaabc4a17b9a0de5f556",
+      "f024dc4dec05eb46538233a729b60c8f60f521c86a3009c9d782c9af8dfdc5e0",
     );
   });
 
@@ -127,9 +127,9 @@ describe("the rules as buildContext puts them together", () => {
       systems[trust] = hash(built.system);
     }
     expect(systems).toEqual({
-      customer: "90cf668408e526bc064a442c68f91857dd30dd27483fee59662c5c662b9f18d2",
-      third_party: "05852a970d1aa3220d88b4b010c8acf871b3f2e3f47b1398b0305db1aa36d5b9",
-      system: "78b0defd388326c68b20f95c7153e8d7e8ac81fbd30d05f084727731bf95d9dd",
+      customer: "2ad6f015139e307673560ab2155cb71dbc93168f07a9c7137cb8c8c7ee4fecd6",
+      third_party: "24f407d8a5849be7e9f08d38dd7bab60c12e749997656374b9912ab860116130",
+      system: "3aa846bf2a0e8c335e8eda7f62780937b76c0e03e1e4859724f3e3db352acc6f",
       alert: "7e2a650f2d3cffa120e215aaf84c85b9009bcdaabda46505a5ef45cb7bdf0ad1",
     });
   });
@@ -261,5 +261,15 @@ describe("the rule lines each part of phase 1 adds", () => {
         "a rule line must be one line that starts with a dash and a space",
       );
     }
+  });
+});
+
+describe("the voice of a text", () => {
+  it("is I, and no rule or tool's words teach the model to name Ambaron as the one who acts", () => {
+    const line = `- In your texts you are "I": "I'll remind you", never "Ambaron will remind you". Name Ambaron only for the company, its website or its plans.`;
+    expect(BASE_RULES).toContain(line);
+    // Every other line and tool, whose words the model copies.
+    const taught = JSON.stringify([RULES.replace(line, ""), toolsFor("customer")]);
+    expect(taught).not.toMatch(/Ambaron (will|can) remind|Ambaron reminds|have Ambaron call/);
   });
 });
