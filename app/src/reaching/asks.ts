@@ -337,7 +337,12 @@ export class ReachAsks {
         : { approved: false as const };
     if (!approved.approved || !ask.callId) {
       await this.settle(tx, ask, "void", "the call could no longer be placed at the buyer's YES");
-      return { kind: "answered", send: [await record(CALL_ANSWERS.refused(name))] };
+      // Something changed since the buyer was asked (the engine's no_longer_stands): said so.
+      const words =
+        "refusal" in approved && approved.refusal === "no_longer_stands"
+          ? CALL_ANSWERS.changed(name)
+          : CALL_ANSWERS.refused(name);
+      return { kind: "answered", send: [await record(words)] };
     }
     await tx
       .update(reachAsks)
