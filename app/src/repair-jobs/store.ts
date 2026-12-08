@@ -114,15 +114,42 @@ export async function offeredJobOf(db: Db, customerId: string): Promise<JobRow |
 }
 
 /**
+ * The customer's job from this check that has paid and not ended, when there is one: a second
+ * offer of the same estimate answers it, so the job's fee is never charged twice.
+ */
+export async function liveJobForCheck(
+  db: Db,
+  customerId: string,
+  checkId: string,
+): Promise<JobRow | undefined> {
+  return systemRun(db, async (tx) => {
+    const [row] = await tx
+      .select()
+      .from(repairJobs)
+      .where(
+        and(
+          eq(repairJobs.customerId, customerId),
+          eq(repairJobs.checkId, checkId),
+          inArray(repairJobs.status, ["paid", "working"]),
+        ),
+      )
+      .limit(1);
+    return row;
+  });
+}
+
+/**
  * Stores an offered job with its checkout, in one step: the row is written only with the id of a
  * checkout the provider made and the billing code checked. Undefined when the customer already has
- * an offered job (the database's one-offered index), so the caller expires the new checkout.
+ * an offered job, or a job from this check that has not ended (the database's two indexes), so
+ * the caller expires the new checkout.
  */
 export async function storeOffer(
   db: Db,
   input: {
     jobId: string;
     customerId: string;
+    checkId: string;
     facts: JobFacts;
     zip: string;
     mileage: number | null;
@@ -139,6 +166,7 @@ export async function storeOffer(
       .values({
         id: input.jobId,
         customerId: input.customerId,
+        checkId: input.checkId,
         vehicleYear: input.facts.vehicleYear,
         vehicleMake: input.facts.vehicleMake,
         vehicleModel: input.facts.vehicleModel,

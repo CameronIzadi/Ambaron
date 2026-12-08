@@ -1,0 +1,2 @@
+ALTER TABLE "repair_jobs" ADD COLUMN "check_id" uuid;--> statement-breakpoint
+CREATE UNIQUE INDEX "repair_jobs_one_live_per_check" ON "repair_jobs" USING btree ("customer_id","check_id") WHERE "repair_jobs"."status" <> 'ended';

@@ -79,7 +79,7 @@ export interface RepairJobShop {
  * One repair job. Its facts are copied from the check's reading by code when it is offered (the
  * vehicle, the job's lines in plain words, the estimate's total and the state) and from the
  * customer (ZIP code, mileage). Nothing of a person and no business name is copied: the check
- * row itself is not linked, so it can expire on its own day.
+ * row itself is not linked, so it can expire on its own day; only its id is kept, in check_id.
  */
 export const repairJobs = pgTable(
   "repair_jobs",
@@ -89,6 +89,11 @@ export const repairJobs = pgTable(
       .notNull()
       .references(() => customers.id, { onDelete: "cascade" }),
     status: text("status").$type<RepairJobStatus>().notNull().default("offered"),
+    /**
+     * The id of the check the job was offered from (drizzle/0096). Not a link: the check row
+     * expires on its own day. One job that has not ended for a customer and a check.
+     */
+    checkId: uuid("check_id"),
     endReason: text("end_reason").$type<RepairJobEnd>(),
     vehicleYear: integer("vehicle_year"),
     vehicleMake: text("vehicle_make"),
@@ -145,6 +150,11 @@ export const repairJobs = pgTable(
     index("repair_jobs_due").on(t.reconcileDueAt),
     // One open checkout for a customer at a time.
     uniqueIndex("repair_jobs_one_offered").on(t.customerId).where(sql`${t.status} = 'offered'`),
+    // One job not ended for a customer and a check: a second offer of the same estimate answers
+    // the first job, so its fee is never charged twice (drizzle/0096).
+    uniqueIndex("repair_jobs_one_live_per_check")
+      .on(t.customerId, t.checkId)
+      .where(sql`${t.status} <> 'ended'`),
   ],
 );
 

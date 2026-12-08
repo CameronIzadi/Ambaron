@@ -212,6 +212,64 @@ describe("a repair job's checkout", () => {
     expect((await jobRow(h, second)).status).toBe("offered");
   });
 
+  it("answers the job already paid for the same check, and never makes a second checkout", async () => {
+    const h = jobHarness();
+    const s = await setup(h);
+    const jobId = await paid(h, s);
+    expect((await jobRow(h, jobId)).checkId).toBe(s.checkId);
+    const before = fake(h).repairJobCheckouts.length;
+    for (const step of ["paid", "working"] as const) {
+      if (step === "working") {
+        expect(await s.jobs.approve(s.customerId, jobId)).toBe("approved");
+      }
+      const again = await s.jobs.startCheckout({
+        customerId: s.customerId,
+        check: s.check,
+        zip: "33101",
+        mileage: null,
+      });
+      expect(again).toEqual({ kind: "job", jobId });
+    }
+    expect(fake(h).repairJobCheckouts.length).toBe(before);
+    // Another check of the same customer is a job of its own.
+    const other = await saveCheck(h.ambaron.db, {
+      result: repairResult(60_000),
+      now: h.clock.now(),
+      settings: h.ambaron.config,
+    });
+    const start = await s.jobs.startCheckout({
+      customerId: s.customerId,
+      check: other,
+      zip: "33101",
+      mileage: null,
+    });
+    expect(start.kind).toBe("checkout");
+  });
+
+  it("holds one job not ended for a customer and a check in the database", async () => {
+    const h = jobHarness();
+    const s = await setup(h);
+    const jobId = await paid(h, s);
+    const job = await jobRow(h, jobId);
+    const second = (checkId: string) =>
+      systemRun(h.ambaron.db, (tx) =>
+        tx.insert(repairJobs).values({
+          customerId: s.customerId,
+          checkId,
+          status: "offered",
+          jobLines: job.jobLines,
+          estimateTotalCents: job.estimateTotalCents,
+          zip: job.zip,
+          priceCents: job.priceCents,
+          provider: job.provider,
+          providerSessionId: `cs_second_${checkId.slice(0, 8)}`,
+        }),
+      );
+    await expect(second(s.checkId)).rejects.toThrow();
+    // The same row for another check is taken: the index is what refused it.
+    await expect(second("6e2b1c3d-4a5f-4b6c-8d7e-9f0a1b2c3d4e")).resolves.toBeDefined();
+  });
+
   it("is paid only from the provider's fresh answer, and asks the shops side once", async () => {
     const h = jobHarness();
     const s = await setup(h);

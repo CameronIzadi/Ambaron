@@ -28,6 +28,7 @@ import {
   jobsToSettle,
   jobsWaitingForShops,
   jobsWorkingWithCalls,
+  liveJobForCheck,
   markApproved,
   markCallsDone,
   type OutcomeRecorded,
@@ -146,8 +147,9 @@ export class RepairJobs {
   }
 
   /**
-   * One checkout for a job from this check (docs/repair-job.md, "The payment"): the customer's
-   * earlier offered job is settled first (expired when still open, followed when paid), then a
+   * One checkout for a job from this check (docs/repair-job.md, "The payment"): a job from the same
+   * check that is paid and not ended is answered instead, so its fee is never taken twice; the
+   * customer's earlier offered job is settled first (expired when still open, followed when paid), then a
    * new job id, its checkout made at the provider and checked, and the job stored with it in one
    * step. Nothing is stored for a checkout that fails its check.
    */
@@ -160,6 +162,11 @@ export class RepairJobs {
     const facts = jobFactsOf(input.check);
     if (!facts) {
       return { kind: "refused", why: "no_total" };
+    }
+    // A job already paid for this check is the answer: the same estimate is never charged twice.
+    const live = await liveJobForCheck(this.deps.db, input.customerId, input.check.id);
+    if (live) {
+      return { kind: "job", jobId: live.id };
     }
     const payments = this.deps.payments;
     if (!payments) {
@@ -200,6 +207,7 @@ export class RepairJobs {
       : await storeOffer(this.deps.db, {
           jobId,
           customerId: input.customerId,
+          checkId: input.check.id,
           facts,
           zip: input.zip,
           mileage: input.mileage,
