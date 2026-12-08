@@ -314,6 +314,49 @@ describe("with no caller configured", () => {
   });
 });
 
+describe("another part's calls", () => {
+  it("refuses only the approved, unplaced calls of one origin and reference, once", async () => {
+    const picks: Picks = { carId: "", shopIds: [] };
+    const h = shopHarness(picks);
+    const owner = await ownerWithCar(h, picks);
+    await h.text(owner.phone, FIND);
+    const shopIds = await shownShops(h, owner.customerId);
+    const service = h.ambaron.shops;
+    if (!service) {
+      throw new Error("the app built no shops service");
+    }
+    const approve = (originRef: string) =>
+      service.approveFor({
+        customerId: owner.customerId,
+        origin: "repair_job",
+        originRef,
+        shopIds: shopIds.slice(0, 2),
+        purpose: "quote",
+        vehicle: { modelYear: 2019, make: "Honda", model: "CR-V", trim: null, mileage: null },
+        job: "brake pads",
+      });
+    const mine = await approve("job-a");
+    const other = await approve("job-b");
+    if (mine.kind !== "approved" || other.kind !== "approved") {
+      throw new Error("the calls were not approved");
+    }
+    // One of job A's calls is already with the caller: it stays as it is.
+    const handed = mine.calls[0]?.callId ?? "";
+    expect((await service.store.claimCall(handed)).kind).toBe("place");
+    const refused = await service.store.refuseOrigin("repair_job", "job-a");
+    expect(refused).toEqual([mine.calls[1]?.callId]);
+    const calls = await callsOf(h, owner.customerId);
+    const stateOf = (id: string | undefined) => calls.find((one) => one.id === id);
+    expect(stateOf(handed)?.state).toBe("placing");
+    expect(stateOf(mine.calls[1]?.callId)).toMatchObject({ state: "refused", refusal: "changed" });
+    expect(other.calls.map((one) => stateOf(one.callId)?.state)).toEqual(["approved", "approved"]);
+    // A refused call is never placed, and a second refusal finds nothing more.
+    expect((await service.store.claimCall(mine.calls[1]?.callId ?? "")).kind).toBe("not_placeable");
+    expect(await service.store.refuseOrigin("repair_job", "job-a")).toEqual([]);
+    await expect(service.store.refuseOrigin("text", "job-a")).rejects.toThrow();
+  });
+});
+
 describe("words code writes", () => {
   it("formats amounts, booked times and a quoted summary itself", () => {
     expect(dollars(124_000)).toBe("$1,240");

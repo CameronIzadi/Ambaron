@@ -992,6 +992,42 @@ export class ShopStore {
     );
   }
 
+  /**
+   * Refuses every call another part stored under its origin and reference that is approved and not
+   * yet handed to the caller, as "changed", under each customer's lock: that part's approval no
+   * longer holds (a repair job canceled or ended between its approval and its placing). A call
+   * already placing, placed, refused or done is left as it is. No text: another part's calls are
+   * told by that part. Answers the calls it refused.
+   */
+  async refuseOrigin(origin: string, originRef: string): Promise<string[]> {
+    if (origin === TEXT_ORIGIN || !/^[a-z_]{1,40}$/.test(origin)) {
+      throw new Error("another part's calls need an origin of its own");
+    }
+    return systemRun(this.deps.db, async (tx) => {
+      const owners = await tx
+        .selectDistinct({ customerId: shopCalls.customerId })
+        .from(shopCalls)
+        .where(and(eq(shopCalls.origin, origin), eq(shopCalls.originRef, originRef)));
+      for (const { customerId } of owners.sort((a, b) =>
+        a.customerId.localeCompare(b.customerId),
+      )) {
+        await this.hold(tx, customerId, undefined);
+      }
+      const refused = await tx
+        .update(shopCalls)
+        .set({ state: "refused", refusal: "changed" })
+        .where(
+          and(
+            eq(shopCalls.origin, origin),
+            eq(shopCalls.originRef, originRef),
+            eq(shopCalls.state, "approved"),
+          ),
+        )
+        .returning({ id: shopCalls.id });
+      return refused.map((row) => row.id);
+    });
+  }
+
   // End of step 4: the repair job.
 
   // --- Calls ---
