@@ -46,6 +46,12 @@ export const DELETION_ORDER: readonly DeletionEntry[] = [
   { table: "listings", found: "customer_id", does: "delete" },
   // In one statement: a replaced search points at another, and the key is checked at its end.
   { table: "searches", found: "customer_id", does: "delete" },
+  // Step 4: owner alerts. The alerts about the saved vehicles (docs/owner-alerts.md), before the
+  // vehicles they point at, and the customer's choices for them. None names anything but the buyer.
+  { table: "vehicle_recall_campaigns", found: "customer_id", does: "delete" },
+  { table: "vehicle_watch", found: "customer_id", does: "delete" },
+  { table: "vehicle_renewals", found: "customer_id", does: "delete" },
+  { table: "vehicle_alert_prefs", found: "customer_id", does: "delete" },
   // The cars the household keeps (docs/vehicles.md), which name nothing but the buyer.
   { table: "household_cars", found: "customer_id", does: "delete" },
   // Step 4: the customer's searches for repair shops, the questions that asked to approve calls

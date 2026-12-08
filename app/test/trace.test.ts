@@ -460,8 +460,9 @@ describe("what a run was for", () => {
 
   it("has a label for every tool a run can be offered, so a new one is not left as talk", () => {
     const names = toolsFor("customer", { payOnBehalf: true }).map((tool) => tool.name);
-    // Step 4: shops adds find_shops and ask_to_call_shops.
-    expect(names).toHaveLength(31);
+    // Step 4: owner alerts adds set_renewal, and shops find_shops and ask_to_call_shops.
+    expect(names).toHaveLength(32);
+    expect(names).toContain("set_renewal");
     expect(names).toContain("find_shops");
     expect(names).toContain("ask_to_call_shops");
     expect(names).toContain("add_car");

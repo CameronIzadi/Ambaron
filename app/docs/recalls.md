@@ -52,7 +52,16 @@ class RecallDesk {
   get connected(): boolean;
   requestsToday(): number;
   lookUp(query: RecallQuery): Promise<RecallResult>; // never throws
+  lookUpCampaigns(query: RecallQuery): Promise<RecallCampaignsResult>; // never throws
 }
+export interface RecallCampaign {
+  campaign: string; // 19V865000
+  reportedOn: string | null; // YYYY-MM-DD
+  parkWarning: boolean;
+}
+export type RecallCampaignsResult =
+  | (RecallResult & { outcome: "listed"; list: RecallCampaign[] })
+  | (RecallResult & { outcome: "not_matched" | "not_asked" });
 ```
 
 The seam says "not matched" as a value of its own (`{ kind: "not_matched" }`) beside the records, not as an empty list, so that the adapter's reading of a 400 cannot be confused with a known model that lists nothing.
@@ -82,6 +91,10 @@ Cleaning:
 - `parkWarning` is true when any counted record has `parkIt` or `parkOutSide` as the boolean `true`. A string, a number or a missing key is not a warning. Older records lack both keys.
 - `ReportReceivedDate` is read strictly as `DD/MM/YYYY` (the API writes the day first: "05/12/2019" is 5 December 2019, which fits that campaign's remedy starting in January 2020; the flat file's dictionary says YYYYMMDD, and the API differs). A date in any other form, or one that does not exist (31 June), is no date. `newestReportedOn` is the newest date among the counted campaigns.
 - `parkIt` is taken to be the API's name for the flat file's "Do Not Drive" advisory from the names alone; not confirmed.
+
+## The campaigns behind a count
+
+`lookUpCampaigns` is the same lookup as `lookUp`, from the same cache, under the same cap and with the same three outcomes, with the counted campaigns beside a `listed` answer (`campaignsFrom`): exactly the campaigns `facts.campaigns` counts, each once, from the same four fields and nothing else. A campaign listed more than once carries the newest report date among its records and a warning when any of its records has one. The list is newest report first, then by campaign number, so its order never depends on the provider's. A `not_matched` or `not_asked` answer has no list: neither is ever an empty one. `lookUp`'s callers get exactly what they got before. It was added for the owner's alerts (`docs/owner-alerts.md`), which need to know which campaigns are new since the last lookup, and the owner agent's recall answers build on it. Like the count, an entry is a campaign listed for a model year, make and model, never one open on a given car. Tests: `test/recalls-campaigns.test.ts`.
 
 ## The cache and the cap
 
@@ -124,6 +137,8 @@ Only for a buyer whose plan has red flags (`entitlementsFor(...).redFlags`, Plus
 - **At a scheduled check** (`lookUpRecalls` in `src/searches/check.ts`, as the owner role): for the cars the check's event is likely to offer or tell of that have no `recalls_checked_at` yet, a likely price drop first (a car stored before the buyer was on Plus, say) and then the likely new cars, at most `RECALL_LOOKUPS_PER_CHECK` distinct groups. The first `not_asked` stops the lookups of that check and fails nothing. The answers are written in the check's own transaction by `recordRecalls` in `src/listings/store.ts`, on every row of the search of that group with no answer yet.
 
 What is stored (`recallsToStore`): `listed` stores the campaign count, the park warning and `checkedAt`; `not_matched` stores a null count, a null park warning and `checkedAt`, so that it is not asked again at every check and no flag is shown; `not_asked` stores nothing. A lookup is by the stored `year`, `make` and `model` exactly as they are, and two spellings are two groups.
+
+A third place, for vehicles an owner saved rather than cars for sale, is the owner's alerts (`docs/owner-alerts.md`): housekeeping looks up each distinct model year, make and model of the saved vehicles about once a week, through `lookUpCampaigns` below, on every plan.
 
 **An answer is never refreshed.** Once a row has `recalls_checked_at`, nothing asks about it again: the check asks only about rows with none, and the check's refresh of a car's facts leaves the three columns alone but for the one exception below. So a recall NHTSA lists after the row was stored is not seen until the car is stored again (a new search, or a new row after the old one ran out). The one exception: when the check's refresh finds that the provider now gives a row another model year, make or model, it clears the row's three recall columns in the same owner-role write and the row is looked up again as its new group (`refreshListings` in `src/listings/store.ts`), since an answer for another model year would be wrong.
 

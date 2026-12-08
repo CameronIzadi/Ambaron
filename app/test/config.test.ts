@@ -2717,3 +2717,60 @@ describe("the days the trace of a run is kept", () => {
     }
   });
 });
+
+// Step 4: owner alerts.
+describe("the settings of the alerts about saved vehicles (docs/owner-alerts.md)", () => {
+  it("has its defaults, each named in .env.example", () => {
+    const example = readFileSync(new URL("../.env.example", import.meta.url), "utf8");
+    const config = loadConfig(env({}));
+    expect(config.VEHICLE_RECALLS_EVERY_DAYS).toBe(7);
+    expect(config.VEHICLE_RECALLS_FIRST).toBe("summary");
+    expect(config.VEHICLE_RECALLS_TELL).toBe("all");
+    expect(config.VEHICLE_RENEWAL_DAYS).toEqual([30, 7]);
+    expect(config.VEHICLE_VALUE_EVERY_DAYS).toBe(30);
+    expect(config.VEHICLE_ALERT_MAIL_TO_MEMBERS).toBe("off");
+    for (const name of [
+      "VEHICLE_RECALLS_EVERY_DAYS",
+      "VEHICLE_RECALLS_FIRST",
+      "VEHICLE_RECALLS_TELL",
+      "VEHICLE_RECALL_LOOKUPS_PER_PASS",
+      "VEHICLE_RENEWAL_DAYS",
+      "VEHICLE_VALUE_EVERY_DAYS",
+      "VEHICLE_VALUE_MIN_DOLLARS",
+      "VEHICLE_VALUE_MIN_PERCENT",
+      "VEHICLE_VALUE_RADIUS_MILES",
+      "VEHICLE_VALUE_LOOKUPS_PER_PASS",
+      "VEHICLE_ALERT_MAIL_TO_MEMBERS",
+    ]) {
+      expect(SETTING_NAMES, name).toContain(name);
+      expect(example, name).toContain(`# ${name}=`);
+    }
+  });
+
+  it("reads the renewal days farthest first, and refuses a list it cannot read", () => {
+    expect(loadConfig(env({ VEHICLE_RENEWAL_DAYS: "7, 30, 0" })).VEHICLE_RENEWAL_DAYS).toEqual([
+      30, 7, 0,
+    ]);
+    for (const value of ["", "30,30", "366", "1,2,3,4,5,6", "30;7", "-1", LOOKS_SECRET]) {
+      const said = whatItSays(() => loadConfig(env({ VEHICLE_RENEWAL_DAYS: value })));
+      expect(said, value).toContain("these settings are not valid: VEHICLE_RENEWAL_DAYS");
+      expect(said).not.toContain(LOOKS_SECRET);
+    }
+  });
+
+  it("refuses more lookups a pass than the day allows, and two minimums of 0", () => {
+    expect(() =>
+      loadConfig(env({ RECALLS_DAILY_MAX: "10", VEHICLE_RECALL_LOOKUPS_PER_PASS: "11" })),
+    ).toThrow(
+      new SettingsError("VEHICLE_RECALL_LOOKUPS_PER_PASS must not be above RECALLS_DAILY_MAX"),
+    );
+    // A day's cap of 0 asks NHTSA nothing, so any number a pass is let through.
+    expect(loadConfig(env({ RECALLS_DAILY_MAX: "0" })).VEHICLE_RECALL_LOOKUPS_PER_PASS).toBe(25);
+    expect(() =>
+      loadConfig(env({ VEHICLE_VALUE_MIN_DOLLARS: "0", VEHICLE_VALUE_MIN_PERCENT: "0" })),
+    ).toThrow(
+      new SettingsError("VEHICLE_VALUE_MIN_DOLLARS and VEHICLE_VALUE_MIN_PERCENT cannot both be 0"),
+    );
+    expect(loadConfig(env({ VEHICLE_VALUE_MIN_DOLLARS: "0" })).VEHICLE_VALUE_MIN_DOLLARS).toBe(0);
+  });
+});

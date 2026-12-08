@@ -12,6 +12,8 @@ import { prepareRunRole } from "./run-role.js";
 import * as check from "./schema/check.js";
 import * as features from "./schema/features.js";
 import * as live from "./schema/live.js";
+// Step 4: owner alerts.
+import * as ownership from "./schema/ownership.js";
 import * as pass from "./schema/pass.js";
 import * as shipping from "./schema/shipping.js";
 import * as shops from "./schema/shops.js";
@@ -28,6 +30,9 @@ const schema = {
   ...pass,
   ...shipping,
   ...vehicles,
+  // Step 4: owner alerts.
+  ...ownership,
+  // Step 4: shops.
   ...shops,
 };
 
@@ -40,6 +45,8 @@ export const SCHEMA_MODULES: Readonly<Record<string, Readonly<Record<string, unk
   "schema/pass.ts": pass,
   "schema/shipping.ts": shipping,
   "schema/vehicles.ts": vehicles,
+  // Step 4: owner alerts.
+  "schema/ownership.ts": ownership,
   // Step 4: repair shops and calls to them (docs/shops.md).
   "schema/shops.ts": shops,
 };

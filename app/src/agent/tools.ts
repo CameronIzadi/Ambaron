@@ -37,6 +37,9 @@ import { estimateTools } from "../estimate/tools.js";
 import { compareTools } from "../listings/compare-tool.js";
 import type { ListingDesk } from "../listings/desk.js";
 import type { FlagSettings } from "../listings/flags.js";
+// Step 4: owner alerts: the renewal dates by text (docs/owner-alerts.md, "The tool").
+import { ownerAlertTools } from "../owner-alerts/tools.js";
+// End of step 4: owner alerts.
 import type { RecallDesk } from "../recalls/desk.js";
 import { searchTools } from "../searches/tools.js";
 import { holdsCardNumber, safeErrorText } from "../secrets/redact.js";
@@ -1149,6 +1152,9 @@ const ALL_TOOLS: ToolDef<any>[] = [
   ...dealerRunTools(KIT),
   // The cars a household owns (docs/vehicles.md, "The tools").
   ...carTools(KIT),
+  // Step 4: owner alerts: the renewal dates of a saved vehicle (docs/owner-alerts.md, "The tool").
+  ...ownerAlertTools(KIT),
+  // End of step 4: owner alerts.
   // Step 4: repair shops found for a saved vehicle, and the question that asks to approve calls
   // to them (docs/shops.md, "The tools").
   ...shopTools(KIT),

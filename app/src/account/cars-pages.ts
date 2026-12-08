@@ -130,6 +130,13 @@ export interface CarsPageInput {
     | { way: "typed"; problem: CarProblem; year: string; make: string }
     | undefined;
   latestYear: number;
+  // Step 4: owner alerts.
+  /**
+   * The alerts' sections, made by vehicleAlertSections (src/owner-alerts/pages.ts), shown under
+   * the list and before the ways to add; undefined when the app gives no alerts.
+   */
+  alerts?: string | undefined;
+  // End of step 4: owner alerts.
 }
 
 function page(title: string, who: CarsWho, current: boolean, main: string): string {
@@ -191,7 +198,7 @@ ${rows}
     `<h1 class="kt-account__title" id="account-title">Vehicles</h1>
 <p class="kt-account__lead">${CARS_LEAD}</p>
 <div class="kt-account__view">
-${kept}${ways}
+${kept}${input.alerts ?? ""}${ways}
 </div>`,
   );
 }

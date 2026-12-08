@@ -96,6 +96,9 @@ describe("how an optional argument is declared to the model", () => {
       "send_alert",
       "send_dealer_plan",
       "send_nothing",
+      // Step 4: owner alerts.
+      "set_renewal",
+      // End of step 4: owner alerts.
       "show_matches",
       "show_quotes",
       "start_buying_pass",
@@ -382,6 +385,9 @@ describe("every tool's arguments go through that one step", () => {
       "save_search.wishes",
       "save_search.year_max",
       "save_search.year_min",
+      // Step 4: owner alerts.
+      "set_renewal.date",
+      // End of step 4: owner alerts.
       "show_matches.count",
       "show_quotes.thread",
       "start_buying_pass.search",
@@ -389,9 +395,9 @@ describe("every tool's arguments go through that one step", () => {
     // Null for each, a blank and spaces as well for the twelve that are text (out_the_door's plate
     // and answer_dealer's payment and trade_in among them: a list of allowed words is text to the
     // model; add_car's VIN, make and model), and the all-zeros id for the two optional ids,
-    // start_buying_pass's search and show_quotes's thread.
-    // Step 4: shops. find_shops's zip is the thirteenth that is text.
-    expect(checked).toBe(seen.length + 2 * 13 + 2);
+    // start_buying_pass's search and show_quotes's thread. Step 4 adds two texts: set_renewal's
+    // date (owner alerts) and find_shops's zip (shops).
+    expect(checked).toBe(seen.length + 2 * 14 + 2);
   });
 
   it("refuses the all-zeros id for every required id of every tool, before the tool runs", async () => {
@@ -429,6 +435,9 @@ describe("every tool's arguments go through that one step", () => {
       "pause_search.search_id",
       "remove_car.car_id",
       "resume_search.search_id",
+      // Step 4: owner alerts.
+      "set_renewal.car_id",
+      // End of step 4: owner alerts.
       "show_matches.search_id",
     ]);
   });

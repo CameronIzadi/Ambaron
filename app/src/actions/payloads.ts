@@ -1,6 +1,8 @@
 import { z } from "zod";
 import type { DealerAskMove } from "../dealers/negotiation-wording.js";
 import { DEALER_REPLY_KINDS } from "../dealers/reply-wording.js";
+// Step 4: owner alerts.
+import { VEHICLE_MAIL_KINDS, VehicleMailFacts } from "../owner-alerts/payload.js";
 
 /** A text to the customer. The body may hold {{secret:name}} placeholders, filled at send time. */
 export const MessagePayload = z.object({
@@ -345,7 +347,8 @@ export const MAIL_CARS_MAX = 5;
  * time; nothing of a link is stored.
  */
 export const MailPayload = z.strictObject({
-  kind: z.enum(["alert", "first", "paused", "credit_reminder"]),
+  // Step 4: owner alerts: the kinds about a saved vehicle (docs/owner-alerts.md).
+  kind: z.enum(["alert", "first", "paused", "credit_reminder", ...VEHICLE_MAIL_KINDS]),
   /** The search the email is about; none for the credit reminder. */
   searchId: z.uuid().optional(),
   /**
@@ -369,5 +372,8 @@ export const MailPayload = z.strictObject({
   unasked: z.boolean().optional(),
   /** For the reminder: the credit it is about and the day the credit lapses. */
   credit: z.strictObject({ id: z.uuid(), lapsesAt: z.iso.datetime() }).optional(),
+  // Step 4: owner alerts.
+  /** For an email about a saved vehicle: the vehicle and code's lines (src/owner-alerts/payload.ts). */
+  vehicle: VehicleMailFacts.optional(),
 });
 export type MailPayload = z.infer<typeof MailPayload>;

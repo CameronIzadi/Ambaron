@@ -12,6 +12,13 @@ import { createDatabase, type Database } from "../src/db/client.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
 import { RunRoleRefused } from "../src/db/run-role.js";
 import { deletions, ownerFaults, pictureUploads } from "../src/db/schema/live.js";
+// Step 4: owner alerts.
+import {
+  vehicleAlertPrefs,
+  vehicleRecallCampaigns,
+  vehicleRenewals,
+  vehicleWatch,
+} from "../src/db/schema/ownership.js";
 import {
   dealerEmails,
   dealerThreads,
@@ -238,6 +245,11 @@ const SCOPED_TABLES = [
   "signin_links",
   "tasks",
   "timers",
+  // Step 4: owner alerts.
+  "vehicle_alert_prefs",
+  "vehicle_recall_campaigns",
+  "vehicle_renewals",
+  "vehicle_watch",
   "web_sessions",
 ];
 
@@ -3760,5 +3772,229 @@ describe("the Buying Pass's free quarter and the plans it grants", () => {
       grants: await tx.select().from(planGrants).where(eq(planGrants.id, grant.id)),
     }));
     expect(left).toEqual({ credits: [], grants: [] });
+  });
+});
+
+// Step 4: owner alerts.
+describe("the alerts about saved vehicles (docs/owner-alerts.md)", () => {
+  const typedCar = async (scope: Scope) => {
+    const [row] = await scope.run((tx) =>
+      tx
+        .insert(householdCars)
+        .values({
+          customerId: scope.customerId,
+          modelYear: 2019,
+          make: "Honda",
+          model: "CR-V",
+          entered: "typed",
+        })
+        .returning({ id: householdCars.id }),
+    );
+    if (!row) {
+      throw new Error("no car");
+    }
+    return row.id;
+  };
+
+  it("lets the run role set a ZIP code and renewal dates, and read what housekeeping found", async () => {
+    const rights = await rightsOf("ambaron_app");
+    expect(rights.filter((line) => line.includes(" vehicle_")).sort()).toEqual([
+      "column vehicle_alert_prefs.postal_code UPDATE",
+      "column vehicle_alert_prefs.postal_set_at UPDATE",
+      "policy vehicle_alert_prefs.customer_scope ALL {ambaron_app}",
+      "policy vehicle_recall_campaigns.customer_scope ALL {ambaron_app}",
+      "policy vehicle_renewals.customer_scope ALL {ambaron_app}",
+      "policy vehicle_watch.customer_scope ALL {ambaron_app}",
+      "table vehicle_alert_prefs INSERT",
+      "table vehicle_alert_prefs SELECT",
+      "table vehicle_recall_campaigns SELECT",
+      "table vehicle_renewals DELETE",
+      "table vehicle_renewals INSERT",
+      "table vehicle_renewals SELECT",
+      "table vehicle_watch SELECT",
+    ]);
+  });
+
+  it("never lets a run stop or restart the emails, write what was told, or reach another's", async () => {
+    const mine = await newScope();
+    const theirs = await newScope();
+    const myCar = await typedCar(mine);
+    const theirCar = await typedCar(theirs);
+    await mine.run((tx) =>
+      tx
+        .insert(vehicleAlertPrefs)
+        .values({ customerId: mine.customerId, postalCode: "33130", postalSetAt: new Date() }),
+    );
+    expect(
+      await refusal(
+        theirs.run((tx) =>
+          tx
+            .insert(vehicleAlertPrefs)
+            .values({ customerId: theirs.customerId, mailOffAt: new Date() }),
+        ),
+      ),
+    ).toContain("a run does not stop vehicle alert emails");
+    expect(
+      await refusal(
+        mine.run((tx) =>
+          tx.insert(vehicleRenewals).values({
+            customerId: mine.customerId,
+            carId: myCar,
+            kind: "insurance",
+            dueOn: "2027-01-05",
+            toldDays: 30,
+            toldAt: new Date(),
+          }),
+        ),
+      ),
+    ).toContain("a run does not record a renewal reminder");
+    expect(
+      await refusal(
+        mine.run((tx) =>
+          tx
+            .update(vehicleAlertPrefs)
+            .set({ mailOffAt: null })
+            .where(eq(vehicleAlertPrefs.customerId, mine.customerId)),
+        ),
+      ),
+    ).toContain("permission denied");
+    await mine.run((tx) =>
+      tx.insert(vehicleRenewals).values({
+        customerId: mine.customerId,
+        carId: myCar,
+        kind: "registration",
+        dueOn: "2027-01-05",
+      }),
+    );
+    expect(
+      await refusal(
+        mine.run((tx) => tx.update(vehicleRenewals).set({ toldDays: 30, toldAt: new Date() })),
+      ),
+    ).toContain("permission denied");
+    // A renewal for another customer's car: refused by the pair, whatever the scope says.
+    expect(
+      await refusal(
+        mine.run((tx) =>
+          tx.insert(vehicleRenewals).values({
+            customerId: mine.customerId,
+            carId: theirCar,
+            kind: "insurance",
+            dueOn: "2027-01-05",
+          }),
+        ),
+      ),
+    ).toContain("vehicle_renewals_car_same_customer");
+    expect(
+      await refusal(
+        mine.run((tx) =>
+          tx.insert(vehicleWatch).values({ carId: myCar, customerId: mine.customerId }),
+        ),
+      ),
+    ).toContain("permission denied");
+    expect(
+      await refusal(
+        mine.run((tx) =>
+          tx.insert(vehicleRecallCampaigns).values({
+            carId: myCar,
+            customerId: mine.customerId,
+            campaign: "19V000001",
+            parkWarning: false,
+            foundFirst: true,
+            news: "pending",
+            seenAt: new Date(),
+          }),
+        ),
+      ),
+    ).toContain("permission denied");
+    // The other customer reads none of it.
+    expect(await theirs.run((tx) => tx.select().from(vehicleRenewals))).toHaveLength(0);
+    expect(await theirs.run((tx) => tx.select().from(vehicleAlertPrefs))).toHaveLength(0);
+  });
+
+  it("holds every value to its form, and goes with the vehicle it is about", async () => {
+    const scope = await newScope();
+    const car = await typedCar(scope);
+    const ownerWrite = (write: (tx: Parameters<Parameters<typeof systemRun>[1]>[0]) => unknown) =>
+      refusal(systemRun(database.db, async (tx) => void (await write(tx))));
+    expect(
+      await ownerWrite((tx) =>
+        tx
+          .insert(vehicleAlertPrefs)
+          .values({ customerId: scope.customerId, postalCode: "3313", postalSetAt: new Date() }),
+      ),
+    ).toContain("vehicle_alert_prefs_values_check");
+    expect(
+      await ownerWrite((tx) =>
+        tx.insert(vehicleWatch).values({
+          carId: car,
+          customerId: scope.customerId,
+          valueMedian: 21_000,
+          valueCount: 12,
+        }),
+      ),
+    ).toContain("vehicle_watch_values_check");
+    expect(
+      await ownerWrite((tx) =>
+        tx.insert(vehicleRecallCampaigns).values({
+          carId: car,
+          customerId: scope.customerId,
+          campaign: "06E023000",
+          parkWarning: false,
+          foundFirst: true,
+          news: "pending",
+          seenAt: new Date(),
+        }),
+      ),
+    ).toContain("vehicle_recall_campaigns_values_check");
+    expect(
+      await ownerWrite((tx) =>
+        tx.insert(vehicleRecallCampaigns).values({
+          carId: car,
+          customerId: scope.customerId,
+          campaign: "19V000001",
+          parkWarning: false,
+          foundFirst: true,
+          news: "told",
+          seenAt: new Date(),
+        }),
+      ),
+    ).toContain("vehicle_recall_campaigns_values_check");
+    await systemRun(database.db, async (tx) => {
+      await tx.insert(vehicleWatch).values({
+        carId: car,
+        customerId: scope.customerId,
+        recallsCheckedAt: new Date(),
+        recallsMatched: true,
+        recallsListed: 1,
+      });
+      await tx.insert(vehicleRecallCampaigns).values({
+        carId: car,
+        customerId: scope.customerId,
+        campaign: "19V000001",
+        parkWarning: true,
+        foundFirst: true,
+        news: "pending",
+        seenAt: new Date(),
+      });
+    });
+    await scope.run((tx) =>
+      tx.insert(vehicleRenewals).values({
+        customerId: scope.customerId,
+        carId: car,
+        kind: "insurance",
+        dueOn: "2027-03-01",
+      }),
+    );
+    // The run removes its own car, and every alert row of it goes too.
+    await scope.run((tx) => tx.delete(householdCars).where(eq(householdCars.id, car)));
+    const left = await systemRun(database.db, async (tx) => ({
+      watch: await tx.select().from(vehicleWatch).where(eq(vehicleWatch.carId, car)),
+      campaigns: await tx
+        .select()
+        .from(vehicleRecallCampaigns)
+        .where(eq(vehicleRecallCampaigns.carId, car)),
+      renewals: await tx.select().from(vehicleRenewals).where(eq(vehicleRenewals.carId, car)),
+    }));
+    expect(left).toEqual({ watch: [], campaigns: [], renewals: [] });
   });
 });

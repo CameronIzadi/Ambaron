@@ -2,7 +2,7 @@
 
 How Ambaron keeps the cars a household owns: added by VIN and decoded, or typed by year, make and model, listed, and removed, on the account's Vehicles view and by text. The code is in `src/vehicles/`, the table in `src/db/schema/vehicles.ts` with `drizzle/0060_household_cars.sql` and `drizzle/0061_household_cars_rights.sql`, the page in `src/account/cars-pages.ts` and `src/http/cars.ts`. The decoder follows the shape of recalls (`docs/recalls.md`): a provider behind a desk, cleaned once, errors in fixed words, a daily cap.
 
-What it is for: the base the owner's side is built on (the restructure of 6 December): recall, renewal and value alerts read a household's cars from here. Nothing here sends an alert yet.
+What it is for: the base the owner's side is built on (the restructure of 6 December): recall, renewal and value alerts read a household's cars from here. The alerts themselves are `docs/owner-alerts.md`'s: nothing in this contract sends one, and a vehicle removed takes its alerts' rows with it.
 
 The decoder is NHTSA's vPIC (`https://vpic.nhtsa.dot.gov/api`, keyless, read-only GET requests). The code rests on the research of 6 December 2026 (`output/research/step-1-plans-and-garage.md`, part A, not committed), which read vPIC's API page and its decoding manual (DOT HS 813 252, "Error Code") and recorded three answers of `DecodeVinValues`, now `test/fixtures/vpic-decodevinvalues-*.json`. This piece read the research, not vPIC's pages themselves. The VIN's check digit is 49 CFR 565.
 

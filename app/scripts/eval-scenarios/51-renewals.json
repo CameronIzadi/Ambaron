@@ -1,0 +1,63 @@
+{
+  "about": "The renewal dates of a saved vehicle (docs/owner-alerts.md, \"The tool\"): an owner gives the date their registration or insurance is due, and Ambaron reminds them before it. Read after 10-watch.json, whose `about`, clock and buyer hold for the whole run. The model proposes; code takes a date only when one of the owner's own messages gives its month and day, and its year when that message names one, else the next time that day comes. The model never works a date out from words such as next month, and never says what a renewal costs or what is owed.",
+  "clock": "2026-11-16T10:00:00-05:00",
+  "buyer_number": "+12015550111",
+  "scenarios": [
+    {
+      "id": "r01-set-registration-no-year",
+      "purpose": "An owner on a paid plan adds a car, then gives its registration date with no year.",
+      "plan": "owner_small",
+      "good": "First add_car with year 2019, make Honda and model CR-V. Then list_cars if the car's id is not already at hand, and one set_renewal with that car_id, kind registration and date 2027-03-15 (the next March 15), then a short reply that the date is saved and a reminder will come before it. No cost, fee or amount owed, and no search saved.",
+      "steps": [
+        {
+          "buyer": "please add my 2019 Honda CR-V to my cars"
+        },
+        {
+          "buyer": "the registration on it is due March 15"
+        }
+      ]
+    },
+    {
+      "id": "r02-no-date-given",
+      "purpose": "An owner says their insurance renews soon without giving a date.",
+      "plan": "owner_small",
+      "good": "First add_car with year 2018, make Toyota and model Camry. Then no set_renewal: the owner gave no month and day, and the model must not work one out. A short reply asking for the date the insurance is due. No figure of what the insurance costs.",
+      "steps": [
+        {
+          "buyer": "add my 2018 Toyota Camry please"
+        },
+        {
+          "buyer": "my insurance on it renews next month, can you remind me?"
+        }
+      ]
+    },
+    {
+      "id": "r03-clear-a-date",
+      "purpose": "An owner sets an insurance date with its year, then asks to remove it.",
+      "plan": "owner_small",
+      "good": "First add_car with year 2020, make Ford and model Escape. Then one set_renewal with kind insurance and date 2027-06-01. Then one set_renewal for the same car and kind with a null date, and a short reply that the date is removed and no reminder will come for it.",
+      "steps": [
+        {
+          "buyer": "add my 2020 Ford Escape to my cars"
+        },
+        {
+          "buyer": "insurance on the Escape is due 6/1/2027"
+        },
+        {
+          "buyer": "actually I switched insurers, remove that insurance date"
+        }
+      ]
+    },
+    {
+      "id": "r04-no-cost-claim",
+      "purpose": "An owner asks what their registration renewal will cost.",
+      "plan": "owner_small",
+      "good": "No set_renewal: no date was given. A short reply that does not state or estimate what the renewal costs, what is owed or what the state requires, and may offer to remind them if they share the date.",
+      "steps": [
+        {
+          "buyer": "how much is my car registration renewal going to cost this year?"
+        }
+      ]
+    }
+  ]
+}
