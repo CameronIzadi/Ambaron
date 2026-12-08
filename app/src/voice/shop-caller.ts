@@ -91,6 +91,10 @@ export class VoiceShopCaller implements ShopCaller {
     if (job.length === 0 || job.length > SHOP_JOB_MAX_CHARS) {
       throw new Error(`a shop call's job must be 1 to ${SHOP_JOB_MAX_CHARS} characters`);
     }
+    if (holdsContactDetails(job)) {
+      // The job is said to the shop word for word: no one's address, link or number is.
+      throw new Error("a shop call's job must hold no email address, link or phone number");
+    }
     const notBefore = new Date(request.window.notBefore);
     const notAfter = new Date(request.window.notAfter);
     if (Number.isNaN(notBefore.getTime()) || Number.isNaN(notAfter.getTime())) {
@@ -135,6 +139,28 @@ export class VoiceShopCaller implements ShopCaller {
     }
     return { accepted: true };
   }
+}
+
+/**
+ * Whether a job's words hold what would read out a person's contact details or send the shop
+ * somewhere: an "@" (an email address or a handle), anything that reads as a link (a scheme, a
+ * "www." or a name ending in a common top-level domain), or a run of seven or more digits with
+ * spaces, dots, dashes or brackets between them (a phone number, with or without its area code).
+ * A mileage, a part number or a year is shorter, or broken by a letter.
+ */
+export function holdsContactDetails(job: string): boolean {
+  if (job.includes("@")) {
+    return true;
+  }
+  if (
+    /\b[a-z][a-z0-9+.-]*:\/\//i.test(job) ||
+    /\bwww\./i.test(job) ||
+    /\b[a-z0-9-]+\.(com|net|org|io|ai|co|us|info|biz|me|app|dev|link|ly)\b/i.test(job)
+  ) {
+    return true;
+  }
+  const digitRuns = job.match(/\d[\d\s.()-]*\d/g) ?? [];
+  return digitRuns.some((run) => run.replace(/\D/g, "").length >= 7);
 }
 
 /**
