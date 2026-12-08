@@ -94,7 +94,7 @@ describe("what the model is sent that does not vary", () => {
     ]);
     // Unlike the other pins, which hash the registry's form, this hashes the tool as declared to the model (after the strict-mode step).
     expect(hash(JSON.stringify(offered))).toBe(
-      "dd00bfb19e19e55a3673eaa0625cf19b36b93ed9bc2e983f846561e2a55fdbb8",
+      "ff4640a0a3bc383d3de5290ff9800f697e4475964541369da715277c2da9cb55",
     );
   });
 });

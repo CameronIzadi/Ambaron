@@ -3,7 +3,7 @@
 // names are (cleanLabel). No word of a model's is in any of them: a run chooses a kind, and for a
 // question only the buyer can answer a topic from a closed list.
 //
-// A second sentence that says Ambaron did something ("I work by email and told them so", "I've
+// A second sentence that says Ambaron did something ("I asked them to send their price in writing", "I've
 // asked once more") is said only when the matching reply to the dealer was recorded as sent: its
 // action's status, read when the text is written.
 //
@@ -140,7 +140,7 @@ export const NEWS_SENTENCES = {
   askedToTalk: (dealer: string, car: string) =>
     `${dealer} asked to talk by phone about the ${car}.`,
   askedToText: (dealer: string, car: string) => `${dealer} asked to text about the ${car}.`,
-  toldEmailOnly: "I work by email and told them so.",
+  toldEmailOnly: "I asked them to send their price in writing.",
   callThemWithLink: (link: string) =>
     `If you'd like to call them yourself, their number is on the listing: ${link}`,
   callThem: "If you'd like to call them yourself, their number is on the listing.",

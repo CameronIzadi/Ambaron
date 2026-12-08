@@ -33,7 +33,7 @@ describe("each piece of news in code's words", () => {
     [
       "asked_to_talk",
       true,
-      "Coral Springs Honda asked to talk by phone about the 2023 Honda CR-V EX-L. I work by email and told them so. If you'd like to call them yourself, their number is on the listing: https://dealer.example/cr-v",
+      "Coral Springs Honda asked to talk by phone about the 2023 Honda CR-V EX-L. I asked them to send their price in writing. If you'd like to call them yourself, their number is on the listing: https://dealer.example/cr-v",
     ],
     ["car_gone", false, "Coral Springs Honda says the 2023 Honda CR-V EX-L has sold."],
     [

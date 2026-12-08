@@ -94,7 +94,7 @@ export function firstEmail(facts: FirstEmailFacts, options: DeskLinkOption = {})
       "Hello,",
       `I'm Ambaron, an AI assistant writing for a buyer who is interested in the ${car.car} you have listed (${carIds(car)}).`,
       priceRequest(zip),
-      `The buyer is ready to buy and is comparing written quotes from a few dealers. I work by email only, so please reply to this address. ${SOLD_LINE}`,
+      `The buyer is ready to buy and is comparing written quotes from a few dealers. Please reply to this email with your quote. ${SOLD_LINE}`,
       ...deskLine(options),
       optOutLine("first"),
       REPLY_SIGN_OFF,

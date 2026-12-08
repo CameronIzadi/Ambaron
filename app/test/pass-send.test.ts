@@ -164,7 +164,7 @@ describe("the first emails", () => {
         "",
         "Could you send an itemized out-the-door price for this car in writing, for registration in ZIP 33139? Please list the selling price, each dealer fee and add-on, tax, and the state title and registration fees, with the total.",
         "",
-        "The buyer is ready to buy and is comparing written quotes from a few dealers. I work by email only, so please reply to this address. If the car has sold, a one-line reply saying so would help.",
+        "The buyer is ready to buy and is comparing written quotes from a few dealers. Please reply to this email with your quote. If the car has sold, a one-line reply saying so would help.",
         "",
         `To stop all email from Ambaron to your dealership, reply "stop" or open this link: ${stopLinkOf(h.ambaron, withStock.id)}`,
         "",

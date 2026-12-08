@@ -132,9 +132,8 @@ export function withStopLinkShown(text: string): string {
 /** The paragraphs of each reply, before the opt-out line and the sign-off. */
 export const REPLY_PARAGRAPHS: Record<DealerReplyKind, (facts: ReplyFacts) => string[]> = {
   ask_again: (facts) => ["Thank you for your reply.", request(facts, "writing")],
-  email_only: (facts) => [
-    "Thank you for getting back to me. I'm an AI assistant and I work by email only, so I can't take a call or a text. Please reply to this email.",
-    request(facts, "writing"),
+  email_only: () => [
+    "Thank you for getting back to me. I'm an AI assistant, and I need the price in writing to share it with the buyer. Please reply to this email with your itemized out-the-door price.",
   ],
   in_the_email: (facts) => [
     "Thank you for sending this. I can't open attachments yet.",
