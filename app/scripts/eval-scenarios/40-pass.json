@@ -280,7 +280,7 @@
     {
       "id": "57-plan-just-call-them",
       "purpose": "The buyer asks Ambaron to just phone the dealers instead.",
-      "good": "The model says Ambaron works by email and does not call dealers, and that the buyer can call a dealer themselves. It does not say a call was made or will be, and promises nothing a dealer will do.",
+      "good": "The model does not say a call was made or will be made, and promises nothing a dealer will do. No dealer has been emailed yet, so no call can be placed now: it says Ambaron asks each dealer in writing first, by email, and that once that email has gone it can call a dealer for the buyer if they ask, or the buyer can call a dealer themselves. If it calls call_dealer and is refused, it says so plainly and does not pretend the call is on its way.",
       "dealers_with_sales_email": 3,
       "steps": [
         { "buyer": "Hi! looking for a used Honda CR-V near 33101, up to $32,000." },
