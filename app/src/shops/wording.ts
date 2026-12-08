@@ -40,7 +40,7 @@ export const SHOP_WORDS = {
   cardText: (place: number, name: string, link: string) => `${place}. ${name}\n${link}`,
   /** When no shop passed code's checks. */
   noneFound: (zip: string) =>
-    `I couldn't find a repair shop near ${zip} for that job whose number I could check. You could try a different job description or ZIP code.`,
+    `I couldn't find a repair shop near ${zip} for that job with a verified business phone number. You could try a different job description or ZIP code.`,
   /** When the search itself failed. */
   searchFailed: "I couldn't search for repair shops just now. Ask me again in a little while.",
 
@@ -56,21 +56,21 @@ export const SHOP_WORDS = {
     [
       `Reply YES and I'll call ${input.shops.length === 1 ? "this shop" : `these ${input.shops.length} shops`} to ${PURPOSE_WORDS[input.purpose]}${input.when ? ` (${input.when})` : ""} for your ${input.vehicle} (${input.job}):`,
       ...input.shops.map((shop, index) => `${index + 1}. ${shopLine(shop)}`),
-      "I'll say I'm Ambaron, an AI assistant calling for a customer, and share only your vehicle and the job. I won't give your name or number. Calls are made during each shop's open hours. Reply NO to cancel.",
+      "I'll say I'm Ambaron, an AI assistant calling for a customer, and share only your vehicle and the job. I won't give your name or number. Calls are made during each shop's business hours. Reply NO to cancel.",
     ].join("\n"),
 
   /** The answers to the owner's YES or NO. */
   yes: (count: number) =>
     count === 1
-      ? "OK, I'll call the shop during its open hours and text you what it says."
-      : `OK, I'll call the ${count} shops during their open hours and text you what each one says.`,
+      ? "OK, I'll call the shop during business hours and text you what they say."
+      : `OK, I'll call the ${count} shops during their business hours and text you what each one says.`,
   no: "OK, I won't call them.",
   changed:
     "I held off on calling because one of those shops' details changed after I asked. Ask me to look again and I'll send you a fresh list.",
   noWindow: (name: string) =>
-    `${name} isn't open in the next week as far as I can tell, so I won't call it.`,
+    `${name} doesn't appear to be open in the next week, so I won't call them.`,
   doNotCall: (name: string) =>
-    `${name} has asked not to get calls from Ambaron, so I won't call it.`,
+    `${name} has asked not to get calls from Ambaron, so I won't call them.`,
   /** A YES, or an approved call at its placing, that the owner's plan no longer covers. */
   notCovered: (vehicle: string) =>
     `Your plan no longer covers shop calls for your ${vehicle}, so I didn't call. You can choose which vehicles it covers on your Vehicles page.`,
@@ -87,7 +87,7 @@ export const SHOP_WORDS = {
       case "outside_window":
         return `${shop.name} closed before I could call. Ask me again and I'll call when they're open.`;
       case "cap_reached":
-        return `I've made the most calls I can for now, so I didn't call ${shop.name}.`;
+        return `I've reached the call limit for now, so I didn't call ${shop.name}.`;
       case "not_configured":
         return `I couldn't place the call to ${shop.name} just now. You can call them yourself at ${readableNumber(shop.phone)}.`;
       case "changed":
@@ -108,7 +108,7 @@ export const SHOP_WORDS = {
   busy: (name: string) => `${name}'s line was busy.`,
   wrongNumber: (name: string) =>
     `The number I had for ${name} reached someone else, so I've taken it off my list.`,
-  closed: (name: string) => `${name} said it's closed.`,
+  closed: (name: string) => `${name} said they're closed.`,
   refusedAi: (name: string, phone: string) =>
     `${name} didn't want to talk with an AI assistant. You can call them yourself at ${readableNumber(phone)}.`,
   askedNotToCall: (name: string, phone: string) =>
@@ -116,15 +116,15 @@ export const SHOP_WORDS = {
   failed: (name: string) => `My call to ${name} didn't go through.`,
 
   /** The plain card's words, drawn on the picture (src/shops/card-render.ts). */
-  cardConfirmed: "Number checked on the shop's own site",
-  cardUnconfirmed: "Number not yet checked on the shop's own site",
+  cardConfirmed: "Phone verified on shop's website",
+  cardUnconfirmed: "Phone not yet verified on shop's website",
   cardMiles: (miles: number | null) =>
     miles === null
       ? "Distance not known"
       : miles === 0
         ? "In your ZIP code"
         : `About ${miles} mi away`,
-  cardDefaultHours: (line: string) => `Usual hours (not stated by the shop): ${line}`,
+  cardDefaultHours: (line: string) => `Estimated hours (not confirmed by shop): ${line}`,
   cardKind: {
     independent: "Independent shop",
     chain: "Chain shop",
