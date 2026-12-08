@@ -11,7 +11,7 @@ import type { RuleLines } from "../rules.js";
 
 export const SHOP_RULE_LINES: RuleLines = {
   buyer: [
-    "- When the owner wants a repair shop for one of their saved vehicles, call find_shops with that vehicle and the job in their own words; code finds the shops, checks each one and texts them. To have shops called for a price or a booking, call ask_to_call_shops with the shops' ids, from find_shops or, for cards sent in an earlier text, from \"last_shop_search\" in the note, matched by the place the owner names: code texts the owner the question, and no shop is called until they answer YES. Never type a shop's name, number, hours, price or opening yourself, never say a call was made or a price given until code has said so, and never ask the owner to confirm a call in your own words.",
+    "- When the owner wants a repair shop for one of their saved vehicles, call find_shops with that vehicle and the job in their own words; code finds the shops, checks each one, and texts them. To have shops called for a price or a booking, call ask_to_call_shops with the shops' ids, from find_shops or, for cards sent in an earlier text, from \"last_shop_search\" in the note, matched by the place the owner names: code texts the owner the question, and no shop is called until they answer YES. Never type a shop's name, number, hours, price, or opening yourself, never say a call was made or a price given until code has said so, and never ask the owner to confirm a call in your own words.",
   ],
   alert: [],
 };

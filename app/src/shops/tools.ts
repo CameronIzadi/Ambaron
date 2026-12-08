@@ -153,7 +153,7 @@ export function shopTools(kit: ToolKit): ToolDef<any>[] {
   const findShops: ToolDef<FindArgs> = {
     name: "find_shops",
     description:
-      "Look for car repair shops near the owner for one of their saved vehicles and a job, and text them the shops as cards, each with its link. Code builds the search, checks every shop's number, keeps the nearest few and sends the text itself, ending with a question about calling them. Use it only when the owner asks for a shop or a mechanic for a repair or service. After it, say nothing more: the text is sent.",
+      "Look for car repair shops near the owner for one of their saved vehicles and a job, and text them the shops as cards, each with its link. Code builds the search, checks every shop's number, keeps the nearest few, and sends the text itself, ending with a question about calling them. Use it only when the owner asks for a shop or a mechanic for a repair or service. After it, say nothing more: the text is sent.",
     args: z.strictObject({
       car_id: z.uuid().describe("The saved vehicle, from list_cars."),
       job: z
@@ -263,7 +263,7 @@ export function shopTools(kit: ToolKit): ToolDef<any>[] {
   const askToCall: ToolDef<AskArgs> = {
     name: "ask_to_call_shops",
     description:
-      "Ask the owner to approve calls to shops from the last cards they were sent, for a price or to book a time. Code texts one fixed question naming each shop and its number, what the call is for and what will be shared; only the owner's reply YES to it lets any call be made. Use it only when the owner says which shops to call. After it, say nothing more: the question is sent.",
+      "Ask the owner to approve calls to shops from the last cards they were sent, for a price or to book a time. Code texts one fixed question naming each shop and its number, what the call is for, and what will be shared; only the owner's reply YES to it lets any call be made. Use it only when the owner says which shops to call. After it, say nothing more: the question is sent.",
     args: z.strictObject({
       shop_ids: z
         .array(z.uuid())

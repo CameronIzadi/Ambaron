@@ -15,7 +15,7 @@ export const CAR_RULE_LINES: RuleLines = {
     // Step 4: owner alerts (docs/owner-alerts.md, "The tool"). Code refuses a date the owner's
     // own messages do not give (src/owner-alerts/tools.ts); the line says so and says what never
     // to claim about a renewal.
-    "- When the buyer gives the date one of their vehicles is due for registration or insurance renewal, or asks to remove one, call set_renewal with the date as they gave it: never work a date out from words such as next month, and code refuses one they did not write. Never say what a renewal costs, what is owed or what the state requires.",
+    "- When the buyer gives the date one of their vehicles is due for registration or insurance renewal, or asks to remove one, call set_renewal with the date as they gave it: never work a date out from words such as next month, and code refuses one they did not write. Never say what a renewal costs, what is owed, or what the state requires.",
     // End of step 4: owner alerts.
   ],
   alert: [],

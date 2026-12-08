@@ -191,7 +191,7 @@ export function ownerAgentTools(kit: ToolKit): ToolDef<any>[] {
   const checkEstimate: ToolDef<NoArgs> = {
     name: "check_estimate",
     description:
-      "Text the owner the link to Ambaron's free check, where they upload a photo of a repair estimate or a dealer quote and code checks the math, the tax and the fees. Use it when the owner wants an estimate or a quote checked, or sends one as a picture. Code writes and sends the text. After it, say nothing more.",
+      "Text the owner the link to Ambaron's free check, where they upload a photo of a repair estimate or a dealer quote and code checks the math, tax, and fees. Use it when the owner wants an estimate or a quote checked, or sends one as a picture. Code writes and sends the text. After it, say nothing more.",
     args: z.strictObject({}),
     trust: ["customer"],
     label: "cars",
@@ -218,7 +218,7 @@ export function ownerAgentTools(kit: ToolKit): ToolDef<any>[] {
   const showShopQuotes: ToolDef<NoArgs> = {
     name: "show_shop_quotes",
     description:
-      "Text the owner what the shops Ambaron called for their last shop search have said so far: each price quoted and each booking, in code's words, and how many calls are still under way. Use it when the owner asks what the shops said or how the calls are going. After it, say nothing more.",
+      "Text the owner what the shops Ambaron called for their last shop search have said so far: each price quoted and each booking, in code's words, and how many calls are still in progress. Use it when the owner asks what the shops said or how the calls are going. After it, say nothing more.",
     args: z.strictObject({}),
     trust: ["customer"],
     label: "cars",
@@ -305,7 +305,7 @@ export function ownerAgentTools(kit: ToolKit): ToolDef<any>[] {
   const noteEstimate: ToolDef<EstimateArgs> = {
     name: "note_estimate",
     description:
-      "Note the price the owner says they were quoted elsewhere for the job of their last shop search, so that a cheaper shop Ambaron books for them counts as a saving. Use it only when the owner says what another shop or a dealer quoted them for that job. Pass the amount exactly as they wrote it. Code checks it against their own words and texts the owner what it noted. After it, say nothing more.",
+      "Note the price the owner says they were quoted elsewhere for the job of their last shop search, so that a cheaper shop Ambaron books for them counts toward their savings. Use it only when the owner says what another shop or a dealer quoted them for that job. Pass the amount exactly as they wrote it. Code checks it against their own words and texts the owner what it noted. After it, say nothing more.",
     args: z.strictObject({
       amount: z.string().max(20).describe("The amount as the owner wrote it, e.g. $480 or 1,250."),
     }),
@@ -364,7 +364,7 @@ export function ownerAgentTools(kit: ToolKit): ToolDef<any>[] {
   const carRecalls: ToolDef<CarArgs> = {
     name: "car_recalls",
     description:
-      "Text the owner what NHTSA, the federal safety agency, lists as safety recalls for one saved vehicle's model year, make and model, in code's words, with NHTSA's VIN lookup. It never says whether their own vehicle has a recall open. Use it when the owner asks about recalls on one of their vehicles. After it, say nothing more.",
+      "Text the owner what NHTSA, the federal safety agency, lists as safety recalls for one saved vehicle's model year, make, and model, in code's words, with NHTSA's VIN lookup. It never says whether their own vehicle has a recall open. Use it when the owner asks about recalls on one of their vehicles. After it, say nothing more.",
     args: z.strictObject({
       car_id: z.uuid().describe("The saved vehicle, from list_cars."),
     }),
@@ -649,7 +649,7 @@ export function ownerAgentTools(kit: ToolKit): ToolDef<any>[] {
   const savingsTally: ToolDef<NoArgs> = {
     name: "savings_tally",
     description:
-      "Text the owner what Ambaron has saved them this calendar year, in code's words: each saving code counted from a price they told Ambaron and a cheaper shop quote they booked through Ambaron. Use it when the owner asks how much Ambaron has saved them. After it, say nothing more.",
+      "Text the owner what Ambaron has saved them this calendar year, in code's words: each savings amount code worked out based on a price they told Ambaron and a cheaper shop quote they booked through Ambaron. Use it when the owner asks how much Ambaron has saved them. After it, say nothing more.",
     args: z.strictObject({}),
     trust: ["customer"],
     label: "cars",
