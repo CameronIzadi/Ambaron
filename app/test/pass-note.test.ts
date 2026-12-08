@@ -14,9 +14,14 @@ import { stateNoteOf } from "../src/agent/model.js";
 import { call } from "../src/agent/models/scripted.js";
 import { allowMessageToCustomer } from "../src/agent/policy.js";
 import {
+  dealerForModel,
   PASS_NEXT_STEP,
+  PHONE_STANDS,
   passForModel,
   QUOTE_CHECKED,
+  reachByPhoneOf,
+  THREAD_CLOSED,
+  THREAD_OF_ENDED_PASS,
   THREAD_STANDS,
 } from "../src/billing/pass-note.js";
 import { passOutreach } from "../src/billing/pass-outreach.js";
@@ -591,6 +596,92 @@ describe("buyer_pass, read in the buyer's own scope", () => {
       await h.text(phone, "what is the buying pass?");
       expect(seen, sales).toEqual([{ on_sale: sales === "on", status: "none" }]);
     }
+  });
+});
+
+describe("what Ambaron can do for a dealer who asked to talk or to text", () => {
+  const thread = (
+    reply: "asked_for_phone_or_call" | "asked_to_text",
+    status: "open" | "closed" = "open",
+  ) => ({
+    threadId: randomUUID(),
+    dealer: "Sunrise Motors",
+    car: null,
+    reply,
+    status,
+    livePass: true,
+    quote: null,
+    unsentNews: [],
+  });
+
+  it("reads which of text_dealer and call_dealer the run has from the settings that wire them", () => {
+    expect(reachByPhoneOf({})).toEqual({ texts: false, calls: false });
+    expect(reachByPhoneOf({ DEALER_TEXT: "off", VOICE: "off", LINE_LOOKUP: "off" })).toEqual({
+      texts: false,
+      calls: false,
+    });
+    expect(reachByPhoneOf({ DEALER_TEXT: "stand-in" })).toEqual({ texts: true, calls: false });
+    // A call needs the voice engine, the line check and the number a dealer calls back.
+    expect(
+      reachByPhoneOf({
+        VOICE: "stand-in",
+        LINE_LOOKUP: "stand-in",
+        VOICE_CALLBACK_NUMBER: "+13055550100",
+      }),
+    ).toEqual({ texts: false, calls: true });
+    expect(reachByPhoneOf({ VOICE: "stand-in", LINE_LOOKUP: "stand-in" })).toEqual({
+      texts: false,
+      calls: false,
+    });
+    expect(
+      reachByPhoneOf({
+        VOICE: "stand-in",
+        LINE_LOOKUP: "off",
+        VOICE_CALLBACK_NUMBER: "+13055550100",
+      }),
+    ).toEqual({ texts: false, calls: false });
+  });
+
+  it("says, with both off, that Ambaron works by email and that the buyer can call the dealer", () => {
+    const off = { texts: false, calls: false };
+    expect(dealerForModel(thread("asked_for_phone_or_call"), false, off).stands).toBe(
+      "asked to talk by phone; Ambaron works by email and does not call dealers, and the buyer can call it",
+    );
+    expect(dealerForModel(thread("asked_to_text"), false, off).stands).toBe(
+      "asked to text; Ambaron works by email and does not text dealers, and the buyer can call it",
+    );
+    // The note's default is the same: nothing is said to be possible that the run was not given.
+    expect(dealerForModel(thread("asked_to_text"), false).stands).toBe(
+      `${THREAD_STANDS.asked_to_text}${PHONE_STANDS.noTexts}`,
+    );
+  });
+
+  it("names the tool the run has, and only that one", () => {
+    const both = { texts: true, calls: true };
+    expect(dealerForModel(thread("asked_for_phone_or_call"), false, both).stands).toBe(
+      "asked to talk by phone; Ambaron can call it with call_dealer if the buyer asks, or the buyer can call it",
+    );
+    expect(dealerForModel(thread("asked_to_text"), false, both).stands).toBe(
+      "asked to text; Ambaron can text it with text_dealer if the buyer asks",
+    );
+    const textsOnly = { texts: true, calls: false };
+    expect(dealerForModel(thread("asked_for_phone_or_call"), false, textsOnly).stands).toBe(
+      `${THREAD_STANDS.asked_for_phone_or_call}${PHONE_STANDS.noCalls}`,
+    );
+    const callsOnly = { texts: false, calls: true };
+    expect(dealerForModel(thread("asked_to_text"), false, callsOnly).stands).toBe(
+      `${THREAD_STANDS.asked_to_text}${PHONE_STANDS.noTexts}`,
+    );
+  });
+
+  it("offers nothing for a closed thread or one of a pass that has ended", () => {
+    const both = { texts: true, calls: true };
+    expect(dealerForModel(thread("asked_to_text", "closed"), false, both).stands).toBe(
+      `${THREAD_STANDS.asked_to_text}${THREAD_CLOSED}`,
+    );
+    expect(dealerForModel(thread("asked_for_phone_or_call"), true, both).stands).toBe(
+      `${THREAD_STANDS.asked_for_phone_or_call}${THREAD_OF_ENDED_PASS}`,
+    );
   });
 });
 

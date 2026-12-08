@@ -13,6 +13,7 @@
 
 import { and, asc, countDistinct, desc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import type { DealerAskKind } from "../actions/payloads.js";
+import type { Config } from "../config.js";
 import { cleanLabel } from "../core/clean.js";
 import type { Tx } from "../db/client.js";
 import {
@@ -114,8 +115,8 @@ export const THREAD_STANDS: Record<DealerReply | "none", string> = {
   no_reply: "did not answer",
   full_quote: "sent a full written out-the-door quote",
   partial_price: "answered with a price that is not a full itemised out-the-door quote",
-  asked_for_phone_or_call: "asked to talk by phone; Ambaron works by email",
-  asked_to_text: "asked to text; Ambaron works by email",
+  asked_for_phone_or_call: "asked to talk by phone",
+  asked_to_text: "asked to text",
   visit_required: "says it gives a price only in person",
   car_gone: "says the car has sold",
   wrong_car: "answered about a different car",
@@ -124,6 +125,54 @@ export const THREAD_STANDS: Record<DealerReply | "none", string> = {
   needs_free_text: "asked or said something no fixed reply answers; nothing was sent back",
   asked_about_ambaron: "asked who Ambaron is; no price yet",
 };
+
+/**
+ * Whether Ambaron can reach a dealer by text (text_dealer) and by a call (call_dealer) on this
+ * server: what an open thread whose dealer asked to text or to talk adds to where it stands, so the
+ * note is true whichever is on (docs/reaching.md, "What the model is told").
+ */
+export interface ReachByPhone {
+  texts: boolean;
+  calls: boolean;
+}
+
+/** The settings the note reads ReachByPhone from: the ones src/app.ts wires the two tools on. */
+export type ReachSettings = Partial<
+  Pick<Config, "DEALER_TEXT" | "VOICE" | "LINE_LOOKUP" | "VOICE_CALLBACK_NUMBER">
+>;
+
+/**
+ * ReachByPhone from the settings, as src/app.ts wires the tools: texts with DEALER_TEXT on; calls
+ * with VOICE and LINE_LOOKUP on and a VOICE_CALLBACK_NUMBER. A setting not given is off.
+ */
+export function reachByPhoneOf(settings: ReachSettings): ReachByPhone {
+  return {
+    texts: (settings.DEALER_TEXT ?? "off") !== "off",
+    calls:
+      (settings.VOICE ?? "off") !== "off" &&
+      (settings.LINE_LOOKUP ?? "off") !== "off" &&
+      settings.VOICE_CALLBACK_NUMBER !== undefined,
+  };
+}
+
+/** Added to where an open thread stands when its dealer asked to talk or to text: what can be done. */
+export const PHONE_STANDS = {
+  calls: "; Ambaron can call it with call_dealer if the buyer asks, or the buyer can call it",
+  noCalls: "; Ambaron works by email and does not call dealers, and the buyer can call it",
+  texts: "; Ambaron can text it with text_dealer if the buyer asks",
+  noTexts: "; Ambaron works by email and does not text dealers, and the buyer can call it",
+} as const;
+
+/** What an open thread of the live pass adds to where it stands, by its reply class. */
+function phoneStands(reply: DealerReply | null, reach: ReachByPhone): string {
+  if (reply === "asked_for_phone_or_call") {
+    return reach.calls ? PHONE_STANDS.calls : PHONE_STANDS.noCalls;
+  }
+  if (reply === "asked_to_text") {
+    return reach.texts ? PHONE_STANDS.texts : PHONE_STANDS.noTexts;
+  }
+  return "";
+}
 
 /** Added to where a thread stands: it is closed, or of a pass that has ended. */
 export const THREAD_CLOSED = ", and the thread is closed";
@@ -247,13 +296,19 @@ export interface PassForModel {
  * One thread as the note gives it. `ended` says the pass the thread is of has ended: every thread
  * of a note whose pass is not live, and a thread of an earlier pass beside a live one.
  */
-export function dealerForModel(thread: PassThreadForNote, ended: boolean): DealerForModel {
+export function dealerForModel(
+  thread: PassThreadForNote,
+  ended: boolean,
+  reach: ReachByPhone = { texts: false, calls: false },
+): DealerForModel {
   const named = cleanLabel(thread.dealer, 80);
   // threadNames' own word when no row names the dealer, which starts a sentence of news there.
   const dealer = named === "" || named === "The dealer" ? NO_DEALER_NAME : named;
   const car = thread.car === null ? "" : cleanLabel(thread.car, 120);
+  const open = thread.status !== "closed" && !ended;
   const stands = [
     THREAD_STANDS[thread.reply ?? "none"],
+    open ? phoneStands(thread.reply, reach) : "",
     thread.status === "closed" ? THREAD_CLOSED : "",
     ended ? THREAD_OF_ENDED_PASS : "",
   ].join("");
@@ -289,6 +344,7 @@ async function dealersForModel(
   tx: Tx,
   customerId: string,
   passLive: boolean,
+  reach: ReachByPhone,
 ): Promise<DealerForModel[]> {
   const threads = await passThreadsForNote(tx, customerId);
   if (threads.length === 0) {
@@ -314,7 +370,7 @@ async function dealersForModel(
   const out: DealerForModel[] = [];
   for (const thread of shown) {
     const ended = !(passLive && thread.livePass);
-    const dealer = dealerForModel(thread, ended);
+    const dealer = dealerForModel(thread, ended, reach);
     const asks =
       ended || thread.status === "closed" ? [] : await canAskOf(tx, customerId, thread.threadId);
     out.push(asks.length > 0 ? { ...dealer, can_ask: asks } : dealer);
@@ -400,7 +456,8 @@ export async function passForModel(
   input: {
     customerId: string;
     onSale: boolean;
-    settings: PassNoteSettings;
+    /** The pass's settings, and the ones the tools that reach a dealer by phone are wired on. */
+    settings: PassNoteSettings & ReachSettings;
     timezone: string;
     /** The app's clock, which the question's time was written on and answerEndQuestion reads. */
     now: Date;
@@ -431,7 +488,7 @@ export async function passForModel(
     .orderBy(sql`${passes.status} = 'live' desc`, desc(passes.endedAt))
     .limit(1);
   const live = row?.status === "live" && row.endsAt !== null && !row.over;
-  const dealers = await dealersForModel(tx, input.customerId, live);
+  const dealers = await dealersForModel(tx, input.customerId, live, reachByPhoneOf(input.settings));
   // Given whenever code has a thread to tell of, and left out when it has none.
   const withDealers = dealers.length > 0 ? { dealers } : {};
   if (!row) {
