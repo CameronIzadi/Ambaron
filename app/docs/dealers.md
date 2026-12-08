@@ -2,9 +2,9 @@
 
 How Ambaron writes to dealers, and later to shippers, for a buyer who has a Buying Pass, how their replies come back, and Ambaron's own list of dealers with their no. The code is in `src/dealers/`. The provider is Amazon SES, with OpenEmail as the fallback behind the same adapter (Cameron's decision of 2026-11-29). **Nothing here has met a live service: no AWS account, identity, bucket or topic has been used, no email has been sent to anyone, and no delivery signed by SNS has been checked** ("What has met a live service" below). Written on 29 November 2026; rule 17 in `AGENTS.md` points here.
 
-## Email only
+## Email first
 
-The channel is email and nothing else (the decision of 2026-11-29). Dealers get no phone number from Ambaron and there are no calls. When a dealer asks to talk, Ambaron tells the buyer, who calls the dealer themself.
+First contact with a dealer is always an email (rule 16 below). The decision of 2026-11-29 made the channel email and nothing else; the restructure of 2026-12-06 replaced it. A dealer may now also be texted at a number it publishes (`docs/reaching.md`) or called (`docs/voice.md`), each only after the thread's first email has gone and only on the buyer's YES, and may type its quote on the Desk page (`docs/desk.md`). All three are off unless set, and with them off the channel is email and nothing else: when a dealer asks to talk, Ambaron tells the buyer, who calls the dealer themself. This contract is the email; `AGENTS.md`, rule 24, holds the rules of the other three.
 
 ## What is built, and what is not
 
@@ -18,7 +18,7 @@ Built in piece 10 as well: accepting a quote (`accept_quote`, `askKind` `accept`
 
 Not built: a dealer's run that reads a quote out of an attachment (an attachment's contents cannot be shown to a model yet); OpenEmail; the going-live stream's pages behind the invite and confirmation links. No tool opens a thread: only housekeeping's sending step does, for a row of a plan the buyer released by their tap (`openDealerThread`), and tests. The pass, its payment, its end and its refunds are built beside this channel (`docs/pass.md`).
 
-Not built, by Cameron's decision of 2026-11-29 (addendum 2): **web forms submitted by code**, **texting dealers**, and a private number for each buyer. In his words: "Email only for now. Maybe consider other expansions later if data shows dealer ignoring email or insisting on texting". The site reader finds a dealer's inquiry form and what it asks for as evidence for that decision, and never submits it. Nothing is installed or half-built for them (no browser, no text adapter for dealers); the channel's seams (the `DealerEmailAdapter`, `isSuppressed`, `reachOf`'s not-reachable answer with its form facts, the record in `pass_dealers`) are kept so either can be added later without changing what is built. The name a form would carry, "the buyer's first name, via Ambaron", is decided and recorded for the day forms are built, and nothing uses it now.
+Not built, and not to be: **web forms submitted by code** (Cameron, 2026-12-08: "no dealer web forms. We just email, or voice call, or text"), and a private number for each buyer. The site reader finds a dealer's inquiry form and what it asks for as evidence, and never submits it; no browser is installed for it. Texting and calling dealers, which the decision of 2026-11-29 had left out ("Email only for now. Maybe consider other expansions later if data shows dealer ignoring email or insisting on texting"), were built beside this channel in the restructure's step 3, off unless set (`docs/reaching.md`, `docs/voice.md`).
 
 ## Rules
 
