@@ -21,7 +21,7 @@ import { signUpText } from "./signups.js";
 
 /** What Ambaron is and what to tell it: the greeting the welcome opens with. */
 export const WELCOME_GREETING =
-  "Hi! I'm Ambaron, the AI advocate for car buyers. Tell me the car you want, your budget and your ZIP code, and I'll watch the listings and text you the matches.";
+  "Hi! I'm Ambaron, the AI advocate for car buyers. Tell me the car you want, your budget, and your ZIP code, and I'll watch the listings and text you the matches.";
 
 /**
  * The disclosures a recurring texting program's first message carries: that texts recur and

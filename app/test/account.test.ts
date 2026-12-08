@@ -631,7 +631,7 @@ describe("signing up (rules 13, 14, 16 and 18)", () => {
   it("carries the texting consent line on One step left, for every visitor, and on no other page", async () => {
     const h = harness(database);
     const line =
-      "By texting Ambaron you agree to get texts about your car search, your account and your plan. Message frequency varies. Message and data rates may apply. Reply STOP to stop alerts, HELP for help. " +
+      "By texting Ambaron you agree to get texts about your car search, your account, and your plan. Message frequency varies. Message and data rates may apply. Reply STOP to stop alerts, HELP for help. " +
       '<a class="kt-link" href="/terms">Terms</a> and <a class="kt-link" href="/privacy">Privacy</a>.';
     // With no texting line, and with one, on a laptop and on a phone.
     const standIn = await (

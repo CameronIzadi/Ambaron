@@ -147,7 +147,7 @@ export const CHECKING_LINE =
  * with one or more, running, paused or still on its way.
  */
 export const NO_SEARCHES_LINE =
-  "No searches yet. Text Ambaron the car you want, your budget and your ZIP code.";
+  "No searches yet. Text Ambaron the car you want, your budget, and your ZIP code.";
 export const CHANGE_SEARCH_LINE = "To change or stop a search, text Ambaron.";
 /**
  * The same two lines for a buyer Ambaron does not text, whose searches are kept on the search page
@@ -156,7 +156,7 @@ export const CHANGE_SEARCH_LINE = "To change or stop a search, text Ambaron.";
 export const NO_SEARCHES_WEB_LINE = "No searches yet. Save the car you want on your searches page.";
 /** The words of NO_SEARCHES_WEB_LINE that are the link to the search page, in place of SEARCHES_LINK. */
 export const NO_SEARCHES_WEB_LINK_WORDS = "searches page";
-export const CHANGE_SEARCH_WEB_LINE = "To change, pause or stop a search, open your searches.";
+export const CHANGE_SEARCH_WEB_LINE = "To change, pause, or stop a search, open your searches.";
 export const SEARCHES_LINK = "Your searches";
 
 /** The plan's dates and the controls' sentences, each with its date or in its words without one. */

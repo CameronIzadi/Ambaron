@@ -59,7 +59,7 @@ The makes offered on the page are the three kinds' lists together: Jeep and Ram 
 
 ## The page
 
-`/account/vehicles`, the account's fourth view, between Plan and Account. The household's cars, each with Remove; Add by VIN (looked up, then "Is this your car?" under the view, kept only on Add this car); Add by year, make and model (the year and the make, the decoder's makes offered as suggestions, then the model from the decoder's list with "My model is not listed", or typed). Every form carries the session's token; a refused one goes back to the Vehicles view. At the limit the view says so and hides the two ways to add, and points to the plans only while the owner plan is on sale (`OWNER_SALES` on, with payments) and one of its sizes holds more cars than the buyer's limit. It shows nothing of a search or a listing.
+`/account/vehicles`, the account's fourth view, between Plan and Account. The household's cars, each with Remove; Add by VIN (looked up, then "Is this your car?" under the view, kept only on Add this car); Add by year, make, and model (the year and the make, the decoder's makes offered as suggestions, then the model from the decoder's list with "My model is not listed", or typed). Every form carries the session's token; a refused one goes back to the Vehicles view. At the limit the view says so and hides the two ways to add, and points to the plans only while the owner plan is on sale (`OWNER_SALES` on, with payments) and one of its sizes holds more cars than the buyer's limit. It shows nothing of a search or a listing.
 
 ## The tools
 

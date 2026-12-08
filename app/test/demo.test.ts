@@ -144,7 +144,7 @@ describe("the demo's journey", () => {
   it("7: makes the checkout from the account page, texts no link, moves to the paid plan on the payment, and checks twice the next day", () => {
     expect(fromAmbaron(part(7))).toEqual([nowPaidText("owner_small")]);
     expect(fromAmbaron(part(7))).toEqual([
-      "Welcome to Plus. Text me anytime about your vehicles, a quote, a repair or your car search.",
+      "Welcome to Plus. Text me anytime about your vehicles, a quote, a repair, or your car search.",
     ]);
     expect(part(7)?.texts.filter((text) => text.who === "buyer")).toEqual([]);
     expect(part(7)?.notes).toContain(

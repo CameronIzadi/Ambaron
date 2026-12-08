@@ -384,7 +384,7 @@ describe("the line under the plan card", () => {
     const html = await accountHtml(h, await signIn(h, phone));
     expect(underLines(html)).toEqual([CHANGE_SEARCH_WEB_LINE]);
     expect(html).toContain(
-      '<p class="kt-account__under">To change, pause or stop a search, open your searches.</p>',
+      '<p class="kt-account__under">To change, pause, or stop a search, open your searches.</p>',
     );
     expect(searchPageLinks(html)).toEqual([SEARCHES_LINK]);
   });

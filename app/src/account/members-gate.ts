@@ -18,7 +18,7 @@ import { actions } from "../db/schema.js";
 
 /** The line, with the website's address put in by code. Fixed wording, for the owner to approve. */
 export function membersOnlyText(baseUrl: string): string {
-  return `Texting with Ambaron is for members. Your account, your searches and your vehicles are on the website: ${baseUrl.replace(/\/+$/, "")}/account`;
+  return `Texting with Ambaron is for members. Your account, your searches, and your vehicles are on the website: ${baseUrl.replace(/\/+$/, "")}/account`;
 }
 
 /**
@@ -26,7 +26,7 @@ export function membersOnlyText(baseUrl: string): string {
  * because the texting provider refuses a link in a chat's first message (as HELP_TEXT_FIRST).
  */
 export const MEMBERS_ONLY_TEXT_FIRST =
-  "Texting with Ambaron is for members. Your account, your searches and your vehicles are on the Ambaron website.";
+  "Texting with Ambaron is for members. Your account, your searches, and your vehicles are on the Ambaron website.";
 
 /** How often the line may be sent to one customer: once in this long. */
 export const MEMBERS_LINE_EVERY_MS = 24 * 60 * 60_000;

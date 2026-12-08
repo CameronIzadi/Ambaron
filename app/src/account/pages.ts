@@ -336,7 +336,7 @@ export interface SignUpDone {
  * first text, and on no other page (docs/account.md, "The texting consent line"). Wording for the
  * owner to approve and for counsel.
  */
-export const CONSENT_LINE = `<p class="kt-signin__consent">By texting Ambaron you agree to get texts about your car search, your account and your plan. Message frequency varies. Message and data rates may apply. Reply STOP to stop alerts, HELP for help. <a class="kt-link" href="/terms">Terms</a> and <a class="kt-link" href="/privacy">Privacy</a>.</p>`;
+export const CONSENT_LINE = `<p class="kt-signin__consent">By texting Ambaron you agree to get texts about your car search, your account, and your plan. Message frequency varies. Message and data rates may apply. Reply STOP to stop alerts, HELP for help. <a class="kt-link" href="/terms">Terms</a> and <a class="kt-link" href="/privacy">Privacy</a>.</p>`;
 
 /** Under a typed sign-up's ways: its code lasts a day, and the browser stays signed out. */
 const CODE_LINE =
