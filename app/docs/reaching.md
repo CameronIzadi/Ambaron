@@ -18,7 +18,7 @@ A Buying Pass reaches a dealership by email first (`docs/dealers.md`). Ambaron m
 
 ## A dealer's texts
 
-- A delivery is read and verified as below, then stored as an event of kind `dealer_text` and handled by `DealerTextDesk.handle` under the buyer's lock with the event's claim renewed: the text is stored in its thread once (`dealer_texts`, by the event); a stop is recorded and nothing is answered; otherwise code answers with one fixed text (`dealerTextAnswer`, which asks for the price in writing on the Desk page or by email, or `DEALER_TEXT_HELP` for a whole-message `help` or `info`), at most `DEALER_TEXTS_PER_THREAD_PER_DAY` texts a thread in a day with `allowDealerTextAnswer`; and the buyer gets code's news (`dealerTextedNews`) once a thread a UTC day, unasked and counted as pass news, so it is held for STOP and quiet hours. A dealer's words are kept in the thread and never passed to the buyer or a model; no model run starts from a text.
+- A delivery is read and verified as below, then stored as an event of kind `dealer_text` and handled by `DealerTextDesk.handle` under the buyer's lock with the event's claim renewed: the text is stored in its thread once (`dealer_texts`, by the event); a stop is recorded and nothing is answered; otherwise code answers with one fixed text (`dealerTextAnswer`, which asks for the price in writing on the Desk page or by email, or `DEALER_TEXT_HELP` for a whole-message `help` or `info`), at most `DEALER_TEXTS_PER_THREAD_PER_DAY` texts a thread in a day with `allowDealerTextAnswer`; and the buyer gets code's news of the text once a thread a UTC day, through the news desk (`docs/dealers.md`, "News of a dealer's text or call"). A dealer's words are kept in the thread and never passed to the buyer or a model; no model run starts from a text.
 - **A stop holds for every buyer.** A whole-message stop word (`TEXT_STOP_WORDS`: Telnyx's opt-out keywords, any case, trimmed) or Telnyx's own `autoresponse_type` of STOP suppresses the dealer's number for texts (`phone_suppressions`, scope phone, channel text) and releases every live line to it, so the claim of any text still waiting for that number finds no line. Telnyx answers the STOP itself; we send nothing. A text Telnyx refuses with its STOP code is recorded as a stop too.
 
 ## Settings
@@ -44,7 +44,7 @@ A Buying Pass reaches a dealership by email first (`docs/dealers.md`). Ambaron m
 
 ## What the texts' sentences are
 
-`src/reaching/wording.ts`: `firstDealerText`, `dealerTextAnswer`, `DEALER_TEXT_HELP`, `textQuestion` (with `shownText`'s two placeholders), `TEXT_ANSWERS`, `dealerTextedNews`, and `CALL_ANSWERS`, the buyer's answers about a call (`docs/voice.md`). The tool's refusals are `FIRST_TEXT_REFUSED`, which the model reads and the buyer does not.
+`src/reaching/wording.ts`: `firstDealerText`, `dealerTextAnswer`, `DEALER_TEXT_HELP`, `textQuestion` (with `shownText`'s two placeholders), `TEXT_ANSWERS`, and `CALL_ANSWERS`, the buyer's answers about a call (`docs/voice.md`). The tool's refusals are `FIRST_TEXT_REFUSED`, which the model reads and the buyer does not.
 
 ## Known limits of the texts
 
@@ -60,7 +60,7 @@ A Buying Pass reaches a dealership by email first (`docs/dealers.md`). Ambaron m
 - A first text does not wait for the thread's first email to have gone: it may be the first contact in a thread the plan opened, while that email waits for send hours. A call (`docs/voice.md`) does wait for a sent email.
 - A dealer's STOP by text stops texts to that number only, for every buyer, and not email or calls to the dealership.
 - Code answers every dealer text (up to the cap) with the same request for a written price, rather than staying silent.
-- The buyer's news of a dealer's text is once a thread a day and does not quote the dealer.
+- The buyer's news of a dealer's text is once a thread a day and does not quote the dealer; its words and holds are in `docs/dealers.md`, "News of a dealer's text or call".
 
 ## The provider: Telnyx
 

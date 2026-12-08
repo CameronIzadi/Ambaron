@@ -29,7 +29,7 @@ A call is a row of `voice_calls`, which only the owner writes (the run role may 
 
 `call_dealer` (`src/reaching/tools.ts`; trust `customer`, not `acts`, ending the run) takes one thread id. `DealerCalls.offer` (`src/reaching/first-call.ts`) records nothing unless, under the buyer's lock and the dealer's with the run's claim renewed: the thread is the buyer's own open dealer thread of their pass; the pass allows outreach now; the dealer has not said no; no accepted quote locks the pass; Ambaron's first email in the thread has gone (`email.send`, sent); no other question waits for the buyer (a reach ask or a reply ask); the dealer publishes a sales number not on the do-not-call list (`callablePhone`); and the thread's car is stored. Then the engine records the call `awaiting_approval` (the lookup and the caps), and under the locks again code records its fixed question and the ask. The buyer's whole-message YES to that question, directly after it and within `REACH_APPROVAL_HOURS`, approves and places it (`reachAskGate`); a YES outside the business day is answered once (`CALL_ANSWERS.later`) and housekeeping places the call when the dealer opens.
 
-What the call says and asks is code's (`dealerCallWords`): the opening for "a car buyer", with no name; the car, its VIN and stock number; the buyer's ZIP and that they are ready to buy; that Ambaron emailed the sales team (and, with `DESK_LINK=on`, that the email has a link to type the price); that Ambaron cannot agree a price on the phone or give out the buyer's name or number; and two questions: is the car still for sale, and will they send the itemized out-the-door price in writing. The outcome reaches the buyer as code's news (`DEALER_CALL_NEWS`, chosen by `dealerCallNews` from the outcome alone), unasked and counted as pass news, so the outbox holds it for STOP and quiet hours. Nothing the dealer said reaches the buyer but which of those it was.
+What the call says and asks is code's (`dealerCallWords`): the opening for "a car buyer", with no name; the car, its VIN and stock number; the buyer's ZIP and that they are ready to buy; that Ambaron emailed the sales team (and, with `DESK_LINK=on`, that the email has a link to type the price); that Ambaron cannot agree a price on the phone or give out the buyer's name or number; and two questions: is the car still for sale, and will they send the itemized out-the-door price in writing. The outcome reaches the buyer as code's news through the news desk, once a call, in words written from the call's stored row (`docs/dealers.md`, "News of a dealer's text or call"). Nothing the dealer said reaches the buyer but which of those it was.
 
 ## Settings
 
@@ -37,7 +37,7 @@ What the call says and asks is code's (`dealerCallWords`): the opening for "a ca
 
 ## Every sentence a business or a buyer hears or reads
 
-All in `src/voice/wording.ts` (`callOpening`, `CALL_CLOSING`, `shopCallWords`, `dealerCallWords`, `callQuestion`, `DEALER_CALL_NEWS`) and `src/reaching/wording.ts` (`CALL_ANSWERS`), with the refusals the model is told in `FIRST_CALL_REFUSED`. Cameron has not read them.
+All in `src/voice/wording.ts` (`callOpening`, `CALL_CLOSING`, `shopCallWords`, `dealerCallWords`, `callQuestion`; the news of a call is `DEALER_CALL_NEWS` in `src/dealers/news-wording.ts`) and `src/reaching/wording.ts` (`CALL_ANSWERS`), with the refusals the model is told in `FIRST_CALL_REFUSED`. Cameron has not read them.
 
 ## The provider: Retell
 
