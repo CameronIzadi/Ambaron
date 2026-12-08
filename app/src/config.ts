@@ -1439,9 +1439,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
  * Throws a SettingsError, as loadConfig does.
  */
 function checkVehicleAlertSettings(config: Config): void {
-  if (config.VEHICLE_RECALL_LOOKUPS_PER_PASS > config.RECALLS_DAILY_MAX) {
+  if (
+    config.RECALLS_DAILY_MAX > 0 &&
+    config.VEHICLE_RECALL_LOOKUPS_PER_PASS > config.RECALLS_DAILY_MAX
+  ) {
     // A pass that asked for more than the day allows would leave the rest of the day's lookups,
-    // the red flags' among them, refused.
+    // the red flags' among them, refused. A day's cap of 0 asks NHTSA nothing at all, so a pass
+    // is refused at its first lookup and there is nothing to protect.
     throw new SettingsError("VEHICLE_RECALL_LOOKUPS_PER_PASS must not be above RECALLS_DAILY_MAX");
   }
   if (config.VEHICLE_VALUE_MIN_DOLLARS === 0 && config.VEHICLE_VALUE_MIN_PERCENT === 0) {

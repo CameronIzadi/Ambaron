@@ -73,19 +73,19 @@ Under each saved vehicle on `/account/vehicles` (`src/owner-alerts/pages.ts`, dr
 
 In `src/config.ts`, "Step 4: owner alerts", each checked at the end of `loadConfig`:
 
-| Setting                           | Default   | Range                                     |
-| --------------------------------- | --------- | ----------------------------------------- |
-| `VEHICLE_RECALLS_EVERY_DAYS`      | 7         | 1 to 90                                   |
-| `VEHICLE_RECALLS_FIRST`           | `summary` | `summary`, `baseline`                     |
-| `VEHICLE_RECALLS_TELL`            | `all`     | `all`, `warning`                          |
-| `VEHICLE_RECALL_LOOKUPS_PER_PASS` | 25        | 0 to 1,000, not above `RECALLS_DAILY_MAX` |
-| `VEHICLE_RENEWAL_DAYS`            | `30,7`    | one to five distinct whole days, 0 to 365 |
-| `VEHICLE_VALUE_EVERY_DAYS`        | 30        | 1 to 365                                  |
-| `VEHICLE_VALUE_MIN_DOLLARS`       | 500       | 0 to 100,000                              |
-| `VEHICLE_VALUE_MIN_PERCENT`       | 3         | 0 to 100; not both minimums 0             |
-| `VEHICLE_VALUE_RADIUS_MILES`      | 75        | 10 to 500                                 |
-| `VEHICLE_VALUE_LOOKUPS_PER_PASS`  | 20        | 0 to 1,000                                |
-| `VEHICLE_ALERT_MAIL_TO_MEMBERS`   | `off`     | `on`, `off`                               |
+| Setting                           | Default   | Range                                               |
+| --------------------------------- | --------- | --------------------------------------------------- |
+| `VEHICLE_RECALLS_EVERY_DAYS`      | 7         | 1 to 90                                             |
+| `VEHICLE_RECALLS_FIRST`           | `summary` | `summary`, `baseline`                               |
+| `VEHICLE_RECALLS_TELL`            | `all`     | `all`, `warning`                                    |
+| `VEHICLE_RECALL_LOOKUPS_PER_PASS` | 25        | 0 to 1,000, not above a `RECALLS_DAILY_MAX` above 0 |
+| `VEHICLE_RENEWAL_DAYS`            | `30,7`    | one to five distinct whole days, 0 to 365           |
+| `VEHICLE_VALUE_EVERY_DAYS`        | 30        | 1 to 365                                            |
+| `VEHICLE_VALUE_MIN_DOLLARS`       | 500       | 0 to 100,000                                        |
+| `VEHICLE_VALUE_MIN_PERCENT`       | 3         | 0 to 100; not both minimums 0                       |
+| `VEHICLE_VALUE_RADIUS_MILES`      | 75        | 10 to 500                                           |
+| `VEHICLE_VALUE_LOOKUPS_PER_PASS`  | 20        | 0 to 1,000                                          |
+| `VEHICLE_ALERT_MAIL_TO_MEMBERS`   | `off`     | `on`, `off`                                         |
 
 ## Where it runs
 

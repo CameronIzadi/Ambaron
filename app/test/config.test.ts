@@ -2764,6 +2764,8 @@ describe("the settings of the alerts about saved vehicles (docs/owner-alerts.md)
     ).toThrow(
       new SettingsError("VEHICLE_RECALL_LOOKUPS_PER_PASS must not be above RECALLS_DAILY_MAX"),
     );
+    // A day's cap of 0 asks NHTSA nothing, so any number a pass is let through.
+    expect(loadConfig(env({ RECALLS_DAILY_MAX: "0" })).VEHICLE_RECALL_LOOKUPS_PER_PASS).toBe(25);
     expect(() =>
       loadConfig(env({ VEHICLE_VALUE_MIN_DOLLARS: "0", VEHICLE_VALUE_MIN_PERCENT: "0" })),
     ).toThrow(
