@@ -4,11 +4,14 @@
 
 import { describe, expect, it } from "vitest";
 import {
+  DEALER_CALL_NEWS,
+  dealerCallSentence,
   NEWS_PER_TEXT,
   NEWS_TOPICS,
   type NewsFacts,
   newsText,
   newsTexts,
+  type StoredCall,
 } from "../src/dealers/news-wording.js";
 
 const BASE: NewsFacts = {
@@ -174,5 +177,97 @@ describe("the second wave's news", () => {
     expect(said).not.toContain("Coral Springs");
     expect(said).not.toContain("CR-V");
     expect(wave()).toBe("I'm now emailing the second group of dealers, as you approved.");
+  });
+});
+
+describe("the news of a dealer's text", () => {
+  it("says code asked for the price in writing only when its answer was sent", () => {
+    const texted = (replySent: boolean) => newsText({ ...BASE, kind: "dealer_texted", replySent });
+    expect(texted(true)).toBe(
+      "Coral Springs Honda texted back. I've asked them to send their itemized price in writing, and I'll tell you when it comes.",
+    );
+    expect(texted(false)).toBe(
+      "Coral Springs Honda texted back. I'll tell you when their itemized price comes in writing.",
+    );
+    expect(texted(false)).not.toContain("asked them");
+  });
+});
+
+describe("the news of a call to a dealer", () => {
+  const D = "Coral Springs Honda";
+  const ended = (outcome: StoredCall["outcome"]): StoredCall => ({
+    status: "ended",
+    outcome,
+    refusal: null,
+    approved: true,
+  });
+  const confirmed = (carAvailable: boolean | null, writtenQuoteAgreed: boolean | null) =>
+    ended({ kind: "confirmed", carAvailable, writtenQuoteAgreed });
+
+  it("says the car is still for sale only when the dealer said so", () => {
+    expect(dealerCallSentence(D, confirmed(true, true))).toBe(DEALER_CALL_NEWS.confirmedWriting(D));
+    expect(dealerCallSentence(D, confirmed(true, null))).toBe(
+      DEALER_CALL_NEWS.confirmedNoWriting(D),
+    );
+    expect(dealerCallSentence(D, confirmed(false, true))).toBe(DEALER_CALL_NEWS.sold(D));
+  });
+
+  it("says nothing about the car when the dealer said nothing of it", () => {
+    for (const writing of [true, false, null]) {
+      const said = dealerCallSentence(D, confirmed(null, writing)) ?? "";
+      expect(said).toContain("they answered");
+      expect(said).not.toContain("for sale");
+      expect(said).not.toContain("car");
+    }
+    expect(dealerCallSentence(D, confirmed(null, true))).toBe(
+      "I called Coral Springs Honda and they answered. They agreed to send their price in writing. I'll tell you when it comes.",
+    );
+    expect(dealerCallSentence(D, confirmed(null, null))).toBe(
+      "I called Coral Springs Honda and they answered, but they didn't agree to send a price in writing.",
+    );
+  });
+
+  it("tells a dealer that asked not to be called apart from one that refuses an AI", () => {
+    expect(dealerCallSentence(D, ended({ kind: "asked_not_to_call" }))).toBe(
+      "Coral Springs Honda asked not to be called again, so I won't call them.",
+    );
+    expect(dealerCallSentence(D, ended({ kind: "refused_ai" }))).toBe(DEALER_CALL_NEWS.refused(D));
+  });
+
+  it("says a call refused at its claim was not placed, and nothing of a call never approved", () => {
+    const refused: StoredCall = {
+      status: "refused",
+      outcome: null,
+      refusal: "do_not_call",
+      approved: true,
+    };
+    expect(dealerCallSentence(D, refused)).toBe(
+      "I couldn't place the call to Coral Springs Honda. Email to them goes on as before.",
+    );
+    // Refused when it was offered or at the YES, or withdrawn by a NO: the buyer was told already.
+    expect(dealerCallSentence(D, { ...refused, approved: false })).toBeUndefined();
+    expect(
+      dealerCallSentence(D, { status: "failed", outcome: null, refusal: null, approved: false }),
+    ).toBeUndefined();
+    // The provider refused it: never placed.
+    expect(
+      dealerCallSentence(D, {
+        status: "failed",
+        outcome: { kind: "failed" },
+        refusal: null,
+        approved: true,
+      }),
+    ).toBe(DEALER_CALL_NEWS.failed(D));
+  });
+
+  it("never says a call that was placed, or may have been, was not placed", () => {
+    const said = dealerCallSentence(D, ended({ kind: "failed" }));
+    expect(said).toBe(
+      "I couldn't get an answer from my call to Coral Springs Honda. Email to them goes on as before.",
+    );
+    expect(dealerCallSentence(D, ended({ kind: "wrong_number" }))).toBe(
+      DEALER_CALL_NEWS.wrongNumber(D),
+    );
+    expect(dealerCallSentence(D, ended({ kind: "voicemail" }))).toBe(DEALER_CALL_NEWS.unreached(D));
   });
 });

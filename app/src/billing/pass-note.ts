@@ -168,6 +168,10 @@ export function notYetTextedPhrase(kind: DealerNewsKind, topic: DealerNewsTopic 
       return "the second group of dealers is now being emailed";
     case "reply_question":
       return "a reply to the dealer, drafted in a model's words, which code will show the buyer word for word before it may go";
+    case "dealer_texted":
+      return "the dealer texted Ambaron's number; its words are kept in the thread and not passed on";
+    case "dealer_called":
+      return "a call to the dealer has ended, and what it came to has not been texted yet";
   }
 }
 

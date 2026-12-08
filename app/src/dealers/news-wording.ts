@@ -6,6 +6,10 @@
 // A second sentence that says Ambaron did something ("I work by email and told them so", "I've
 // asked once more") is said only when the matching reply to the dealer was recorded as sent: its
 // action's status, read when the text is written.
+//
+// News of a dealer's text and of a call to a dealer (docs/dealers.md, "News of a dealer's text or
+// call") is worded here too, so that the news desk writes it from stored rows and imports nothing
+// of src/reaching/ or src/voice/.
 
 import { cleanLabel } from "../core/clean.js";
 import type { DealerNewsKind, DealerNewsTopic } from "../db/schema/pass.js";
@@ -54,6 +58,28 @@ export interface NewsFacts {
    * askQuestionText (src/dealers/negotiation-wording.ts) from the stored email. Always sent alone.
    */
   question?: string | undefined;
+  /**
+   * For dealer_called: the call as stored (voice_calls), from which its sentence is chosen. For
+   * dealer_texted, replySent says whether code's answer to the dealer's text was recorded as sent.
+   */
+  call?: StoredCall | undefined;
+}
+
+/**
+ * What a call's sentence is chosen from: the stored row's status, its outcome as code read it from
+ * the provider's report (CallOutcome in src/voice/engine.ts; only the fields read here), and its
+ * refusal. The shape is written here so that the news desk imports nothing of src/voice/.
+ */
+export interface StoredCall {
+  status: string;
+  outcome: {
+    kind: string;
+    carAvailable?: boolean | null | undefined;
+    writtenQuoteAgreed?: boolean | null | undefined;
+  } | null;
+  refusal: string | null;
+  /** Whether the buyer's YES approved it (approved_at is set). */
+  approved: boolean;
 }
 
 /**
@@ -129,6 +155,96 @@ export const NEWS_SENTENCES = {
   secondWaveNoNumbers: "I'm now emailing the second group of dealers, as you approved.",
 } as const;
 
+/** The buyer's news when a dealer texts back. Their words are not passed on: the thread keeps them. */
+export const DEALER_TEXTED_NEWS = {
+  /** Code's answer to the dealer, which asks for the price in writing, was recorded as sent. */
+  answered: (dealer: string) =>
+    `${dealer} texted back. I've asked them to send their itemized price in writing, and I'll tell you when it comes.`,
+  /** No answer of code's went (the thread's cap for the day, or its send failed). */
+  notAnswered: (dealer: string) =>
+    `${dealer} texted back. I'll tell you when their itemized price comes in writing.`,
+} as const;
+
+/** The buyer's news of a call to a dealer, by what the call's stored row says. */
+export const DEALER_CALL_NEWS = {
+  confirmedWriting: (dealer: string) =>
+    `I called ${dealer}. They said the car is still for sale and they'll send their price in writing. I'll tell you when it comes.`,
+  confirmedNoWriting: (dealer: string) =>
+    `I called ${dealer}. They said the car is still for sale, but they didn't agree to send a price in writing.`,
+  /** They answered and said nothing of the car (carAvailable null). */
+  answeredWriting: (dealer: string) =>
+    `I called ${dealer} and they answered. They agreed to send their price in writing. I'll tell you when it comes.`,
+  answeredNoWriting: (dealer: string) =>
+    `I called ${dealer} and they answered, but they didn't agree to send a price in writing.`,
+  sold: (dealer: string) => `I called ${dealer}. They said the car is no longer for sale.`,
+  unreached: (dealer: string) =>
+    `I called ${dealer} but didn't reach anyone. Email to them goes on as before.`,
+  refused: (dealer: string) =>
+    `I called ${dealer}. They don't take calls from an AI assistant, so I won't call them again. Email to them goes on as before.`,
+  askedNotToCall: (dealer: string) =>
+    `${dealer} asked not to be called again, so I won't call them.`,
+  wrongNumber: (dealer: string) =>
+    `I called the number listed for ${dealer}, but it wasn't theirs, so I won't call it again. Email to them goes on as before.`,
+  /** The call was never placed: refused before it was dialled, or by the provider. */
+  failed: (dealer: string) =>
+    `I couldn't place the call to ${dealer}. Email to them goes on as before.`,
+  /** The call was placed, or may have been, and nothing could be read from it. */
+  noResult: (dealer: string) =>
+    `I couldn't get an answer from my call to ${dealer}. Email to them goes on as before.`,
+} as const;
+
+/**
+ * The sentence of a call's news, from its stored row alone, or undefined when it has none to tell:
+ * a call the buyer never approved, whose end they were already told of in the answer to their
+ * text (refused when it was offered or at their YES, or withdrawn by their NO or a lapsed ask). A
+ * call approved and then never placed (refused at its claim, or by the provider) is said not to
+ * have been placed; one that ended with no reading is said to have given no answer, never that it
+ * was not placed.
+ */
+export function dealerCallSentence(dealer: string, call: StoredCall): string | undefined {
+  if (!call.approved) {
+    return undefined;
+  }
+  if (call.status === "refused") {
+    return DEALER_CALL_NEWS.failed(dealer);
+  }
+  const outcome = call.outcome;
+  if (!outcome) {
+    return undefined;
+  }
+  switch (outcome.kind) {
+    case "confirmed":
+      if (outcome.carAvailable === false) {
+        return DEALER_CALL_NEWS.sold(dealer);
+      }
+      if (outcome.carAvailable === true) {
+        return outcome.writtenQuoteAgreed === true
+          ? DEALER_CALL_NEWS.confirmedWriting(dealer)
+          : DEALER_CALL_NEWS.confirmedNoWriting(dealer);
+      }
+      return outcome.writtenQuoteAgreed === true
+        ? DEALER_CALL_NEWS.answeredWriting(dealer)
+        : DEALER_CALL_NEWS.answeredNoWriting(dealer);
+    case "no_answer":
+    case "voicemail":
+    case "busy":
+    case "closed":
+      return DEALER_CALL_NEWS.unreached(dealer);
+    case "refused_ai":
+      return DEALER_CALL_NEWS.refused(dealer);
+    case "asked_not_to_call":
+      return DEALER_CALL_NEWS.askedNotToCall(dealer);
+    case "wrong_number":
+      return DEALER_CALL_NEWS.wrongNumber(dealer);
+    case "failed":
+      return call.status === "failed"
+        ? DEALER_CALL_NEWS.failed(dealer)
+        : DEALER_CALL_NEWS.noResult(dealer);
+    default:
+      return DEALER_CALL_NEWS.noResult(dealer);
+  }
+}
+
 /** What the car is called when its stored row has gone. */
 const THE_CAR = "car you asked about";
 /** What the dealer is called when no stored row names it. */
@@ -181,6 +297,12 @@ export function newsText(facts: NewsFacts): string {
         : NEWS_SENTENCES.secondWaveNoNumbers;
     case "reply_question":
       return facts.question ?? "";
+    case "dealer_texted":
+      return facts.replySent
+        ? DEALER_TEXTED_NEWS.answered(dealer)
+        : DEALER_TEXTED_NEWS.notAnswered(dealer);
+    case "dealer_called":
+      return (facts.call && dealerCallSentence(dealer, facts.call)) ?? "";
   }
 }
 
