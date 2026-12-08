@@ -35,7 +35,7 @@ export const DOCUMENT_WORDS = {
     totals: "Totals",
     finance: "Financing",
     parts: "Parts",
-    labour: "Labour",
+    labour: "Labor",
     taxes: "Taxes",
   },
   /** What a line is called when the page printed no label of its own beside it. */
@@ -45,7 +45,7 @@ export const DOCUMENT_WORDS = {
     addOn: "Add-on",
     government: "Tax or state fee",
     part: "Part",
-    labour: "Labour",
+    labour: "Labor",
     allowance: "Trade-in allowance",
     payoff: "Trade-in payoff",
     net: "Net trade-in",
@@ -61,7 +61,7 @@ export const DOCUMENT_WORDS = {
     financeCharge: "Finance charge",
     totalOfPayments: "Total of payments",
     partsSubtotal: "Parts subtotal",
-    labourSubtotal: "Labour subtotal",
+    labourSubtotal: "Labor subtotal",
   },
 } as const;
 

@@ -135,7 +135,7 @@ export const EXAMPLE_REPAIR: RepairReading = {
   ],
   fees: [{ ...money(2_450, "$24.50", "Shop supplies"), category: "shop_supplies" }],
   partsSubtotal: money(25_794, "$257.94", "Parts"),
-  labourSubtotal: money(36_975, "$369.75", "Labour"),
+  labourSubtotal: money(36_975, "$369.75", "Labor"),
   subtotal: money(65_219, "$652.19", "Subtotal"),
   taxes: [
     {

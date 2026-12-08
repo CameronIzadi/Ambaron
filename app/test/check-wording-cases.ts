@@ -38,7 +38,7 @@ export const WORDING_CASES: readonly (readonly [Finding, string, string])[] = [
       { part: "labour" },
     ),
     "Lines and subtotal differ",
-    "The labour lines add up to $225, and the labour subtotal printed is $250, $25 apart. Ask which figure is right before you agree to it.",
+    "The labor lines add up to $225, and the labor subtotal printed is $250, $25 apart. Ask which figure is right before you agree to it.",
   ],
   [
     f(
@@ -48,7 +48,7 @@ export const WORDING_CASES: readonly (readonly [Finding, string, string])[] = [
       { part: "whole" },
     ),
     "Lines and subtotal differ",
-    "The parts, labour, and fees add up to $450, and the subtotal printed is $460, $10 apart. Ask which figure is right before you agree to it.",
+    "The parts, labor, and fees add up to $450, and the subtotal printed is $460, $10 apart. Ask which figure is right before you agree to it.",
   ],
   [
     f("total_does_not_add_up", "check", {
@@ -153,7 +153,7 @@ export const WORDING_CASES: readonly (readonly [Finding, string, string])[] = [
       { line: "labour" },
     ),
     "Line does not multiply",
-    "A labour line shows 1.5 hours at $150 an hour, which comes to $225, and its total printed is $250. Ask which figure is right before you agree to it.",
+    "A labor line shows 1.5 hours at $150 an hour, which comes to $225, and its total printed is $250. Ask which figure is right before you agree to it.",
   ],
   [
     f(
@@ -423,8 +423,8 @@ export const WORDING_CASES: readonly (readonly [Finding, string, string])[] = [
       { taxCents: 2_813, rateBp: 625, baseCents: 45_000 },
       { state: "Texas", why: "separately_stated" },
     ),
-    "Labour taxed",
-    "A tax line on this bill, $28.13, comes to its printed rate of 6.25% on parts and labour together, $450, which suggests labour was taxed, and Texas does not tax repair labour shown on a line of its own. Ask how the tax was worked out.",
+    "Labor taxed",
+    "A tax line on this bill, $28.13, comes to its printed rate of 6.25% on parts and labor together, $450, which suggests labor was taxed, and Texas does not tax repair labor shown on a line of its own. Ask how the tax was worked out.",
   ],
   [
     f(
@@ -433,8 +433,8 @@ export const WORDING_CASES: readonly (readonly [Finding, string, string])[] = [
       { taxCents: 2_813, rateBp: 625, baseCents: 45_000 },
       { state: "Illinois", why: "service_not_taxed" },
     ),
-    "Labour taxed",
-    "A tax line on this bill, $28.13, comes to its printed rate of 6.25% on parts and labour together, $450, which suggests labour was taxed, and Illinois does not tax repair labour. Ask how the tax was worked out.",
+    "Labor taxed",
+    "A tax line on this bill, $28.13, comes to its printed rate of 6.25% on parts and labor together, $450, which suggests labor was taxed, and Illinois does not tax repair labor. Ask how the tax was worked out.",
   ],
   [
     f(
@@ -443,23 +443,23 @@ export const WORDING_CASES: readonly (readonly [Finding, string, string])[] = [
       { taxCents: 2_813, rateBp: 625, baseCents: 45_000 },
       { state: "California", why: "used_vehicle" },
     ),
-    "Labour taxed",
-    "A tax line on this bill, $28.13, comes to its printed rate of 6.25% on parts and labour together, $450, which suggests labour was taxed, and California does not tax repair labour on a used car. Ask how the tax was worked out.",
+    "Labor taxed",
+    "A tax line on this bill, $28.13, comes to its printed rate of 6.25% on parts and labor together, $450, which suggests labor was taxed, and California does not tax repair labor on a used car. Ask how the tax was worked out.",
   ],
   [
     f("whole_bill_taxed_as_expected", "note", {}, { state: "Florida", when: "parts_supplied" }),
     "Tax on the whole bill",
-    "The tax on this bill covers parts and labour together, which is how Florida taxes a repair when the shop supplies the parts.",
+    "The tax on this bill covers parts and labor together, which is how Florida taxes a repair when the shop supplies the parts.",
   ],
   [
     f("whole_bill_taxed_as_expected", "note", {}, { state: "New York", when: "always" }),
     "Tax on the whole bill",
-    "The tax on this bill covers parts and labour together, which is how New York taxes a repair.",
+    "The tax on this bill covers parts and labor together, which is how New York taxes a repair.",
   ],
   [
     f("labour_rate", "note", { rateCents: 15_000 }),
-    "Labour rate",
-    "The labour rate on this bill is $150 an hour.",
+    "Labor rate",
+    "The labor rate on this bill is $150 an hour.",
   ],
   [
     f("fields_unreadable", "note", { count: 1 }, { fields: "total" }),

@@ -93,7 +93,7 @@ export const FIELD_WORDS: Readonly<Record<string, string>> = {
   finance_charge: "the finance charge",
   total_of_payments: "the total of payments",
   parts: "the parts lines",
-  labour: "the labour lines",
+  labour: "the labor lines",
 };
 
 /** The add-on kinds the CFPB calls optional, as words: with an article, and bare. */
@@ -128,9 +128,9 @@ export const TITLES: Readonly<Record<FindingCode, string>> = {
   no_state_tax_finding: "Tax not checked",
   shop_fees_share: "Shop fees",
   florida_fee_statement_missing: "Florida's fee statement",
-  labour_taxed_where_exempt: "Labour taxed",
+  labour_taxed_where_exempt: "Labor taxed",
   whole_bill_taxed_as_expected: "Tax on the whole bill",
-  labour_rate: "Labour rate",
+  labour_rate: "Labor rate",
   fields_unreadable: "Not read",
 };
 
@@ -176,14 +176,14 @@ function sentenceOf(finding: Finding, share: boolean): string {
     case "lines_do_not_add_up": {
       const lead = {
         parts: "The parts lines add up to",
-        labour: "The labour lines add up to",
-        whole: "The parts, labour, and fees add up to",
+        labour: "The labor lines add up to",
+        whole: "The parts, labor, and fees add up to",
       }[maybe("part") ?? ""];
       const subtotal =
         maybe("part") === "parts"
           ? "the parts subtotal"
           : maybe("part") === "labour"
-            ? "the labour subtotal"
+            ? "the labor subtotal"
             : "the subtotal";
       return `${lead ?? "The lines above the subtotal come to"} ${money("linesCents")}, and ${subtotal} printed is ${money("printedCents")}, ${apart("differenceCents")} apart. ${ASK_WHICH}`;
     }
@@ -213,7 +213,7 @@ function sentenceOf(finding: Finding, share: boolean): string {
       const label = maybe("label");
       const labour = word("line") === "labour";
       const subject =
-        label === undefined ? (labour ? "A labour line" : "A parts line") : `The "${label}" line`;
+        label === undefined ? (labour ? "A labor line" : "A parts line") : `The "${label}" line`;
       const shows = labour
         ? `${quantity(figure("quantityMilli"))} hours at ${money("unitCents")} an hour`
         : `${quantity(figure("quantityMilli"))} at ${money("unitCents")} each`;
@@ -328,21 +328,21 @@ function sentenceOf(finding: Finding, share: boolean): string {
     case "labour_taxed_where_exempt": {
       const state = word("state");
       const rule = {
-        separately_stated: `${state} does not tax repair labour shown on a line of its own`,
-        service_not_taxed: `${state} does not tax repair labour`,
-        used_vehicle: `${state} does not tax repair labour on a used car`,
+        separately_stated: `${state} does not tax repair labor shown on a line of its own`,
+        service_not_taxed: `${state} does not tax repair labor`,
+        used_vehicle: `${state} does not tax repair labor on a used car`,
       }[word("why")];
       if (rule === undefined) {
         throw new WordingFault("labour_taxed_where_exempt has a reason with no words");
       }
-      return `A tax line on this bill, ${money("taxCents")}, comes to its printed rate of ${percent(figure("rateBp"))} on parts and labour together, ${money("baseCents")}, which suggests labour was taxed, and ${rule}. Ask how the tax was worked out.`;
+      return `A tax line on this bill, ${money("taxCents")}, comes to its printed rate of ${percent(figure("rateBp"))} on parts and labor together, ${money("baseCents")}, which suggests labor was taxed, and ${rule}. Ask how the tax was worked out.`;
     }
     case "whole_bill_taxed_as_expected":
       return word("when") === "parts_supplied"
-        ? `The tax on this bill covers parts and labour together, which is how ${word("state")} taxes a repair when the shop supplies the parts.`
-        : `The tax on this bill covers parts and labour together, which is how ${word("state")} taxes a repair.`;
+        ? `The tax on this bill covers parts and labor together, which is how ${word("state")} taxes a repair when the shop supplies the parts.`
+        : `The tax on this bill covers parts and labor together, which is how ${word("state")} taxes a repair.`;
     case "labour_rate":
-      return `The labour rate on this bill is ${money("rateCents")} an hour.`;
+      return `The labor rate on this bill is ${money("rateCents")} an hour.`;
     case "fields_unreadable": {
       const names = word("fields")
         .split(",")

@@ -117,7 +117,7 @@ export function detailSentences(fields: SearchFields): string[] {
   }
   if (fields.excludeColors.length > 0) {
     sentences.push(
-      `Any colour but ${joinOr(fields.excludeColors.map((colour) => colour.toLowerCase()))}.`,
+      `Any color but ${joinOr(fields.excludeColors.map((colour) => colour.toLowerCase()))}.`,
     );
   }
   if (fields.drivetrains.length > 0) {
