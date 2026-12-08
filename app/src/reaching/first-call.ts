@@ -21,21 +21,15 @@ import { idempotencyKey } from "../core/ids.js";
 import type { Db, Tx } from "../db/client.js";
 import { dealerThreads } from "../db/schema/pass.js";
 import { dealerPhones } from "../db/schema/reaching.js";
-import { actions, listings, messages, searches } from "../db/schema.js";
-import { type Claim, customerScope, systemRun } from "../db/scope.js";
+import { actions, listings, searches } from "../db/schema.js";
+import { type Claim, systemRun } from "../db/scope.js";
 import { passLocked } from "../dealers/acceptances.js";
-import { threadNames } from "../dealers/news.js";
+import { type DealerNewsDesk, threadNames } from "../dealers/news.js";
 import type { DealerOutreach } from "../dealers/outreach.js";
 import { isSuppressed } from "../dealers/reach.js";
 import { waitingAskOf } from "../dealers/reply-asks.js";
 import type { CallOutcome, CallRecord, CallRequest, RecordAnswer } from "../voice/engine.js";
-import {
-  CALL_CLOSING,
-  callOpening,
-  callQuestion,
-  DEALER_CALL_NEWS,
-  dealerCallWords,
-} from "../voice/wording.js";
+import { CALL_CLOSING, callOpening, callQuestion, dealerCallWords } from "../voice/wording.js";
 import type { ReachAsks } from "./asks.js";
 import { phoneSuppressed } from "./numbers.js";
 import { lockForText } from "./texts.js";
@@ -87,6 +81,11 @@ export interface DealerCallsDeps {
   callbackNumber: string;
   /** DESK_LINK is on: the call points to the Desk link in Ambaron's email. */
   deskLink: boolean;
+  /**
+   * The news desk, through which the buyer hears what a call came to (src/dealers/news.ts). The
+   * app always gives it; left out (a test of the calls alone), no news is recorded.
+   */
+  news?: Pick<DealerNewsDesk, "recordDealerCalled" | "dispatchNow"> | undefined;
 }
 
 /** The key of a thread's call for one event, the engine's call key: 40 hexadecimal characters. */
@@ -311,70 +310,24 @@ export class DealerCalls {
   }
 
   /**
-   * Hands a dealer call's outcome to the buyer as news: code's fixed words from the outcome alone,
-   * unasked and counted as pass news, so the outbox holds it for STOP and quiet hours. Once a call,
-   * by its key. Nothing a dealer said on the call reaches the buyer but which of these it was.
+   * Hands a dealer call's outcome to the buyer as news, through the news desk (docs/dealers.md,
+   * "News of a dealer's text or call"): one row of kind dealer_called, once a call, recorded in one
+   * owner transaction, so a second hand-on records nothing. Its words are code's, written from the
+   * call's stored row when its text is queued (dealerCallSentence in src/dealers/news-wording.ts),
+   * so the outcome handed here is not read: nothing a dealer said on the call reaches the buyer but
+   * which of the outcomes it was. Held for STOP, quiet hours, pacing or the day's cap, it waits for
+   * housekeeping and is never lost.
    */
-  async deliver(call: CallRecord, outcome: CallOutcome): Promise<void> {
-    if (call.partyKind !== "dealer" || !call.threadId) {
+  async deliver(call: CallRecord, _outcome: CallOutcome): Promise<void> {
+    const news = this.deps.news;
+    if (call.partyKind !== "dealer" || !call.threadId || !news) {
       return;
     }
     const threadId = call.threadId;
-    const news = await systemRun(this.deps.db, async (tx) => {
-      const [latest] = await tx
-        .select({ conversationId: messages.conversationId })
-        .from(messages)
-        .where(and(eq(messages.customerId, call.customerId), eq(messages.direction, "in")))
-        .orderBy(sql`${messages.seq} desc`)
-        .limit(1);
-      if (!latest) {
-        return undefined;
-      }
-      const names = await threadNames(tx, call.customerId, threadId);
-      const { action } = await this.deps.outbox.record(tx, {
-        customerId: call.customerId,
-        kind: "message.send",
-        idempotencyKey: idempotencyKey("dealer_call_news", call.id),
-        payload: {
-          conversationId: latest.conversationId,
-          body: dealerCallNews(names.dealer, outcome),
-          unasked: true,
-          passNews: true,
-        },
-        status: "approved",
-        grant: allowMessageToCustomer(
-          "news of a call to a dealer, inside the limits on unasked texts",
-        ),
-      });
-      return action;
-    });
-    if (news?.status === "approved") {
-      // Sent now under the outbox's rules (it holds news for STOP and quiet hours); whatever is left
-      // approved, housekeeping's sweep sends.
-      await this.deps.outbox.dispatch(customerScope(this.deps.db, call.customerId), news.id);
-    }
-  }
-}
-
-/** The buyer's news of a dealer call, from its outcome alone. */
-export function dealerCallNews(dealer: string, outcome: CallOutcome): string {
-  switch (outcome.kind) {
-    case "confirmed":
-      return outcome.carAvailable === false
-        ? DEALER_CALL_NEWS.sold(dealer)
-        : outcome.writtenQuoteAgreed === true
-          ? DEALER_CALL_NEWS.confirmedWriting(dealer)
-          : DEALER_CALL_NEWS.confirmedNoWriting(dealer);
-    case "no_answer":
-    case "voicemail":
-    case "busy":
-    case "closed":
-      return DEALER_CALL_NEWS.unreached(dealer);
-    case "refused_ai":
-    case "asked_not_to_call":
-      return DEALER_CALL_NEWS.refused(dealer);
-    default:
-      return DEALER_CALL_NEWS.failed(dealer);
+    const text = await systemRun(this.deps.db, (tx) =>
+      news.recordDealerCalled(tx, { customerId: call.customerId, threadId, callId: call.id }),
+    );
+    await news.dispatchNow(call.customerId, text ? [text] : []);
   }
 }
 

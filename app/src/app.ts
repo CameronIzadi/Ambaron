@@ -1004,6 +1004,20 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
           emailsPerDay: config.DEALER_EMAILS_PER_THREAD_PER_DAY,
           approvalHours: config.PASS_REPLY_APPROVAL_HOURS,
         });
+  // The buyer's news from dealers (docs/dealers.md, "A dealer's run" and "News of a dealer's text
+  // or call"): a dealer's run's, a dealer's text's and a call's, which housekeeping sends when it
+  // waited.
+  const dealerNews = new DealerNewsDesk({
+    db,
+    clock,
+    outbox,
+    timerSettings,
+    newsPerDay: config.PASS_NEWS_PER_DAY,
+    secondWaveMinQuotes: config.PASS_SECOND_WAVE_MIN_QUOTES,
+    pacing: pacingSettings,
+    // A drafted reply's question is news, bound to its ask as it is recorded.
+    asks: replyAsks,
+  });
   // Texts to dealers (docs/reaching.md): the desk that sends and answers them, the buyer's YES to a
   // first text, and the tool that offers one. All absent while DEALER_TEXT is off.
   dealerTextDesk = dealerTextProvider
@@ -1018,6 +1032,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
           deskLink: config.DESK_LINK === "on",
         },
         deskLinkOf: (threadId) => deskUrl(config.PUBLIC_BASE_URL, vault, threadId),
+        news: dealerNews,
       })
     : undefined;
   // Telnyx's signed webhooks. The stand-in has none: tests hand the desk events through the router.
@@ -1095,6 +1110,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
           outreach: dealerOutreach,
           callbackNumber: config.VOICE_CALLBACK_NUMBER,
           deskLink: config.DESK_LINK === "on",
+          news: dealerNews,
         })
       : undefined;
   const firstTexts =
@@ -1174,23 +1190,12 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     membersGate({ ...gateDeps, mayTextFor }),
     allowanceGate({ ...gateDeps, plans, commands }),
   ];
-  // A dealer's run (docs/dealers.md, "A dealer's run"): the owner's gate and class desk, and the
-  // buyer's news from it, which housekeeping sends when it waited.
+  // A dealer's run (docs/dealers.md, "A dealer's run"): the owner's gate and class desk. The
+  // buyer's news from it (dealerNews) is made above, beside the texts' desk and the calls.
   const dealerRunDesk = new DealerRuns({
     db,
     outreach: dealerOutreach,
     runsPerDay: config.DEALER_RUNS_PER_THREAD_PER_DAY,
-  });
-  const dealerNews = new DealerNewsDesk({
-    db,
-    clock,
-    outbox,
-    timerSettings,
-    newsPerDay: config.PASS_NEWS_PER_DAY,
-    secondWaveMinQuotes: config.PASS_SECOND_WAVE_MIN_QUOTES,
-    pacing: pacingSettings,
-    // A drafted reply's question is news, bound to its ask as it is recorded.
-    asks: replyAsks,
   });
   // Every end of a pass records the dealers' closing notes in its own transaction (docs/dealers.md,
   // "The closing note"). Handed to the pass's store here, since it records through the outbox.

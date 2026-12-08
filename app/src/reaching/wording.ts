@@ -82,10 +82,6 @@ export const TEXT_ANSWERS = {
   no: (dealer: string) => `OK, I won't text ${dealer}.`,
 } as const;
 
-/** The buyer's news when a dealer texts back. Their words are not passed on: the thread keeps them. */
-export const dealerTextedNews = (dealer: string) =>
-  `${dealer} texted back. I've asked them to send their itemized price in writing, and I'll tell you when it comes.`;
-
 /** "+13055550123" as "(305) 555-0123". Code's own: a number that is not +1 and ten digits is shown as stored. */
 export function formatPhone(phone: string): string {
   const match = /^\+1(\d{3})(\d{3})(\d{4})$/.exec(phone);

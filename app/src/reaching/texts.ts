@@ -17,11 +17,7 @@
 
 import { and, desc, eq, gte, inArray, isNull, ne, sql } from "drizzle-orm";
 import type { ActionRow, Outbox } from "../actions/outbox.js";
-import {
-  allowDealerTextAnswer,
-  allowMessageToCustomer,
-  type DealerTextFacts,
-} from "../agent/policy.js";
+import { allowDealerTextAnswer, type DealerTextFacts } from "../agent/policy.js";
 import { DefiniteFailure } from "../channels/types.js";
 import type { Clock } from "../core/clock.js";
 import { idempotencyKey } from "../core/ids.js";
@@ -29,11 +25,11 @@ import type { Db, Tx } from "../db/client.js";
 import { lockCustomer } from "../db/queries.js";
 import { dealerThreads } from "../db/schema/pass.js";
 import { dealerTextLines, dealerTexts } from "../db/schema/reaching.js";
-import { type ActionStatus, actions, messages } from "../db/schema.js";
+import { type ActionStatus, actions } from "../db/schema.js";
 import { type Claim, renewClaimForBuyer, type Scope, systemRun } from "../db/scope.js";
 import { passLocked } from "../dealers/acceptances.js";
 import { lockDealerKeys } from "../dealers/locks.js";
-import { threadNames } from "../dealers/news.js";
+import type { DealerNewsDesk } from "../dealers/news.js";
 import type { DealerOutreach } from "../dealers/outreach.js";
 import { isSuppressed } from "../dealers/reach.js";
 import type { DealerText } from "../events/types.js";
@@ -45,7 +41,6 @@ import { type DealerTextProvider, DealerTextStopped } from "./provider.js";
 import {
   DEALER_TEXT_HELP,
   dealerTextAnswer,
-  dealerTextedNews,
   TEXT_ADDRESS_MARKER,
   TEXT_DESK_MARKER,
   TEXT_HELP_WORDS,
@@ -88,6 +83,11 @@ export interface DealerTextDeskDeps {
   /** The thread's Desk link, written at send time (src/dealers/desk-link.ts). Left out, none. */
   deskLinkOf?: ((threadId: string) => string) | undefined;
   settings: DealerTextSettings;
+  /**
+   * The news desk, through which the buyer hears that a dealer texted (src/dealers/news.ts). The
+   * app always gives it; left out (a test of the desk alone), no news is recorded.
+   */
+  news?: Pick<DealerNewsDesk, "recordDealerTexted" | "offerWaiting"> | undefined;
 }
 
 type ThreadRow = typeof dealerThreads.$inferSelect;
@@ -192,22 +192,6 @@ async function threadOf(tx: Tx, threadId: string): Promise<ThreadRow | undefined
     .where(eq(dealerThreads.id, threadId))
     .limit(1);
   return thread;
-}
-
-/** The buyer's thread with Ambaron: the conversation of their latest message. */
-async function buyerConversation(tx: Tx, customerId: string): Promise<string | undefined> {
-  const [latest] = await tx
-    .select({ conversationId: messages.conversationId })
-    .from(messages)
-    .where(and(eq(messages.customerId, customerId), eq(messages.direction, "in")))
-    .orderBy(desc(messages.seq))
-    .limit(1);
-  return latest?.conversationId;
-}
-
-/** The UTC day of an instant, "2026-12-08": one piece of news a thread a day is keyed by it. */
-function utcDay(at: Date): string {
-  return at.toISOString().slice(0, 10);
 }
 
 export class DealerTextDesk implements DealerTextDoor {
@@ -439,10 +423,7 @@ export class DealerTextDesk implements DealerTextDoor {
         out.push(action);
       }
       if (!help && thread) {
-        const news = await this.recordNews(tx, customerId, thread.id, now);
-        if (news) {
-          out.push(news);
-        }
+        await this.recordNews(tx, customerId, thread.id, now);
       }
       return out;
     });
@@ -451,40 +432,20 @@ export class DealerTextDesk implements DealerTextDoor {
       const result = await this.deps.outbox.dispatch(input.scope, action.id);
       replied ||= action.kind === "dealer_text.send" && result.status === "sent";
     }
+    // The news, once the answer above has its outcome; whatever may not go now waits for
+    // housekeeping (DealerNewsDesk.sendWaiting).
+    await this.deps.news?.offerWaiting(customerId);
     return { replied };
   }
 
   /**
-   * The buyer's news that a dealer texted: code's fixed words, unasked and counted as pass news, so
-   * the outbox holds it for STOP and quiet hours. Once a thread a UTC day, by its key.
+   * The buyer's news that a dealer texted, through the news desk (docs/dealers.md, "News of a
+   * dealer's text or call"): one row once a thread a UTC day, stored in this transaction and
+   * offered by handle() once code's answer to the dealer has been sent, so its words can say
+   * whether it was. Held for STOP, quiet hours, pacing or the day's cap, it waits and is never lost.
    */
-  private async recordNews(
-    tx: Tx,
-    customerId: string,
-    threadId: string,
-    now: Date,
-  ): Promise<ActionRow | undefined> {
-    const conversationId = await buyerConversation(tx, customerId);
-    if (!conversationId) {
-      return undefined;
-    }
-    const names = await threadNames(tx, customerId, threadId);
-    const { action, created } = await this.deps.outbox.record(tx, {
-      customerId,
-      kind: "message.send",
-      idempotencyKey: idempotencyKey("dealer_text_news", threadId, utcDay(now)),
-      payload: {
-        conversationId,
-        body: dealerTextedNews(names.dealer),
-        unasked: true,
-        passNews: true,
-      },
-      status: "approved",
-      grant: allowMessageToCustomer(
-        "news that a dealer texted, inside the limits on unasked texts",
-      ),
-    });
-    return created ? action : undefined;
+  private async recordNews(tx: Tx, customerId: string, threadId: string, now: Date) {
+    await this.deps.news?.recordDealerTexted(tx, { customerId, threadId, at: now });
   }
 
   /**

@@ -136,17 +136,5 @@ export function callQuestion(input: {
   ].join("\n\n");
 }
 
-/** What a customer is told of a call to a dealer once it has ended, from its outcome alone. */
-export const DEALER_CALL_NEWS = {
-  confirmedWriting: (dealer: string) =>
-    `I called ${dealer}. They said the car is still for sale and they'll send their price in writing. I'll tell you when it comes.`,
-  confirmedNoWriting: (dealer: string) =>
-    `I called ${dealer}. They said the car is still for sale, but they didn't agree to send a price in writing.`,
-  sold: (dealer: string) => `I called ${dealer}. They said the car is no longer for sale.`,
-  unreached: (dealer: string) =>
-    `I called ${dealer} but didn't reach anyone. Email to them goes on as before.`,
-  refused: (dealer: string) =>
-    `I called ${dealer}. They don't take calls from an AI assistant, so I won't call them again. Email to them goes on as before.`,
-  failed: (dealer: string) =>
-    `I couldn't place the call to ${dealer}. Email to them goes on as before.`,
-} as const;
+// What a customer is told of a call to a dealer once it has ended is the news desk's, written from
+// the call's stored row: DEALER_CALL_NEWS in src/dealers/news-wording.ts.
