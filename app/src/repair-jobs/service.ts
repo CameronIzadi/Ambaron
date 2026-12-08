@@ -484,14 +484,22 @@ export class RepairJobs {
 
   /**
    * One call's outcome, from the shops side (the seam in src/repair-jobs/work.ts), recorded once
-   * for its call's own id. Only a working job within its days takes one.
+   * for its call's own id. Only a working job within its days takes one, and only for a call the
+   * shops side stored for that job and that shop (RepairJobWork.storedCall).
    */
-  recordJobOutcome(input: {
+  async recordJobOutcome(input: {
     jobId: string;
     shopId: string;
     callId: string;
     outcome: JobCallOutcome;
   }): Promise<OutcomeRecorded> {
+    const storedCall = this.deps.work.storedCall?.bind(this.deps.work);
+    if (
+      storedCall &&
+      !(await storedCall({ jobId: input.jobId, callId: input.callId, shopId: input.shopId }))
+    ) {
+      return "not_its_call";
+    }
     const { outcome } = input;
     const amount =
       outcome.kind === "quoted" &&

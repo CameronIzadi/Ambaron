@@ -296,6 +296,28 @@ describe("the job's words for the shops side", () => {
     expect(callJob([" ", ""])).toBeUndefined();
   });
 
+  it("takes an outcome only for a call stored for that job and that shop", async () => {
+    const h = joined();
+    const { customerId, jobId } = await paidJob(h);
+    expect(await jobsOf(h).approve(customerId, jobId)).toBe("approved");
+    const [call] = await callsOf(h, jobId);
+    const other = await paidJob(h);
+    if (!call) {
+      throw new Error("a call");
+    }
+    const quote = { kind: "quoted" as const, amountCents: 100, summary: "x", transcriptId: "t" };
+    // Another shop's id, a call id of nobody's, and this job's call reported for another job.
+    for (const input of [
+      { jobId, shopId: "00000000-0000-4000-8000-000000000001", callId: call.id },
+      { jobId, shopId: call.shopId, callId: "00000000-0000-4000-8000-000000000002" },
+      { jobId: other.jobId, shopId: call.shopId, callId: call.id },
+    ]) {
+      expect(await jobsOf(h).recordJobOutcome({ ...input, outcome: quote })).toBe("not_its_call");
+    }
+    expect(await outcomesOf(h, jobId)).toEqual([]);
+    expect(await outcomesOf(h, other.jobId)).toEqual([]);
+  });
+
   it("leaves out an estimate line that would read contact details to a shop", async () => {
     const h = joined();
     const check = await saveCheck(h.ambaron.db, {

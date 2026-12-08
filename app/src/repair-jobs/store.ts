@@ -1041,8 +1041,17 @@ export async function cancelJob(
   return { cancelled, recorded };
 }
 
-/** What recordJobOutcome did with one call's outcome. */
-export type OutcomeRecorded = "recorded" | "already" | "no_such_job" | "not_working" | "too_late";
+/**
+ * What recordJobOutcome did with one call's outcome. "not_its_call": the call is not one the shops
+ * side stored for this job and this shop, so nothing is stored.
+ */
+export type OutcomeRecorded =
+  | "recorded"
+  | "already"
+  | "no_such_job"
+  | "not_its_call"
+  | "not_working"
+  | "too_late";
 
 /** Stores one call's outcome for a working job, once for its call id, before the job's days end. */
 export async function storeOutcome(

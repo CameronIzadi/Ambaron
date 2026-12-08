@@ -56,6 +56,12 @@ export interface RepairJobWork {
    * between the two steps places nothing twice and loses no call. Placing twice places once.
    */
   place?(job: RepairJobFacts): Promise<void>;
+  /**
+   * Whether `callId` is a call the shops side stored for this job, to this shop: an outcome is
+   * taken for a job only then, so no id from elsewhere can count as a job's quote. A seam without
+   * it (the stand-in, outside production only) stores no calls, and takes the ids it is given.
+   */
+  storedCall?(input: { jobId: string; callId: string; shopId: string }): Promise<boolean>;
 }
 
 /** The most shops a job shows for approval. */

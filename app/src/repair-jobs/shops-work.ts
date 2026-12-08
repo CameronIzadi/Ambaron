@@ -118,6 +118,11 @@ export class ShopsRepairJobWork implements RepairJobWork {
     }
   }
 
+  async storedCall(input: { jobId: string; callId: string; shopId: string }): Promise<boolean> {
+    const calls = await this.deps.shops.store.callsOfOrigin(REPAIR_JOB_ORIGIN, input.jobId);
+    return calls.some((call) => call.callId === input.callId && call.shopId === input.shopId);
+  }
+
   async place(job: RepairJobFacts): Promise<void> {
     const calls = await this.deps.shops.store.callsOfOrigin(REPAIR_JOB_ORIGIN, job.jobId);
     // Handed to the caller once each: a call already claimed is not placed again.
