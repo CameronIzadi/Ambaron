@@ -1542,6 +1542,7 @@ describe("the Desk link's pages", () => {
                 vin: "1HGCV1F30PA000123",
                 stockNumber: "H1234",
               },
+              zip: "33101",
               current: null,
             }
           : { status: "closed" },

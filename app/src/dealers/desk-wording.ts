@@ -4,9 +4,14 @@
 // English in the register of the first email Cameron approved on 2026-11-29: short, an AI
 // assistant writing for a buyer, nothing promised about the buyer, the price or a sale.
 //
-// The register of a form's refusals follows the GOV.UK Design System's error messages (read
-// 2026-12-08): say what is wrong and how to put it right, name the field, no "invalid", no
-// "please", no blame.
+// The register is American, from US form guides read on 2026-12-08: a value is "entered" in a field
+// (Microsoft's Writing Style Guide, which also avoids "there is" openers); an error says what to do
+// and never "invalid", and the summary above the form names the outcome and ends in a colon
+// (Shopify Polaris's error messages, "To save this product, make 2 changes:"); no "please",
+// "sorry" or "invalid" in an error (the CMS Design System); the step before sending is "Review"
+// and its control "Edit" (VA.gov's review template); line items "don't add up to the total"
+// (QuickBooks). GOV.UK's patterns ("Check your answers", "Change", "There is a problem") are not
+// used: the product is American. The form speaks as "we" after naming Ambaron once.
 
 import { DEALER_DESK_MARKER } from "./reply-wording.js";
 
@@ -14,38 +19,42 @@ import { DEALER_DESK_MARKER } from "./reply-wording.js";
  * The line code's first email and follow-ups carry, before the opt-out line, only while the Desk
  * link is on. The marker is replaced by the thread's own link at send time (dealerEmailFor).
  */
-export const DESK_EMAIL_LINE = `If it is easier, you can type your itemized out-the-door price into this form instead of replying: ${DEALER_DESK_MARKER}`;
+export const DESK_EMAIL_LINE = `If it's easier, you can enter your itemized out-the-door price in this form instead of replying: ${DEALER_DESK_MARKER}`;
 
-/** The browser tab's title of every Desk page, and its prefix after a refusal (GOV.UK). */
-export const DESK_TITLE = "Send an out-the-door quote";
+/** The browser tab's title of every Desk page, and its prefix after a refusal. */
+export const DESK_TITLE = "Submit an out-the-door quote";
 export const DESK_ERROR_TITLE_PREFIX = "Error: ";
 
-/** The form page. {car} is the car's name, {dealership} the dealership's name, both from rows. */
+/** The form page. {dealership} is the dealership's name and {zip} the buyer's ZIP, both from rows. */
 export const DESK_FORM = {
-  heading: "Send your quote",
-  lead: (dealership: string) =>
-    `${dealership}, a buyer asked Ambaron to get your itemized out-the-door price for this car, for registration in the buyer's ZIP code. Type each line as it would be on your written quote.`,
-  carLabel: "Car",
+  heading: "Submit your quote",
+  /** With no ZIP stored, the buyer's ZIP code is named without its digits. */
+  lead: (dealership: string, zip: string | null) =>
+    zip
+      ? `${dealership}, a buyer has asked Ambaron for your itemized out-the-door price on this vehicle, for registration in ZIP code ${zip}. Enter each line as it would appear on your written quote.`
+      : `${dealership}, a buyer has asked Ambaron for your itemized out-the-door price on this vehicle, registered in the buyer's ZIP code. Enter each line as it would appear on your written quote.`,
+  carLabel: "Vehicle",
   vinLabel: "VIN",
   stockLabel: "Stock number",
-  carHint: "Check this is the car you are quoting. If it is not, reply to the email instead.",
+  zipLabel: "Registration ZIP code",
+  carHint: "Make sure this is the vehicle you're quoting. If it isn't, reply to the email instead.",
   sections: {
     price: "Price",
     fees: "Dealer fees",
     addOns: "Add-ons",
     credits: "Discounts and rebates",
-    government: "Tax and government fees",
+    government: "Taxes and government fees",
     total: "Total",
-    car: "The car",
+    car: "Vehicle",
   },
   price: "Vehicle price",
-  priceHint: "The selling price of the car, before fees, add-ons, discounts and tax.",
-  feesHint: "For example a doc fee or a dealer fee. Leave a row empty if you do not need it.",
+  priceHint: "The vehicle's selling price before fees, add-ons, discounts and taxes.",
+  feesHint: "For example, a doc fee or dealer fee. Leave any unused rows blank.",
   addOnsHint:
-    "Products or packages included in the price you are quoting. Leave a row empty if you do not need it.",
+    "Products or packages included in the price you're quoting. Leave any unused rows blank.",
   creditsHint:
-    "Type each amount without a minus sign. It is taken off the total. Leave a row empty if you do not need it.",
-  rowLabel: "What it is for",
+    "Enter each amount without a minus sign. We'll subtract it from the total. Leave any unused rows blank.",
+  rowLabel: "Description",
   rowAmount: "Amount",
   /** What opens a group's further rows, which stay folded away until they are wanted. */
   more: {
@@ -54,83 +63,83 @@ export const DESK_FORM = {
     credit: "More discounts and rebates",
   },
   tax: "Sales tax",
-  taxHint: "Type 0 if there is none.",
+  taxHint: "Enter 0 if none.",
   govFees: "Government and registration fees",
-  govFeesHint: "Title, registration and plate fees. Type 0 if there are none.",
+  govFeesHint: "Title, registration and plate fees. Enter 0 if none.",
   total: "Total out-the-door price",
-  totalHint: "What the buyer would pay in all.",
-  vinHint: "The VIN of the car you are quoting.",
+  totalHint: "The full amount the buyer would pay.",
+  vinHint: "The VIN of the vehicle you're quoting.",
   stockHint: "Optional.",
-  continue: "Continue",
+  continue: "Review quote",
   privacy:
-    "Ambaron passes your quote to the buyer. There is no field for a note: to say anything else, reply to the email.",
+    "We share your quote with the buyer. Have additional notes or conditions? Reply directly to the email.",
 } as const;
 
-/** The check page, shown before anything is stored. */
+/** The review page, shown before anything is stored. */
 export const DESK_REVIEW = {
-  heading: "Check your quote",
-  lead: "This is what the buyer will be shown. Nothing is sent until you press Send quote.",
-  linesTotal: "Lines added up",
-  statedTotal: "Total you typed",
-  addsUp: "The lines add up to the total you typed.",
+  heading: "Review your quote",
+  lead: "This is what the buyer will see. Nothing is sent until you select Submit quote.",
+  linesTotal: "Sum of line items",
+  statedTotal: "Total you entered",
+  addsUp: "Your line items add up to the total you entered.",
   doesNotAddUp: (difference: string) =>
-    `The lines do not add up to the total you typed. They are ${difference} apart. Change a line or the total, then check your quote again.`,
-  change: "Change quote",
-  send: "Send quote",
+    `Your line items and total differ by ${difference}. Edit a line item or the total, then review your quote again.`,
+  change: "Edit quote",
+  send: "Submit quote",
 } as const;
 
 /** The answer once a quote is stored. */
 export const DESK_SENT = {
-  heading: "Quote sent",
+  heading: "Quote submitted",
   lines: [
-    "Thank you. Ambaron will tell the buyer about your quote.",
-    "If anything changes, you can come back to this link and send a new quote. The newest one is the one the buyer sees. The link works until the buyer's request closes.",
+    "Thank you. We've received your quote and will share it with the buyer.",
+    "If anything changes, you can come back to this link and submit an updated quote. The buyer always sees your most recent one. This link works until the buyer's request closes.",
   ],
 } as const;
 
 /** One answer for every link that cannot take a quote: closed, unknown, mistyped or ended. */
 export const DESK_CLOSED = {
-  title: "This link does not work",
-  heading: "This link does not work",
+  title: "This link doesn't work",
+  heading: "This link doesn't work",
   lines: [
-    "This form is closed or the link is not complete. If you still want to send a quote, reply to the email it came in.",
+    "This quote request has closed, or the link is incomplete. To send a quote, reply to the email the link came in.",
   ],
 } as const;
 
 /** The answer past the day's limit of quotes on one link. */
 export const DESK_CAP = {
-  title: "Try again tomorrow",
-  heading: "Try again tomorrow",
+  title: "Daily limit reached",
+  heading: "Daily limit reached",
   lines: [
-    "This link has taken as many quotes as it can today. You can send a new one tomorrow, or reply to the email with your quote.",
+    "You've reached today's quote limit for this link. You can submit a new quote tomorrow, or reply to the email with your quote.",
   ],
 } as const;
 
 /** The words of a form's refusals, at the top of the page and beside their fields. */
 export const DESK_ERRORS = {
-  summaryHeading: "There is a problem",
+  summaryHeading: "To continue, fix the following:",
   priceMissing: "Enter the vehicle price",
-  taxMissing: "Enter the sales tax, or 0",
-  govFeesMissing: "Enter the government and registration fees, or 0",
+  taxMissing: "Enter the sales tax, or 0 if none",
+  govFeesMissing: "Enter the government and registration fees, or 0 if none",
   totalMissing: "Enter the total out-the-door price",
-  amountForm: "Enter an amount in dollars, like 1,299 or 1299.00",
+  amountForm: "Enter an amount in dollars, such as 1,299 or 1299.00",
   amountNegative: "Enter the amount without a minus sign",
-  amountZero: "Enter an amount more than 0, or leave the row empty",
-  labelLong: "Enter at most 60 characters",
+  amountZero: "Enter an amount greater than 0, or leave the row blank",
+  labelLong: "Use 60 characters or fewer",
   labelMissing: {
-    fee: "Enter what the dealer fee is for",
-    addon: "Enter what the add-on is",
-    credit: "Enter what the discount or rebate is",
+    fee: "Enter a description for the dealer fee",
+    addon: "Enter a description for the add-on",
+    credit: "Enter a description for the discount or rebate",
   },
   rowAmountMissing: {
-    fee: "Enter the dealer fee's amount",
-    addon: "Enter the add-on's amount",
-    credit: "Enter the discount or rebate's amount",
+    fee: "Enter an amount for the dealer fee",
+    addon: "Enter an amount for the add-on",
+    credit: "Enter an amount for the discount or rebate",
   },
-  vinMissing: "Enter the VIN of the car you are quoting",
+  vinMissing: "Enter the VIN of the vehicle you're quoting",
   vinOther:
-    "The VIN does not match the car the buyer asked about. Quote that car, or reply to the email",
-  stockForm: "Enter the stock number with letters, numbers and dashes only",
+    "This VIN doesn't match the vehicle the buyer asked about. Quote that vehicle, or reply to the email instead.",
+  stockForm: "Use only letters, numbers and dashes in the stock number",
 } as const;
 
 /**
@@ -138,7 +147,7 @@ export const DESK_ERRORS = {
  * quote's labels where the dealership typed none of its own.
  */
 export const DESK_LINE_NAMES = {
-  heading: "Out-the-door quote typed on Ambaron's quote form",
+  heading: "Out-the-door quote submitted through Ambaron's quote form",
   price: "Vehicle price",
   feeRow: "Dealer fee",
   addOnRow: "Add-on",

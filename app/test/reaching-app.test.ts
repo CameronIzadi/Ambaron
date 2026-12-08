@@ -117,7 +117,9 @@ describe("a first text to a dealer, through the app", () => {
     );
     expect(inbound).toHaveLength(1);
     expect(provider?.sent).toHaveLength(2);
-    expect(provider?.sent[1]?.text.text).toContain("so please email your itemized out-the-door price to");
+    expect(provider?.sent[1]?.text.text).toContain(
+      "so please email your itemized out-the-door price to",
+    );
   });
 });
 

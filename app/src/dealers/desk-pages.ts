@@ -4,12 +4,14 @@
 // site, no-store, no referrer, noindex, and every value from a row or a form escaped. No page
 // holds the link's token: each form posts back to the address the page was opened at.
 //
-// The form follows the GOV.UK Design System's patterns, read 2026-12-08: validation on the server
-// only; after a refusal an error summary at the top whose links go to the fields, each field's
-// own message above it with "Error:" for a screen reader, and "Error: " before the page's title;
-// a "Check your answers" page before the one button that sends, with a way back to change. What
-// the review carries between the two pages is the typed values as hidden fields, so nothing is
-// stored before Send quote (the GOV.UK pattern keeps them in a session; this page has none).
+// The form's mechanics follow the GOV.UK Design System's patterns, read 2026-12-08: validation on
+// the server only; after a refusal an error summary at the top whose links go to the fields, each
+// field's own message above it with "Error:" for a screen reader, and "Error: " before the page's
+// title; a review page before the one button that sends, with a way back to edit. Its words are
+// American (src/dealers/desk-wording.ts says from where): "Review your quote", "Edit quote",
+// "Submit quote". What the review carries between the two pages is the typed values as hidden
+// fields, so nothing is stored before Submit quote (GOV.UK keeps them in a session; this page has
+// none).
 //
 // The look is a quote sheet (site/css/desk.css says which companies' pages it was made from):
 // what the quote is for at the left, and a white sheet at the right whose every line is its label
@@ -45,10 +47,12 @@ import {
   DESK_TITLE,
 } from "./desk-wording.js";
 
-/** What every page of an open link shows: the dealership and the car, from stored rows. */
+/** What every page of an open link shows: the dealership, the car and the buyer's ZIP, from stored rows. */
 export interface DeskPageFacts {
   dealershipName: string;
   car: DeskCar;
+  /** The ZIP code the vehicle would be registered in; null when none is stored, and not shown. */
+  zip: string | null;
 }
 
 const id = (field: string) => `desk-${field.replaceAll("_", "-")}`;
@@ -101,19 +105,22 @@ ${lines}
   });
 }
 
-/** The car, as every page of an open link shows it. */
+/** The car, as every page of an open link shows it, with the ZIP it would be registered in. */
 function carBlock(facts: DeskPageFacts): string {
   const { car } = facts;
   const stock = car.stockNumber
     ? `<div><dt>${escapeHtml(DESK_FORM.stockLabel)}</dt><dd>${escapeHtml(car.stockNumber)}</dd></div>`
     : "";
+  const zip = facts.zip
+    ? `<div><dt>${escapeHtml(DESK_FORM.zipLabel)}</dt><dd class="kt-desk__mono">${escapeHtml(facts.zip)}</dd></div>\n`
+    : "";
   return `<dl class="kt-desk__car">
 <div class="kt-desk__carname"><dt>${escapeHtml(DESK_FORM.carLabel)}</dt><dd>${escapeHtml(carName(car))}</dd></div>
 <div><dt>${escapeHtml(DESK_FORM.vinLabel)}</dt><dd class="kt-desk__mono">${escapeHtml(car.vin)}</dd></div>
-${stock}</dl>`;
+${stock}${zip}</dl>`;
 }
 
-/** The GOV.UK error summary: its links go to the fields, in the page's order. */
+/** The error summary (GOV.UK's mechanism): its links go to the fields, in the page's order. */
 function errorSummary(errors: readonly DeskFieldError[]): string {
   if (errors.length === 0) {
     return "";
@@ -277,7 +284,7 @@ export function deskFormPage(
     title,
     errorSummary(errors),
     `<h1 class="kt-desk__h1">${escapeHtml(DESK_FORM.heading)}</h1>
-<p class="kt-desk__lead">${escapeHtml(DESK_FORM.lead(facts.dealershipName))}</p>
+<p class="kt-desk__lead">${escapeHtml(DESK_FORM.lead(facts.dealershipName, facts.zip))}</p>
 ${carBlock(facts)}
 <p class="kt-desk__small">${escapeHtml(DESK_FORM.carHint)}</p>`,
     `<form class="kt-desk__form" method="post" novalidate>
@@ -352,6 +359,7 @@ export function deskReviewPage(facts: DeskPageFacts, quote: DeskQuote, typed: De
   const shown: DeskPageFacts = {
     dealershipName: facts.dealershipName,
     car: { ...facts.car, stockNumber: quote.stockNumber },
+    zip: facts.zip,
   };
   const verdict =
     difference === 0
@@ -392,7 +400,7 @@ ${carried(typed)}
   );
 }
 
-/** After Send quote: what happens next. */
+/** After Submit quote: what happens next. */
 export function deskSentPage(): string {
   return notice({ title: DESK_SENT.heading, heading: DESK_SENT.heading, lines: DESK_SENT.lines });
 }

@@ -149,7 +149,7 @@ describe("the Desk row's words", () => {
   it("sets out every typed line, credits below zero, and the VIN and stock number", () => {
     expect(deskText(quote)).toBe(
       [
-        "Out-the-door quote typed on Ambaron's quote form (VIN 1HGCV1F30PA000123, stock H1234):",
+        "Out-the-door quote submitted through Ambaron's quote form (VIN 1HGCV1F30PA000123, stock H1234):",
         "Vehicle price: $28,500.00",
         "Dealer fee, Doc fee: $999.00",
         "Add-on, Protection package: $495.00",

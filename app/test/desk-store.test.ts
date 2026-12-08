@@ -139,6 +139,8 @@ describe("reading a Desk link", () => {
       status: "open",
       dealershipName: "Coral Springs Honda",
       car: { year: 2023, make: "Honda", model: "CR-V", trim: "EX-L", vin: VIN, stockNumber: null },
+      // The ZIP the first text and the first call give the dealer: the buyer's search's.
+      zip: "33101",
       current: null,
     });
     expect(await emailCount(buyer)).toBe(before);

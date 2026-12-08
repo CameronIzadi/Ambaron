@@ -167,7 +167,7 @@ describe("the first email to a dealer", () => {
       firstEmail(FACTS).text,
     );
     expect(DESK_EMAIL_LINE).toBe(
-      "If it is easier, you can type your itemized out-the-door price into this form instead of replying: {{dealer_desk_link}}",
+      "If it's easier, you can enter your itemized out-the-door price in this form instead of replying: {{dealer_desk_link}}",
     );
     // The buyer is shown fixed words in the link's place, never a link or the marker.
     const on = input({ email: firstEmail(FACTS, { deskLink: true }) });

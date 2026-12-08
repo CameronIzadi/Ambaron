@@ -1,7 +1,7 @@
 // The Desk link's pages through its routes and the real store (src/http/desk.ts,
 // src/dealers/desk-pages.ts, docs/desk.md): the form opens with the car and changes nothing, a
 // refusal is checked on the server and shown in the GOV.UK manner, the review shows the lines
-// added up before anything is stored, Send quote stores it and says what happens next, a dead
+// added up before anything is stored, Submit quote stores it and says what happens next, a dead
 // link and a form from another site change nothing, and no token reaches a page or a log. Every
 // buyer, dealer and car is invented; nothing reaches a network or a model.
 
@@ -14,6 +14,7 @@ import type { Database } from "../src/db/client.js";
 import { dealerEmails } from "../src/db/schema/pass.js";
 import { systemRun } from "../src/db/scope.js";
 import { deskToken } from "../src/dealers/desk-link.js";
+import { deskFormPage } from "../src/dealers/desk-pages.js";
 import { DeskStore } from "../src/dealers/desk-store.js";
 import { DESK_ERRORS, DESK_FORM, DESK_REVIEW, DESK_SENT } from "../src/dealers/desk-wording.js";
 import { DealerNewsDesk } from "../src/dealers/news.js";
@@ -111,8 +112,12 @@ describe("the Desk page", () => {
     const { ask, buyer, token } = await opened();
     const page = await ask();
     expect(page.status).toBe(200);
-    expect(page.html).toContain("<title>Send an out-the-door quote | Ambaron</title>");
-    expect(page.html).toContain(escapeHtml(DESK_FORM.lead("Coral Springs Honda")));
+    expect(page.html).toContain("<title>Submit an out-the-door quote | Ambaron</title>");
+    expect(page.html).toContain(escapeHtml(DESK_FORM.lead("Coral Springs Honda", "33101")));
+    // The buyer's ZIP, the one the first text and the first call give the dealer.
+    expect(page.html).toContain(
+      `<div><dt>${DESK_FORM.zipLabel}</dt><dd class="kt-desk__mono">33101</dd></div>`,
+    );
     expect(page.html).toContain("2023 Honda CR-V EX-L");
     expect(page.html).toContain(`name="vin" type="text"`);
     expect(page.html).toContain(`value="${VIN}"`);
@@ -126,7 +131,7 @@ describe("the Desk page", () => {
     const { ask, buyer } = await opened();
     const page = await ask(form({ step: "review", fee_label_1: "Doc fee", vin: VIN }));
     expect(page.status).toBe(400);
-    expect(page.html).toContain("<title>Error: Send an out-the-door quote | Ambaron</title>");
+    expect(page.html).toContain("<title>Error: Submit an out-the-door quote | Ambaron</title>");
     expect(page.html).toContain('role="alert" aria-labelledby="desk-summary-title"');
     expect(page.html).toContain(
       `<a href="#desk-price">${escapeHtml(DESK_ERRORS.priceMissing)}</a>`,
@@ -165,7 +170,8 @@ describe("the Desk page", () => {
     const page = await ask(form({ ...FILLED, step: "review" }));
     expect(page.status).toBe(200);
     expect(page.html).toContain(DESK_REVIEW.heading);
-    expect(page.html).toContain("<title>Send an out-the-door quote | Ambaron</title>");
+    expect(page.html).toContain("<title>Submit an out-the-door quote | Ambaron</title>");
+    expect(page.html).toContain(`<dt>${DESK_FORM.zipLabel}</dt>`);
     expect(page.html).toContain('<th scope="row">Doc fee</th>');
     expect(page.html).toContain("$31,694.10");
     expect(page.html).toContain(DESK_REVIEW.addsUp);
@@ -188,7 +194,7 @@ describe("the Desk page", () => {
     expect(page.html).not.toContain("Error:");
   });
 
-  it("stores the quote on Send quote, says what happens next, and starts the form from it", async () => {
+  it("stores the quote on Submit quote, says what happens next, and starts the form from it", async () => {
     const { ask, buyer, token } = await opened();
     const logged = LEVELS.map((level) => vi.spyOn(console, level));
     const page = await ask(form({ ...FILLED, step: "send" }));
@@ -232,7 +238,7 @@ describe("the Desk page", () => {
     const changed = { ...FILLED, price: "28,400", total: "31,594.10", step: "send" };
     const capped = await set.app.request(path, form(changed));
     expect(capped.status).toBe(429);
-    expect(await capped.text()).toContain("Try again tomorrow");
+    expect(await capped.text()).toContain("Daily limit reached");
     expect(await deskRows(buyer)).toHaveLength(1);
   });
 
@@ -248,7 +254,7 @@ describe("the Desk page", () => {
     const bodies = await Promise.all(pages.map((page) => page.text()));
     expect(pages.map((page) => page.status)).toEqual([404, 404, 404, 404]);
     expect(new Set(bodies).size).toBe(1);
-    expect(bodies[0]).toContain("This link does not work");
+    expect(bodies[0]).toContain("This link doesn&#39;t work");
     expect(await deskRows(buyer)).toEqual([]);
   });
 
@@ -357,7 +363,7 @@ describe("the Desk page's quote sheet", () => {
       const page = await ask(form({ ...FILLED, step, total: "31,700" }));
       expect(page.status, step).toBe(step === "send" ? 400 : 200);
       expect(page.html, step).toContain(
-        "<title>Error: Send an out-the-door quote | Ambaron</title>",
+        "<title>Error: Submit an out-the-door quote | Ambaron</title>",
       );
     }
   });
@@ -408,5 +414,19 @@ describe("the Desk page's quote sheet", () => {
       expect(html).not.toMatch(/class="pc[\s"]/);
       expect(html).not.toContain("pictures");
     }
+  });
+
+  it("leaves the ZIP row out, and names the buyer's ZIP code without digits, when none is stored", () => {
+    const facts = {
+      dealershipName: "Coral Springs Honda",
+      car: { year: 2023, make: "Honda", model: "CR-V", trim: "EX-L", vin: VIN, stockNumber: null },
+      zip: null,
+    };
+    const html = deskFormPage(facts, {});
+    expect(html).toContain(escapeHtml(DESK_FORM.lead("Coral Springs Honda", null)));
+    expect(DESK_FORM.lead("Coral Springs Honda", null)).toContain(
+      "on this vehicle, registered in the buyer's ZIP code.",
+    );
+    expect(html).not.toContain(DESK_FORM.zipLabel);
   });
 });

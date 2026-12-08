@@ -20,10 +20,12 @@
 
 import { and, desc, eq, gt, isNull, sql } from "drizzle-orm";
 import type { ActionRow } from "../actions/outbox.js";
+import { passZipOf } from "../billing/pass-florida.js";
+import { cleanLabel } from "../core/clean.js";
 import type { Clock } from "../core/clock.js";
 import type { Db, Tx } from "../db/client.js";
 import { dealerEmails, dealerQuotes, dealers, dealerThreads, passes } from "../db/schema/pass.js";
-import { listings } from "../db/schema.js";
+import { listings, searches } from "../db/schema.js";
 import { systemRun } from "../db/scope.js";
 import { isClosing } from "../deletion/closing.js";
 import { carName } from "../listings/wording.js";
@@ -54,6 +56,11 @@ export type DeskRead =
       /** The dealership's name on Ambaron's list. */
       dealershipName: string;
       car: DeskCar;
+      /**
+       * The buyer's ZIP code the first text and the first call name (passZipOf, else the car's
+       * search's), cleaned as they clean it; null when none is stored.
+       */
+      zip: string | null;
       /** The newest quote typed on this thread's Desk page, to start the form from; else null. */
       current: DeskQuote | null;
     }
@@ -93,6 +100,7 @@ interface LiveThread {
   theirAddress: string;
   listingId: string;
   car: DeskCar;
+  zip: string | null;
 }
 
 /** The thread a token names, when the link may take a quote now; else undefined. */
@@ -160,6 +168,7 @@ async function liveThread(
       trim: listings.trim,
       vin: listings.vin,
       stockNumber: listings.stockNumber,
+      searchId: listings.searchId,
     })
     .from(listings)
     .where(and(eq(listings.id, listingId), eq(listings.customerId, customerId)))
@@ -167,6 +176,14 @@ async function liveThread(
   if (!dealer || !car) {
     return undefined;
   }
+  // The ZIP the first text and the first call give the dealer (src/reaching/first-call.ts).
+  const [search] = await tx
+    .select({ postalCode: searches.postalCode })
+    .from(searches)
+    .where(and(eq(searches.id, car.searchId), eq(searches.customerId, customerId)))
+    .limit(1);
+  const zip = (await passZipOf(tx, customerId)) ?? search?.postalCode;
+  const { searchId: _searchId, ...shown } = car;
   return {
     customerId,
     threadId,
@@ -175,7 +192,8 @@ async function liveThread(
     ourAddress: thread.ourAddress,
     theirAddress: thread.theirAddress,
     listingId,
-    car,
+    car: shown,
+    zip: zip ? cleanLabel(zip, 10) || null : null,
   };
 }
 
@@ -257,6 +275,7 @@ export class DeskStore {
         status: "open",
         dealershipName: live.dealershipName,
         car: live.car,
+        zip: live.zip,
         current: await currentDeskQuote(tx, live),
       };
     });
