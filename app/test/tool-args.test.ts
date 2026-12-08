@@ -72,6 +72,7 @@ describe("how an optional argument is declared to the model", () => {
       "ask_dealer",
       // Step 4: shops.
       "ask_to_call_shops",
+      "call_dealer",
       "car_details",
       // Step 4: owner agent.
       "car_recalls",
@@ -116,6 +117,7 @@ describe("how an optional argument is declared to the model", () => {
       // Step 4: owner agent.
       "show_shop_quotes",
       "start_buying_pass",
+      "text_dealer",
       "turn_off_texts",
       "update_card",
     ]);
@@ -447,6 +449,7 @@ describe("every tool's arguments go through that one step", () => {
       "accept_quote.thread",
       "answer_dealer.thread",
       "ask_dealer.thread",
+      "call_dealer.thread",
       "car_details.listing_id",
       // Step 4: owner agent.
       "car_recalls.car_id",
@@ -464,6 +467,7 @@ describe("every tool's arguments go through that one step", () => {
       "set_renewal.car_id",
       // End of step 4: owner alerts.
       "show_matches.search_id",
+      "text_dealer.thread",
     ]);
   });
 });

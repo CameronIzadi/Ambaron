@@ -425,13 +425,13 @@ describe("the fixed words", () => {
       }),
     ).toBe("I can ask Coral Springs Honda to beat Boca Toyota's $31,181. Want me to?");
     expect(offerLine(DEALER_NAME, { move: "remove_add_ons", addOnsCents: 49_500 })).toBe(
-      "I can ask Coral Springs Honda to take off the add-ons, $495 in all. Want me to?",
+      "I can ask Coral Springs Honda to take off the add-ons, $495 in total. Want me to?",
     );
     expect(offerLine(DEALER_NAME, { move: "lower_dealer_fee", feeCents: 99_900, fees: 1 })).toBe(
       "I can ask Coral Springs Honda to lower their $999 dealer fee. Want me to?",
     );
     expect(offerLine(DEALER_NAME, { move: "lower_dealer_fee", feeCents: 119_800, fees: 2 })).toBe(
-      "I can ask Coral Springs Honda to lower their dealer fees, $1,198 in all. Want me to?",
+      "I can ask Coral Springs Honda to lower their dealer fees, $1,198 in total. Want me to?",
     );
     expect(
       newsText({
@@ -1009,7 +1009,7 @@ describe("the offer line after a quote", () => {
         }),
       );
     expect(await line()).toBe(
-      "I can ask Coral Springs Honda to take off the add-ons, $495 in all. Want me to?",
+      "I can ask Coral Springs Honda to take off the add-ons, $495 in total. Want me to?",
     );
     const other = await otherDealer(buyer, "Boca Toyota");
     const theirs = await record(buyer.customerId, other, LOWER, LOWER_TOTAL);
@@ -1051,7 +1051,8 @@ describe("the offer line after a quote", () => {
 });
 
 describe("the offer line after a move the buyer made", () => {
-  const ADD_ONS = "I can ask Coral Springs Honda to take off the add-ons, $495 in all. Want me to?";
+  const ADD_ONS =
+    "I can ask Coral Springs Honda to take off the add-ons, $495 in total. Want me to?";
   const FEE = "I can ask Coral Springs Honda to lower their $999 dealer fee. Want me to?";
 
   /** The buyer asks the dealer for a move through ask_dealer, and the question goes out. */

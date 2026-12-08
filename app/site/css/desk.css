@@ -1,0 +1,491 @@
+/* The Desk page, where a dealership types its itemized out-the-door price, and the page that shows
+   it back. A quote sheet, made from a study of the same part on six companies' pages, read from
+   their code at 1440 and 390 on 8 December 2026: Ramp's invoice maker, Shopify's invoice
+   generator, Stripe Checkout's order summary, Retell AI's pricing calculator, GOV.UK's "Check
+   answers" pattern and Bonsai's invoice generator (QuickBooks', Zoho's and Wave's did not open to
+   the reader, and HubSpot's, Xero's and Square's were template downloads with no form).
+   What the good ones share, and what is taken here:
+   - The form sits on a white sheet apart from the page (Ramp's preview sheet, Retell's white cards
+     on a grey ground, Stripe's summary on its own panel), with what it is for beside it at 1440
+     (Ramp's and Retell's two columns, Stripe Checkout's summary beside its form).
+   - A line is its label at the left and its amount at the right on one row (all six); amounts are
+     right-aligned in tabular figures (Stripe, Retell, Ramp's preview). Ramp keeps its row of five
+     on one line on a phone and runs off the screen; Shopify stacks its four. Ours has two fields,
+     so it keeps the one line down to 320.
+   - One row of each kind shows, and more are asked for (Ramp's "Add line item", Shopify's "Add a
+     line item"); with no script here the rest sit folded under a quiet "+" line in a <details>.
+   - The total stands apart at the foot, under a heavier rule (Shopify's and Bonsai's totals
+     block, Stripe's "Total due"), and the check page leads with it large (Stripe's headline
+     amount, Retell's "Total"), then the lines under their kinds (GOV.UK's summary list).
+   Ours, from none of them: the site's paper, ink, serif heading and squarish 10px fields; the
+   currency mark drawn inside the amount; the column heads over the first row; the hairline ring
+   and soft shadow of the site's own ask and notice cards on the sheet. */
+.kt-desk {
+  --sans:
+    "Inter", "Inter Fallback", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial,
+    sans-serif;
+  --error: #b3261e;
+  --amt: clamp(8.25rem, 38%, 11.5rem);
+  font-family: var(--sans);
+  padding: clamp(20px, 4svh, 48px) max(var(--gut), env(safe-area-inset-right, 0px)) 72px
+    max(var(--gut), env(safe-area-inset-left, 0px));
+}
+.kt-desk__in {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 28px;
+  max-width: 680px;
+  margin-inline: auto;
+}
+.kt-desk__say {
+  min-width: 0;
+}
+.kt-desk__h1 {
+  font: 400 clamp(36px, 9.4vw, 56px) / 1.04 var(--serif);
+  letter-spacing: -0.022em;
+  color: var(--ink);
+  text-wrap: balance;
+}
+.kt-desk__lead {
+  margin-top: 18px;
+  font-size: 18px;
+  line-height: 1.55;
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+.kt-desk__small {
+  margin-top: 12px;
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--ink-3);
+}
+
+/* The car, as a ruled list of facts: its name first and largest */
+.kt-desk__car {
+  margin: 24px 0 0;
+  border-top: 1px solid var(--line-2);
+}
+.kt-desk__car > div {
+  display: grid;
+  grid-template-columns: 7.5em minmax(0, 1fr);
+  gap: 12px;
+  padding: 11px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 17px;
+  line-height: 1.45;
+}
+.kt-desk__car dt {
+  color: var(--ink-3);
+}
+.kt-desk__car dd {
+  margin: 0;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.kt-desk__car .kt-desk__carname dd {
+  font-weight: 500;
+}
+.kt-desk__mono {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+}
+
+/* The error summary, across the whole page above both columns */
+.kt-desk__summary {
+  padding: 18px 20px 20px;
+  border: 4px solid var(--error);
+  border-radius: 10px;
+  background: var(--card);
+}
+.kt-desk__summary:focus-visible {
+  outline: 3px solid var(--ink);
+  outline-offset: 2px;
+}
+.kt-desk__summaryh {
+  font: 600 20px / 1.3 var(--sans);
+  color: var(--ink);
+}
+.kt-desk__summarylist {
+  display: grid;
+  gap: 6px;
+  margin-top: 12px;
+}
+.kt-desk__summarylist a {
+  font-size: 17px;
+  line-height: 1.45;
+  font-weight: 500;
+  color: var(--error);
+  text-underline-offset: 3px;
+}
+
+/* The sheet: white, on the paper, with the site's card edge */
+.kt-desk__sheet {
+  min-width: 0;
+  padding: 8px 16px 22px;
+  border-radius: 16px;
+  background: var(--card);
+  box-shadow:
+    0 0 0 1px rgba(11, 10, 30, 0.1),
+    0 2px 4px rgba(11, 10, 30, 0.06),
+    0 24px 60px rgba(11, 10, 30, 0.1);
+}
+
+/* The form */
+.kt-desk__form {
+  display: grid;
+}
+.kt-desk__set {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+  padding: 18px 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+.kt-desk__set--price {
+  border-top: 0;
+}
+.kt-desk__legend {
+  float: left;
+  width: 100%;
+  padding: 0;
+  font: 600 18px / 1.35 var(--sans);
+  color: var(--ink);
+}
+.kt-desk__legend + * {
+  clear: both;
+}
+.kt-desk__hint {
+  font-size: 15px;
+  line-height: 1.45;
+  color: var(--ink-3);
+}
+/* the column heads over a group's first row */
+.kt-desk__rowhead {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--amt);
+  gap: 8px;
+  margin-top: 2px;
+  font-size: 14px;
+  color: var(--ink-3);
+}
+.kt-desk__rowhead span:last-child {
+  text-align: right;
+}
+
+/* A row and a fixed line: what it is for at the left, its amount at the right, on one line */
+.kt-desk__row,
+.kt-desk__line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--amt);
+  gap: 6px 8px;
+  align-items: center;
+  min-width: 0;
+}
+.kt-desk__cell {
+  min-width: 0;
+}
+.kt-desk__linetext {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.kt-desk__row--error,
+.kt-desk__line--error,
+.kt-desk__field--error {
+  padding-left: 12px;
+  border-left: 4px solid var(--error);
+}
+.kt-desk__label {
+  font-size: 17px;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--ink);
+}
+/* a message spans the whole row above the fields it is about */
+.kt-desk__error {
+  grid-column: 1 / -1;
+  font-size: 16px;
+  line-height: 1.45;
+  font-weight: 500;
+  color: var(--error);
+}
+.kt-desk__input {
+  display: block;
+  width: 100%;
+  height: 50px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 10px;
+  outline: none;
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px #8e8a82;
+  font-size: 17px;
+  color: var(--ink);
+}
+/* the amount: the figure right-aligned in tabular figures, its currency mark drawn at the left */
+.kt-desk__money {
+  position: relative;
+  display: block;
+  min-width: 0;
+}
+.kt-desk__money .kt-desk__input {
+  padding-left: 28px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.kt-desk__money--credit .kt-desk__input {
+  padding-left: 38px;
+}
+.kt-desk__cur {
+  position: absolute;
+  top: 50%;
+  left: 14px;
+  transform: translateY(-50%);
+  font-size: 17px;
+  color: var(--ink-3);
+  pointer-events: none;
+}
+.kt-desk__row--error .kt-desk__input[aria-invalid="true"],
+.kt-desk__line--error .kt-desk__input,
+.kt-desk__field--error .kt-desk__input {
+  box-shadow: inset 0 0 0 2px var(--error);
+}
+.kt-desk__input:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--ink);
+}
+@media (forced-colors: active) {
+  .kt-desk__input:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+}
+
+/* A group's further rows, folded away until they are wanted or hold something */
+/* a <details> lays its rows out as blocks in every browser, so each row keeps its own space */
+.kt-desk__more {
+  display: block;
+}
+.kt-desk__more > .kt-desk__row {
+  margin-top: 10px;
+}
+.kt-desk__moresum {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  max-width: 100%;
+  min-height: 44px;
+  font-size: 16px;
+  font-weight: 500;
+  color: var(--accent);
+  cursor: pointer;
+  list-style: none;
+}
+.kt-desk__moresum::-webkit-details-marker {
+  display: none;
+}
+/* the plus, drawn from two bars; open, the upright bar folds away and it reads as a minus */
+.kt-desk__moresum::before {
+  content: "";
+  flex: none;
+  width: 14px;
+  height: 14px;
+  background:
+    linear-gradient(currentColor, currentColor) 50% 50% / 14px 2px no-repeat,
+    linear-gradient(currentColor, currentColor) 50% 50% / 2px 14px no-repeat;
+}
+.kt-desk__more[open] > .kt-desk__moresum::before {
+  background: linear-gradient(currentColor, currentColor) 50% 50% / 14px 2px no-repeat;
+}
+.kt-desk__moresum:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.kt-desk__moresum:focus-visible {
+  outline: 3px solid var(--ink);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* The total: apart at the sheet's foot, under a heavier rule */
+.kt-desk__set--total {
+  border-top: 2px solid var(--ink);
+}
+.kt-desk__line--total .kt-desk__label {
+  font-size: 18px;
+  font-weight: 600;
+}
+.kt-desk__line--total .kt-desk__input {
+  font-weight: 600;
+}
+
+/* The car's two fields, side by side once there is room */
+.kt-desk__carfields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.kt-desk__field {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  align-content: start;
+}
+.kt-desk__field .kt-desk__input {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+}
+.kt-desk__act {
+  display: grid;
+  gap: 12px;
+  margin-top: 8px;
+}
+.kt-desk__act form {
+  display: grid;
+}
+.kt-desk__act .btn {
+  height: 56px;
+  border-radius: 10px;
+  font-size: 18px;
+}
+.kt-desk__privacy {
+  margin-top: 14px;
+  font-size: 15px;
+}
+
+/* The check page: the total large, then each line under its kind, then the sums */
+.kt-desk__big {
+  display: grid;
+  gap: 4px;
+  padding: 18px 0 16px;
+  border-bottom: 1px solid var(--line);
+}
+.kt-desk__big span {
+  font-size: 16px;
+  color: var(--ink-3);
+}
+.kt-desk__big strong {
+  font: 500 clamp(34px, 9vw, 44px) / 1.1 var(--sans);
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+.kt-desk__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 17px;
+  line-height: 1.45;
+}
+.kt-desk__table th,
+.kt-desk__table td {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+.kt-desk__table th {
+  padding-right: 16px;
+  font-weight: 400;
+  text-align: left;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+.kt-desk__table td {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+.kt-desk__grouph th {
+  padding: 18px 0 6px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.kt-desk__sums th,
+.kt-desk__sums td {
+  font-weight: 600;
+  color: var(--ink);
+}
+.kt-desk__sums tr:first-child th,
+.kt-desk__sums tr:first-child td {
+  border-top: 2px solid var(--ink);
+}
+.kt-desk__verdict {
+  margin-top: 18px;
+  padding: 14px 16px;
+  border-radius: 10px;
+  font-size: 17px;
+  line-height: 1.5;
+}
+.kt-desk__verdict--ok {
+  background: var(--accent-soft);
+  color: var(--accent-deep);
+}
+.kt-desk__verdict--off {
+  background: #fbeeea;
+  color: #7c2a1f;
+}
+.kt-desk__sheet > .kt-desk__act {
+  margin-top: 18px;
+}
+
+/* On the narrowest phones the sheet takes a little of the page's margin, and the amount's column
+   holds "$38,467.63" and no more, so a line's own words keep as much room as they can */
+@media (max-width: 419px) {
+  .kt-desk {
+    --amt: clamp(7rem, 40%, 11.5rem);
+  }
+  .kt-desk__sheet {
+    margin-inline: -8px;
+    padding-inline: 12px;
+  }
+  .kt-desk__input {
+    padding-inline: 10px;
+    font-size: 16px;
+  }
+  .kt-desk__money .kt-desk__input {
+    padding-left: 24px;
+  }
+  .kt-desk__money--credit .kt-desk__input {
+    padding-left: 33px;
+  }
+  .kt-desk__cur {
+    left: 10px;
+    font-size: 16px;
+  }
+  .kt-desk__row--error,
+  .kt-desk__line--error,
+  .kt-desk__field--error {
+    padding-left: 8px;
+  }
+}
+@media (min-width: 560px) {
+  .kt-desk__sheet {
+    padding: 12px 28px 28px;
+  }
+  .kt-desk__carfields {
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  }
+}
+/* From 1080 the page is two columns: what the quote is for, held in view, and the sheet */
+@media (min-width: 1080px) {
+  .kt-desk__in {
+    grid-template-columns: minmax(0, 400px) minmax(0, 640px);
+    gap: 32px 64px;
+    max-width: 1104px;
+  }
+  .kt-desk__summary {
+    grid-column: 1 / -1;
+  }
+  .kt-desk__say {
+    position: sticky;
+    top: 104px;
+    align-self: start;
+    padding-top: 12px;
+  }
+  .kt-desk__sheet {
+    padding: 14px 36px 32px;
+  }
+}

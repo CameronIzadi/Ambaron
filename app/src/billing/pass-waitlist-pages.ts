@@ -24,8 +24,8 @@ export type WaitlistProblem = "state" | "email" | "both";
 
 const PROBLEM_LINES: Record<WaitlistProblem, string> = {
   state: "Please choose your state.",
-  email: "Please type your email address, such as name@example.com.",
-  both: "Please choose your state and type your email address, such as name@example.com.",
+  email: "Please enter your email address, such as name@example.com.",
+  both: "Please choose your state and enter your email address, such as name@example.com.",
 };
 
 /**
@@ -209,7 +209,7 @@ ${tokenField(viewer)}<button class="btn btn--lg btn--block" type="submit">Leave 
     viewer,
     "Leave the waitlist | Ambaron",
     "Leave the waitlist",
-    `<p class="kt-signin__lead">Type the email address you joined with. It comes off the Buying Pass waitlist for every state.</p>
+    `<p class="kt-signin__lead">Enter the email address you joined with. It comes off the Buying Pass waitlist for every state.</p>
 ${actions(`<form method="post" action="${PASS_WAITLIST_LEAVE_PATH}">
 ${error}<div class="kt-field">
 <label for="email">Email address</label>

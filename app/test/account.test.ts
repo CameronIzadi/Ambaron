@@ -714,7 +714,7 @@ describe("signing up (rules 13, 14, 16 and 18)", () => {
       expect(response.status, JSON.stringify(fields)).toBe(400);
       const html = await response.text();
       expect(html).toContain('name="email"');
-      expect(html).toContain("Please type your email address");
+      expect(html).toContain("Please enter your email address");
       expect(html).not.toContain("<script>alert");
     }
     expect(await systemRun(h.ambaron.db, (tx) => tx.$count(signups))).toBe(before);

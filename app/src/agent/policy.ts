@@ -494,3 +494,85 @@ export function allowRepairJobRefund(facts: {
   REPAIR_JOB_REFUND_GRANTS.add(made);
   return made;
 }
+
+/**
+ * Which text to a dealer a grant was made for (docs/reaching.md): code's answer to a dealer's own
+ * text or its HELP (allowDealerTextAnswer), or a first text the buyer approved by their YES
+ * (allowBuyerApprovedText). A text to a dealer is stored as approved only with one of these, checked
+ * at run time by the action record, and one that waits for the YES only with the YES's.
+ */
+const DEALER_TEXT_GRANTS = new WeakMap<Grant, "answer" | "buyer_yes">();
+
+/** Whether this grant was made for a text to a dealer, and nothing else. */
+export function isDealerTextGrant(given: Grant): boolean {
+  return DEALER_TEXT_GRANTS.has(given);
+}
+
+/** Which text to a dealer this grant was made for, or undefined when it was made for none. */
+export function dealerTextGrantKind(given: Grant): "answer" | "buyer_yes" | undefined {
+  return DEALER_TEXT_GRANTS.get(given);
+}
+
+/** What has to hold before any text goes to a dealer: read from stored rows, under the buyer's lock. */
+export interface DealerTextFacts {
+  /** DEALER_TEXT is not off and a provider is connected. */
+  channelOn: boolean;
+  /** The thread is the buyer's own dealer thread of a Buying Pass. */
+  ownThread: boolean;
+  threadOpen: boolean;
+  /** The Buying Pass allows outreach now (DealerOutreach.mayContact). */
+  outreachAllowed: boolean;
+  /** Neither the dealer nor its number said no. */
+  notSuppressed: boolean;
+  /** The thread has a live line, on one of our numbers, to the dealer's own published number. */
+  lineLive: boolean;
+  /** Under DEALER_TEXTS_PER_THREAD_PER_DAY. */
+  underDailyCap: boolean;
+}
+
+function allDealerTextFacts(facts: DealerTextFacts): boolean {
+  return (
+    facts.channelOn &&
+    facts.ownThread &&
+    facts.threadOpen &&
+    facts.outreachAllowed &&
+    facts.notSuppressed &&
+    facts.lineLive &&
+    facts.underDailyCap
+  );
+}
+
+/**
+ * Code's fixed answer to a dealer's text, or to its HELP, in the thread the dealer texted on: no
+ * model's word is in it. Granted only when every fact holds and `dealerTexted` (the answer is to an
+ * inbound text of this thread's line, stored before it).
+ */
+export function allowDealerTextAnswer(
+  facts: DealerTextFacts & { dealerTexted: boolean },
+): Grant | undefined {
+  if (!(allDealerTextFacts(facts) && facts.dealerTexted)) {
+    return undefined;
+  }
+  const made = grant("code's fixed answer to a dealer's own text, in its own thread");
+  DEALER_TEXT_GRANTS.set(made, "answer");
+  return made;
+}
+
+/**
+ * The first text to a dealer, shown to the buyer word for word with the number it goes to, and
+ * approved by their whole-message YES directly after that question, inside REACH_APPROVAL_HOURS.
+ * Granted only when every fact holds, `answeredYes`, and `notLocked` (no accepted quote locks the
+ * pass: a first text is new contact, as a first email is).
+ */
+export function allowBuyerApprovedText(
+  facts: DealerTextFacts & { answeredYes: boolean; notLocked: boolean },
+): Grant | undefined {
+  if (!(allDealerTextFacts(facts) && facts.answeredYes && facts.notLocked)) {
+    return undefined;
+  }
+  const made = grant(
+    "a first text to a dealer the buyer approved by replying YES to it, word for word",
+  );
+  DEALER_TEXT_GRANTS.set(made, "buyer_yes");
+  return made;
+}

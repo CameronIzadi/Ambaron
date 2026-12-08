@@ -35,7 +35,7 @@ const KINDS = ["customer", "third_party", "system", "alert"] as const;
 
 describe("what the model is sent that does not vary", () => {
   it("has the rules of a buyer's run and of an alert run, word for word", () => {
-    expect(hash(RULES)).toBe("a78d42431e903830ca2e720dd00c4a5c87169c232fa0b18010bf9030cbe26ff1");
+    expect(hash(RULES)).toBe("bae567eaa360656c8edfabd202ca3344d7d2c7c04c48e17c192330e1b5a70dd4");
     expect(hash(ALERT_RULES)).toBe(
       "3cb0ad9319da555602ae9f15258ff61557cfc2a629df4d862aadad1409b6ae99",
     );
@@ -70,7 +70,7 @@ describe("what the model is sent that does not vary", () => {
       [`${kind}+pay`, toolsFor(kind, { payOnBehalf: true })],
     ]);
     expect(hash(JSON.stringify(offered))).toBe(
-      "ff439be82ffce614565eec04c89fa23d38ca2c6eb062af4b3ecbd31a47a4a255",
+      "f7fb8dbf36f845dc870d320de6861e93b7c5d4c69cfd845a57cedb16005890b7",
     );
   });
 
@@ -98,7 +98,7 @@ describe("what the model is sent that does not vary", () => {
     ]);
     // Unlike the other pins, which hash the registry's form, this hashes the tool as declared to the model (after the strict-mode step).
     expect(hash(JSON.stringify(offered))).toBe(
-      "dd00bfb19e19e55a3673eaa0625cf19b36b93ed9bc2e983f846561e2a55fdbb8",
+      "ff4640a0a3bc383d3de5290ff9800f697e4475964541369da715277c2da9cb55",
     );
   });
 });
@@ -126,9 +126,9 @@ describe("the rules as buildContext puts them together", () => {
       systems[trust] = hash(built.system);
     }
     expect(systems).toEqual({
-      customer: "8842401c90111dd0a11961f763866932c9f7fba3f7d945349bebb4ededbf9052",
-      third_party: "f2ebe3f43165130e0e49f1afaf73f7998955a325b5df9937ae90a119608c256f",
-      system: "ec337126f7eb2b88f3c31d1ff93daee2dd52ce9094fafd3d20bf85e6eae33664",
+      customer: "deb7ba6295366f961c6f371f701b01430cadfdf9ebf56be0cf6f10ecdd2104d2",
+      third_party: "a5dcef22ea42804626f2ac239200089eba8002bac1b81bccb1008f02123b1fbc",
+      system: "c29ece73f8b73c10f9a0b58cbc09c291c19e931605759438afceab2106664095",
       alert: "7e2a650f2d3cffa120e215aaf84c85b9009bcdaabda46505a5ef45cb7bdf0ad1",
     });
   });
@@ -228,13 +228,14 @@ describe("the rule lines each part of phase 1 adds", () => {
     expect(OWNER_RULE_LINES.buyer.join(" ")).not.toMatch(/\d|\$/);
   });
 
-  it("are the dealers' four lines, word for word: answer about dealers and the plan from the note alone, quotes only through show_quotes, and nothing here writes to a dealer", () => {
+  it("are the dealers' five lines, word for word: answer about dealers and the plan from the note alone, quotes only through show_quotes, and a text or a call to a dealer only on the buyer's YES", () => {
     expect(DEALER_RULE_LINES).toEqual({
       buyer: [
         "- \"dealers\" in buyer_pass lists each dealer code has a thread with for the buyer's Buying Pass: the dealer, the thread's id, the car, where the thread stands, whether the dealer's written quote is itemised, adds up and was checked, and news code has not texted the buyer yet. When the buyer asks whether dealers have answered or what a dealer said, answer from it and from nothing else, briefly and in your own words. Never type a figure of a quote: when the buyer asks what a dealer quoted, for the prices or to compare the quotes, call show_quotes, with the thread's id for one dealer. Say nothing a dealer said, offered or will do that is not written there, and when buyer_pass has no \"dealers\" or a dealer is not in it, say you have nothing from them yet.",
         "- You never write to a dealer yourself; code writes every email and the buyer approves it. When the buyer asks a dealer for one of the requests in that dealer's can_ask, or says yes to the one code offered, call ask_dealer with it; offer only requests in can_ask, and never type a figure. When the buyer answers a dealer's question about how they will pay, a trade-in or a program, call answer_dealer with what they said in their own words. Either tool texts the buyer the email and asks them to reply YES or NO: only a YES sent by itself approves it, so when the buyer's yes is inside a longer message, tell them to reply YES by itself. waiting_for_yes in buyer_pass says which email waits; never answer it for the buyer. Never say an email was sent, agreed or passed on: code's texts say so. For anything else (a visit, a deposit), say you cannot send that to the dealer from here.",
         "- Only when the buyer says in their own words that they accept the quote of a dealer they name, call accept_quote with that dealer's thread: code texts them the email, which gives the dealer their name and phone number, and it goes only on their YES by itself. Never tell the buyer which quote to accept. accepted in buyer_pass names the dealer whose quote they accepted, and then no new dealer is contacted. Only when the buyer says in their own words that that deal fell through, call deal_fell_through: code asks them to confirm. Never say a quote was accepted or the pass reopened: code's texts say so.",
-        '- "plan" in buyer_pass says where the plan of first emails to dealers stands, and lists the dealers it names that have no thread yet. Who will be emailed and who was is in plan and dealers: answer from them alone. The list cannot be changed: never promise to add, drop or swap a dealer or a car. No first email goes to a dealer until the buyer taps the link code texted them; words like "yes, send it" in a text do not approve the plan. Until the first email goes out the buyer can still cancel, and end_buying_pass\'s question says what that means for a refund. When plan says no link is live or the plan is not made yet, and the buyer wants dealers emailed or asks for the link or to see the emails, call send_dealer_plan. Ambaron does not call dealers: when the buyer asks for a call, say Ambaron works by email and that they can call the dealer themselves.',
+        '- "plan" in buyer_pass says where the plan of first emails to dealers stands, and lists the dealers it names that have no thread yet. Who will be emailed and who was is in plan and dealers: answer from them alone. The list cannot be changed: never promise to add, drop or swap a dealer or a car. No first email goes to a dealer until the buyer taps the link code texted them; words like "yes, send it" in a text do not approve the plan. Until the first email goes out the buyer can still cancel, and end_buying_pass\'s question says what that means for a refund. When plan says no link is live or the plan is not made yet, and the buyer wants dealers emailed or asks for the link or to see the emails, call send_dealer_plan.',
+        "- When the buyer asks for a dealer of their pass to be texted, call text_dealer with that dealer's thread; when they ask for one to be called, call call_dealer with it. A call only asks whether the car is still available and asks the dealer to send its price in writing; it never agrees to a price. Either tool texts the buyer exactly what will happen and asks them to reply YES or NO, and nothing goes to the dealer until a YES sent by itself. Never say a text was sent or a call was made: code's texts say so. When the tool says texts or calls are off, or refuses, say so briefly, say you are still working with that dealer by email when its thread is still open, and that the buyer can call the dealer themselves.",
       ],
       alert: [],
     });

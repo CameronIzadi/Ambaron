@@ -67,6 +67,8 @@ export type ProviderHealth = "healthy" | "at_risk" | "critical" | "opted_out";
  * "refund.make" is a refund of a Buying Pass's payment, in full (docs/pass.md, rule 12).
  * "outreach.start" is a plan of first emails to dealers the buyer approves by one tap: sending it
  * sends nothing, it releases the plan (src/billing/pass-plan.ts), and only the owner records one.
+ * "dealer_text.send" is a text to a dealer from one of our numbers, in a pass's thread
+ * (docs/reaching.md); only the owner records one.
  */
 export type ActionKind =
   | "message.send"
@@ -78,7 +80,8 @@ export type ActionKind =
   | "outreach.start"
   | "mail.send"
   // Step 4: a one-off repair job's refund, in full (docs/repair-job.md). Only the owner records one.
-  | "refund.repair_job";
+  | "refund.repair_job"
+  | "dealer_text.send";
 export type ActionStatus =
   | "awaiting_approval"
   | "approved"

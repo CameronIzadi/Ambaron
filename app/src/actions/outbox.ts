@@ -5,8 +5,10 @@ import {
   allowMessageToCustomer,
   dealerEmailGrantKind,
   dealerEmailGrantKindFor,
+  dealerTextGrantKind,
   type Grant,
   isDealerEmailGrant,
+  isDealerTextGrant,
   isPassRefundGrant,
   isRepairJobRefundGrant,
 } from "../agent/policy.js";
@@ -60,6 +62,7 @@ import {
 import { customerScope, type Scope, systemRun } from "../db/scope.js";
 import { passLocked, recordAcceptance } from "../dealers/acceptances.js";
 import { askOfEmail, askStillAsShown } from "../dealers/ask-still.js";
+import { deskLinkSecrets } from "../dealers/desk-link.js";
 import {
   markFutureQuestionSent,
   settleEmailReceipt,
@@ -93,6 +96,7 @@ import { tellOwner } from "../owner/tell.js";
 // Step 4: owner alerts.
 import { vehicleMailPart, vehicleStopLink } from "../owner-alerts/mail.js";
 import { isVehicleMailKind } from "../owner-alerts/payload.js";
+import type { DealerTextDoor } from "../reaching/door.js";
 // Step 4: the repair job.
 import type { RepairJobRefunds } from "../repair-jobs/refunds.js";
 import { repairJobMailSubject } from "../repair-jobs/wording.js";
@@ -120,6 +124,9 @@ import {
 } from "./payloads.js";
 
 export type ActionRow = typeof actions.$inferSelect;
+
+/** Why a text to a dealer failed unsent when no door for it was handed to the outbox. */
+export const DEALER_TEXT_NOT_CONNECTED = "texts to dealers are not connected";
 
 /**
  * An action to write down. It can be stored as "approved" only with a grant from policy,
@@ -212,6 +219,12 @@ export interface OutboxDeps {
    */
   releasePlan?: ((actionId: string) => Promise<PlanRelease>) | undefined;
   /**
+   * The door for a text to a dealer (src/reaching/door.ts, docs/reaching.md): asked again in the
+   * step that claims one, and the one way it is sent. Left out, every dealer_text.send fails in
+   * fixed words (DEALER_TEXT_NOT_CONNECTED) and nothing is offered to a provider.
+   */
+  dealerTexts?: DealerTextDoor | undefined;
+  /**
    * PASS_NOTICES_AFTER_STOP: true lets the money notices go to a buyer who said STOP. Off unless
    * set, and nothing turns it on: it waits on counsel's answer about what a STOP revokes.
    */
@@ -232,6 +245,12 @@ export interface OutboxDeps {
    * the marker fails before anything is offered to the provider, and none goes out with the marker.
    */
   dealerStopLink?: ((dealerId: string) => string) | undefined;
+  /**
+   * Makes a thread's Desk link (deskUrl in src/dealers/desk-link.ts, docs/desk.md), put into an
+   * email to a dealer at send time in place of its marker. Left out, an email that carries the
+   * marker fails before anything is offered to the provider.
+   */
+  dealerDeskLink?: ((threadId: string) => string) | undefined;
   /**
    * Email to customers (docs/alerts.md, "Alerts by email"): the mail adapter shared with sign-in
    * codes, the site's address for the email's links, ALERT_MAIL_POSTAL_ADDRESS, ALERT_MAIL_DAILY_MAX,
@@ -857,6 +876,17 @@ export class Outbox {
         "a repair job's refund is recorded as approved only with its own grant, and that grant only for one",
       );
     }
+    // A text to a dealer only with the grant made for one, and never a first one recorded approved:
+    // that waits for the buyer's YES and is approved by approveWaitingDealerText (docs/reaching.md).
+    if (
+      input.status === "approved" &&
+      ((input.kind === "dealer_text.send") !== isDealerTextGrant(input.grant) ||
+        (input.kind === "dealer_text.send" && dealerTextGrantKind(input.grant) !== "answer"))
+    ) {
+      throw new Error(
+        "a text to a dealer is recorded as approved only with its own grant, and that grant only for one",
+      );
+    }
     const now = this.deps.clock.now();
     const [created] = await tx
       .insert(actions)
@@ -881,6 +911,29 @@ export class Outbox {
       throw new Error("an action with this key exists but is not visible in this scope");
     }
     return { action: existing, created: false };
+  }
+
+  /**
+   * Approves a first text to a dealer that waited for the buyer's YES (docs/reaching.md), only with
+   * the grant allowBuyerApprovedText made, and only while it is still waiting. Called by the owner in
+   * the transaction that records the ask answered yes (src/reaching/asks.ts). True when it moved.
+   */
+  async approveWaitingDealerText(tx: Tx, actionId: string, grant: Grant): Promise<boolean> {
+    if (dealerTextGrantKind(grant) !== "buyer_yes") {
+      throw new Error("a text that waited for the buyer's YES is approved only with that grant");
+    }
+    const [row] = await tx
+      .update(actions)
+      .set({ status: "approved", policyReason: grant.reason, updatedAt: this.deps.clock.now() })
+      .where(
+        and(
+          eq(actions.id, actionId),
+          eq(actions.kind, "dealer_text.send"),
+          eq(actions.status, "awaiting_approval"),
+        ),
+      )
+      .returning({ id: actions.id });
+    return row !== undefined;
   }
 
   /**
@@ -992,6 +1045,10 @@ export class Outbox {
       const heldMail = await this.holdMail(tx, scope.customerId, actionId);
       if (heldMail) {
         return { held: heldMail };
+      }
+      const heldText = await this.holdDealerText(tx, scope.customerId, actionId);
+      if (heldText) {
+        return { held: heldText };
       }
       // Read now, after the holds above have taken the buyer's lock where they needed it: a
       // dispatch that waited for the lock must not judge the six hours by when it began.
@@ -2216,6 +2273,8 @@ export class Outbox {
         return this.sendMail(scope, action);
       case "refund.repair_job":
         return this.sendRepairJobRefund(action);
+      case "dealer_text.send":
+        return this.sendDealerText(action);
     }
   }
 
@@ -2240,6 +2299,53 @@ export class Outbox {
       }),
     );
     return { providerRef: made.providerRef };
+  }
+
+  /**
+   * Whether a text to a dealer may go now, asked of its door in the claim (docs/reaching.md). Only
+   * for an action of that kind that is approved: anything else is not this hold's.
+   */
+  private async holdDealerText(
+    tx: Tx,
+    customerId: string,
+    actionId: string,
+  ): Promise<string | undefined> {
+    const [row] = await tx
+      .select({ kind: actions.kind, status: actions.status })
+      .from(actions)
+      .where(eq(actions.id, actionId))
+      .limit(1);
+    if (row?.kind !== "dealer_text.send" || row.status !== "approved") {
+      return undefined;
+    }
+    const door = this.deps.dealerTexts;
+    if (!door) {
+      return DEALER_TEXT_NOT_CONNECTED;
+    }
+    return door.hold(tx, { customerId, actionId });
+  }
+
+  /** Sends a text to a dealer through its door: one request, never again after any outcome. */
+  private async sendDealerText(action: ActionRow): Promise<Sent> {
+    const door = this.deps.dealerTexts;
+    if (!door) {
+      throw new DefiniteFailure(DEALER_TEXT_NOT_CONNECTED);
+    }
+    const sent = await atProvider([], () =>
+      door.send({
+        id: action.id,
+        customerId: action.customerId,
+        idempotencyKey: action.idempotencyKey,
+        payload: action.payload,
+      }),
+    );
+    return {
+      providerRef: sent.providerRef,
+      finalize: async (tx) => {
+        await sent.finalize(tx);
+        return undefined;
+      },
+    };
   }
 
   /**
@@ -2300,8 +2406,13 @@ export class Outbox {
       throw new DefiniteFailure(DEALER_EMAIL_HELD.off, { failureCode: "channel_off" });
     }
     const payload = await beforeSending(async () => DealerEmailPayload.parse(action.payload));
-    const { email, thread } = await beforeSending(() =>
-      scope.run((tx) => dealerEmailFor(tx, payload, { stopLink: this.deps.dealerStopLink })),
+    const { email, thread, deskUrl } = await beforeSending(() =>
+      scope.run((tx) =>
+        dealerEmailFor(tx, payload, {
+          stopLink: this.deps.dealerStopLink,
+          deskLink: this.deps.dealerDeskLink,
+        }),
+      ),
     );
     // What code itself records of the send, as the owner, before the request goes out: a report
     // about it is matched against this receipt and nothing a run wrote (docs/dealers.md).
@@ -2315,10 +2426,10 @@ export class Outbox {
         dealerId: thread.dealerId,
       }),
     );
-    // The stop link went into this send's words and headers: an error that echoes it keeps none.
-    const sent = await atProvider(stopLinkSecrets(email.unsubscribeUrl), () =>
-      adapter.send(email, action.idempotencyKey),
-    );
+    // The stop link went into this send's words and headers, and the Desk link into its words: an
+    // error that echoes either keeps neither.
+    const secrets = [...stopLinkSecrets(email.unsubscribeUrl), ...deskLinkSecrets(deskUrl)];
+    const sent = await atProvider(secrets, () => adapter.send(email, action.idempotencyKey));
     // The provider's name with its reference, as a text's is kept, since two providers can hand
     // out the same one.
     const providerRef = `${adapter.name}:${sent.providerRef}`;

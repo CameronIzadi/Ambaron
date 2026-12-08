@@ -42,6 +42,7 @@ import { type OwnerAgentContext, ownerAgentTools } from "../owner-agent/tools.js
 // Step 4: owner alerts: the renewal dates by text (docs/owner-alerts.md, "The tool").
 import { ownerAlertTools } from "../owner-alerts/tools.js";
 // End of step 4: owner alerts.
+import { type ReachingTools, reachingTools } from "../reaching/tools.js";
 import type { RecallDesk } from "../recalls/desk.js";
 import { searchTools } from "../searches/tools.js";
 import { holdsCardNumber, safeErrorText } from "../secrets/redact.js";
@@ -178,6 +179,11 @@ export interface ToolContext {
    * reads it.
    */
   replyFinished?: boolean | undefined;
+  /**
+   * Reaching a dealer or a shop by phone (docs/reaching.md, docs/voice.md): the first text to a
+   * dealer and the calls, each waiting for the buyer's YES. Left out, none can be proposed.
+   */
+  reaching?: ReachingTools | undefined;
   /** Tool failures, kept for the run's record. The model is told only that the tool failed. */
   toolErrors: string[];
   /** Set by executeTool for the length of one tool call: whether that tool is marked `acts`. */
@@ -1169,6 +1175,8 @@ const ALL_TOOLS: ToolDef<any>[] = [
   // quotes so far and the owner's own estimate, recalls, loan arithmetic, renewal dates and the
   // year's savings (docs/owner-agent.md, "The tools").
   ...ownerAgentTools(KIT),
+  // Texts and calls to dealers, each waiting for the buyer's YES (docs/reaching.md).
+  ...reachingTools(KIT),
 ];
 
 /**

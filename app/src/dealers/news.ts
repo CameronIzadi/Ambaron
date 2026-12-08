@@ -12,6 +12,11 @@
 // refused puts its rows back to waiting, offered again under a new action key; a text whose
 // outcome is unknown is never offered again. News is never lost by being recorded.
 //
+// News of a dealer's text (dealer_texted, once a thread a UTC day) and of a call to a dealer
+// (dealer_called, once a call) is recorded here too, by the texts' desk and the call's hand-on in
+// their own owner transactions (docs/dealers.md, "News of a dealer's text or call"): the same
+// states, holds and cap, its words written from stored rows when its text is queued.
+//
 // The run role may read news and write none: every write is here, on the architecture test's list
 // of systemRun users.
 
@@ -38,6 +43,7 @@ import {
   passes,
   passPlanDealers,
 } from "../db/schema/pass.js";
+import { voiceCalls } from "../db/schema/reaching.js";
 import { actions, customers, listings, messages } from "../db/schema.js";
 import { type Claim, customerScope, renewClaimForBuyer, systemRun } from "../db/scope.js";
 import { carName } from "../listings/wording.js";
@@ -47,10 +53,12 @@ import { passNewsToday } from "../timers/unasked.js";
 import { offerLineFor } from "./moves.js";
 import { askQuestionText } from "./negotiation-wording.js";
 import {
+  dealerCallSentence,
   NEWS_PER_TEXT,
   type NewsFacts,
   newsTexts,
   type SecondWaveNumbers,
+  type StoredCall,
 } from "./news-wording.js";
 import { currentQuote, passes as quotePasses } from "./quote-facts.js";
 import { type StoredQuote, threadQuotes } from "./quote-store.js";
@@ -79,7 +87,10 @@ export const NEWS_REFUSED = {
  * of NEVER_FOR_THE_BUYER.
  */
 const NEWS_NEEDS: Record<
-  Exclude<DealerNewsKind, "quote_arrived" | "second_wave" | "reply_question">,
+  Exclude<
+    DealerNewsKind,
+    "quote_arrived" | "second_wave" | "reply_question" | "dealer_texted" | "dealer_called"
+  >,
   readonly DealerEmailClass[] | "any"
 > = {
   asked_to_talk: ["asked_for_phone_or_call", "asked_to_text"],
@@ -170,6 +181,7 @@ export async function threadNames(tx: Tx, customerId: string, threadId: string) 
       model: listings.model,
       trim: listings.trim,
       pageUrl: listings.pageUrl,
+      status: dealerThreads.status,
     })
     .from(dealerThreads)
     .leftJoin(dealers, eq(dealers.id, dealerThreads.dealerId))
@@ -190,6 +202,8 @@ export async function threadNames(tx: Tx, customerId: string, threadId: string) 
     dealer: row?.dealerName ?? row?.listingDealer ?? "The dealer",
     car,
     pageUrl: row?.pageUrl ?? null,
+    /** Whether the thread is open now. */
+    open: row?.status === "open",
   };
 }
 
@@ -226,6 +240,96 @@ async function replySent(tx: Tx, eventId: string | null, kind: DealerReplyKind |
     .where(eq(actions.idempotencyKey, idempotencyKey("dealer_reply", eventId)))
     .limit(1);
   return reply?.status === "sent" && (reply.payload as { replyKind?: unknown }).replyKind === kind;
+}
+
+/** The UTC day of an instant, as "2026-12-08": the ref of a dealer_texted row. */
+export function newsDay(at: Date): string {
+  return at.toISOString().slice(0, 10);
+}
+
+/**
+ * Whether code's answer to a dealer's text in this thread, the one that asks for the price in
+ * writing (a dealer_text.send of kind "answer"), was recorded as sent on the row's UTC day: an
+ * answer is recorded only for a dealer's text, in the step that stores it, so one sent that day
+ * followed the dealer's text. Recorded, held by the day's cap, failed or unknown is not sent.
+ */
+async function textAnswerSent(tx: Tx, row: NewsRow): Promise<boolean> {
+  if (!row.ref) {
+    return false;
+  }
+  const from = new Date(`${row.ref}T00:00:00.000Z`);
+  if (Number.isNaN(from.getTime())) {
+    return false;
+  }
+  const to = new Date(from.getTime() + 24 * 3_600_000);
+  const [answer] = await tx
+    .select({ id: actions.id })
+    .from(actions)
+    .where(
+      and(
+        eq(actions.customerId, row.customerId),
+        eq(actions.kind, "dealer_text.send"),
+        eq(actions.status, "sent"),
+        sql`${actions.payload} ->> 'threadId' = ${row.threadId}`,
+        sql`${actions.payload} ->> 'textKind' = 'answer'`,
+        sql`${actions.createdAt} >= ${from.toISOString()}::timestamptz`,
+        sql`${actions.createdAt} < ${to.toISOString()}::timestamptz`,
+      ),
+    )
+    .limit(1);
+  return answer !== undefined;
+}
+
+/** A dealer_called row's call, as its sentence needs it, or undefined once the call's row is gone. */
+async function storedCallOf(tx: Tx, row: NewsRow): Promise<StoredCall | undefined> {
+  if (row.kind !== "dealer_called" || !row.ref) {
+    return undefined;
+  }
+  const [call] = await tx
+    .select({
+      status: voiceCalls.status,
+      outcome: voiceCalls.outcome,
+      refusal: voiceCalls.refusal,
+      approvedAt: voiceCalls.approvedAt,
+    })
+    .from(voiceCalls)
+    .where(
+      and(
+        sql`${voiceCalls.id}::text = ${row.ref}`,
+        eq(voiceCalls.customerId, row.customerId),
+        eq(voiceCalls.threadId, row.threadId),
+      ),
+    )
+    .limit(1);
+  return call
+    ? {
+        status: call.status,
+        outcome: call.outcome as StoredCall["outcome"],
+        refusal: call.refusal,
+        approved: call.approvedAt !== null,
+      }
+    : undefined;
+}
+
+/**
+ * Drops, unsent, the rows of news there is nothing true to say for: a dealer_called row whose call
+ * is gone, or whose call has no sentence (dealerCallSentence). The rest, in their order.
+ */
+async function withoutDropped(tx: Tx, rows: readonly NewsRow[]): Promise<NewsRow[]> {
+  const kept: NewsRow[] = [];
+  for (const row of rows) {
+    if (row.kind === "dealer_called") {
+      const call = await storedCallOf(tx, row);
+      if (!call || dealerCallSentence("", call, false) === undefined) {
+        await tx
+          .delete(dealerNews)
+          .where(and(eq(dealerNews.id, row.id), eq(dealerNews.state, "waiting")));
+        continue;
+      }
+    }
+    kept.push(row);
+  }
+  return kept;
 }
 
 /** Why the outbox ended a text unsent before reaching the provider: its fixed words. */
@@ -473,7 +577,13 @@ export class DealerNewsDesk {
         car: names.car,
         pageUrl: names.pageUrl,
         byText: email?.replyClass === "asked_to_text",
-        replySent: await replySent(tx, email?.eventId ?? null, MATCHING_REPLY[row.kind]),
+        replySent:
+          row.kind === "dealer_texted"
+            ? await textAnswerSent(tx, row)
+            : await replySent(tx, email?.eventId ?? null, MATCHING_REPLY[row.kind]),
+        ...(row.kind === "dealer_called"
+          ? { call: await storedCallOf(tx, row), threadOpen: names.open }
+          : {}),
         ...(quote
           ? { quoteCard: quoteText({ dealer: names.dealer, car: names.car, quote }, now) }
           : {}),
@@ -563,25 +673,16 @@ export class DealerNewsDesk {
       conversationId: string;
       runId?: string | undefined;
       threadId: string;
-      /** The inbound email it is about; null for the second wave's, which is about none. */
+      /** The inbound email it is about; null for the kinds about none. */
       emailId: string | null;
       kind: DealerNewsKind;
       topic?: DealerNewsTopic | undefined;
       quoteId?: string | undefined;
+      /** For dealer_texted and dealer_called: what it is recorded once for (dealerNews.ref). */
+      ref?: string | undefined;
     },
   ): Promise<NewsAnswer> {
-    const [earlier] = await tx
-      .select({ state: dealerNews.state })
-      .from(dealerNews)
-      .where(
-        and(
-          input.emailId === null
-            ? eq(dealerNews.threadId, input.threadId)
-            : eq(dealerNews.emailId, input.emailId),
-          eq(dealerNews.kind, input.kind),
-        ),
-      )
-      .limit(1);
+    const earlier = await this.earlier(tx, input);
     if (earlier) {
       return { status: "already", state: earlier.state };
     }
@@ -594,11 +695,53 @@ export class DealerNewsDesk {
         kind: input.kind,
         topic: input.kind === "needs_buyer" ? (input.topic ?? "other") : null,
         quoteId: input.kind === "quote_arrived" ? (input.quoteId ?? null) : null,
+        ref: input.ref ?? null,
       })
       .returning();
     if (!row) {
       throw new Error("the news was not stored");
     }
+    return this.queueIfMay(tx, { ...input, row });
+  }
+
+  /** The row already stored for this news, once for its email and kind, or its thread and ref. */
+  private async earlier(
+    tx: Tx,
+    input: {
+      threadId: string;
+      emailId: string | null;
+      kind: DealerNewsKind;
+      ref?: string | undefined;
+    },
+  ) {
+    const [earlier] = await tx
+      .select({ state: dealerNews.state })
+      .from(dealerNews)
+      .where(
+        and(
+          input.emailId !== null
+            ? eq(dealerNews.emailId, input.emailId)
+            : input.ref !== undefined
+              ? and(eq(dealerNews.threadId, input.threadId), eq(dealerNews.ref, input.ref))
+              : eq(dealerNews.threadId, input.threadId),
+          eq(dealerNews.kind, input.kind),
+        ),
+      )
+      .limit(1);
+    return earlier;
+  }
+
+  /** Queues the text of one stored row when it may go now, or says why it waits. Under the lock. */
+  private async queueIfMay(
+    tx: Tx,
+    input: {
+      customerId: string;
+      conversationId: string;
+      runId?: string | undefined;
+      row: NewsRow;
+    },
+  ): Promise<NewsAnswer> {
+    const { row } = input;
     const now = this.deps.clock.now();
     const held = await this.mayTextNow(tx, input.customerId, now);
     if (held) {
@@ -628,7 +771,7 @@ export class DealerNewsDesk {
     claim: Claim;
     runId?: string | undefined;
     conversationId: string;
-    kind: Exclude<DealerNewsKind, "quote_arrived" | "second_wave" | "reply_question">;
+    kind: keyof typeof NEWS_NEEDS;
     topic?: DealerNewsTopic | undefined;
   }): Promise<NewsAnswer> {
     return systemRun(this.deps.db, async (tx): Promise<NewsAnswer> => {
@@ -787,12 +930,194 @@ export class DealerNewsDesk {
     return answer.status === "texted" ? answer.action : undefined;
   }
 
+  /**
+   * Code's news of a quote the dealership typed on the thread's Desk page (docs/desk.md), told as a
+   * quote read from an email's own words is after its run (recordAfterRun): once for the Desk row,
+   * bound to its quote, only when that quote passes and its amounts were found in the row's words
+   * (a Desk row is never classed car_gone, so that test of recordAfterRun has nothing to hold
+   * here). Recorded in the caller's owner-role transaction under the buyer's lock; with no thread of the buyer's with Ambaron yet it is kept waiting, and
+   * housekeeping offers it once there is one. Returns the text recorded to go now, for the caller
+   * to send once it has committed (dispatchNow).
+   */
+  async recordDeskQuote(
+    tx: Tx,
+    input: { customerId: string; threadId: string; emailId: string },
+  ): Promise<ActionRow | undefined> {
+    const quote = newsQuoteOf(await threadQuotes(tx, input.threadId), input.emailId);
+    if (!quote) {
+      return undefined;
+    }
+    const conversationId = await buyerConversation(tx, input.customerId);
+    if (!conversationId) {
+      await tx.insert(dealerNews).values({
+        customerId: input.customerId,
+        threadId: input.threadId,
+        emailId: input.emailId,
+        kind: "quote_arrived",
+        quoteId: quote.id,
+      });
+      return undefined;
+    }
+    const answer = await this.store(tx, {
+      customerId: input.customerId,
+      conversationId,
+      threadId: input.threadId,
+      emailId: input.emailId,
+      kind: "quote_arrived",
+      quoteId: quote.id,
+    });
+    return answer.status === "texted" ? answer.action : undefined;
+  }
+
+  /**
+   * Code's news that the thread's dealer texted Ambaron's number (docs/dealers.md, "News of a
+   * dealer's text or call"): one row of kind dealer_texted, once for the thread and the UTC day of
+   * `at`, in the caller's owner-role transaction (the texts' desk's, src/reaching/texts.ts), under
+   * the buyer's lock. It is only stored here, waiting: its words say whether code's answer to the
+   * dealer was sent, so the caller offers it (offerWaiting) once that answer has been sent, and
+   * housekeeping offers whatever waits. A repeat records nothing.
+   */
+  async recordDealerTexted(
+    tx: Tx,
+    input: { customerId: string; threadId: string; at: Date },
+  ): Promise<void> {
+    await lockCustomer(tx, input.customerId);
+    const ref = newsDay(input.at);
+    if (await this.earlier(tx, { ...input, emailId: null, kind: "dealer_texted", ref })) {
+      return;
+    }
+    await tx
+      .insert(dealerNews)
+      .values({
+        customerId: input.customerId,
+        threadId: input.threadId,
+        emailId: null,
+        kind: "dealer_texted",
+        ref,
+      })
+      .onConflictDoNothing();
+  }
+
+  /**
+   * Code's news of what a call to the thread's dealer came to (docs/dealers.md, "News of a dealer's
+   * text or call"): one row of kind dealer_called, once for the call, in the caller's owner-role
+   * transaction (the call's hand-on, src/reaching/first-call.ts), under the buyer's lock, after the
+   * call's outcome is committed. Its words are written from the call's stored row when its text is
+   * queued; a call the buyer never approved has nothing to tell (dealerCallSentence) and records
+   * nothing. Kept waiting when it may not go now or the buyer has no thread with Ambaron yet; a
+   * second hand-on of the same call records nothing. Returns the text recorded to go now, for the
+   * caller to send once it has committed (dispatchNow).
+   */
+  async recordDealerCalled(
+    tx: Tx,
+    input: { customerId: string; threadId: string; callId: string },
+  ): Promise<ActionRow | undefined> {
+    await lockCustomer(tx, input.customerId);
+    const ref = input.callId;
+    if (await this.earlier(tx, { ...input, emailId: null, kind: "dealer_called", ref })) {
+      return undefined;
+    }
+    const [row] = await tx
+      .insert(dealerNews)
+      .values({
+        customerId: input.customerId,
+        threadId: input.threadId,
+        emailId: null,
+        kind: "dealer_called",
+        ref,
+      })
+      .onConflictDoNothing()
+      .returning();
+    if (!row) {
+      return undefined;
+    }
+    if ((await withoutDropped(tx, [row])).length === 0) {
+      return undefined;
+    }
+    const conversationId = await buyerConversation(tx, input.customerId);
+    if (!conversationId) {
+      return undefined;
+    }
+    const answer = await this.queueIfMay(tx, { customerId: input.customerId, conversationId, row });
+    return answer.status === "texted" ? answer.action : undefined;
+  }
+
+  /** Sends texts of news recorded in a transaction that has committed, then settles the buyer's news. */
+  async dispatchNow(customerId: string, texts: readonly ActionRow[]): Promise<void> {
+    if (texts.length === 0) {
+      return;
+    }
+    const scope = customerScope(this.deps.db, customerId);
+    for (const text of texts) {
+      await this.deps.outbox.dispatch(scope, text.id);
+    }
+    await this.settle(customerId);
+  }
+
   /** Moves the buyer's news whose text has an outcome to where it stands (settleQueuedNews). */
   settle(customerId: string): Promise<void> {
     return systemRun(this.deps.db, async (tx) => {
       await lockCustomer(tx, customerId);
       await settleQueuedNews(tx, customerId);
     });
+  }
+
+  /**
+   * Offers one buyer's waiting news now, as housekeeping does for each buyer it picks: under the
+   * buyer's lock, only when a text of news may go now (mayTextNow), oldest first, at most
+   * NEWS_PER_TEXT in one text (a drafted reply's question alone), with any row there is nothing true
+   * to say for dropped unsent (withoutDropped); then sent and the buyer's news settled. Answers
+   * whether a text was recorded. The texts' desk calls it once its own answer to the dealer has
+   * been sent, so that the news can say whether it was.
+   */
+  async offerWaiting(customerId: string): Promise<boolean> {
+    const action = await systemRun(this.deps.db, async (tx) => {
+      await lockCustomer(tx, customerId);
+      const at = this.deps.clock.now();
+      if (await this.mayTextNow(tx, customerId, at)) {
+        return undefined;
+      }
+      const conversationId = await buyerConversation(tx, customerId);
+      if (!conversationId) {
+        return undefined;
+      }
+      const rows = await withoutDropped(
+        tx,
+        await tx
+          .select()
+          .from(dealerNews)
+          .where(
+            and(
+              eq(dealerNews.customerId, customerId),
+              eq(dealerNews.state, "waiting"),
+              offerable,
+              questionLive,
+            ),
+          )
+          .orderBy(asc(dealerNews.createdAt), asc(dealerNews.id))
+          .limit(NEWS_PER_TEXT),
+      );
+      const [first] = rows;
+      if (!first) {
+        return undefined;
+      }
+      // A drafted reply's question goes alone, when it is the oldest and may go now; while
+      // another question waits, the other news behind it goes without it.
+      if (first.kind === "reply_question" && (await this.questionMayGo(tx, first, at))) {
+        return this.queue(tx, { customerId, conversationId, rows: [first], now: at });
+      }
+      const plain = rows.filter((row) => row.kind !== "reply_question");
+      if (plain.length === 0) {
+        return undefined;
+      }
+      return this.queue(tx, { customerId, conversationId, rows: plain, now: at });
+    });
+    if (!action) {
+      return false;
+    }
+    await this.deps.outbox.dispatch(customerScope(this.deps.db, customerId), action.id);
+    await this.settle(customerId);
+    return true;
   }
 
   /**
@@ -832,48 +1157,8 @@ export class DealerNewsDesk {
       .slice(0, limit);
     let texted = 0;
     for (const { customerId } of awake) {
-      const action = await systemRun(this.deps.db, async (tx) => {
-        await lockCustomer(tx, customerId);
-        const at = this.deps.clock.now();
-        if (await this.mayTextNow(tx, customerId, at)) {
-          return undefined;
-        }
-        const conversationId = await buyerConversation(tx, customerId);
-        if (!conversationId) {
-          return undefined;
-        }
-        const rows = await tx
-          .select()
-          .from(dealerNews)
-          .where(
-            and(
-              eq(dealerNews.customerId, customerId),
-              eq(dealerNews.state, "waiting"),
-              offerable,
-              questionLive,
-            ),
-          )
-          .orderBy(asc(dealerNews.createdAt), asc(dealerNews.id))
-          .limit(NEWS_PER_TEXT);
-        const [first] = rows;
-        if (!first) {
-          return undefined;
-        }
-        // A drafted reply's question goes alone, when it is the oldest and may go now; while
-        // another question waits, the other news behind it goes without it.
-        if (first.kind === "reply_question" && (await this.questionMayGo(tx, first, at))) {
-          return this.queue(tx, { customerId, conversationId, rows: [first], now: at });
-        }
-        const plain = rows.filter((row) => row.kind !== "reply_question");
-        if (plain.length === 0) {
-          return undefined;
-        }
-        return this.queue(tx, { customerId, conversationId, rows: plain, now: at });
-      });
-      if (action) {
+      if (await this.offerWaiting(customerId)) {
         texted += 1;
-        await this.deps.outbox.dispatch(customerScope(this.deps.db, customerId), action.id);
-        await this.settle(customerId);
       }
     }
     return texted;

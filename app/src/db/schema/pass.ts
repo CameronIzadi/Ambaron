@@ -466,6 +466,13 @@ export const dealerEmails = pgTable(
     actionId: uuid("action_id").references(() => actions.id),
     /** The inbound email's event. */
     eventId: uuid("event_id").references(() => events.id),
+    /**
+     * How it came: "email", by mail to the thread's address; "desk", typed by the dealership on
+     * the thread's Desk page (docs/dealers.md, "The Desk link"), which holds no event, verdicts or
+     * attachments: its words are code's own setting-out of what the dealership typed, and the
+     * Desk link's token is what says it is the dealership's. Written as "desk" by the owner only.
+     */
+    via: text("via").$type<"email" | "desk">().notNull().default("email"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
@@ -953,6 +960,10 @@ export const dealerQuoteLines = pgTable(
  * being emailed, recorded once for a pass with its first wave-two thread and no email.
  * "reply_question" is code's alone too: the question that shows the buyer a reply the run drafted
  * (draft_reply), about the run's own email, sent alone and only while that draft's ask waits.
+ * "dealer_texted" and "dealer_called" are code's too, and about no email: that the thread's dealer
+ * texted Ambaron's number (once a thread a UTC day, its ref the day) and what a call to the dealer
+ * came to (once a call, its ref the call's id), each worded from stored rows when its text is
+ * queued (docs/dealers.md, "News of a dealer's text or call").
  */
 export type DealerNewsKind =
   | "asked_to_talk"
@@ -963,7 +974,9 @@ export type DealerNewsKind =
   | "quote_in_attachment"
   | "needs_buyer"
   | "second_wave"
-  | "reply_question";
+  | "reply_question"
+  | "dealer_texted"
+  | "dealer_called";
 
 /** What a dealer asked that only the buyer can answer (needs_buyer), each in code's words. */
 export type DealerNewsTopic =
@@ -1000,8 +1013,9 @@ export const dealerNews = pgTable(
       .notNull()
       .references(() => dealerThreads.id),
     /**
-     * The inbound email it is about. Null for "second_wave" alone, which is about no email: it is
-     * recorded with the first thread of the second wave (a CHECK holds the two together).
+     * The inbound email it is about. Null for "second_wave", "dealer_texted" and "dealer_called",
+     * which are about no email: the second wave's is recorded with the first thread of the second
+     * wave (a CHECK holds the two together).
      */
     emailId: uuid("email_id").references(() => dealerEmails.id),
     kind: text("kind").$type<DealerNewsKind>().notNull(),
@@ -1021,9 +1035,18 @@ export const dealerNews = pgTable(
      * itself before. Null otherwise.
      */
     refusedAt: ts("refused_at"),
+    /**
+     * What a piece of news about no email is recorded once for: the UTC day ("2026-12-08") for
+     * "dealer_texted", the call's id for "dealer_called". Set for those two kinds exactly (a CHECK).
+     */
+    ref: text("ref"),
   },
   (t) => [
     uniqueIndex("dealer_news_email_kind").on(t.emailId, t.kind),
+    // News of a dealer's text or call: once for its thread, kind and ref.
+    uniqueIndex("dealer_news_thread_kind_ref")
+      .on(t.threadId, t.kind, t.ref)
+      .where(sql`${t.ref} is not null`),
     // The second wave's news is about a thread and no email: once for its thread. Code records it
     // once for a pass, under the buyer's lock, with the pass's first wave-two thread.
     uniqueIndex("dealer_news_second_wave_thread")

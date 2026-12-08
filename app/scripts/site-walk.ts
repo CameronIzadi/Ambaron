@@ -58,6 +58,18 @@
 // state where the pass is on sale). Those pictures show the page and not its route; the routes are
 // held by their tests. The waitlist's form, its answer and the way off it are the app's own routes.
 //
+// The Desk link's page (docs/desk.md) is on, on the first app only (DESK_LINK=on): a dealership
+// types its quote there behind a token for one thread. `GET /__walk/desk?as=<state>` makes a new
+// buyer the honest way (the sign-up form and the first text), then, as the owner, what nothing a
+// browser does can bring about here: a live Buying Pass (one row in `passes`; no pass is sold), a
+// made-up dealer on Ambaron's list, a stored car of the buyer's search, and the pass's thread with
+// that dealer, opened by the threads' own function as openDealerThread opens one. It sends the
+// browser to the thread's own Desk link, so the form, its refusals, its review, its answers and
+// the day's limit are the app's own routes. The state `stopped` also records the dealer's own no,
+// as a dealer's stop does, so the link shows what a dealership sees once it has stopped Ambaron's
+// email. The approval page of a plan whose first email carries the Desk line is a `/__walk/shown`
+// page (`approval-plan-desk`), as the other approval pages are.
+//
 // Signing in by email is off on that server, so its pages are byte for byte what a server with
 // BUYER_MAIL off sends. A second app, the same composition with BUYER_MAIL=stand-in, its own
 // in-memory database, its own stand-ins and Google stood in for in the same way, is served on the
@@ -109,12 +121,14 @@ import { renderApprovalPage, renderResultPage } from "../src/approvals/page.js";
 import { passWaitlistLimitPage, passWaitlistOpenPage } from "../src/billing/pass-waitlist-pages.js";
 import { FakePayments, PaymentsError, type StandInPresent } from "../src/billing/payments.js";
 import { loadConfig } from "../src/config.js";
-import { passCredits, passes } from "../src/db/schema/pass.js";
-import { customerIdentities, searches, webSessions } from "../src/db/schema.js";
+import { dealerSuppressions, passCredits, passes } from "../src/db/schema/pass.js";
+import { customerIdentities, listings, searches, webSessions } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
+import { deskToken } from "../src/dealers/desk-link.js";
 import { ensureDealer, makeInvite } from "../src/dealers/directory.js";
 import { confirmedPage } from "../src/dealers/invite-pages.js";
 import { approvalSummary, firstEmail } from "../src/dealers/outreach-wording.js";
+import { openThread } from "../src/dealers/threads.js";
 import { APPROVAL_PAGE_HEADERS } from "../src/http/app.js";
 import { failedPage } from "../src/site/lost-page.js";
 import { PRIVATE_CSP } from "../src/site/policy.js";
@@ -125,6 +139,7 @@ const AUTHORIZE_PATH = "/__walk/google/authorize";
 const FRESH_PATH = "/__walk/fresh";
 const DELETE_ASK_PATH = "/__walk/delete";
 const DEALER_INVITE_ASK_PATH = "/__walk/dealer-invite";
+const DESK_ASK_PATH = "/__walk/desk";
 const SHOWN_PATH = "/__walk/shown";
 const MAIL_ASK_PATH = "/__walk/mail";
 /** Made up, in the shape the settings loader takes. Google never sees it. */
@@ -332,7 +347,7 @@ const settingsFor = (at: string, on: number, mail: boolean) =>
     QUEUE: "inline",
     GOOGLE_CLIENT_ID: CLIENT_ID,
     GOOGLE_CLIENT_SECRET: CLIENT_SECRET,
-    ...(mail ? { BUYER_MAIL: "stand-in" } : {}),
+    ...(mail ? { BUYER_MAIL: "stand-in" } : { DESK_LINK: "on" }),
   } as NodeJS.ProcessEnv);
 const google = new StandInGoogle(googleRedirectUri(base));
 const config = settingsFor(base, port, false);
@@ -446,6 +461,97 @@ async function dealerInvite(): Promise<string> {
   return new URL(made.link).pathname;
 }
 
+/** The car of every Desk thread: made up, with a VIN in the form a VIN takes. */
+const DESK_CAR = {
+  year: 2024,
+  make: "Toyota",
+  model: "RAV4",
+  trim: "XLE Premium",
+  vin: "2T3A1RFV5RW418526",
+  stockNumber: "T24-1187",
+};
+
+/** The states of the Desk link a walk asks for: an open thread, and one whose dealer said no. */
+const DESK_STATES = new Set(["open", "stopped"]);
+
+/**
+ * A new buyer with a live Buying Pass and an open thread of that pass with a made-up dealer about
+ * a stored car of theirs, and the path of the thread's own Desk link. `stopped`: the dealer has
+ * also said no to Ambaron's email, for every buyer, as a dealer's stop records it.
+ */
+async function deskLink(state: string): Promise<string> {
+  const customerId = await customerIdOf(await newBuyer());
+  dealersMade += 1;
+  const dealer = await ensureDealer(ambaron.db, {
+    provider: "stand-in",
+    providerRef: `walk-dealer-${dealersMade}`,
+    name: "Lakeshore Toyota of Orlando",
+    website: `https://lakeshore-toyota-${dealersMade}.example/`,
+  });
+  const threadId = await systemRun(ambaron.db, async (tx) => {
+    const [pass] = await tx
+      .insert(passes)
+      .values({
+        customerId,
+        provider: "stand-in",
+        providerSessionId: `cs_test_walk_desk_${dealersMade}`,
+        offeredAt: new Date(),
+        // A pass that was bought has its payment (passes_bought_has_payment): a made-up id.
+        providerPaymentId: `pi_test_walk_desk_${dealersMade}`,
+        amountPaidCents: 10_000,
+        status: "live",
+        boughtAt: new Date(Date.now() - 2 * DAY_MS),
+        startsAt: new Date(Date.now() - 2 * DAY_MS),
+        endsAt: new Date(Date.now() + 88 * DAY_MS),
+      })
+      .returning({ id: passes.id });
+    const [search] = await tx
+      .insert(searches)
+      .values({
+        customerId,
+        status: "active",
+        makes: [DESK_CAR.make],
+        models: [DESK_CAR.model],
+        postalCode: "32801",
+      })
+      .returning({ id: searches.id });
+    const [car] = await tx
+      .insert(listings)
+      .values({
+        customerId,
+        searchId: String(search?.id),
+        provider: "stand-in",
+        providerRef: `walk-desk-car-${dealersMade}`,
+        ...DESK_CAR,
+        price: 34_995,
+        dealerName: "Lakeshore Toyota of Orlando",
+        dealerState: "FL",
+        expiresAt: new Date(Date.now() + 30 * DAY_MS),
+      })
+      .returning({ id: listings.id });
+    const thread = await openThread(tx, {
+      customerId,
+      counterparty: "dealer",
+      theirAddress: `internet.sales@lakeshore-toyota-${dealersMade}.example`,
+      domain: "deals.example.org",
+      about: {
+        passId: String(pass?.id),
+        listingId: String(car?.id),
+        dealerId: dealer.id,
+        wave: 1,
+        reachedBy: "published_sales_address",
+      },
+    });
+    if (state === "stopped") {
+      await tx
+        .insert(dealerSuppressions)
+        .values({ scope: "dealer", dealerId: dealer.id, reason: "opt_out" });
+    }
+    return thread.id;
+  });
+  return `/desk/${deskToken(ambaron.vault, threadId)}`;
+}
+
 const HTML = "text/html; charset=UTF-8";
 /** The private class's headers, as registerPagePath gives them to a dealer's pages. */
 const PRIVATE_HEADERS = {
@@ -475,9 +581,30 @@ const PLAN_SUMMARY = approvalSummary({
   amountPaidCents: 19900,
   settings: config,
 });
-const planView = (state: "pending" | "used" | "expired" | "no_longer_valid") => ({
+/** The same plan, with the Desk link's line in its first email, as DESK_LINK=on writes it. */
+const PLAN_SUMMARY_DESK = approvalSummary({
+  dealers: [
+    { name: "Lakeshore Toyota of Orlando", car: "2024 Toyota RAV4 XLE Premium", wave: 1 },
+    { name: "Gulf Coast Toyota", car: "2024 Toyota RAV4 XLE Premium", wave: 1 },
+  ],
+  email: firstEmail(
+    {
+      car: "2024 Toyota RAV4 XLE Premium",
+      stockNumber: DESK_CAR.stockNumber,
+      vin: DESK_CAR.vin,
+      zip: "32801",
+    },
+    { deskLink: true },
+  ),
+  amountPaidCents: 10_000,
+  settings: config,
+});
+const planView = (
+  state: "pending" | "used" | "expired" | "no_longer_valid",
+  summary = PLAN_SUMMARY,
+) => ({
   state,
-  summary: PLAN_SUMMARY,
+  summary,
   expiresAt: new Date(Date.now() + DAY_MS),
   kind: "outreach.start" as const,
 });
@@ -493,6 +620,10 @@ const planView = (state: "pending" | "used" | "expired" | "no_longer_valid") => 
 const SHOWN: Record<string, { page: () => string; headers: Record<string, string> }> = {
   "approval-plan": {
     page: () => renderApprovalPage(planView("pending")),
+    headers: APPROVAL_PAGE_HEADERS,
+  },
+  "approval-plan-desk": {
+    page: () => renderApprovalPage(planView("pending", PLAN_SUMMARY_DESK)),
     headers: APPROVAL_PAGE_HEADERS,
   },
   "approval-used": {
@@ -588,6 +719,15 @@ async function answer(request: Request, env: unknown): Promise<Response> {
   }
   if (url.pathname === DEALER_INVITE_ASK_PATH && request.method === "GET") {
     return new Response(null, { status: 303, headers: { location: await dealerInvite() } });
+  }
+  if (url.pathname === DESK_ASK_PATH && request.method === "GET") {
+    const state = url.searchParams.get("as") ?? "open";
+    return DESK_STATES.has(state)
+      ? new Response(null, {
+          status: 303,
+          headers: { location: await inTurn(() => deskLink(state)) },
+        })
+      : new Response("The walk has no such state of the Desk link.", { status: 404 });
   }
   if (url.pathname === SHOWN_PATH && request.method === "GET") {
     const name = url.searchParams.get("page") ?? "";

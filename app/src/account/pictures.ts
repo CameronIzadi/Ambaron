@@ -49,7 +49,7 @@ function watchPicture(): string {
 <div><dt>Dealer's fee</dt><dd class="pc-n">$1,299</dd></div>
 <div><dt>Sales tax</dt><dd class="pc-n">$1,657</dd></div>
 <div><dt>Title and registration</dt><dd class="pc-n">$80 to $391</dd></div>
-<div class="pc-lines__sum"><dt>In all, about</dt><dd class="pc-n">$28,516 to $28,827</dd></div>
+<div class="pc-lines__sum"><dt>Total, about</dt><dd class="pc-n">$28,516 to $28,827</dd></div>
 </dl>
 </div>
 </div>
@@ -92,13 +92,13 @@ ${row("p-13", "2022 Mazda CX-5 Select", "$25,150", "22,870 mi", "")}
  * (SIGN_IN_MAIL_SUBJECT in buyer-mail.ts), which test/email-code-page.test.ts holds it to.
  */
 function mailPicture(): string {
-  return `<div class="pc pc--mail" role="img" aria-label="Example of the email from Ambaron that carries a sign-in code. It reads: Your Ambaron sign-in code. Type this code on the page you came from. It works once and for 10 minutes.">
+  return `<div class="pc pc--mail" role="img" aria-label="Example of the email from Ambaron that carries a sign-in code. It reads: Your Ambaron sign-in code. Enter this code on the page you came from. It works once and for 10 minutes.">
 <div class="pc__in" aria-hidden="true">
 <div class="pc-win pc-mail__letter">
 <p class="pc-mail__row"><b>Ambaron</b><span>Your Ambaron sign-in code</span></p>
 <div class="pc-mail__box">
 <p class="pc-mail__subject"><b>Sign-in code</b> to you</p>
-<p class="pc-mail__say">Type this code on the page you came from.</p>
+<p class="pc-mail__say">Enter this code on the page you came from.</p>
 <p class="pc-mail__code"><i></i><i></i><i></i><b></b><i></i><i></i><i></i></p>
 </div>
 <p class="pc-mail__foot"><i></i>It works once and for 10 minutes.</p>

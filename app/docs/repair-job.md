@@ -1,6 +1,6 @@
 # The one-off repair job
 
-Step 4 of the restructure (2026-12-08). Someone who has checked a repair estimate with the free check (`docs/check.md`) can pay once for Ambaron to get other shops to quote the same job, with a savings guarantee: when no shop quotes less than the estimate, the fee is refunded in full by code, with nothing to claim. AGENTS.md rule 26 is this contract's rule.
+Step 4 of the restructure (2026-12-08). Someone who has checked a repair estimate with the free check (`docs/check.md`) can pay once for Ambaron to get other shops to quote the same job, with a savings guarantee: when no shop quotes less than the estimate, the fee is refunded in full by code, with nothing to claim. AGENTS.md rule 27 is this contract's rule.
 
 Nothing of it has met a live service. Stripe's checkout, its refunds and its deliveries about a job's payment have run only against the stand-in (`FakePayments`) and against a `fetch` of the tests' own. The shops side is the shops service (`docs/shops.md`), whose search, checks and caller have met no live service either: the tests use its stand-ins, and its caller is a stand-in that calls nobody until step 3's voice engine is joined to the port. No email of a job has reached a real person.
 

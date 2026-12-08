@@ -286,7 +286,7 @@ export const SIGNIN_NOTICES = {
 function emailField(problem: "email" | undefined): string {
   const error =
     problem === "email"
-      ? '<p class="kt-signin__error" id="email-problem">Please type your email address, such as name@example.com.</p>\n'
+      ? '<p class="kt-signin__error" id="email-problem">Please enter your email address, such as name@example.com.</p>\n'
       : "";
   const described =
     problem === "email" ? ' aria-invalid="true" aria-describedby="email-problem"' : "";
@@ -315,7 +315,7 @@ ${google ? continueWithGoogle(GOOGLE_START.signup) : ""}${emailField(problem)}
 <button class="btn btn--lg btn--block" type="submit">Continue</button>
 </form>
 <p class="kt-signin__small">Already texting Ambaron? <a class="kt-link" href="/signin">Sign in</a></p>
-<p class="kt-signin__small">You do not type your phone number. Ambaron learns it from your first text.</p>`,
+<p class="kt-signin__small">You do not enter your phone number. Ambaron learns it from your first text.</p>`,
   });
 }
 
@@ -541,7 +541,7 @@ function signInPage(column: string): string {
 
 /** The lead of the phone's form without Google: what /signin says with mail and Google off. */
 const PHONE_LEAD =
-  "Type the US phone number you text Ambaron from, and Ambaron will try to text it a link that signs you in.";
+  "Enter the US phone number you text Ambaron from, and Ambaron will try to text it a link that signs you in.";
 
 /**
  * The phone's form: the number, and a text with a link that signs the buyer in. `/signin` with mail

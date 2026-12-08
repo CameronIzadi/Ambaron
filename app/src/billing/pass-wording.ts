@@ -80,8 +80,8 @@ export function endQuestionText(reason: EndAsk, outreachBegun: boolean, paidCent
 export function cancelledWithRefundText(paidCents: number, saidStop: boolean): string {
   // A buyer who said STOP is promised no later text: Ambaron does not text them first.
   return saidStop
-    ? `Your Buying Pass is cancelled, and I've started your ${dollarsText(paidCents)} refund. Ask me anytime and I'll tell you where it stands.`
-    : `Your Buying Pass is cancelled. I've started your ${dollarsText(paidCents)} refund and will text you when it has gone through.`;
+    ? `Your Buying Pass is canceled, and I've started your ${dollarsText(paidCents)} refund. Ask me anytime and I'll tell you where it stands.`
+    : `Your Buying Pass is canceled. I've started your ${dollarsText(paidCents)} refund and will text you when it has gone through.`;
 }
 
 /**
@@ -109,7 +109,7 @@ export function passAlreadyEndedText(
 }
 
 /** The answer to a YES that cancels a pass a code made free: there is nothing to refund. */
-export const PASS_CANCELLED_TEXT = "Your Buying Pass is cancelled.";
+export const PASS_CANCELLED_TEXT = "Your Buying Pass is canceled.";
 
 /** The answer to a YES that ends a pass after outreach began, or because the buyer bought a car. */
 export const PASS_ENDED_ON_WORD_TEXT =
@@ -131,9 +131,9 @@ export const PASS_ENDED_SINCE_CONTACTED_TEXT =
  */
 export function outreachFailureText(paidCents: number, saidStop: boolean): string {
   if (paidCents === 0) {
-    return "I couldn't reach dealers for you because of a problem on my side, so I've cancelled your Buying Pass. I'm sorry about that.";
+    return "I couldn't reach dealers for you because of a problem on my side, so I've canceled your Buying Pass. I'm sorry about that.";
   }
-  const started = `I couldn't reach dealers for you because of a problem on my side, so I've cancelled your Buying Pass and started a full refund of your ${dollarsText(paidCents)}.`;
+  const started = `I couldn't reach dealers for you because of a problem on my side, so I've canceled your Buying Pass and started a full refund of your ${dollarsText(paidCents)}.`;
   // Told to a buyer who said STOP only when they next text: no promise of a later text.
   return saidStop ? started : `${started} I'll text you when it has gone through.`;
 }

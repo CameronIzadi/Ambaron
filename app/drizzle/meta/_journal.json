@@ -535,16 +535,58 @@
       "breakpoints": true
     },
     {
+      "idx": 76,
+      "version": "7",
+      "when": 1796711893749,
+      "tag": "0076_reaching_by_phone",
+      "breakpoints": true
+    },
+    {
+      "idx": 77,
+      "version": "7",
+      "when": 1796712200810,
+      "tag": "0077_reaching_by_phone_rights",
+      "breakpoints": true
+    },
+    {
+      "idx": 78,
+      "version": "7",
+      "when": 1796714743622,
+      "tag": "0078_voice_call_delivery",
+      "breakpoints": true
+    },
+    {
+      "idx": 79,
+      "version": "7",
+      "when": 1796749465000,
+      "tag": "0079_voice_call_claims",
+      "breakpoints": true
+    },
+    {
+      "idx": 80,
+      "version": "7",
+      "when": 1796749465254,
+      "tag": "0080_dealer_news_by_phone",
+      "breakpoints": true
+    },
+    {
+      "idx": 82,
+      "version": "7",
+      "when": 1796749734622,
+      "tag": "0082_reach_ask_basis",
+"breakpoints": true
+    },
+    {
       "idx": 86,
       "version": "7",
-      "when": 1796712678694,
+      "when": 1796749734686,
       "tag": "0086_vehicle_alerts",
       "breakpoints": true
     },
     {
       "idx": 87,
       "version": "7",
-      "when": 1796712678695,
+      "when": 1796749734687,
       "tag": "0087_vehicle_alerts_rights",
       "breakpoints": true
     },

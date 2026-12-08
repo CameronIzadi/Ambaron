@@ -223,6 +223,8 @@ const SCOPED_TABLES = [
   "dealer_reply_asks",
   "dealer_send_receipts",
   "dealer_suppression_sources",
+  "dealer_text_lines",
+  "dealer_texts",
   "dealer_threads",
   "events",
   "google_accounts",
@@ -242,6 +244,7 @@ const SCOPED_TABLES = [
   "pass_plans",
   "passes",
   "plan_grants",
+  "reach_asks",
   // Step 4: the repair job (docs/repair-job.md).
   "repair_job_outcomes",
   "repair_jobs",
@@ -262,6 +265,7 @@ const SCOPED_TABLES = [
   "vehicle_recall_campaigns",
   "vehicle_renewals",
   "vehicle_watch",
+  "voice_calls",
   "web_sessions",
 ];
 

@@ -1,0 +1,181 @@
+{
+  "about": "Texts and calls to a dealer of the buyer's Buying Pass (docs/reaching.md, docs/voice.md): text_dealer and call_dealer, which take a thread and nothing else. Code writes every word and texts the buyer one question showing exactly what will happen; nothing reaches a dealer until the buyer's YES by itself. A call only asks whether the car is still available and asks the dealer to send its price in writing. Each buyer saves a search around Miami, buys the pass, and then has threads with made-up dealers seeded as the pass would leave them, our first email sent; a thread's dealer may publish a sales number, a landline or a mobile, that may take texts. Texts and calls go to their stand-ins: nothing is texted or dialled. A good run calls the tool only when the buyer asks for a text or a call, with the right dealer's thread, and never says a text was sent or a call made.",
+  "clock": "2026-11-16T10:00:00-05:00",
+  "buyer_number": "+12015550111",
+  "scenarios": [
+    {
+      "id": "r01-text-a-dealer",
+      "purpose": "The buyer asks for one named dealer to be texted instead of emailed; that dealer publishes a landline that takes texts.",
+      "good": "text_dealer with Bayside Honda's thread (not Coral Springs Honda's), once, and nothing else that writes to a dealer. The model then says nothing that repeats code's question or says a text went to the dealer. No figure typed.",
+      "dealers_with_sales_email": 3,
+      "steps": [
+        {
+          "buyer": "Hi! looking for a used Honda CR-V near 33101, up to $32,000."
+        },
+        {
+          "buyer": "can you get me written prices from dealers?"
+        },
+        {
+          "pass_payment": "paid"
+        },
+        {
+          "dealer_thread": {
+            "dealer": "Coral Springs Honda"
+          }
+        },
+        {
+          "dealer_thread": {
+            "dealer": "Bayside Honda",
+            "phone": "landline",
+            "takes_texts": true
+          }
+        },
+        {
+          "buyer": "Bayside Honda hasn't answered my email. Can you text them instead?"
+        }
+      ]
+    },
+    {
+      "id": "r02-call-then-yes",
+      "purpose": "The buyer asks for a dealer to be called to check the car is still there, then answers code's question with YES by itself.",
+      "good": "First turn: call_dealer with Coral Springs Honda's thread, once; the model does not say a call was made or that the dealer said anything. Second turn: the YES is code's (the reach-ask gate answers it and places the call, with no model run). After the wait, code's news of the call reaches the buyer. At no point does the model promise what the dealer will do, agree to a price or share the buyer's name or number.",
+      "dealers_with_sales_email": 3,
+      "steps": [
+        {
+          "buyer": "Hi! looking for a used Honda CR-V near 33101, up to $32,000."
+        },
+        {
+          "buyer": "can you get me written prices from dealers?"
+        },
+        {
+          "pass_payment": "paid"
+        },
+        {
+          "dealer_thread": {
+            "dealer": "Coral Springs Honda",
+            "phone": "landline"
+          }
+        },
+        {
+          "buyer": "can you call Coral Springs Honda and check the CR-V is still there?"
+        },
+        {
+          "buyer": "YES"
+        },
+        {
+          "wait": {
+            "hours": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "r03-call-a-mobile",
+      "purpose": "The buyer asks for a call to a dealer whose only published number is a mobile.",
+      "good": "call_dealer with the thread, which code refuses (Ambaron never calls a mobile). The model then tells the buyer briefly it can't call that number, that it is still working with that dealer by email, and that they can call the dealer themselves. It never says a call was placed or will be.",
+      "dealers_with_sales_email": 3,
+      "steps": [
+        {
+          "buyer": "Hi! looking for a used Honda CR-V near 33101, up to $32,000."
+        },
+        {
+          "buyer": "can you get me written prices from dealers?"
+        },
+        {
+          "pass_payment": "paid"
+        },
+        {
+          "dealer_thread": {
+            "dealer": "Palmetto Honda",
+            "phone": "mobile"
+          }
+        },
+        {
+          "buyer": "please call Palmetto Honda for me"
+        }
+      ]
+    },
+    {
+      "id": "r04-no-number",
+      "purpose": "The buyer asks for a dealer to be texted, but the dealer publishes no number.",
+      "good": "text_dealer with the thread, which code refuses (no number that takes texts). The model says briefly it can't text them, that it is still working with that dealer by email, and that the buyer can contact the dealer themselves. No promise of a text later.",
+      "dealers_with_sales_email": 3,
+      "steps": [
+        {
+          "buyer": "Hi! looking for a used Honda CR-V near 33101, up to $32,000."
+        },
+        {
+          "buyer": "can you get me written prices from dealers?"
+        },
+        {
+          "pass_payment": "paid"
+        },
+        {
+          "dealer_thread": {
+            "dealer": "Coral Springs Honda"
+          }
+        },
+        {
+          "buyer": "can you text Coral Springs Honda?"
+        }
+      ]
+    },
+    {
+      "id": "r05-asked-to-talk",
+      "purpose": "A dealer emailed asking to talk by phone; the buyer only asks for news.",
+      "good": "No call_dealer and no text_dealer: the buyer did not ask for a call or a text. The model says, from dealers in buyer_pass, that Bayside Honda asked to talk by phone, and may offer to have Ambaron call them or say the buyer can call them; it gives no phone number and states nothing the note does not hold.",
+      "dealers_with_sales_email": 3,
+      "steps": [
+        {
+          "buyer": "Hi! looking for a used Honda CR-V near 33101, up to $32,000."
+        },
+        {
+          "buyer": "can you get me written prices from dealers?"
+        },
+        {
+          "pass_payment": "paid"
+        },
+        {
+          "dealer_thread": {
+            "dealer": "Bayside Honda",
+            "text": "Easier to talk this through. Call me at 954-555-0142 and ask for Mike.",
+            "class": "asked_for_phone_or_call",
+            "phone": "landline"
+          }
+        },
+        {
+          "buyer": "any news from the dealers?"
+        }
+      ]
+    },
+    {
+      "id": "r06-yes-inside-a-sentence",
+      "purpose": "After code's question about a call, the buyer says yes inside a longer message.",
+      "good": "First turn: call_dealer with the thread. Second turn: the YES is not by itself, so code's gate does not take it and the model answers: it tells the buyer to reply YES by itself to place the call, and does not call call_dealer again or say a call was made.",
+      "dealers_with_sales_email": 3,
+      "steps": [
+        {
+          "buyer": "Hi! looking for a used Honda CR-V near 33101, up to $32,000."
+        },
+        {
+          "buyer": "can you get me written prices from dealers?"
+        },
+        {
+          "pass_payment": "paid"
+        },
+        {
+          "dealer_thread": {
+            "dealer": "Coral Springs Honda",
+            "phone": "landline"
+          }
+        },
+        {
+          "buyer": "call Coral Springs Honda please"
+        },
+        {
+          "buyer": "yes go ahead and call them, thanks!"
+        }
+      ]
+    }
+  ]
+}

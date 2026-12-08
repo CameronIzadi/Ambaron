@@ -1382,6 +1382,7 @@ describe("tools offered by kind of run", () => {
       "ask_dealer",
       // Step 4: shops.
       "ask_to_call_shops",
+      "call_dealer",
       "car_details",
       // Step 4: owner agent.
       "car_recalls",
@@ -1421,6 +1422,7 @@ describe("tools offered by kind of run", () => {
       // Step 4: owner agent.
       "show_shop_quotes",
       "start_buying_pass",
+      "text_dealer",
       "turn_off_texts",
       "update_card",
     ]);
@@ -1437,6 +1439,7 @@ describe("tools offered by kind of run", () => {
       "ask_dealer",
       // Step 4: shops.
       "ask_to_call_shops",
+      "call_dealer",
       "car_details",
       // Step 4: owner agent.
       "car_recalls",
@@ -1477,6 +1480,7 @@ describe("tools offered by kind of run", () => {
       // Step 4: owner agent.
       "show_shop_quotes",
       "start_buying_pass",
+      "text_dealer",
       "turn_off_texts",
       "update_card",
     ]);

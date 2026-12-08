@@ -1,5 +1,5 @@
 // A buyer with a row in any of the Buying Pass's older tables is refused, and nothing of theirs is
-// changed (docs/deletion.md, "The ten tables"). A pilot buyer has none; the Buying Pass stream lifts
+// changed (docs/deletion.md, "The twelve tables"). A pilot buyer has none; the Buying Pass stream lifts
 // this before a pass is sold. Every dealer, buyer and address here is invented.
 
 import { randomUUID } from "node:crypto";
@@ -16,6 +16,7 @@ import {
   passDealers,
   passes,
 } from "../src/db/schema/pass.js";
+import { dealerTextLines, dealerTexts, textNumbers } from "../src/db/schema/reaching.js";
 import { actions, customers, signinLinks, webSessions } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
 import { QuoteStore } from "../src/dealers/quote-store.js";
@@ -68,8 +69,52 @@ async function thread(tx: Tx, customerId: string): Promise<string> {
   return made.id;
 }
 
+/** A phone number of the North American plan no other row of this file uses. */
+function phone(): string {
+  return `+1555${String(Math.floor(2_000_000 + Math.random() * 7_999_999))}`;
+}
+
+/** One of our numbers lent to a new pass thread of the buyer's (docs/reaching.md). */
+async function textLine(
+  tx: Tx,
+  customerId: string,
+): Promise<{ lineId: string; threadId: string; ours: string; theirs: string }> {
+  const dealerId = await dealer(tx);
+  const made = await openThread(tx, {
+    customerId,
+    counterparty: "dealer",
+    theirAddress: `sales-${randomUUID().slice(0, 8)}@dealer.example`,
+    domain: DOMAIN,
+    about: {
+      passId: await pass(tx, customerId),
+      listingId: null,
+      dealerId,
+      wave: 1,
+      reachedBy: "published_sales_address",
+    },
+  });
+  const ours = phone();
+  const theirs = phone();
+  const [number] = await tx
+    .insert(textNumbers)
+    .values({ phone: ours })
+    .returning({ id: textNumbers.id });
+  const [line] = await tx
+    .insert(dealerTextLines)
+    .values({
+      customerId,
+      threadId: made.id,
+      dealerId,
+      numberId: number?.id ?? "",
+      ourPhone: ours,
+      theirPhone: theirs,
+    })
+    .returning({ id: dealerTextLines.id });
+  return { lineId: line?.id ?? "", threadId: made.id, ours, theirs };
+}
+
 /**
- * For each of the ten tables, a buyer with a row in it, made as each table's own writer makes
+ * For each of the twelve tables, a buyer with a row in it, made as each table's own writer makes
  * one or as the owner: the rows a table needs to point at come with it, and every one of those is
  * itself in a Buying Pass table.
  */
@@ -130,6 +175,33 @@ const WITH_A_ROW_IN: Record<
         customerId: buyer.customerId,
         status: "unconfirmed",
         confirmation: "held",
+      });
+    }),
+  dealer_text_lines: (h, buyer) =>
+    systemRun(h.ambaron.db, (tx) => textLine(tx, buyer.customerId)).then(() => {}),
+  dealer_texts: (h, buyer) =>
+    systemRun(h.ambaron.db, async (tx) => {
+      const line = await textLine(tx, buyer.customerId);
+      const [action] = await tx
+        .insert(actions)
+        .values({
+          customerId: buyer.customerId,
+          kind: "dealer_text.send",
+          idempotencyKey: `refusal-${randomUUID()}`,
+          payload: { threadId: line.threadId },
+          status: "sent",
+          policyReason: "for a test",
+        })
+        .returning({ id: actions.id });
+      await tx.insert(dealerTexts).values({
+        customerId: buyer.customerId,
+        threadId: line.threadId,
+        lineId: line.lineId,
+        direction: "out",
+        fromPhone: line.ours,
+        toPhone: line.theirs,
+        body: "For a test.",
+        actionId: action?.id ?? "",
       });
     }),
   dealer_suppression_sources: (h, buyer) =>
@@ -205,7 +277,7 @@ async function untouched(h: Harness, customerId: string) {
 }
 
 describe("a buyer with a row in a Buying Pass table", () => {
-  it("names the ten tables, and only those", () => {
+  it("names the twelve tables, and only those", () => {
     expect([...PASS_TABLES].sort()).toEqual(
       [
         "dealer_emails",
@@ -215,6 +287,8 @@ describe("a buyer with a row in a Buying Pass table", () => {
         "dealer_quotes",
         "dealer_send_receipts",
         "dealer_suppression_sources",
+        "dealer_text_lines",
+        "dealer_texts",
         "dealer_threads",
         "pass_dealers",
         "passes",

@@ -78,9 +78,9 @@ export const DELETE_HAPPENS_CLOSED =
 export const DELETE_HAPPENS_ROWS =
   "Your texts with Ambaron, your searches, the cars it showed you and what it remembered about you are deleted. This usually takes moments. If the payment provider cannot be reached, it finishes as soon as the provider answers, and your account stays closed meanwhile.";
 export const DELETE_HAPPENS_PAID =
-  "Your plan is cancelled with your account. Nothing is refunded for the rest of the period you have paid for.";
+  "Your plan is canceled with your account. Nothing is refunded for the rest of the period you have paid for.";
 export const DELETE_HAPPENS_FREE =
-  "You are on Free. If a subscription is still open with the payment provider, it is cancelled too.";
+  "You are on Free. If a subscription is still open with the payment provider, it is canceled too.";
 
 /**
  * What is not deleted, from docs/deletion.md ("What is not deleted, because code cannot", and

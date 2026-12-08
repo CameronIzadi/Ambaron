@@ -17,6 +17,7 @@ import * as live from "./schema/live.js";
 // Step 4: owner alerts.
 import * as ownership from "./schema/ownership.js";
 import * as pass from "./schema/pass.js";
+import * as reaching from "./schema/reaching.js";
 import * as repair from "./schema/repair.js";
 import * as shipping from "./schema/shipping.js";
 import * as shops from "./schema/shops.js";
@@ -31,6 +32,7 @@ const schema = {
   ...features,
   ...live,
   ...pass,
+  ...reaching,
   ...shipping,
   ...vehicles,
   // Step 4: owner alerts.
@@ -50,6 +52,7 @@ export const SCHEMA_MODULES: Readonly<Record<string, Readonly<Record<string, unk
   "schema/features.ts": features,
   "schema/live.ts": live,
   "schema/pass.ts": pass,
+  "schema/reaching.ts": reaching,
   "schema/shipping.ts": shipping,
   "schema/vehicles.ts": vehicles,
   // Step 4: owner alerts.

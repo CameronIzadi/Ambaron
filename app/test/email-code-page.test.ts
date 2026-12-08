@@ -114,7 +114,7 @@ describe("the page where an emailed code is typed", () => {
     expect(picture).toContain(
       `<p class="pc-mail__row"><b>Ambaron</b><span>${SIGN_IN_MAIL_SUBJECT}</span></p>`,
     );
-    expect(picture).toContain(`It reads: ${SIGN_IN_MAIL_SUBJECT}. Type this code`);
+    expect(picture).toContain(`It reads: ${SIGN_IN_MAIL_SUBJECT}. Enter this code`);
     expect(picture).not.toContain("Your Ambaron code");
   });
 });
