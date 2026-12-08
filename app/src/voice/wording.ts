@@ -121,16 +121,21 @@ export function dealerCallWords(input: {
   };
 }
 
-/** The question that shows a customer a call before it is placed, and asks for their YES. */
+/**
+ * The question that shows a customer a call before it is placed, and asks for their YES: whom it
+ * calls and at what number, the questions the call will ask word for word (the brief's own, each on
+ * its line), and what it may share. Built from the call as stored, so the customer approves what
+ * is dialled and asked.
+ */
 export function callQuestion(input: {
   business: string;
   phone: string;
-  purpose: string;
+  questions: string[];
   shares: string[];
 }): string {
   return [
     `I can call ${input.business} at ${input.phone} for you. I'll say I'm an AI calling for you and that the call is transcribed.`,
-    `What I'll ask: ${input.purpose}`,
+    ["What I'll ask:", ...input.questions.map((question) => `- ${question}`)].join("\n"),
     `What I'll share: ${input.shares.join(" ")}`,
     "Reply YES to place the call, or NO.",
   ].join("\n\n");

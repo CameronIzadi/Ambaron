@@ -128,7 +128,12 @@ export class VoiceShopCaller implements ShopCaller {
       approved: true,
     });
     if (!recorded.recorded) {
-      return { accepted: false, refusal: recorded.refusal };
+      // "no_longer_stands" is a pass's call's alone, and the port has no word for it: a shop's
+      // call is never refused so, and would read as not placed for want of a way to.
+      return {
+        accepted: false,
+        refusal: recorded.refusal === "no_longer_stands" ? "not_configured" : recorded.refusal,
+      };
     }
     if (!recorded.again) {
       // One request now; anything it could not do, housekeeping does. Never thrown to the caller:

@@ -11,7 +11,14 @@ import { ManualClock } from "../src/core/clock.js";
 import type { Database } from "../src/db/client.js";
 import { phoneLines, phoneSuppressions, voiceCalls } from "../src/db/schema/reaching.js";
 import { systemRun } from "../src/db/scope.js";
-import { VoiceEngine, type VoiceSettings } from "../src/voice/engine.js";
+import {
+  CENTS_PER_MINUTE_CEILING_DEFAULT,
+  maxCostCents,
+  outcomeOf,
+  VoiceEngine,
+  type VoiceSettings,
+} from "../src/voice/engine.js";
+import type { CallAnalysis, CallReport } from "../src/voice/provider.js";
 import {
   type ShopCallOutcome,
   type ShopCallRequest,
@@ -40,6 +47,8 @@ const SETTINGS: VoiceSettings = {
   maxCallSeconds: 600,
   startHour: 9,
   endHour: 17,
+  lineFreshHours: 24,
+  centsPerMinuteCeiling: 31,
 };
 
 async function customer(): Promise<string> {
@@ -359,6 +368,291 @@ describe("a call to a shop through the port", () => {
     expect(await caller.place(w.request(await customer(), w.shop("landline")))).toEqual({
       accepted: false,
       refusal: "not_configured",
+    });
+  });
+});
+
+/** A report of the provider's, as the Retell reader would give it, for one stage of one call. */
+function reportFor(
+  callKey: string | null,
+  providerCallId: string,
+  over: Partial<CallReport> = {},
+): CallReport {
+  return {
+    providerCallId,
+    callKey,
+    stage: "analyzed",
+    connected: true,
+    ending: "answered",
+    durationSeconds: 60,
+    costCents: 20,
+    analysis: null,
+    transcriptId: null,
+    ...over,
+  };
+}
+
+const ANALYSIS: CallAnalysis = {
+  refusedAi: false,
+  askedNotToCall: false,
+  wrongNumber: false,
+  closed: false,
+  quotedCents: null,
+  bookedFor: null,
+  carAvailable: null,
+  writtenQuoteAgreed: null,
+  summary: "",
+};
+
+describe("the line type a call is placed on", () => {
+  it("is looked up again once the stored reading is older than the setting, and a mobile found then is not called", async () => {
+    const w = await world();
+    const buyer = await customer();
+    const at = w.shop("landline");
+    expect(await w.caller.place(w.request(buyer, at))).toEqual({ accepted: true });
+    // Ported to a mobile since: a reading 25 hours old is no reading.
+    w.lookup.set(at.phone, "mobile");
+    w.clock.advanceMinutes(25 * 60);
+    expect(await w.caller.place(w.request(buyer, at))).toEqual({
+      accepted: false,
+      refusal: "mobile_number",
+    });
+    expect(w.lookup.asked.filter((phone) => phone === at.phone)).toHaveLength(2);
+  });
+
+  it("is looked up again when the stored reading is another lookup's", async () => {
+    const w = await world();
+    const at = w.shop("mobile");
+    // A stand-in's "landline" would be read; another provider's is not.
+    await systemRun(database.db, (tx) =>
+      tx.insert(phoneLines).values({
+        phone: at.phone,
+        lineType: "landline",
+        provider: "telnyx",
+        checkedAt: w.clock.now(),
+      }),
+    );
+    expect(await w.caller.place(w.request(await customer(), at))).toEqual({
+      accepted: false,
+      refusal: "mobile_number",
+    });
+    expect(w.lookup.asked).toContain(at.phone);
+    expect(w.placer.placed).toHaveLength(0);
+  });
+
+  it("is looked up again before a call recorded earlier is placed, and a mobile found then is refused", async () => {
+    const w = await world({ settings: { lineFreshHours: 1 } });
+    const at = w.shop("landline");
+    // 18:00 in New York: recorded now, placed when the business day opens.
+    w.clock.advanceMinutes(8 * 60);
+    const evening = w.request(await customer(), at);
+    expect(await w.caller.place(evening)).toEqual({ accepted: true });
+    w.lookup.set(at.phone, "mobile");
+    w.clock.advanceMinutes(16 * 60);
+    expect(await w.engine.housekeeping()).toMatchObject({ placed: 0 });
+    expect(w.placer.placed).toHaveLength(0);
+    expect(await callRow(evening.callId)).toMatchObject({
+      status: "refused",
+      refusal: "mobile_number",
+    });
+    expect(w.results.at(-1)).toMatchObject({
+      callId: evening.callId,
+      outcome: { kind: "failed", cause: "refused: mobile_number" },
+    });
+  });
+});
+
+describe("the claim", () => {
+  it("places a call once when several workers claim it at the same moment", async () => {
+    const w = await world();
+    const at = w.shop("landline", SIMULATED_SHOP);
+    w.clock.advanceMinutes(8 * 60);
+    const evening = w.request(await customer(), at);
+    await w.caller.place(evening);
+    w.clock.advanceMinutes(16 * 60);
+    const id = (await callRow(evening.callId))?.id ?? "";
+    const [a, b, c, swept] = await Promise.all([
+      w.engine.place(id),
+      w.engine.place(id),
+      w.engine.place(id),
+      w.engine.housekeeping(),
+    ]);
+    expect([a, b, c].filter((answer) => answer === "placed").length + swept.placed).toBe(1);
+    expect(w.placer.placed).toHaveLength(1);
+    const row = await callRow(evening.callId);
+    expect(row).toMatchObject({ status: "placed" });
+    expect(row?.claimedAt).toEqual(w.clock.now());
+  });
+});
+
+describe("the day's caps and spend", () => {
+  it("count a call from its claim, so one recorded yesterday and placed today is today's", async () => {
+    const w = await world({ settings: { perCustomerPerDay: 1 } });
+    const buyer = await customer();
+    const at = w.shop("landline", SIMULATED_SHOP);
+    // Recorded at 10:00 to go after 09:00 the next morning.
+    const tomorrow = w.request(buyer, at, {
+      window: {
+        notBefore: new Date(w.clock.now().getTime() + 23 * 3_600_000).toISOString(),
+        notAfter: new Date(w.clock.now().getTime() + 48 * 3_600_000).toISOString(),
+      },
+    });
+    expect(await w.caller.place(tomorrow)).toEqual({ accepted: true });
+    w.clock.advanceMinutes(23 * 60 + 1);
+    expect(await w.engine.housekeeping()).toMatchObject({ placed: 1 });
+    await w.reports();
+    expect(await callRow(tomorrow.callId)).toMatchObject({ status: "ended" });
+    // 25 hours after it was recorded, two after it was placed: still today's.
+    w.clock.advanceMinutes(2 * 60);
+    expect(await w.caller.place(w.request(buyer, w.shop("landline")))).toEqual({
+      accepted: false,
+      refusal: "cap_reached",
+    });
+  });
+
+  it("reserve each call on its way at the per-minute ceiling the setting names", async () => {
+    // 600 seconds at 31 cents a minute is 310 cents: a cap of 310 lets one call go at a time.
+    const tight = await world({ settings: { dailySpendCents: 310 } });
+    const buyer = await customer();
+    const first = tight.request(buyer, tight.shop("landline", SIMULATED_SHOP));
+    const second = tight.request(buyer, tight.shop("landline", SIMULATED_SHOP));
+    await tight.caller.place(first);
+    await tight.caller.place(second);
+    expect(tight.placer.placed.map((call) => call.callKey)).toEqual([first.callId]);
+    expect(await callRow(second.callId)).toMatchObject({
+      status: "refused",
+      refusal: "cap_reached",
+    });
+    // At a ceiling of 15 cents a minute (150 cents a call), the same cap lets both go.
+    const cheap = await world({ settings: { dailySpendCents: 310, centsPerMinuteCeiling: 15 } });
+    const other = await customer();
+    await cheap.caller.place(cheap.request(other, cheap.shop("landline", SIMULATED_SHOP)));
+    await cheap.caller.place(cheap.request(other, cheap.shop("landline", SIMULATED_SHOP)));
+    expect(cheap.placer.placed).toHaveLength(2);
+  });
+
+  it("works out a call's longest cost from the seconds and the ceiling, rounded up", () => {
+    expect(maxCostCents(600, CENTS_PER_MINUTE_CEILING_DEFAULT)).toBe(310);
+    expect(maxCostCents(90, 31)).toBe(47);
+  });
+});
+
+describe("a report", () => {
+  it("reads a stop the business asked for before anything else, analysis or none", () => {
+    const stop = reportFor("k", "p", { ending: "asked_not_to_call", analysis: null });
+    expect(outcomeOf("quote", stop)).toMatchObject({ kind: "asked_not_to_call" });
+    // An analysis that says nothing of it: the ending still does.
+    expect(outcomeOf("quote", { ...stop, analysis: { ...ANALYSIS } })).toMatchObject({
+      kind: "asked_not_to_call",
+    });
+    expect(
+      outcomeOf("quote", reportFor("k", "p", { analysis: { ...ANALYSIS, askedNotToCall: true } })),
+    ).toMatchObject({ kind: "asked_not_to_call" });
+  });
+
+  it("records a stop that comes after the call has its outcome, for every customer", async () => {
+    const w = await world();
+    const at = w.shop("landline", { kind: "no_answer" });
+    const asked = w.request(await customer(), at);
+    await w.caller.place(asked);
+    await w.reports();
+    const row = await callRow(asked.callId);
+    expect(row).toMatchObject({ status: "ended", outcomeKind: "no_answer" });
+    await w.engine.report(
+      reportFor(asked.callId, row?.providerCallId ?? "", {
+        analysis: { ...ANALYSIS, askedNotToCall: true },
+      }),
+    );
+    // The call keeps its outcome; the stop is recorded.
+    expect(await callRow(asked.callId)).toMatchObject({
+      status: "ended",
+      outcomeKind: "no_answer",
+    });
+    expect(await w.caller.place(w.request(await customer(), at))).toEqual({
+      accepted: false,
+      refusal: "do_not_call",
+    });
+  });
+
+  it("changes nothing when it names another call of the provider's under this call's key", async () => {
+    const w = await world();
+    const at = w.shop("landline", SIMULATED_SHOP);
+    const asked = w.request(await customer(), at);
+    await w.caller.place(asked);
+    const before = await callRow(asked.callId);
+    expect(before).toMatchObject({ status: "placed" });
+    await w.engine.report(
+      reportFor(asked.callId, "call_someone_else", {
+        ending: "asked_not_to_call",
+        analysis: { ...ANALYSIS, askedNotToCall: true },
+      }),
+    );
+    expect(await callRow(asked.callId)).toEqual(before);
+    const stops = await systemRun(database.db, (tx) =>
+      tx.select().from(phoneSuppressions).where(eq(phoneSuppressions.phone, at.phone)),
+    );
+    expect(stops).toEqual([]);
+    expect(w.results).toEqual([]);
+  });
+
+  it("is applied to no call that has not gone to the provider", async () => {
+    const w = await world();
+    w.clock.advanceMinutes(8 * 60);
+    const evening = w.request(await customer(), w.shop("landline"));
+    await w.caller.place(evening);
+    await w.engine.report(reportFor(evening.callId, "call_x", { analysis: { ...ANALYSIS } }));
+    expect(await callRow(evening.callId)).toMatchObject({
+      status: "approved",
+      providerCallId: null,
+    });
+  });
+});
+
+describe("housekeeping of calls no answer settled", () => {
+  it("marks unknown a call whose claim's worker stalled, then ends it two hours after the claim", async () => {
+    const w = await world();
+    w.clock.advanceMinutes(8 * 60);
+    const evening = w.request(await customer(), w.shop("landline"));
+    await w.caller.place(evening);
+    w.clock.advanceMinutes(16 * 60);
+    // A worker claimed it and then stopped before the provider's answer was recorded.
+    await systemRun(database.db, (tx) =>
+      tx
+        .update(voiceCalls)
+        .set({ status: "placing", provider: "stand-in", claimedAt: w.clock.now() })
+        .where(eq(voiceCalls.callKey, evening.callId)),
+    );
+    w.clock.advanceMinutes(4);
+    await w.engine.housekeeping();
+    expect(await callRow(evening.callId)).toMatchObject({ status: "placing" });
+    w.clock.advanceMinutes(2);
+    await w.engine.housekeeping();
+    expect(await callRow(evening.callId)).toMatchObject({ status: "unknown" });
+    expect(w.placer.placed).toHaveLength(0);
+    w.clock.advanceMinutes(2 * 60 - 7);
+    expect(await w.engine.housekeeping()).toMatchObject({ settled: 0 });
+    w.clock.advanceMinutes(2);
+    expect(await w.engine.housekeeping()).toMatchObject({ settled: 1 });
+    expect(w.results.at(-1)).toMatchObject({
+      callId: evening.callId,
+      outcome: { kind: "failed", cause: "not known whether the call was placed" },
+    });
+  });
+
+  it("ends a placed call no report settled two hours after its claim", async () => {
+    const w = await world();
+    const asked = w.request(await customer(), w.shop("landline", SIMULATED_SHOP));
+    await w.caller.place(asked);
+    w.placer.drain(() => undefined);
+    w.clock.advanceMinutes(119);
+    expect(await w.engine.housekeeping()).toMatchObject({ settled: 0 });
+    expect(await callRow(asked.callId)).toMatchObject({ status: "placed" });
+    w.clock.advanceMinutes(2);
+    expect(await w.engine.housekeeping()).toMatchObject({ settled: 1 });
+    expect(await callRow(asked.callId)).toMatchObject({ status: "ended", outcomeKind: "failed" });
+    expect(w.results.at(-1)).toMatchObject({
+      callId: asked.callId,
+      outcome: { kind: "failed", cause: "no report of the call came" },
     });
   });
 });

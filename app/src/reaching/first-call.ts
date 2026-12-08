@@ -11,7 +11,7 @@
 // the call by its key and the question by its own, so nothing is recorded twice. Nothing is dialled
 // here: the reach-ask gate places the call on the buyer's YES.
 
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, gt, sql } from "drizzle-orm";
 import type { ActionRow, Outbox } from "../actions/outbox.js";
 import { allowMessageToCustomer } from "../agent/policy.js";
 import { passZipOf } from "../billing/pass-florida.js";
@@ -19,16 +19,23 @@ import { cleanLabel } from "../core/clean.js";
 import type { Clock } from "../core/clock.js";
 import { idempotencyKey } from "../core/ids.js";
 import type { Db, Tx } from "../db/client.js";
-import { dealerThreads } from "../db/schema/pass.js";
-import { dealerPhones } from "../db/schema/reaching.js";
+import { dealerEmails, dealerThreads, passes } from "../db/schema/pass.js";
+import { dealerPhones, dealerTexts } from "../db/schema/reaching.js";
 import { actions, listings, searches } from "../db/schema.js";
 import { type Claim, systemRun } from "../db/scope.js";
 import { passLocked } from "../dealers/acceptances.js";
+import { lockDealerKeys } from "../dealers/locks.js";
 import { type DealerNewsDesk, threadNames } from "../dealers/news.js";
 import type { DealerOutreach } from "../dealers/outreach.js";
 import { isSuppressed } from "../dealers/reach.js";
 import { waitingAskOf } from "../dealers/reply-asks.js";
-import type { CallOutcome, CallRecord, CallRequest, RecordAnswer } from "../voice/engine.js";
+import type {
+  CallOutcome,
+  CallRecord,
+  CallRequest,
+  DealerCallCheck,
+  RecordAnswer,
+} from "../voice/engine.js";
 import { CALL_CLOSING, callOpening, callQuestion, dealerCallWords } from "../voice/wording.js";
 import type { ReachAsks } from "./asks.js";
 import { phoneSuppressed } from "./numbers.js";
@@ -56,6 +63,8 @@ export const FIRST_CALL_REFUSED = {
   cap_reached:
     "Ambaron has called this dealer, or placed calls for the buyer, as often as it may today",
   not_configured: "calls to dealers are off",
+  no_longer_stands:
+    "the thread, the pass, the dealer or its number changed since the buyer was asked, so the call is not placed",
 } as const;
 export type FirstCallRefusal = keyof typeof FIRST_CALL_REFUSED;
 
@@ -149,11 +158,13 @@ export class DealerCalls {
         idempotencyKey: input.questionKey,
         payload: {
           conversationId: input.conversationId,
+          // From the call as stored, which is what will be dialled and said: a retry after the
+          // dealer's number or the thread's car changed still shows the call first recorded.
           body: callQuestion({
-            business: prepared.dealer,
-            phone: formatPhone(prepared.request.phone),
-            purpose: prepared.request.brief.purpose,
-            shares: prepared.request.brief.mayShare,
+            business: recorded.call.brief.businessName,
+            phone: formatPhone(recorded.call.phone),
+            questions: recorded.call.brief.questions,
+            shares: recorded.call.brief.mayShare,
           }),
         },
         status: "approved",
@@ -350,4 +361,99 @@ export async function callablePhone(tx: Tx, dealerId: string): Promise<string | 
     }
   }
   return undefined;
+}
+
+/**
+ * The voice engine's check of a pass's call (docs/voice.md, "A call for the pass"), asked at the
+ * buyer's YES and again at the call's claim, in the engine's owner transaction under the buyer's
+ * lock and the number's; it takes the dealer's and the thread address's locks itself
+ * (lockDealerKeys), so a dealer's no cannot commit between this check and the claim. The call
+ * stands only while all of these still hold, as offer() found them before the buyer was asked:
+ *   - the thread is the buyer's own open dealer thread, with the call's dealer, of a live pass;
+ *   - the pass allows outreach now (outreach.mayContact, on the database's clock);
+ *   - neither the dealer nor the thread's address said no (isSuppressed), and the number is not on
+ *     the do-not-call list;
+ *   - no accepted quote locks the pass (passLocked);
+ *   - the call's number is still the one callablePhone gives for the dealer;
+ *   - the dealership has written nothing since the call was recorded: no inbound email of the
+ *     thread, by mail or through the Desk, and no inbound text of it, created after the call's row.
+ *     What it wrote reaches the buyer, who can ask again.
+ */
+export function dealerCallStands(outreach: DealerOutreach): DealerCallCheck {
+  return async (tx, call) => {
+    if (!call.threadId) {
+      return false;
+    }
+    const [thread] = await tx
+      .select()
+      .from(dealerThreads)
+      .where(
+        and(eq(dealerThreads.id, call.threadId), eq(dealerThreads.customerId, call.customerId)),
+      )
+      .limit(1);
+    if (
+      !thread?.passId ||
+      thread.dealerId !== call.partyRef ||
+      thread.counterparty !== "dealer" ||
+      thread.status !== "open"
+    ) {
+      return false;
+    }
+    await lockDealerKeys(tx, { dealerIds: [thread.dealerId], addresses: [thread.theirAddress] });
+    const [pass] = await tx
+      .select({ id: passes.id })
+      .from(passes)
+      .where(
+        and(
+          eq(passes.id, thread.passId),
+          eq(passes.customerId, call.customerId),
+          eq(passes.status, "live"),
+        ),
+      )
+      .limit(1);
+    if (!pass || !(await outreach.mayContact(tx, call.customerId))) {
+      return false;
+    }
+    if (
+      (await isSuppressed(tx, { dealerId: thread.dealerId, address: thread.theirAddress })) ||
+      (await phoneSuppressed(tx, {
+        channel: "call",
+        phone: call.phone,
+        party: { kind: "dealer", ref: thread.dealerId },
+      }))
+    ) {
+      return false;
+    }
+    if (await passLocked(tx, call.customerId, thread.passId)) {
+      return false;
+    }
+    if ((await callablePhone(tx, thread.dealerId)) !== call.phone) {
+      return false;
+    }
+    const [emailed] = await tx
+      .select({ id: dealerEmails.id })
+      .from(dealerEmails)
+      .where(
+        and(
+          eq(dealerEmails.customerId, call.customerId),
+          eq(dealerEmails.threadId, thread.id),
+          eq(dealerEmails.direction, "in"),
+          gt(dealerEmails.createdAt, call.createdAt),
+        ),
+      )
+      .limit(1);
+    const [texted] = await tx
+      .select({ id: dealerTexts.id })
+      .from(dealerTexts)
+      .where(
+        and(
+          eq(dealerTexts.customerId, call.customerId),
+          eq(dealerTexts.threadId, thread.id),
+          eq(dealerTexts.direction, "in"),
+          gt(dealerTexts.createdAt, call.createdAt),
+        ),
+      )
+      .limit(1);
+    return !emailed && !texted;
+  };
 }

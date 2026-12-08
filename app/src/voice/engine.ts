@@ -38,19 +38,44 @@ import type { CallBrief, CallPlacer, CallReport, LineLookup, LineType } from "./
 /** The clock the business day is read on. Ambaron's first market is Florida (docs/voice.md). */
 export const CALL_TIME_ZONE = "America/New_York";
 
-/** How long a line-type answer is trusted before the number is looked up again. */
-export const LINE_LOOKUP_KEEP_DAYS = 90;
+/**
+ * VOICE_LINE_LOOKUP_FRESH_HOURS's default: the oldest line-type reading a call is placed on. A
+ * number ported from a landline to a mobile after the reading is then called within 15 days of its
+ * porting, the safe harbor of 47 CFR 64.1200(a)(1)(iv).
+ */
+export const LINE_LOOKUP_FRESH_HOURS_DEFAULT = 24;
 
-/** How long an unknown call waits for a report before its outcome is handed on as failed. */
+/**
+ * VOICE_CENTS_PER_MINUTE_CEILING's default: what a minute of a call is counted at while no report
+ * has said what it cost. Retell's pricing page (retellai.com/pricing, read 2026-12-08) heads its
+ * prices "$0.07-$0.31 / min for AI Voice Agents". Its dearest voices and fast tiers of a model cost
+ * more than that: an agent set up with one needs the setting raised.
+ */
+export const CENTS_PER_MINUTE_CEILING_DEFAULT = 31;
+
+/**
+ * How long after its claim a call placed or of unknown outcome waits for a report before its
+ * outcome is handed on as failed. A call lasts at most VOICE_MAX_CALL_SECONDS, so two hours is well
+ * past any report the provider sends for it.
+ */
 export const UNKNOWN_CALL_SETTLE_HOURS = 2;
 
-/** Why code would not place a call: the shop-call port's own list. */
+/**
+ * How long a call may stay "placing" before housekeeping marks it unknown: past the request's own
+ * deadline (55 seconds for Retell), so only a worker that crashed or stalled between its claim and
+ * the provider's answer leaves one. An unknown call is never placed again.
+ */
+export const PLACING_STALE_MINUTES = 5;
+
+/** Why code would not place a call: the shop-call port's own list, and a pass's call's own. */
 export type CallRefusal =
   | "do_not_call"
   | "mobile_number"
   | "outside_window"
   | "cap_reached"
-  | "not_configured";
+  | "not_configured"
+  /** A pass's call whose thread, pass, dealer or number changed since the buyer was asked. */
+  | "no_longer_stands";
 
 /** What came of a call, as code read it from the provider's reports. Stored on the row. */
 export type CallOutcome =
@@ -85,7 +110,31 @@ export interface VoiceSettings {
   maxCallSeconds: number;
   startHour: number;
   endHour: number;
+  /** VOICE_LINE_LOOKUP_FRESH_HOURS: the oldest line-type reading a call is placed on. */
+  lineFreshHours: number;
+  /** VOICE_CENTS_PER_MINUTE_CEILING: a call on its way is counted at this a minute, at its longest. */
+  centsPerMinuteCeiling: number;
 }
+
+/** A call as the check of a pass's call reads it: whom it is for, about and to, and since when. */
+export interface StandingCall {
+  id: string;
+  customerId: string;
+  threadId: string | null;
+  /** The dealer's id on Ambaron's list. */
+  partyRef: string;
+  phone: string;
+  /** When the call was recorded, just before the buyer's question was made from it. */
+  createdAt: Date;
+}
+
+/**
+ * Whether a pass's call to a dealer still stands, asked in the owner transaction of the buyer's
+ * YES and of the call's claim, under the buyer's lock and the number's. It may take the dealer's
+ * locks (src/dealers/locks.ts), and the engine takes nothing after them but the spend's own. The
+ * app wires dealerCallStands (src/reaching/first-call.ts).
+ */
+export type DealerCallCheck = (tx: Tx, call: StandingCall) => Promise<boolean>;
 
 /** The call as recorded, handed to whoever asked for it with its outcome. */
 export interface CallRecord {
@@ -109,6 +158,11 @@ export interface VoiceEngineDeps {
   lookup?: LineLookup | undefined;
   settings: VoiceSettings;
   /**
+   * Asked of every call to a dealer at the YES and at the claim. Absent: every such call is
+   * refused "no_longer_stands" there, since nothing can say it stands.
+   */
+  dealerCallStands?: DealerCallCheck | undefined;
+  /**
    * Hands a call's outcome to whoever asked for it: the shop-call port's results, or the buyer's
    * news for a Buying Pass's call. Called after the outcome is committed; when it throws, the
    * outcome stays unhanded and housekeeping hands it on again. Must be idempotent by call.
@@ -131,8 +185,20 @@ export interface CallRequest {
   approved: boolean;
 }
 
+/** The call as stored: what the customer is shown is read from this, never from the request. */
+export interface StoredCall {
+  phone: string;
+  brief: CallBrief;
+}
+
 export type RecordAnswer =
-  | { recorded: true; callId: string; status: "approved" | "awaiting_approval"; again: boolean }
+  | {
+      recorded: true;
+      callId: string;
+      status: "approved" | "awaiting_approval";
+      again: boolean;
+      call: StoredCall;
+    }
   | { recorded: false; refusal: CallRefusal; callId: string | undefined };
 
 export class VoiceEngine {
@@ -151,6 +217,9 @@ export class VoiceEngine {
   async record(request: CallRequest): Promise<RecordAnswer> {
     const earlier = await this.byKey(request.callKey);
     if (earlier) {
+      // What was stored the first time, never this request's: a retry made after the business's
+      // number changed shows the customer the number the call dials (docs/voice.md, rule 1).
+      const call = { phone: earlier.phone, brief: earlier.brief as unknown as CallBrief };
       return earlier.status === "refused"
         ? {
             recorded: false,
@@ -158,8 +227,8 @@ export class VoiceEngine {
             callId: earlier.id,
           }
         : earlier.status === "approved" || earlier.status === "awaiting_approval"
-          ? { recorded: true, callId: earlier.id, status: earlier.status, again: true }
-          : { recorded: true, callId: earlier.id, status: "approved", again: true };
+          ? { recorded: true, callId: earlier.id, status: earlier.status, again: true, call }
+          : { recorded: true, callId: earlier.id, status: "approved", again: true, call };
     }
     const line = this.on ? await this.lineOf(request.phone) : undefined;
     return systemRun(this.deps.db, async (tx) => {
@@ -199,39 +268,53 @@ export class VoiceEngine {
           approvedAt: status === "approved" ? this.deps.clock.now() : null,
         })
         .onConflictDoNothing({ target: voiceCalls.callKey })
-        .returning({ id: voiceCalls.id });
+        .returning({ id: voiceCalls.id, phone: voiceCalls.phone, brief: voiceCalls.brief });
       if (!row) {
         throw new Error("a call with this key was recorded at the same moment; ask again");
       }
       return refusal
         ? { recorded: false, refusal, callId: row.id }
-        : { recorded: true, callId: row.id, status: waiting, again: false };
+        : {
+            recorded: true,
+            callId: row.id,
+            status: waiting,
+            again: false,
+            call: { phone: row.phone, brief: row.brief as unknown as CallBrief },
+          };
     });
   }
 
   /**
-   * The customer's YES, inside the owner transaction that records it (src/reaching/asks.ts): moves
-   * a waiting call to approved after asking the do-not-call list and the caps again.
+   * The customer's YES, inside the owner transaction that records it (src/reaching/asks.ts), which
+   * holds the customer's lock: moves a waiting call to approved after asking, under the number's
+   * lock, whether a pass's call still stands (dealerCallStands), the do-not-call list and the caps
+   * again.
    */
   async approve(
     tx: Tx,
     input: { customerId: string; callId: string },
   ): Promise<{ approved: true } | { approved: false; refusal?: CallRefusal }> {
-    const call = await this.row(tx, input.callId);
-    if (!call || call.customerId !== input.customerId || call.status !== "awaiting_approval") {
+    const seen = await this.row(tx, input.callId);
+    if (!seen || seen.customerId !== input.customerId || seen.status !== "awaiting_approval") {
       return { approved: false };
     }
-    await lockKey(tx, phoneLockKey(call.phone));
-    const refusal = this.on
-      ? await this.refusalNow(tx, {
-          customerId: call.customerId,
-          phone: call.phone,
-          party: { kind: call.partyKind, ref: call.partyRef },
-          window: { notBefore: call.notBefore, notAfter: call.notAfter },
-          except: call.id,
-          forHours: false,
-        })
-      : "not_configured";
+    await lockKey(tx, phoneLockKey(seen.phone));
+    const call = await this.row(tx, input.callId, { forUpdate: true });
+    if (call?.status !== "awaiting_approval") {
+      return { approved: false };
+    }
+    const refusal = !this.on
+      ? "not_configured"
+      : !(await this.stillStands(tx, call))
+        ? "no_longer_stands"
+        : await this.refusalNow(tx, {
+            customerId: call.customerId,
+            phone: call.phone,
+            party: { kind: call.partyKind, ref: call.partyRef },
+            window: { notBefore: call.notBefore, notAfter: call.notAfter },
+            except: call.id,
+            forHours: false,
+          });
     if (refusal) {
       await tx
         .update(voiceCalls)
@@ -264,8 +347,11 @@ export class VoiceEngine {
       );
   }
 
-  /** A call's status and its business's name, for the customer's answer. */
-  async stateOf(tx: Tx, callId: string): Promise<{ status: string; name: string } | undefined> {
+  /** A call's status, its refusal when it was refused, and its business's name, for the customer's answer. */
+  async stateOf(
+    tx: Tx,
+    callId: string,
+  ): Promise<{ status: string; refusal: string | null; name: string } | undefined> {
     const call = await this.row(tx, callId);
     if (!call) {
       return undefined;
@@ -273,6 +359,7 @@ export class VoiceEngine {
     const brief = call.brief as { businessName?: unknown };
     return {
       status: call.status,
+      refusal: call.refusal,
       name: typeof brief.businessName === "string" ? brief.businessName : "the business",
     };
   }
@@ -282,57 +369,84 @@ export class VoiceEngine {
    * (the business day too), then makes one request outside it. A call that may not go yet (before
    * its window or outside the business day) stays approved for housekeeping; one that may never go
    * is refused and its refusal handed on. Answers what became of it.
+   *
+   * The claim (docs/voice.md, rule 6): the number's line type is looked up again first, outside any
+   * transaction, when the stored reading is older than VOICE_LINE_LOOKUP_FRESH_HOURS or another
+   * provider's; then, under the customer's lock, the number's, a pass's call's dealer's (taken by
+   * dealerCallStands) and the spend's, which every claim shares, the row is read again and every
+   * rule asked of it, and it is moved to "placing" by an update that names "approved". Only the
+   * worker whose update returned the row goes on, so two workers never place one call.
    */
   async place(
     callId: string,
   ): Promise<"placed" | "waiting" | "refused" | "failed" | "unknown" | "not_ours"> {
     const placer = this.deps.placer;
+    // A first look, outside any lock, at what never changes on a call (its customer and number)
+    // and whether it is due: nothing is decided from it.
+    const seen = await systemRun(this.deps.db, (tx) => this.row(tx, callId));
+    if (seen?.status !== "approved") {
+      return "not_ours";
+    }
+    if (!this.due(seen, this.deps.clock.now())) {
+      return "waiting";
+    }
+    if (this.on) {
+      // Stored for the claim to read; a lookup that fails stores nothing, and the claim refuses.
+      await this.lineOf(seen.phone);
+    }
     const claimed = await systemRun(this.deps.db, async (tx) => {
-      const call = await this.row(tx, callId);
+      await this.lockFor(tx, seen.customerId, seen.phone);
+      const call = await this.row(tx, callId, { forUpdate: true });
       if (call?.status !== "approved") {
         return { kind: "not_ours" as const };
       }
-      await this.lockFor(tx, call.customerId, call.phone);
       const now = this.deps.clock.now();
-      if (
-        now.getTime() < call.notBefore.getTime() ||
-        (now < call.notAfter && !this.inBusinessDay(now))
-      ) {
+      if (!this.due(call, now)) {
         return { kind: "waiting" as const };
       }
       const line = await this.storedLine(tx, call.phone);
-      const refusal =
-        !placer || !this.deps.lookup
-          ? "not_configured"
-          : !this.callable(line)
-            ? "mobile_number"
-            : await this.refusalNow(tx, {
-                customerId: call.customerId,
-                phone: call.phone,
-                party: { kind: call.partyKind, ref: call.partyRef },
-                window: { notBefore: call.notBefore, notAfter: call.notAfter },
-                except: call.id,
-                forHours: true,
-              });
+      let refusal: CallRefusal | undefined;
+      if (!placer || !this.deps.lookup) {
+        refusal = "not_configured";
+      } else if (!this.callable(line)) {
+        refusal = "mobile_number";
+      } else if (!(await this.stillStands(tx, call))) {
+        refusal = "no_longer_stands";
+      } else {
+        // The day's spend is read and this call's longest cost reserved under one lock that
+        // every claim takes, last: two claims for different customers and numbers take turns.
+        await lockKey(tx, SPEND_LOCK_KEY);
+        refusal = await this.refusalNow(tx, {
+          customerId: call.customerId,
+          phone: call.phone,
+          party: { kind: call.partyKind, ref: call.partyRef },
+          window: { notBefore: call.notBefore, notAfter: call.notAfter },
+          except: call.id,
+          forHours: true,
+        });
+      }
       if (refusal) {
-        await tx
+        const [moved] = await tx
           .update(voiceCalls)
           .set({ status: "refused", refusal })
-          .where(eq(voiceCalls.id, call.id));
-        return { kind: "refused" as const, call: { ...call, status: "refused" } };
+          .where(and(eq(voiceCalls.id, call.id), eq(voiceCalls.status, "approved")))
+          .returning({ id: voiceCalls.id });
+        return moved
+          ? { kind: "refused" as const, call: { ...call, status: "refused" }, refusal }
+          : { kind: "not_ours" as const };
       }
-      await tx
+      const [moved] = await tx
         .update(voiceCalls)
-        .set({ status: "placing", provider: placer?.name ?? null })
-        .where(eq(voiceCalls.id, call.id));
-      return { kind: "claimed" as const, call };
+        .set({ status: "placing", provider: placer?.name ?? null, claimedAt: now })
+        .where(and(eq(voiceCalls.id, call.id), eq(voiceCalls.status, "approved")))
+        .returning({ id: voiceCalls.id });
+      return moved ? { kind: "claimed" as const, call } : { kind: "not_ours" as const };
     });
     if (claimed.kind === "not_ours" || claimed.kind === "waiting") {
       return claimed.kind;
     }
     if (claimed.kind === "refused") {
-      const refusal = await this.refusalOf(callId);
-      await this.handOn(claimed.call, { kind: "failed", cause: `refused: ${refusal}` });
+      await this.handOn(claimed.call, { kind: "failed", cause: `refused: ${claimed.refusal}` });
       return "refused";
     }
     const call = claimed.call;
@@ -357,7 +471,7 @@ export class VoiceEngine {
     } catch (error) {
       if (error instanceof DefiniteFailure) {
         const outcome: CallOutcome = { kind: "failed", cause: "the provider refused the call" };
-        await systemRun(this.deps.db, (tx) =>
+        const failed = await systemRun(this.deps.db, (tx) =>
           tx
             .update(voiceCalls)
             .set({
@@ -367,9 +481,14 @@ export class VoiceEngine {
               error: fixedError(error),
               endedAt: this.deps.clock.now(),
             })
-            .where(and(eq(voiceCalls.id, call.id), eq(voiceCalls.status, "placing"))),
+            .where(and(eq(voiceCalls.id, call.id), eq(voiceCalls.status, "placing")))
+            .returning({ id: voiceCalls.id }),
         );
-        await this.handOn({ ...call, status: "failed" }, outcome);
+        // Housekeeping may have marked a stalled claim unknown meanwhile: then that row's own
+        // settling hands it on, and nothing is handed on from here.
+        if (failed.length > 0) {
+          await this.handOn({ ...call, status: "failed" }, outcome);
+        }
         return "failed";
       }
       // Not known whether the call was placed: never placed again. Its reports, if it was, still
@@ -386,10 +505,17 @@ export class VoiceEngine {
 
   /**
    * One verified report about a call, applied by the call's own state: a report that repeats, or
-   * comes for a call that already has its outcome, changes nothing. The outcome is set once, from
-   * the ended report when nobody answered or the business asked not to be called, else from the
-   * analysis. A business that asked not to be called is put on the do-not-call list for every
-   * customer in the same transaction; a wrong number takes that number off for calls.
+   * comes for a call that already has its outcome, changes nothing of the call. The outcome is set
+   * once, from the ended report when nobody answered or the business asked not to be called, else
+   * from the analysis. A business that asked not to be called is put on the do-not-call list for
+   * every customer in the same transaction; a wrong number takes that number off for calls.
+   *
+   * A report is applied only to a call that went to the provider ("placing", "placed" or
+   * "unknown") and whose stored provider id is unset or the report's own: the signature says the
+   * provider sent it, not which of our calls it is about. One that comes for a call already ended,
+   * refused or failed (the provider sends its reports "in order, but is not blocking", so an
+   * analysis can come before its ended report) changes nothing of it, but a stop the business asked
+   * for in it is still put on the do-not-call list.
    */
   async report(report: CallReport): Promise<void> {
     const settled = await systemRun(this.deps.db, async (tx) => {
@@ -410,10 +536,25 @@ export class VoiceEngine {
         .for("update");
       if (
         !call ||
-        call.status === "ended" ||
-        call.status === "refused" ||
-        call.status === "failed"
+        (call.providerCallId !== null && call.providerCallId !== report.providerCallId)
       ) {
+        // Not one of our calls, or another call of the provider's under this call's key: nothing
+        // of it is applied to this row, nor read as a stop of this row's number.
+        return undefined;
+      }
+      if (call.status === "ended" || call.status === "refused" || call.status === "failed") {
+        if (asksNotToBeCalled(report)) {
+          await addCallStop(tx, {
+            phone: call.phone,
+            party: { kind: call.partyKind, ref: call.partyRef },
+            reason: "asked_not_to_call",
+            sourceRef: report.providerCallId,
+          });
+        }
+        return undefined;
+      }
+      if (call.status !== "placing" && call.status !== "placed" && call.status !== "unknown") {
+        // Waiting for approval, or approved and not yet claimed: no report can be about it.
         return undefined;
       }
       const stageSeq = report.stage === "started" ? 1 : report.stage === "ended" ? 2 : 3;
@@ -475,9 +616,10 @@ export class VoiceEngine {
   }
 
   /**
-   * Housekeeping: places approved calls whose time has come (at most `limit`), hands on outcomes a
-   * failure left unhanded, and ends unknown calls no report has come for. Each step asks the rules
-   * again; nothing is placed twice.
+   * Housekeeping: places approved calls whose time has come (at most `limit`), marks unknown a
+   * call a crash or a stall left "placing", ends a call placed or unknown that no report has
+   * settled, and hands on outcomes a failure left unhanded. Each step asks the rules again;
+   * nothing is placed twice, and an unknown call is never placed again.
    */
   async housekeeping(limit = 10): Promise<{ placed: number; handed: number; settled: number }> {
     const now = this.deps.clock.now();
@@ -495,9 +637,22 @@ export class VoiceEngine {
         placed += 1;
       }
     }
-    const stale = new Date(now.getTime() - UNKNOWN_CALL_SETTLE_HOURS * 3_600_000);
-    const unknown = await systemRun(this.deps.db, (tx) =>
+    // A claim whose worker crashed or stalled before the provider's answer was recorded: not known
+    // whether the call was placed, so it is never placed again, and its reports still find it.
+    const stalled = new Date(now.getTime() - PLACING_STALE_MINUTES * 60_000);
+    await systemRun(this.deps.db, (tx) =>
       tx
+        .update(voiceCalls)
+        .set({
+          status: "unknown",
+          error: "the claim's worker never recorded the provider's answer",
+        })
+        .where(and(eq(voiceCalls.status, "placing"), lt(voiceCalls.claimedAt, stalled))),
+    );
+    // Placed, or unknown, and no report has settled it, counted from its claim.
+    const stale = new Date(now.getTime() - UNKNOWN_CALL_SETTLE_HOURS * 3_600_000);
+    const unknown = await systemRun(this.deps.db, async (tx) => [
+      ...(await tx
         .update(voiceCalls)
         .set({
           status: "ended",
@@ -505,9 +660,19 @@ export class VoiceEngine {
           outcome: { kind: "failed", cause: "not known whether the call was placed" },
           endedAt: now,
         })
-        .where(and(eq(voiceCalls.status, "unknown"), lt(voiceCalls.createdAt, stale)))
-        .returning({ id: voiceCalls.id }),
-    );
+        .where(and(eq(voiceCalls.status, "unknown"), lt(voiceCalls.claimedAt, stale)))
+        .returning({ id: voiceCalls.id })),
+      ...(await tx
+        .update(voiceCalls)
+        .set({
+          status: "ended",
+          outcomeKind: "failed",
+          outcome: { kind: "failed", cause: "no report of the call came" },
+          endedAt: now,
+        })
+        .where(and(eq(voiceCalls.status, "placed"), lt(voiceCalls.claimedAt, stale)))
+        .returning({ id: voiceCalls.id })),
+    ]);
     const owed = await systemRun(this.deps.db, (tx) =>
       tx
         .select()
@@ -553,7 +718,39 @@ export class VoiceEngine {
     return true;
   }
 
-  /** The line type, from the stored answer while fresh, else one lookup, stored. "unknown" on any failure. */
+  /**
+   * Whether a call may be placed now by its window and the business day: from its notBefore, and
+   * inside the business day until its notAfter (after which the claim refuses it outside_window).
+   */
+  private due(call: { notBefore: Date; notAfter: Date }, now: Date): boolean {
+    return (
+      now.getTime() >= call.notBefore.getTime() &&
+      (now.getTime() >= call.notAfter.getTime() || this.inBusinessDay(now))
+    );
+  }
+
+  /** A shop's call stands as recorded; a pass's call only while dealerCallStands says so. */
+  private async stillStands(tx: Tx, call: typeof voiceCalls.$inferSelect): Promise<boolean> {
+    if (call.partyKind !== "dealer") {
+      return true;
+    }
+    const check = this.deps.dealerCallStands;
+    return check
+      ? check(tx, {
+          id: call.id,
+          customerId: call.customerId,
+          threadId: call.threadId,
+          partyRef: call.partyRef,
+          phone: call.phone,
+          createdAt: call.createdAt,
+        })
+      : false;
+  }
+
+  /**
+   * The line type, from the stored reading while it is fresh and the configured lookup's, else
+   * one lookup, stored. "unknown" on any failure. Never inside a transaction.
+   */
   private async lineOf(phone: string): Promise<LineType> {
     const stored = await systemRun(this.deps.db, (tx) => this.storedLine(tx, phone));
     if (stored !== undefined) {
@@ -584,12 +781,30 @@ export class VoiceEngine {
     return found;
   }
 
+  /**
+   * The stored reading of a number's line type, only when the lookup now configured made it and it
+   * is at most VOICE_LINE_LOOKUP_FRESH_HOURS old: a reading of another provider's (a stand-in's
+   * carried into a live database) or an older one is no reading. A landline ported to a mobile
+   * since is then called inside the 15 days of 47 CFR 64.1200(a)(1)(iv).
+   */
   private async storedLine(tx: Tx, phone: string): Promise<LineType | undefined> {
-    const fresh = new Date(this.deps.clock.now().getTime() - LINE_LOOKUP_KEEP_DAYS * 86_400_000);
+    const lookup = this.deps.lookup;
+    if (!lookup) {
+      return undefined;
+    }
+    const fresh = new Date(
+      this.deps.clock.now().getTime() - this.deps.settings.lineFreshHours * 3_600_000,
+    );
     const [row] = await tx
       .select({ lineType: phoneLines.lineType })
       .from(phoneLines)
-      .where(and(eq(phoneLines.phone, phone), gte(phoneLines.checkedAt, fresh)))
+      .where(
+        and(
+          eq(phoneLines.phone, phone),
+          eq(phoneLines.provider, lookup.name),
+          gte(phoneLines.checkedAt, fresh),
+        ),
+      )
       .limit(1);
     return row?.lineType;
   }
@@ -632,15 +847,17 @@ export class VoiceEngine {
     }
     const dayAgo = new Date(now.getTime() - 86_400_000);
     const others = input.except ? sql`${voiceCalls.id} <> ${input.except}` : sql`true`;
-    // A call counts from the moment it may go: approved, on its way, placed or ended. A waiting
-    // or refused one costs nothing and reaches nobody.
-    const counted = inArray(voiceCalls.status, [
-      "approved",
-      "placing",
-      "placed",
-      "unknown",
-      "ended",
-    ]);
+    // A call approved and not yet claimed may go at any moment, so it counts now, whenever it was
+    // recorded; one on its way, placed or ended counts for 24 hours from its claim, never from its
+    // creation (a call recorded yesterday and placed today is today's). A waiting or refused one
+    // costs nothing and reaches nobody.
+    const counted = or(
+      eq(voiceCalls.status, "approved"),
+      and(
+        inArray(voiceCalls.status, ["placing", "placed", "unknown", "ended"]),
+        gte(voiceCalls.claimedAt, dayAgo),
+      ),
+    );
     const [business] = await tx
       .select({
         reached: sql<number>`count(*) filter (where ${voiceCalls.outcomeKind} is null or ${voiceCalls.outcomeKind} not in ('no_answer', 'busy', 'voicemail', 'failed'))`,
@@ -651,7 +868,6 @@ export class VoiceEngine {
         and(
           counted,
           others,
-          gte(voiceCalls.createdAt, dayAgo),
           or(
             and(
               eq(voiceCalls.partyKind, input.party.kind),
@@ -670,32 +886,30 @@ export class VoiceEngine {
     const [customer] = await tx
       .select({ n: sql<number>`count(*)` })
       .from(voiceCalls)
-      .where(
-        and(
-          counted,
-          others,
-          eq(voiceCalls.customerId, input.customerId),
-          gte(voiceCalls.createdAt, dayAgo),
-        ),
-      );
+      .where(and(counted, others, eq(voiceCalls.customerId, input.customerId)));
     if (Number(customer?.n ?? 0) >= this.deps.settings.perCustomerPerDay) {
       return "cap_reached";
     }
-    // What every call of 24 hours cost, with a call on its way counted at its longest.
+    // What every call claimed in 24 hours cost, with a call on its way counted at its longest. At
+    // a claim (forHours) this is read under SPEND_LOCK_KEY, which every claim takes, and the call
+    // itself is reserved at its longest: the day's cap is never overshot by two claims at once.
+    const longest = maxCostCents(
+      this.deps.settings.maxCallSeconds,
+      this.deps.settings.centsPerMinuteCeiling,
+    );
     const [spend] = await tx
       .select({
-        cents: sql<number>`coalesce(sum(coalesce(${voiceCalls.costCents}, case when ${voiceCalls.status} in ('placing', 'placed', 'unknown') then ${maxCostCents(this.deps.settings.maxCallSeconds)} else 0 end)), 0)`,
+        cents: sql<number>`coalesce(sum(coalesce(${voiceCalls.costCents}, case when ${voiceCalls.status} in ('placing', 'placed', 'unknown') then ${longest} else 0 end)), 0)`,
       })
       .from(voiceCalls)
       .where(
         and(
-          gte(voiceCalls.createdAt, dayAgo),
+          gte(voiceCalls.claimedAt, dayAgo),
           inArray(voiceCalls.status, ["placing", "placed", "unknown", "ended", "failed"]),
         ),
       );
     if (
-      Number(spend?.cents ?? 0) +
-        (input.forHours ? maxCostCents(this.deps.settings.maxCallSeconds) : 0) >
+      Number(spend?.cents ?? 0) + (input.forHours ? longest : 0) >
       this.deps.settings.dailySpendCents
     ) {
       return "cap_reached";
@@ -708,8 +922,9 @@ export class VoiceEngine {
     await lockKey(tx, phoneLockKey(phone));
   }
 
-  private async row(tx: Tx, callId: string) {
-    const [call] = await tx.select().from(voiceCalls).where(eq(voiceCalls.id, callId)).limit(1);
+  private async row(tx: Tx, callId: string, options: { forUpdate?: boolean } = {}) {
+    const query = tx.select().from(voiceCalls).where(eq(voiceCalls.id, callId)).limit(1);
+    const [call] = options.forUpdate ? await query.for("update") : await query;
     return call;
   }
 
@@ -723,11 +938,6 @@ export class VoiceEngine {
       return call;
     });
   }
-
-  private async refusalOf(callId: string): Promise<string> {
-    const call = await systemRun(this.deps.db, (tx) => this.row(tx, callId));
-    return call?.refusal ?? "not_configured";
-  }
 }
 
 /** Calls to one number take turns, for every customer: the caps count calls to the business. */
@@ -736,13 +946,17 @@ function phoneLockKey(phone: string): string {
 }
 
 /**
- * A call's longest cost, at the provider's price, rounded up: what a call on its way is counted
- * at until its report says. About $0.12 a minute (docs/voice.md, "Costs"); a setting would be
- * truer, and is a choice for the owner.
+ * The one lock every claim takes, last, to read the day's spend and reserve its call's longest
+ * cost: the spend is every customer's, so a claim's own locks cannot hold it.
  */
-export const CENTS_PER_MINUTE_CEILING = 15;
-function maxCostCents(maxSeconds: number): number {
-  return Math.ceil((maxSeconds / 60) * CENTS_PER_MINUTE_CEILING);
+export const SPEND_LOCK_KEY = "voice:spend";
+
+/**
+ * A call's longest cost at the per-minute ceiling, rounded up: what a call on its way is counted at
+ * until its report says what it cost (docs/voice.md, "Costs").
+ */
+export function maxCostCents(maxSeconds: number, centsPerMinute: number): number {
+  return Math.ceil((maxSeconds / 60) * centsPerMinute);
 }
 
 /** A provider's refusal in fixed words, with nothing of its own text. */
@@ -762,23 +976,39 @@ async function addCallStop(
     sourceRef: string;
   },
 ): Promise<void> {
-  await tx.insert(phoneSuppressions).values({
-    scope: "phone",
-    channel: "call",
-    phone: input.phone,
-    reason: input.reason,
-    sourceRef: input.sourceRef,
-  });
-  if (input.party) {
-    await tx.insert(phoneSuppressions).values({
-      scope: "party",
+  // A number or a business already on the list stays as it was: a late report repeats a stop.
+  await tx
+    .insert(phoneSuppressions)
+    .values({
+      scope: "phone",
       channel: "call",
-      partyKind: input.party.kind,
-      partyRef: input.party.ref,
+      phone: input.phone,
       reason: input.reason,
       sourceRef: input.sourceRef,
-    });
+    })
+    .onConflictDoNothing();
+  if (input.party) {
+    await tx
+      .insert(phoneSuppressions)
+      .values({
+        scope: "party",
+        channel: "call",
+        partyKind: input.party.kind,
+        partyRef: input.party.ref,
+        reason: input.reason,
+        sourceRef: input.sourceRef,
+      })
+      .onConflictDoNothing();
   }
+}
+
+/** Whether a report says the business asked not to be called again, or not to take an AI's call. */
+function asksNotToBeCalled(report: CallReport): boolean {
+  return (
+    report.ending === "asked_not_to_call" ||
+    report.analysis?.askedNotToCall === true ||
+    report.analysis?.refusedAi === true
+  );
 }
 
 /**
@@ -810,13 +1040,15 @@ export function outcomeOf(purpose: CallPurpose, report: CallReport): CallOutcome
     return undefined;
   }
   const analysis = report.analysis;
+  // The ending first: an analysis that comes before its ended report, with no reading or one that
+  // could not be read, still says the business asked not to be called.
+  if (report.ending === "asked_not_to_call" || analysis?.askedNotToCall) {
+    return { kind: "asked_not_to_call", transcriptId };
+  }
   if (!analysis) {
     return report.ending === "phone_menu"
       ? { kind: "no_answer", transcriptId }
       : { kind: "failed", cause: "the call's analysis was empty" };
-  }
-  if (analysis.askedNotToCall || report.ending === "asked_not_to_call") {
-    return { kind: "asked_not_to_call", transcriptId };
   }
   if (analysis.refusedAi) {
     return { kind: "refused_ai", transcriptId };

@@ -5,9 +5,10 @@
 
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { call } from "../src/agent/models/scripted.js";
 import type { Database } from "../src/db/client.js";
+import { dealerEmails } from "../src/db/schema/pass.js";
 import { dealerPhones, phoneSuppressions, voiceCalls } from "../src/db/schema/reaching.js";
 import { actions } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
@@ -48,9 +49,15 @@ function app(): Harness {
       LINE_LOOKUP: "stand-in",
       VOICE_CALLBACK_NUMBER: "+13055550100",
     },
-    dealerOutreach: { mayContact: async () => true },
+    dealerOutreach: { mayContact: async () => contactable },
   });
 }
+
+/** Whether the pass allows outreach, as the dealer channel's seam answers; a test may end it. */
+let contactable = true;
+afterEach(() => {
+  contactable = true;
+});
 
 /** A buyer with a live pass, an open thread whose first email has gone, and the dealer's sales line. */
 async function ready(h: Harness, options: { emailed?: boolean } = {}) {
@@ -58,6 +65,12 @@ async function ready(h: Harness, options: { emailed?: boolean } = {}) {
   await finishEvent(database, buyer.eventId);
   const phone = newNumber();
   await systemRun(database.db, async (tx) => {
+    // The fixture's email from the dealer came before the call is offered, on the harness's clock
+    // (its row took the database's own time, which the check would read as later).
+    await tx
+      .update(dealerEmails)
+      .set({ createdAt: new Date(h.clock.now().getTime() - 60_000) })
+      .where(eq(dealerEmails.threadId, buyer.threadId));
     await tx.insert(dealerPhones).values({
       dealerId: buyer.dealerId,
       phone,
@@ -102,6 +115,13 @@ describe("a call to a dealer, through the app", () => {
       "Ambaron can't agree a price on the phone or give out the buyer's name or number.",
     );
     expect(question).toContain("Reply YES to place the call, or NO.");
+    // Every question the call asks, as stored, under "What I'll ask:".
+    const [stored] = await systemRun(database.db, (tx) =>
+      tx.select().from(voiceCalls).where(eq(voiceCalls.threadId, buyer.threadId)),
+    );
+    const questions = (stored?.brief as { questions?: string[] } | undefined)?.questions ?? [];
+    expect(questions.length).toBeGreaterThan(0);
+    expect(question).toContain(`What I'll ask:\n${questions.map((q) => `- ${q}`).join("\n")}`);
     expect(h.ambaron.fakeCalls?.placed ?? []).toHaveLength(0);
 
     h.clock.advanceMinutes(1);
@@ -185,5 +205,112 @@ describe("a call to a dealer, through the app", () => {
     h.clock.advanceMinutes(14 * 60);
     await h.ambaron.housekeeping();
     expect(h.ambaron.fakeCalls?.placed.map((one) => one.to)).toEqual([phone]);
+  });
+});
+
+/** An answer from the dealer in the buyer's thread, stored at the harness's time now. */
+async function dealerWritesAgain(h: Harness, buyer: { customerId: string; threadId: string }) {
+  await systemRun(database.db, (tx) =>
+    tx.insert(dealerEmails).values({
+      customerId: buyer.customerId,
+      threadId: buyer.threadId,
+      direction: "in",
+      fromAddress: "sales@dealer.example",
+      toAddress: "q-test@deals.ambaron.example",
+      subject: "Re: your request",
+      text: "Our price is on the Desk.",
+      // A row of the Desk, where a dealership types its quote: the one kind a test can store
+      // without an event of the router's, and an answer from the dealer all the same.
+      via: "desk",
+      senderMatches: true,
+      afterClose: false,
+      createdAt: h.clock.now(),
+    }),
+  );
+}
+
+async function callOf(threadId: string) {
+  const [row] = await systemRun(database.db, (tx) =>
+    tx.select().from(voiceCalls).where(eq(voiceCalls.threadId, threadId)),
+  );
+  return row;
+}
+
+describe("a call to a dealer that no longer stands", () => {
+  it("is not approved at the YES when the dealer wrote again after the buyer was asked", async () => {
+    const h = app();
+    const { buyer } = await ready(h);
+    await offer(h, buyer.phone, buyer.threadId);
+    h.clock.advanceMinutes(1);
+    await dealerWritesAgain(h, buyer);
+    h.clock.advanceMinutes(1);
+    await h.text(buyer.phone, "YES");
+    expect(h.ambaron.fakeCalls?.placed ?? []).toHaveLength(0);
+    expect(await callOf(buyer.threadId)).toMatchObject({
+      status: "refused",
+      refusal: "no_longer_stands",
+    });
+  });
+
+  it("is not placed when the pass stops allowing outreach between the YES and the claim, and the buyer is told something changed", async () => {
+    const h = app();
+    const { buyer } = await ready(h);
+    await offer(h, buyer.phone, buyer.threadId);
+    // The YES approves the call; the pass ends before its claim, which asks again.
+    const engine = h.ambaron.voiceEngine;
+    const place = engine.place.bind(engine);
+    engine.place = async (callId) => {
+      contactable = false;
+      return place(callId);
+    };
+    h.clock.advanceMinutes(1);
+    await h.text(buyer.phone, "YES");
+    expect(h.ambaron.fakeCalls?.placed ?? []).toHaveLength(0);
+    expect(await callOf(buyer.threadId)).toMatchObject({
+      status: "refused",
+      refusal: "no_longer_stands",
+    });
+    expect(h.messaging.bodies(buyer.phone).at(-1)).toBe(
+      CALL_ANSWERS.changed("Coral Springs Honda"),
+    );
+  });
+
+  it("is not placed in the morning when the dealer wrote again after a YES outside the business day", async () => {
+    const h = app();
+    const { buyer } = await ready(h);
+    await offer(h, buyer.phone, buyer.threadId);
+    // 20:00 in New York: approved, waiting for the business day.
+    h.clock.advanceMinutes(600);
+    await h.text(buyer.phone, "YES");
+    expect(await callOf(buyer.threadId)).toMatchObject({ status: "approved" });
+    h.clock.advanceMinutes(60);
+    await dealerWritesAgain(h, buyer);
+    h.clock.advanceMinutes(13 * 60);
+    await h.ambaron.housekeeping();
+    expect(h.ambaron.fakeCalls?.placed ?? []).toHaveLength(0);
+    expect(await callOf(buyer.threadId)).toMatchObject({
+      status: "refused",
+      refusal: "no_longer_stands",
+    });
+  });
+
+  it("is shown with the number and questions first recorded when a second try finds the dealer's number changed", async () => {
+    const h = app();
+    const { buyer, phone } = await ready(h);
+    const earlier = newNumber();
+    h.ambaron.fakeLineLookup?.set(earlier, "landline");
+    const engine = h.ambaron.voiceEngine;
+    const record = engine.record.bind(engine);
+    engine.record = async (request) => {
+      // An earlier try of the same event recorded the call while the dealer's number was another.
+      await record({ ...request, phone: earlier });
+      return record(request);
+    };
+    const question = await offer(h, buyer.phone, buyer.threadId);
+    expect(question).toContain(
+      `I can call Coral Springs Honda at ${formatPhone(earlier)} for you.`,
+    );
+    expect(question).not.toContain(formatPhone(phone));
+    expect((await callOf(buyer.threadId))?.phone).toBe(earlier);
   });
 });

@@ -130,7 +130,7 @@ import { tellOwnerNow } from "./owner/tell.js";
 import { ReachAsks } from "./reaching/asks.js";
 import type { DealerTextDoor } from "./reaching/door.js";
 import { StandInDealerTexts } from "./reaching/fake.js";
-import { DealerCalls } from "./reaching/first-call.js";
+import { DealerCalls, dealerCallStands } from "./reaching/first-call.js";
 import { FirstTexts } from "./reaching/first-text.js";
 import type { DealerTextProvider } from "./reaching/provider.js";
 import { reachAskGate } from "./reaching/reach-ask-gate.js";
@@ -1078,7 +1078,11 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       maxCallSeconds: config.VOICE_MAX_CALL_SECONDS,
       startHour: config.VOICE_CALL_START_HOUR,
       endHour: config.VOICE_CALL_END_HOUR,
+      lineFreshHours: config.VOICE_LINE_LOOKUP_FRESH_HOURS,
+      centsPerMinuteCeiling: config.VOICE_CENTS_PER_MINUTE_CEILING,
     },
+    // A pass's call is asked again at the buyer's YES and at its claim (docs/voice.md).
+    dealerCallStands: dealerCallStands(dealerOutreach),
     // A dealer's call goes to the buyer as news. A shop's goes to step 4's results, which the lead
     // wires at the merge through the shop-call port (src/voice/shop-caller.ts); until then it stays
     // on the call's row, handed on.

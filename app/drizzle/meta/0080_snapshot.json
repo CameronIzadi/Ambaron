@@ -1,6 +1,6 @@
 {
   "id": "74c34bd4-daad-4f96-8832-d20d520702d3",
-  "prevId": "7301f145-1419-4d4c-95ef-2da1171f4fd0",
+  "prevId": "6c546d89-6caa-49e8-90c9-5f6b0a5dce90",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -9836,6 +9836,12 @@
         },
         "approved_at": {
           "name": "approved_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "claimed_at": {
+          "name": "claimed_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false

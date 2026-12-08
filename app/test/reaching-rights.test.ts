@@ -386,7 +386,9 @@ describe("a call", () => {
         tx.update(voiceCalls).set(values).where(eq(voiceCalls.id, id)),
       );
     expect(await refusal(set({ phone: newNumber() }))).toContain("never changes");
-    await set({ status: "placing" });
+    // A claim records when it was made (migration 0079): the caps and housekeeping count from it.
+    expect(await refusal(set({ status: "placing" }))).toContain("voice_calls_claimed_check");
+    await set({ status: "placing", claimedAt: new Date() });
     expect(await refusal(set({ status: "approved" }))).toContain("never approved again");
     await set({ status: "ended", outcomeKind: "no_answer", outcome: { kind: "no_answer" } });
     expect(await refusal(set({ status: "failed" }))).toContain("stays so");

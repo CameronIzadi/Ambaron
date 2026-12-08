@@ -324,6 +324,12 @@ export const voiceCalls = pgTable(
     error: text("error"),
     createdAt: ts("created_at").notNull().defaultNow(),
     approvedAt: ts("approved_at"),
+    /**
+     * When a worker claimed the call to place it (moved it to "placing"): the moment it counts
+     * against the caps and the day's spend from, and the moment housekeeping's waits run from.
+     * Null for a call never claimed (waiting, refused before its claim, or withdrawn).
+     */
+    claimedAt: ts("claimed_at"),
     placedAt: ts("placed_at"),
     endedAt: ts("ended_at"),
     /** Which report last moved it: "call_ended" then "call_analyzed". */

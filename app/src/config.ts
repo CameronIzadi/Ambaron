@@ -1129,6 +1129,18 @@ const Env = z.object({
   /** The first and last hour of the day a call may start, on the business's clock. */
   VOICE_CALL_START_HOUR: wholeNumber(0, 23, 9),
   VOICE_CALL_END_HOUR: wholeNumber(1, 24, 17),
+  /**
+   * The oldest line-type reading a call is placed on, in hours; an older one is looked up again
+   * before the call. 1 to 360: at most 15 days, so a landline ported to a mobile since the reading
+   * is called inside the safe harbor of 47 CFR 64.1200(a)(1)(iv).
+   */
+  VOICE_LINE_LOOKUP_FRESH_HOURS: wholeNumber(1, 360, 24),
+  /**
+   * What a minute of a call is counted at, in cents, while no report has said what it cost: a
+   * call on its way reserves VOICE_MAX_CALL_SECONDS at this against VOICE_DAILY_SPEND_CENTS. At or
+   * above the provider's dearest price for the agent's set-up. 1 to 1,000.
+   */
+  VOICE_CENTS_PER_MINUTE_CEILING: wholeNumber(1, 1000, 31),
 });
 
 /**

@@ -359,7 +359,11 @@ export class ReachAsks {
       case "unknown":
         return { kind: "answered", send: [await record(CALL_ANSWERS.unknown(name))] };
       default:
-        return { kind: "answered", send: [await record(CALL_ANSWERS.refused(name))] };
+        // Refused at its claim because something changed since the buyer was asked (the voice
+        // engine's no_longer_stands): said so, and that they can ask again.
+        return state && "refusal" in state && state.refusal === "no_longer_stands"
+          ? { kind: "answered", send: [await record(CALL_ANSWERS.changed(name))] }
+          : { kind: "answered", send: [await record(CALL_ANSWERS.refused(name))] };
     }
   }
 

@@ -97,4 +97,7 @@ export const CALL_ANSWERS = {
   no: (name: string) => `OK, I won't call ${name}.`,
   later: (name: string) =>
     `${name} is closed now. I'll call them when they open and text you what they say.`,
+  /** A pass's call that no longer stands at the YES or at its claim (no_longer_stands). */
+  changed: (name: string) =>
+    `I haven't called ${name}, because something changed since I asked. Ask me again if you still want the call.`,
 } as const;
