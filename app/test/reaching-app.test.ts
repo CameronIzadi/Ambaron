@@ -103,3 +103,45 @@ describe("a first text to a dealer, through the app", () => {
     expect(provider?.sent[1]?.text.text).toContain("itemized out-the-door price in writing");
   });
 });
+
+describe("the Desk link, through the app", () => {
+  it("is written into a first text with DESK_LINK on, and its page takes the dealership's quote form", async () => {
+    const h = harness(database, {
+      script,
+      settings: { DEALER_EMAIL: "stand-in", DEALER_TEXT: "stand-in", DESK_LINK: "on" },
+      dealerOutreach: { mayContact: async () => true },
+    });
+    const provider = h.ambaron.fakeDealerTexts;
+    const buyer = await dealerBuyer(h, database);
+    await finishEvent(database, buyer.eventId);
+    await systemRun(database.db, (tx) =>
+      tx.insert(dealerPhones).values({
+        dealerId: buyer.dealerId,
+        phone: newNumber(),
+        purpose: "sales",
+        source: "site",
+        sourceUrl: "https://dealer.example/contact",
+        takesTexts: true,
+      }),
+    );
+    await ourNumber(database.db);
+
+    next = { name: "text_dealer", args: { thread: buyer.threadId } };
+    await h.text(buyer.phone, "text them please");
+    next = undefined;
+    h.clock.advanceMinutes(1);
+    const before = provider?.sent.length ?? 0;
+    await h.text(buyer.phone, "YES");
+    const sent = provider?.sent.at(-1)?.text.text ?? "";
+    expect(provider?.sent.length).toBe(before + 1);
+    const link = /https:\/\/ambaron\.test(\/desk\/[^\s]+)/.exec(sent)?.[1];
+    expect(link).toBeDefined();
+    expect(sent).not.toContain("{{");
+
+    const page = await h.ambaron.http.request(link ?? "/desk/none");
+    expect(page.status).toBe(200);
+    expect(page.headers.get("x-robots-tag")).toBe("noindex");
+    const closed = await h.ambaron.http.request("/desk/not-a-token");
+    expect(closed.status).toBe(404);
+  });
+});

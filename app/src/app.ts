@@ -79,6 +79,8 @@ import { tellProgress } from "./core/progress.js";
 import { createDatabase, type Database, type Db } from "./db/client.js";
 import { customerScope } from "./db/scope.js";
 import { DealerRuns } from "./dealers/dealer-runs.js";
+import { deskUrl } from "./dealers/desk-link.js";
+import { DeskStore } from "./dealers/desk-store.js";
 import {
   acceptDealerInvite,
   applyDeliveryReport,
@@ -791,6 +793,9 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     // The dealership's stop link, put into every email of code's at send time (docs/dealers.md,
     // "The stop link").
     dealerStopLink: (dealerId) => dealerStopUrl(config.PUBLIC_BASE_URL, vault, dealerId),
+    // The thread's Desk link (docs/desk.md), put in at send time in place of its marker. Wired
+    // whatever DESK_LINK says, since an email approved with the marker is sent byte for byte.
+    dealerDeskLink: (threadId) => deskUrl(config.PUBLIC_BASE_URL, vault, threadId),
     // A closing note to a dealer goes only within these hours of its pass's end.
     closingNoteHours: config.PASS_CLOSING_NOTE_HOURS,
     onDealerEmailSent: (storedRef) => {
@@ -999,6 +1004,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
           textsPerThreadPerDay: config.DEALER_TEXTS_PER_THREAD_PER_DAY,
           deskLink: config.DESK_LINK === "on",
         },
+        deskLinkOf: (threadId) => deskUrl(config.PUBLIC_BASE_URL, vault, threadId),
       })
     : undefined;
   // Telnyx's signed webhooks. The stand-in has none: tests hand the desk events through the router.
@@ -1113,6 +1119,16 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   // Every end of a pass records the dealers' closing notes in its own transaction (docs/dealers.md,
   // "The closing note"). Handed to the pass's store here, since it records through the outbox.
   useClosingNotes(closingNoteRecorder({ outbox, channelOn: config.DEALER_EMAIL !== "off" }));
+  // The Desk link's store (docs/desk.md): a quote a dealership types, written as an emailed one is.
+  const deskStore = new DeskStore({
+    db,
+    clock,
+    vault,
+    toleranceCents: config.QUOTE_TAX_TOLERANCE_CENTS,
+    outreach: dealerOutreach,
+    news: dealerNews,
+    submitsPerDay: config.DESK_SUBMITS_PER_THREAD_PER_DAY,
+  });
   // The Buying Pass's free quarter (docs/billing.md, "The free quarter with a Buying Pass"): how
   // long it runs, how long it can be redeemed, and when its reminder is due.
   usePassCredits({
@@ -1750,6 +1766,14 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
         ? {
             ...dealerInbound,
             onOutcome: (outcome) => applyDeliveryReport(db, dealerAdapter.name, outcome),
+          }
+        : undefined,
+    // The Desk link's pages (docs/desk.md), served only while DESK_LINK is on.
+    desk:
+      config.DESK_LINK === "on"
+        ? {
+            readDesk: (token) => deskStore.read(token),
+            submitDesk: (token, quote) => deskStore.submit(token, quote),
           }
         : undefined,
     // Telnyx's reports of texts to and from dealers (docs/reaching.md).
