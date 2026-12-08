@@ -1046,6 +1046,89 @@ const Env = z.object({
   CHECK_KEEP_DAYS: wholeNumber(1, 365, 30),
   /** Days the kept line items are kept. 1 to 3,650. */
   CHECK_LINES_KEEP_DAYS: wholeNumber(1, 3650, 365),
+  // --- Reaching dealers and shops by phone, and the Desk link (restructure step 3;
+  // docs/reaching.md, docs/voice.md, docs/dealers.md "The Desk link"). ---
+  /**
+   * Whether code's emails and texts to a dealer carry the thread's Desk link, where the dealership
+   * types an itemized quote. Off unless set; the page answers for no token while it is off.
+   */
+  DESK_LINK: z.enum(["off", "on"]).default("off"),
+  /** Quotes one thread's Desk page takes in 24 hours. 1 to 50. */
+  DESK_SUBMITS_PER_THREAD_PER_DAY: wholeNumber(1, 50, 5),
+  /**
+   * Who carries texts to dealers: "off", none; "stand-in", a made-up provider for tests and the
+   * demo that sends nothing; "telnyx", Telnyx's messaging API with the three TELNYX_ settings.
+   * Off unless set. Production refuses the stand-in.
+   */
+  DEALER_TEXT: z.enum(["off", "stand-in", "telnyx"]).default("off"),
+  /** Telnyx's API key. Given with TELNYX_PUBLIC_KEY and TELNYX_MESSAGING_PROFILE_ID. */
+  TELNYX_API_KEY: z.string().min(1).optional(),
+  /** Telnyx's public key for its webhooks' Ed25519 signatures: 32 bytes in base64. */
+  TELNYX_PUBLIC_KEY: z
+    .string()
+    .regex(/^[A-Za-z0-9+/]{43}=$/, "TELNYX_PUBLIC_KEY must be 32 bytes in base64")
+    .optional(),
+  /** The Telnyx messaging profile our dealer numbers are on. */
+  TELNYX_MESSAGING_PROFILE_ID: z.string().min(1).max(100).optional(),
+  /**
+   * The most numbers Ambaron sends texts to dealers from. T-Mobile caps a 10DLC campaign at 49
+   * without an approved number pool. 1 to 49.
+   */
+  TEXT_NUMBERS_MAX: wholeNumber(1, 49, 49),
+  /** Texts one thread sends a dealer in 24 hours. 1 to 20. */
+  DEALER_TEXTS_PER_THREAD_PER_DAY: wholeNumber(1, 20, 3),
+  /**
+   * How long the buyer's YES to a first text or a call is taken after the question was sent,
+   * in hours. 1 to 72.
+   */
+  REACH_APPROVAL_HOURS: wholeNumber(1, 72, 24),
+  /**
+   * Who places calls: "off", none; "stand-in", a simulated shop and dealer that answer in
+   * scripted ways, for tests and the demo; "retell", Retell's API with the RETELL_ settings.
+   * Off unless set. Production refuses the stand-in.
+   */
+  VOICE: z.enum(["off", "stand-in", "retell"]).default("off"),
+  /** Retell's API key; it also signs Retell's webhooks. Given with the two below. */
+  RETELL_API_KEY: z.string().min(1).optional(),
+  /** The Retell agent that makes the calls, set up with the opening docs/voice.md names. */
+  RETELL_AGENT_ID: z.string().min(1).max(100).optional(),
+  /** The number calls are placed from, in E.164. */
+  RETELL_FROM_NUMBER: z
+    .string()
+    .regex(/^\+1[2-9][0-9]{2}[2-9][0-9]{6}$/, "RETELL_FROM_NUMBER must be +1 and ten digits")
+    .optional(),
+  /**
+   * The number a called business is given to reach Ambaron (47 CFR 64.1200(b)(2): not the
+   * dialer's own). Required with VOICE=retell.
+   */
+  VOICE_CALLBACK_NUMBER: z
+    .string()
+    .regex(/^\+1[2-9][0-9]{2}[2-9][0-9]{6}$/, "VOICE_CALLBACK_NUMBER must be +1 and ten digits")
+    .optional(),
+  /**
+   * Who says what kind of line a number is, before any call: "off", nobody, so no call is placed;
+   * "stand-in", made-up answers; "telnyx", Telnyx's Number Lookup with TELNYX_API_KEY.
+   * Off unless set. Production refuses the stand-in.
+   */
+  LINE_LOOKUP: z.enum(["off", "stand-in", "telnyx"]).default("off"),
+  /**
+   * Whether a number the lookup calls "voip" may be called. Off by default: a VoIP number can be
+   * an app on someone's mobile, and the lookup does not tell the two apart.
+   */
+  VOICE_CALL_VOIP: z.enum(["off", "on"]).default("off"),
+  /** Calls placed to one business in 24 hours that reached it. 1 to 5. */
+  VOICE_CALLS_PER_BUSINESS_PER_DAY: wholeNumber(1, 5, 5),
+  /** Calls placed to one business in 24 hours that reached no one. 1 to 10. */
+  VOICE_UNREACHED_PER_BUSINESS_PER_DAY: wholeNumber(1, 10, 10),
+  /** Calls placed for one customer in 24 hours. 1 to 50. */
+  VOICE_CALLS_PER_CUSTOMER_PER_DAY: wholeNumber(1, 50, 5),
+  /** What all calls of the last 24 hours may cost together, in cents. 1 to 1,000,000. */
+  VOICE_DAILY_SPEND_CENTS: wholeNumber(1, 1_000_000, 2000),
+  /** The longest a call may last, in seconds, hold included. 60 to 3,600. */
+  VOICE_MAX_CALL_SECONDS: wholeNumber(60, 3600, 600),
+  /** The first and last hour of the day a call may start, on the business's clock. */
+  VOICE_CALL_START_HOUR: wholeNumber(0, 23, 9),
+  VOICE_CALL_END_HOUR: wholeNumber(1, 24, 17),
 });
 
 /**
@@ -1367,6 +1450,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   checkVehicleSettings(config);
   checkPlanSettings(config);
   checkCheckSettings(config);
+  checkReachingSettings(config);
   return config;
 }
 
@@ -1813,5 +1897,69 @@ function checkCheckSettings(config: Config): void {
   if (config.CHECK_PER_ADDRESS_10MIN > config.CHECK_PER_ADDRESS_DAY) {
     // A ten-minute limit above the day's would never be the one that holds.
     throw new SettingsError("CHECK_PER_ADDRESS_10MIN must not be above CHECK_PER_ADDRESS_DAY");
+  }
+}
+
+/** Telnyx's settings that are given together. */
+const TELNYX_TOGETHER = [
+  "TELNYX_API_KEY",
+  "TELNYX_PUBLIC_KEY",
+  "TELNYX_MESSAGING_PROFILE_ID",
+] as const;
+/** Retell's settings that are given together. */
+const RETELL_TOGETHER = ["RETELL_API_KEY", "RETELL_AGENT_ID", "RETELL_FROM_NUMBER"] as const;
+
+/**
+ * The checks of reaching dealers and shops by phone (docs/reaching.md, docs/voice.md). Throws a
+ * SettingsError, as loadConfig does, in fixed words that name settings and never a value.
+ */
+function checkReachingSettings(config: Config): void {
+  const production = config.AMBARON_ENV === "production";
+  for (const [name, value] of [
+    ["DEALER_TEXT", config.DEALER_TEXT],
+    ["VOICE", config.VOICE],
+    ["LINE_LOOKUP", config.LINE_LOOKUP],
+  ] as const) {
+    if (production && value === "stand-in") {
+      // A made-up provider has no place beside a real dealer or shop.
+      throw new SettingsError(`production needs ${name} to be off or a real provider`);
+    }
+  }
+  const telnyxGiven = TELNYX_TOGETHER.filter((name) => config[name] !== undefined);
+  if (telnyxGiven.length > 0 && telnyxGiven.length < TELNYX_TOGETHER.length) {
+    throw new SettingsError(`the Telnyx settings go together: ${TELNYX_TOGETHER.join(", ")}`);
+  }
+  if (
+    (config.DEALER_TEXT === "telnyx" || config.LINE_LOOKUP === "telnyx") !==
+    telnyxGiven.length > 0
+  ) {
+    // A key with nothing to use it, or Telnyx named with no key, would be ignored in silence.
+    throw new SettingsError(
+      "the Telnyx settings are given exactly when DEALER_TEXT or LINE_LOOKUP is telnyx",
+    );
+  }
+  const retellGiven = RETELL_TOGETHER.filter((name) => config[name] !== undefined);
+  if (retellGiven.length > 0 && retellGiven.length < RETELL_TOGETHER.length) {
+    throw new SettingsError(`the Retell settings go together: ${RETELL_TOGETHER.join(", ")}`);
+  }
+  if ((config.VOICE === "retell") !== retellGiven.length > 0) {
+    throw new SettingsError("the Retell settings are given exactly when VOICE is retell");
+  }
+  if (config.VOICE === "retell" && config.VOICE_CALLBACK_NUMBER === undefined) {
+    // Every artificial-voice message states a number the business can call back on.
+    throw new SettingsError("VOICE=retell needs VOICE_CALLBACK_NUMBER");
+  }
+  if (
+    config.VOICE_CALLBACK_NUMBER !== undefined &&
+    config.VOICE_CALLBACK_NUMBER === config.RETELL_FROM_NUMBER
+  ) {
+    throw new SettingsError("VOICE_CALLBACK_NUMBER must not be the number calls are placed from");
+  }
+  if (config.VOICE !== "off" && config.LINE_LOOKUP === "off") {
+    // No call is placed to a number nobody has said is not a mobile (FCC 24-17).
+    throw new SettingsError("VOICE needs LINE_LOOKUP to be set");
+  }
+  if (config.VOICE_CALL_END_HOUR <= config.VOICE_CALL_START_HOUR) {
+    throw new SettingsError("VOICE_CALL_END_HOUR must be after VOICE_CALL_START_HOUR");
   }
 }
