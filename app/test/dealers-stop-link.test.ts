@@ -16,6 +16,7 @@ import {
   dealerThreads,
 } from "../src/db/schema/pass.js";
 import { systemRun } from "../src/db/scope.js";
+import { deskUrl } from "../src/dealers/desk-link.js";
 import {
   DEALER_CONFIRM_PATH,
   DEALER_INVITE_PATH,
@@ -27,7 +28,7 @@ import type { FakeDealerEmail } from "../src/dealers/fake.js";
 import { DEALER_STOP_WORDS } from "../src/dealers/invite-pages.js";
 import { dealerEmailFor } from "../src/dealers/outgoing.js";
 import { isSuppressed } from "../src/dealers/reach.js";
-import { DEALER_STOP_MARKER } from "../src/dealers/reply-wording.js";
+import { DEALER_DESK_MARKER, DEALER_STOP_MARKER } from "../src/dealers/reply-wording.js";
 import { oneClickHeaders } from "../src/dealers/ses.js";
 import {
   DEALER_STOP_PATH,
@@ -243,6 +244,36 @@ describe("an email with the stop link's marker", () => {
         dealerEmailFor(tx, payload(thread.id), { stopLink: () => `${BASE}/dealer-stop/x` }),
       ),
     ).rejects.toThrow("the email's stop link cannot be written");
+  });
+
+  it("writes the thread's Desk link in place of the Desk marker, and never sends the marker", async () => {
+    const dealer = await listedDealer(h);
+    const buyer = await newBuyer(h);
+    const thread = await threadWith(h, buyer.scope, dealer, dealer.publishedAddress ?? "");
+    const desk = deskUrl(BASE, h.ambaron.vault, thread.id);
+    const stop = dealerStopUrl(BASE, h.ambaron.vault, dealer.id);
+    const both = {
+      ...payload(thread.id),
+      text: `Hello,\n\nOr use this form: ${DEALER_DESK_MARKER}\n\nTo stop all email, open this link: ${DEALER_STOP_MARKER}\n`,
+    };
+    const written = await buyer.scope.run((tx) =>
+      dealerEmailFor(tx, both, {
+        stopLink: () => stop,
+        deskLink: (id) => deskUrl(BASE, h.ambaron.vault, id),
+      }),
+    );
+    expect(written.email.text).toBe(
+      `Hello,\n\nOr use this form: ${desk}\n\nTo stop all email, open this link: ${stop}\n`,
+    );
+    expect(written.deskUrl).toBe(desk);
+    expect(written.email.unsubscribeUrl).toBe(stop);
+    await expect(
+      buyer.scope.run((tx) => dealerEmailFor(tx, both, { stopLink: () => stop })),
+    ).rejects.toThrow("the email's quote form link cannot be written");
+    const plain = await buyer.scope.run((tx) =>
+      dealerEmailFor(tx, payload(thread.id), { stopLink: () => stop, deskLink: () => desk }),
+    );
+    expect(plain.deskUrl).toBeUndefined();
   });
 
   it("without the marker is written as before, with no unsubscribe address", async () => {

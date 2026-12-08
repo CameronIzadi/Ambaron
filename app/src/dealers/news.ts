@@ -787,6 +787,57 @@ export class DealerNewsDesk {
     return answer.status === "texted" ? answer.action : undefined;
   }
 
+  /**
+   * Code's news of a quote the dealership typed on the thread's Desk page (docs/desk.md), told as a
+   * quote read from an email's own words is after its run (recordAfterRun): once for the Desk row,
+   * bound to its quote, only when that quote passes and its amounts were found in the row's words
+   * (a Desk row is never classed car_gone, so that test of recordAfterRun has nothing to hold
+   * here). Recorded in the caller's owner-role transaction under the buyer's lock; with no thread of the buyer's with Ambaron yet it is kept waiting, and
+   * housekeeping offers it once there is one. Returns the text recorded to go now, for the caller
+   * to send once it has committed (dispatchNow).
+   */
+  async recordDeskQuote(
+    tx: Tx,
+    input: { customerId: string; threadId: string; emailId: string },
+  ): Promise<ActionRow | undefined> {
+    const quote = newsQuoteOf(await threadQuotes(tx, input.threadId), input.emailId);
+    if (!quote) {
+      return undefined;
+    }
+    const conversationId = await buyerConversation(tx, input.customerId);
+    if (!conversationId) {
+      await tx.insert(dealerNews).values({
+        customerId: input.customerId,
+        threadId: input.threadId,
+        emailId: input.emailId,
+        kind: "quote_arrived",
+        quoteId: quote.id,
+      });
+      return undefined;
+    }
+    const answer = await this.store(tx, {
+      customerId: input.customerId,
+      conversationId,
+      threadId: input.threadId,
+      emailId: input.emailId,
+      kind: "quote_arrived",
+      quoteId: quote.id,
+    });
+    return answer.status === "texted" ? answer.action : undefined;
+  }
+
+  /** Sends texts of news recorded in a transaction that has committed, then settles the buyer's news. */
+  async dispatchNow(customerId: string, texts: readonly ActionRow[]): Promise<void> {
+    if (texts.length === 0) {
+      return;
+    }
+    const scope = customerScope(this.deps.db, customerId);
+    for (const text of texts) {
+      await this.deps.outbox.dispatch(scope, text.id);
+    }
+    await this.settle(customerId);
+  }
+
   /** Moves the buyer's news whose text has an outcome to where it stands (settleQueuedNews). */
   settle(customerId: string): Promise<void> {
     return systemRun(this.deps.db, async (tx) => {

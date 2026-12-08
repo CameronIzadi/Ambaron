@@ -19,6 +19,7 @@ import type { Config } from "../config.js";
 import { cleanLabel } from "../core/clean.js";
 import { cleanStockNumber } from "../listings/desk.js";
 import { secretPlaceholder } from "../secrets/vault.js";
+import { DESK_EMAIL_LINE } from "./desk-wording.js";
 import { NEWS_SENTENCES, type SecondWaveNumbers } from "./news-wording.js";
 import { optOutLine, REPLY_SIGN_OFF, replySubject, withStopLinkShown } from "./reply-wording.js";
 import { SUBJECT_MAX } from "./types.js";
@@ -36,6 +37,17 @@ export interface OutreachCar {
 export interface FirstEmailFacts extends OutreachCar {
   zip: string;
 }
+
+/**
+ * Whether code's first email and follow-ups carry the Desk link's line (DESK_LINK, docs/desk.md).
+ * Left out, they do not.
+ */
+export interface DeskLinkOption {
+  deskLink?: boolean | undefined;
+}
+
+/** The Desk link's line, as one more paragraph before the opt-out line, when it is on. */
+const deskLine = (options: DeskLinkOption): string[] => (options.deskLink ? [DESK_EMAIL_LINE] : []);
 
 /** An email code writes to a dealer: one subject line and plain text. */
 export interface OutreachEmail {
@@ -72,7 +84,7 @@ const fitSubject = (subject: string) => Array.from(subject).slice(0, SUBJECT_MAX
  * request: 2023 Honda CR-V EX-L, stock H12345", or "..., VIN 1HGRS4H79PA012345" for a car with no
  * stock number, whose first paragraph then ends "(VIN 1HGRS4H79PA012345).".
  */
-export function firstEmail(facts: FirstEmailFacts): OutreachEmail {
+export function firstEmail(facts: FirstEmailFacts, options: DeskLinkOption = {}): OutreachEmail {
   const car = clean(facts);
   const zip = cleanLabel(facts.zip, 10);
   const named = car.stockNumber ? `stock ${car.stockNumber}` : `VIN ${car.vin}`;
@@ -83,6 +95,7 @@ export function firstEmail(facts: FirstEmailFacts): OutreachEmail {
       `I'm Ambaron, an AI assistant writing for a buyer who is interested in the ${car.car} you have listed (${carIds(car)}).`,
       priceRequest(zip),
       `The buyer is ready to buy and is comparing written quotes from a few dealers. I work by email only, so please reply to this address. ${SOLD_LINE}`,
+      ...deskLine(options),
       optOutLine("first"),
       REPLY_SIGN_OFF,
     ].join("\n\n"),
@@ -90,7 +103,10 @@ export function firstEmail(facts: FirstEmailFacts): OutreachEmail {
 }
 
 /** A follow-up, in the thread of the first email: "Re: " and the first email's subject. */
-export function followUpEmail(facts: FirstEmailFacts & { firstSubject: string }): OutreachEmail {
+export function followUpEmail(
+  facts: FirstEmailFacts & { firstSubject: string },
+  options: DeskLinkOption = {},
+): OutreachEmail {
   const car = clean(facts);
   const zip = cleanLabel(facts.zip, 10);
   return {
@@ -99,6 +115,7 @@ export function followUpEmail(facts: FirstEmailFacts & { firstSubject: string })
       "Hello,",
       `I'm Ambaron, an AI assistant writing for a buyer. I'm following up on my earlier email about the ${car.car} you have listed (${carIds(car)}).`,
       `The buyer is still interested and ready to buy. ${priceRequest(zip)} ${SOLD_LINE}`,
+      ...deskLine(options),
       optOutLine("follow_up"),
       REPLY_SIGN_OFF,
     ].join("\n\n"),

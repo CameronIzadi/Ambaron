@@ -61,6 +61,7 @@ import {
 import { customerScope, type Scope, systemRun } from "../db/scope.js";
 import { passLocked, recordAcceptance } from "../dealers/acceptances.js";
 import { askOfEmail, askStillAsShown } from "../dealers/ask-still.js";
+import { deskLinkSecrets } from "../dealers/desk-link.js";
 import {
   markFutureQuestionSent,
   settleEmailReceipt,
@@ -222,6 +223,12 @@ export interface OutboxDeps {
    * the marker fails before anything is offered to the provider, and none goes out with the marker.
    */
   dealerStopLink?: ((dealerId: string) => string) | undefined;
+  /**
+   * Makes a thread's Desk link (deskUrl in src/dealers/desk-link.ts, docs/desk.md), put into an
+   * email to a dealer at send time in place of its marker. Left out, an email that carries the
+   * marker fails before anything is offered to the provider.
+   */
+  dealerDeskLink?: ((threadId: string) => string) | undefined;
   /**
    * Email to customers (docs/alerts.md, "Alerts by email"): the mail adapter shared with sign-in
    * codes, the site's address for the email's links, ALERT_MAIL_POSTAL_ADDRESS, ALERT_MAIL_DAILY_MAX,
@@ -2341,8 +2348,13 @@ export class Outbox {
       throw new DefiniteFailure(DEALER_EMAIL_HELD.off, { failureCode: "channel_off" });
     }
     const payload = await beforeSending(async () => DealerEmailPayload.parse(action.payload));
-    const { email, thread } = await beforeSending(() =>
-      scope.run((tx) => dealerEmailFor(tx, payload, { stopLink: this.deps.dealerStopLink })),
+    const { email, thread, deskUrl } = await beforeSending(() =>
+      scope.run((tx) =>
+        dealerEmailFor(tx, payload, {
+          stopLink: this.deps.dealerStopLink,
+          deskLink: this.deps.dealerDeskLink,
+        }),
+      ),
     );
     // What code itself records of the send, as the owner, before the request goes out: a report
     // about it is matched against this receipt and nothing a run wrote (docs/dealers.md).
@@ -2356,10 +2368,10 @@ export class Outbox {
         dealerId: thread.dealerId,
       }),
     );
-    // The stop link went into this send's words and headers: an error that echoes it keeps none.
-    const sent = await atProvider(stopLinkSecrets(email.unsubscribeUrl), () =>
-      adapter.send(email, action.idempotencyKey),
-    );
+    // The stop link went into this send's words and headers, and the Desk link into its words: an
+    // error that echoes either keeps neither.
+    const secrets = [...stopLinkSecrets(email.unsubscribeUrl), ...deskLinkSecrets(deskUrl)];
+    const sent = await atProvider(secrets, () => adapter.send(email, action.idempotencyKey));
     // The provider's name with its reference, as a text's is kept, since two providers can hand
     // out the same one.
     const providerRef = `${adapter.name}:${sent.providerRef}`;
