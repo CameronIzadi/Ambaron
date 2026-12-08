@@ -35,7 +35,7 @@ import type {
 import type { CheckedShop, LeftOut } from "./checks.js";
 import { callWindow } from "./hours.js";
 import type { ShopVehicle } from "./types.js";
-import { bookedTime, quotableSummary, SHOP_WORDS } from "./wording.js";
+import { bookedTime, jobWithTime, quotableSummary, SHOP_WORDS } from "./wording.js";
 
 export type SearchRow = typeof shopSearches.$inferSelect;
 export type AskRow = typeof shopCallAsks.$inferSelect;
@@ -95,8 +95,25 @@ export interface CallFacts {
   state: CallRow["state"];
 }
 
+// Step 4: owner agent. What the store asks, as the owner and in its own transaction, once a call's
+// outcome is first recorded (docs/owner-agent.md, "The yearly tally").
+export type AfterOutcome = (
+  tx: Tx,
+  call: CallRow,
+  outcome: ShopCallOutcome,
+  now: Date,
+) => Promise<unknown>;
+
 export class ShopStore {
-  constructor(private readonly deps: { db: Db; outbox: Outbox; clock: Clock }) {}
+  constructor(
+    private readonly deps: {
+      db: Db;
+      outbox: Outbox;
+      clock: Clock;
+      // Step 4: owner agent.
+      afterOutcome?: AfterOutcome | undefined;
+    },
+  ) {}
 
   /** Takes the customer's lock and renews a run's claim, the start of every write here. */
   private async hold(tx: Tx, customerId: string, claim: Claim | undefined): Promise<void> {
@@ -460,6 +477,8 @@ export class ShopStore {
       shopIds: readonly string[];
       purpose: ShopCallPurpose;
       firstName: string | null;
+      // Step 4: owner agent. The owner's own time for a booking, part of what the question showed.
+      bookWhen?: string | null | undefined;
     },
   ): Promise<{ digest: string; shops: ShopRow[] } | undefined> {
     const rows = await tx
@@ -479,6 +498,8 @@ export class ShopStore {
         job: input.search.job,
         purpose: input.purpose,
         firstName: input.firstName,
+        // Step 4: owner agent. Only when set, so a question without one keeps its digest.
+        ...(input.bookWhen ? { bookWhen: input.bookWhen } : {}),
         shops: list.map((row) => ({
           id: row.id,
           name: row.name,
@@ -565,6 +586,8 @@ export class ShopStore {
     shopIds: readonly string[];
     purpose: ShopCallPurpose;
     caps: CallCaps;
+    // Step 4: owner agent. The time the owner named, for purpose book only (src/owner-agent/).
+    bookWhen?: string | null | undefined;
   }): Promise<
     | { kind: "asked"; question: ActionRow }
     | {
@@ -607,6 +630,8 @@ export class ShopStore {
         shopIds: input.shopIds,
         purpose: input.purpose,
         firstName: null,
+        // Step 4: owner agent.
+        bookWhen: input.bookWhen ?? null,
       });
       if (
         !facts ||
@@ -632,6 +657,8 @@ export class ShopStore {
           firstName: null,
           digest: facts.digest,
           createdAt: now,
+          // Step 4: owner agent.
+          bookWhen: input.bookWhen ?? null,
         })
         .returning();
       if (!ask) {
@@ -647,6 +674,8 @@ export class ShopStore {
           purpose: input.purpose,
           vehicle: vehicleName(search),
           job: search.job,
+          // Step 4: owner agent.
+          when: input.bookWhen ?? null,
         }),
         reason: "the fixed question that asks the customer to approve calls to repair shops",
       });
@@ -764,6 +793,8 @@ export class ShopStore {
             shopIds: ask.shopIds,
             purpose: ask.purpose,
             firstName: ask.firstName,
+            // Step 4: owner agent.
+            bookWhen: ask.bookWhen,
           })
         : undefined;
       if (!search || !facts || facts.digest !== ask.digest) {
@@ -800,7 +831,9 @@ export class ShopStore {
             purpose: ask.purpose,
             phone: shop.phone,
             phoneConfirmed: shop.phoneConfirmedAt !== null,
-            job: search.job,
+            // Step 4: owner agent. The port has no field for a time, so the owner's own words for
+            // one travel in the job the caller reads (docs/owner-agent.md, "Booking a time").
+            job: jobWithTime(search.job, ask.bookWhen),
             modelYear: search.modelYear,
             make: search.make,
             model: search.model,
@@ -961,6 +994,8 @@ export class ShopStore {
                 shopIds: ask.shopIds,
                 purpose: ask.purpose,
                 firstName: ask.firstName,
+                // Step 4: owner agent.
+                bookWhen: ask.bookWhen,
               })
             : undefined;
         if (!ask || !facts || facts.digest !== ask.digest) {
@@ -1126,6 +1161,8 @@ export class ShopStore {
             : {}),
         })
         .where(eq(shops.id, call.shopId));
+      // Step 4: owner agent. A booking's saving, written with the outcome or not at all.
+      await this.deps.afterOutcome?.(tx, call, outcome, now);
       const conversationId = await this.threadOf(tx, call);
       const after = { ...call, state: "done" as const, outcomeKind: outcome.kind };
       if (!conversationId) {

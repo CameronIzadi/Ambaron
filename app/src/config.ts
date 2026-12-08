@@ -1159,6 +1159,14 @@ const Env = z.object({
   SHOPS_CALLS_PER_MONTH: wholeNumber(1, 1000, 20),
   /** Hours a question that asks to approve calls waits for its YES. 1 to 72. */
   SHOPS_APPROVAL_HOURS: wholeNumber(1, 72, 24),
+  // --- Step 4: owner agent. The member's car work in the thread (docs/owner-agent.md). ---
+  /**
+   * How many days must pass after the owner chooses which saved vehicles their plan covers before
+   * they may choose again. 0 to 365. The 30 rests on no published rule for vehicles (Spotify allows
+   * a family plan switch once a year; Wyze moves a camera licence at any time), so it is a setting.
+   * A move to a plan that covers fewer than were chosen lets them choose again at once.
+   */
+  CARS_COVER_CHANGE_DAYS: wholeNumber(0, 365, 30),
 });
 
 /**

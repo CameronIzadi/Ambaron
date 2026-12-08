@@ -125,6 +125,9 @@ import type { OwnerMail } from "./owner/mail.js";
 import { sendOwnerFaults } from "./owner/send.js";
 import { SesOwnerMail } from "./owner/ses-mail.js";
 import { tellOwnerNow } from "./owner/tell.js";
+// Step 4: owner agent: the vehicles a plan covers, and the savings a booking counts.
+import { isCarCovered } from "./owner-agent/coverage.js";
+import { recordSavingOnBooking } from "./owner-agent/savings.js";
 // Step 4: owner alerts: recalls, renewals and prices of the vehicles owners saved.
 import { readVehicleStopToken } from "./owner-alerts/mail.js";
 import { OwnerAlerts, stopVehicleMail } from "./owner-alerts/owner.js";
@@ -2039,7 +2042,15 @@ function shopServiceFrom(
     searcher,
     siteReader,
     caller,
-    coveredCar: overrides.coveredCar,
+    // Step 4: owner agent. The vehicles the plan covers (docs/owner-agent.md); a test's answer in
+    // its place, and a test that answers who is a member by itself covers every saved vehicle, as
+    // mayUse above takes its answer. And a booking's saving, counted with its outcome.
+    coveredCar:
+      overrides.coveredCar ??
+      (overrides.mayTextFor
+        ? async () => true
+        : (tx, customerId, carId) => isCarCovered(tx, customerId, carId, config)),
+    afterOutcome: recordSavingOnBooking,
     hooks: overrides.shopHooks,
   });
 }

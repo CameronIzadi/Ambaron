@@ -17,6 +17,8 @@ import { z } from "zod";
 import type { ToolContext, ToolDef, ToolKit, ToolOutput } from "../agent/tools.js";
 import { idempotencyKey } from "../core/ids.js";
 import { searches } from "../db/schema.js";
+// Step 4: owner agent.
+import { BOOK_WHEN_MAX, cleanWhen, timeInOwnersWords } from "../owner-agent/booking.js";
 import type { ShopCallPurpose } from "./caller.js";
 import { zipPlace } from "./distance.js";
 
@@ -126,7 +128,12 @@ function sentNote(status: string, note: string, extra: ToolOutput = {}): ToolOut
 }
 
 type FindArgs = { car_id: string; job: string; zip?: string | undefined };
-type AskArgs = { shop_ids: string[]; purpose: ShopCallPurpose };
+type AskArgs = {
+  shop_ids: string[];
+  purpose: ShopCallPurpose;
+  // Step 4: owner agent. The owner's own time for a booking (src/owner-agent/booking.ts).
+  when?: string | undefined;
+};
 
 /** The owner's ZIP code on file: the newest of their saved searches. Read in their own scope. */
 async function zipOnFile(ctx: ToolContext): Promise<string | undefined> {
@@ -268,6 +275,14 @@ export function shopTools(kit: ToolKit): ToolDef<any>[] {
         .describe(
           "quote to ask for a price, book to book a time, confirm_open to check they are open and take the job.",
         ),
+      // Step 4: owner agent.
+      when: z
+        .string()
+        .max(80)
+        .optional()
+        .describe(
+          "For book only: the day or time the owner asked for, in their own words, e.g. Tuesday morning. Null for quote and confirm_open.",
+        ),
     }),
     trust: ["customer"],
     label: "cars",
@@ -285,14 +300,45 @@ export function shopTools(kit: ToolKit): ToolDef<any>[] {
         return NOT_A_MEMBER;
       }
       const shopIds = [...new Set(args.shop_ids)];
+      // Step 4: owner agent. A booking names the owner's own time, which code's question shows
+      // them before their YES; any other purpose takes none (docs/owner-agent.md, "Booking a time").
+      const when =
+        typeof args.when === "string" && cleanWhen(args.when) !== "" ? cleanWhen(args.when) : null;
+      if (args.purpose === "book") {
+        if (when === null) {
+          return {
+            ok: false,
+            status: "book_needs_time",
+            error:
+              "a booking needs the day or time the owner wants. Nothing was asked. Ask them when they'd like to bring the vehicle in, then call again with when in their words.",
+          };
+        }
+        if (when.length > BOOK_WHEN_MAX || !timeInOwnersWords(ctx.buyerWords, when)) {
+          return {
+            ok: false,
+            status: "time_not_in_owners_words",
+            error:
+              "that time is not in the owner's own words. Nothing was asked. Pass the day or time as they wrote it, in a few words, or ask them when they'd like to come in.",
+          };
+        }
+      }
       const asked = await shops.askToCall({
         customerId,
         claim: ctx.scope.claim,
         runId: ctx.runId,
         conversationId: ctx.conversationId,
-        askKey: idempotencyKey("shop.ask", ctx.eventId, args.purpose, ...shopIds),
+        askKey: idempotencyKey(
+          "shop.ask",
+          ctx.eventId,
+          args.purpose,
+          ...shopIds,
+          // Step 4: owner agent. A booking's time is part of what is asked.
+          ...(args.purpose === "book" && when ? [`when:${when.toLowerCase()}`] : []),
+        ),
         shopIds,
         purpose: args.purpose,
+        // Step 4: owner agent.
+        bookWhen: args.purpose === "book" ? when : null,
       });
       if (asked.kind === "refused") {
         const errors: Record<typeof asked.why, string> = {
