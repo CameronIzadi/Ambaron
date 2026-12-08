@@ -365,14 +365,17 @@ describe("recall alerts", () => {
     const before = h.messaging.sent.length;
     await alerts.pass();
     expect(h.messaging.sent.length).toBe(before);
-    const [text] = await systemRun(h.ambaron.db, (tx) =>
+    const texts = await systemRun(h.ambaron.db, (tx) =>
       tx
         .select({ status: actions.status, payload: actions.payload })
         .from(actions)
-        .where(and(eq(actions.customerId, scope.customerId), eq(actions.kind, "message.send")))
-        .orderBy(actions.createdAt),
-    ).then((rows) => rows.slice(-1));
-    expect((text?.payload as { needs?: string } | undefined)?.needs).toBe("texting");
+        .where(and(eq(actions.customerId, scope.customerId), eq(actions.kind, "message.send"))),
+    );
+    // The alert's text, by its mark: the welcome's texts are this customer's too.
+    const text = texts.find(
+      (row) => (row.payload as { needs?: string } | undefined)?.needs === "texting",
+    );
+    expect(text).toBeDefined();
     expect(text?.status).toBe("failed");
     await systemRun(h.ambaron.db, (tx) =>
       tx.delete(householdCars).where(eq(householdCars.id, carId)),
