@@ -497,6 +497,27 @@ Cameron asked whether later steps could run in Claude Code's cloud, "Would be gr
     - **Migrations** 0076 to 0080 and 0082. The next free number is 0096 once step 4's are in.
     - **Not run:** nothing has met Telnyx, Retell or a real dealer. `DEALER_TEXT`, `VOICE` and `DESK_LINK` are off unless set.
     - **Next:** step 4 (pull request 55) goes on top of it, with the same wording pass on its sentences.
+  - **Step 4's merge work is done on this machine and waits for his word to merge** (8 December; pull request 56, `piece/step-4-owner`, head `6d6bb7e1`, on GitHub as a draft). It replaces the cloud's pull request 55, which is closed with a pointer once 56 merges.
+    - **What was done:** the cloud branch was merged onto step 3 (22 conflicted files, both sides kept), and shop calls were wired to the voice engine through the shop-call port (`VoiceShopCaller`, when `VOICE` is on).
+    - **Review and fixes:** one Sol pass found 25 things. The lead checked each: 21 were real and all were fixed in one round by three Opus workers; four were out of scope. No second pass.
+    - **Migrations** 0086, 0087, 0089, 0090 and 0092 to 0097. The next free number is 0098. `app/AGENTS.md` rules 25 to 28 are step 4's.
+    - **The real models found three faults the suites had not:** a shop's id was missing from the next turn's note, a Free customer was asked for details where the answer is that it comes with Plus, and a text said "Ambaron will remind you" where the assistant is "I". Fixed by a worker on the lead's decision.
+    - **His review of the sentences, 8 December** (pasted, each point checked against the code and real):
+      - The $15 service was called a "repair job" to customers, which is the table's name and reads as paying for the repair. A person now reads "quote request" ("repair quote request" on a subject line and a page's first mention). Code, tables and routes keep `repair_jobs`.
+      - A booking call would have said "schedule an oil change, for Tuesday morning for a 2019 Honda Civic EX". It now says the job and the preferred time once each.
+      - "That's The same a month" was a capital bug in the loan text.
+      - The rest was stiff or British phrasing, in the model's own rules as well.
+    - **House style from that pass:**
+      - the serial comma in every list of three or more;
+      - a shop is "they";
+      - "models" after a model-year name;
+      - "business hours", "median", "based on" and "in progress".
+      - The serial comma is applied to step 4's strings only. Older strings are a separate sweep after the merge.
+    - **Found by reading the real-model conversations afterwards, and fixed:** shop texts and the call script printed the make as the VIN decoder stores it ("2019 HONDA CR-V"); the recall text told the owner to look up the VIN three times; "about" stood before amounts to the cent; and the model said "your cars list" where the word is vehicles.
+    - **Checks on `6d6bb7e1`:** the whole check passed (5,611 passed, 47 skipped). Real PostgreSQL 18.7 passed on `6399ae34` (5,594 passed, 1 skipped); no query changed after it. The model that talks to buyers was right in all 15 owner, shop and renewal conversations after the wording pass, and in the five rerun after the last fixes. About $5.36 of the $10 cap is spent.
+    - **Known and told to him:** the quote request's pages are plain documents, and the winning quote has no button to book it; an estimate over 200 characters gets no offer (`SHOP_JOB_MAX_CHARS`); alert emails have no picture.
+    - **Not run:** nothing has met Retell, the web search for shops on a live account, Stripe for the $15, or a real shop.
+    - **Learned:** `test/config.test.ts` fails nine tests in any folder whose path contains "owner", so step 4's suites ran in a worktree with another name. Reading the real-model conversations as a customer would finds wording faults no test or review holds: it is done before a wording list is shown.
 - **What the lead does after,** on this machine: fetches the branch, reads the diff, runs both suites once on its last commit, has Sol review it (the cloud has no Codex), runs the fix round and, where the piece changes the model's rules, the real-model run, and merges by the working rules. Step 4's owner agent changes the model's rules, so its real-model run is the lead's.
 - **Set on claude.ai/code:** an environment named Ambaron for `CameronIzadi/Ambaron`, with its network on Full, since the research rule needs the web. No secret goes into the environment's variables: the build needs none. On 8 December neither this environment nor claude.ai's GitHub connection was there (only "Default", network Limited), so both were set again that day with his go-ahead: GitHub connected, and the Ambaron environment made with network Full and nothing else. "Default" was left Limited.
 - **The smoke test, 7 December** (pull request 51, not to be merged; a branch from `agent-build` at `533d1fc`, network Full). Passed: the settings file is read, and a commit's author and committer are Cameron with no credit line; the `caragent-worker` agent and the `engineering-research` skill load; a web search and a whole page read work; PostgreSQL 18.7 starts as the `postgres` user and the real-database suite runs; a branch is pushed and a draft pull request opened. Failed on Node 22, and both fixed by Node 24, which the hook above now picks:
