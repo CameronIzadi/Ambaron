@@ -19,6 +19,10 @@ import {
 } from "../account/cars-pages.js";
 import { refusedPage } from "../account/pages.js";
 import type { Account, Session } from "../account/service.js";
+// Step 4: owner agent: the vehicles a plan covers, and the year's savings.
+import { type CoverageNote, coverageSection, savingsSection } from "../owner-agent/pages.js";
+import type { AccountCoverage } from "../owner-agent/web.js";
+// End of step 4: owner agent.
 // Step 4: owner alerts: the alerts' sections and forms on the Vehicles view.
 import { vehicleAlertSections } from "../owner-alerts/pages.js";
 import type { AccountVehicleAlerts } from "../owner-alerts/web.js";
@@ -29,6 +33,9 @@ import { FIELD_MAX, YEAR_MIN } from "../vehicles/desk.js";
 // Step 4: owner alerts.
 import { registerVehicleAlertForms } from "./vehicle-alerts.js";
 // End of step 4: owner alerts.
+// Step 4: owner agent.
+import { registerCoverageForm } from "./vehicle-coverage.js";
+// End of step 4: owner agent.
 
 /** What the Cars view needs: the household's cars by customer, and whether a bigger plan is sold. */
 export interface AccountCars {
@@ -51,6 +58,14 @@ export interface AccountCars {
    */
   alerts?: AccountVehicleAlerts | undefined;
   // End of step 4: owner alerts.
+  // Step 4: owner agent.
+  /**
+   * The vehicles the plan covers and the year's savings (docs/owner-agent.md, "The Vehicles
+   * view"). The app always gives it; a test of other pages may leave it out, and then the view
+   * shows neither and the form is not served.
+   */
+  coverage?: AccountCoverage | undefined;
+  // End of step 4: owner agent.
 }
 
 interface CarsWeb {
@@ -124,6 +139,8 @@ export function registerCars(app: Hono, web: CarsWeb): void {
     status: 200 | 400 | 409 | 503 = 200,
     // Step 4: owner alerts: a refused ZIP code, to fill its field again.
     zipProblem?: { zip: string },
+    // Step 4: owner agent: the covered vehicles form's answer.
+    coverageNote?: CoverageNote,
   ): Promise<Response> => {
     const who = await web.account.settings(session.customerId);
     if (!who) {
@@ -144,6 +161,20 @@ export function registerCars(app: Hono, web: CarsWeb): void {
         })
       : undefined;
     // End of step 4: owner alerts.
+    // Step 4: owner agent.
+    const coverageView = web.cars.coverage
+      ? await web.cars.coverage.read(session.customerId)
+      : undefined;
+    const coverage = coverageView
+      ? coverageSection({
+          cars,
+          view: coverageView,
+          formToken: session.formToken,
+          sales: web.cars.ownerSales(),
+          note: coverageNote,
+        }) + savingsSection(coverageView)
+      : undefined;
+    // End of step 4: owner agent.
     return c.html(
       carsPage({
         who: { email: who.email, maskedPhone: who.maskedPhone },
@@ -159,6 +190,9 @@ export function registerCars(app: Hono, web: CarsWeb): void {
         // Step 4: owner alerts.
         alerts,
         // End of step 4: owner alerts.
+        // Step 4: owner agent.
+        coverage,
+        // End of step 4: owner agent.
       }),
       zipProblem ? 400 : status,
     );
@@ -175,6 +209,17 @@ export function registerCars(app: Hono, web: CarsWeb): void {
     });
   }
   // End of step 4: owner alerts.
+
+  // Step 4: owner agent: the form that chooses the covered vehicles (src/http/vehicle-coverage.ts).
+  if (web.cars.coverage) {
+    registerCoverageForm(app, {
+      account: web.account,
+      coverage: web.cars.coverage,
+      buyerOr: web.buyerOr,
+      view: (c, session, note, status) => view(c, session, undefined, status, undefined, note),
+    });
+  }
+  // End of step 4: owner agent.
 
   /** The model step, for the session's customer. */
   const modelStep = async (
@@ -220,7 +265,10 @@ export function registerCars(app: Hono, web: CarsWeb): void {
     if (session instanceof Response) {
       return session;
     }
-    return view(c, session, undefined);
+    // Step 4: owner agent: the line after the covered vehicles were chosen, from a fixed word.
+    const coverageNote: CoverageNote | undefined =
+      c.req.query("coverage") === "saved" ? { kind: "saved" } : undefined;
+    return view(c, session, undefined, 200, undefined, coverageNote);
   });
 
   // A typed VIN: checked and looked up, and what it stands for shown. Nothing is kept yet.

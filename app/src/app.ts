@@ -130,6 +130,7 @@ import { tellOwnerNow } from "./owner/tell.js";
 // Step 4: owner agent: the vehicles a plan covers, and the savings a booking counts.
 import { isCarCovered } from "./owner-agent/coverage.js";
 import { recordSavingOnBooking } from "./owner-agent/savings.js";
+import { accountCoverage } from "./owner-agent/web.js";
 // Step 4: owner alerts: recalls, renewals and prices of the vehicles owners saved.
 import { readVehicleStopToken } from "./owner-alerts/mail.js";
 import { OwnerAlerts, stopVehicleMail } from "./owner-alerts/owner.js";
@@ -1746,6 +1747,9 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
         // Step 4: owner alerts: each vehicle's recalls, renewal dates and typical price.
         alerts: accountVehicleAlerts(db, clock),
         // End of step 4: owner alerts.
+        // Step 4: owner agent: the vehicles the plan covers, chosen here, and the year's savings.
+        coverage: accountCoverage(db, clock, config),
+        // End of step 4: owner agent.
       },
       // "One step left" is offered only to a buyer who may text (docs/account.md, "Who may text").
       mayTextFor,
