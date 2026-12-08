@@ -1317,6 +1317,10 @@ describe("the alert tools", () => {
       "show_quotes",
       "turn_off_texts",
       "finish",
+      // Step 4: find_shops's cards and ask_to_call_shops's question are code's words, and the
+      // question must stay the owner's latest text for their YES to count (docs/shops.md).
+      "find_shops",
+      "ask_to_call_shops",
     ];
     for (const { name } of toolMarks()) {
       expect(toolEndsRun(name), name).toBe(ending.includes(name));

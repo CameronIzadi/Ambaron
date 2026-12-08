@@ -429,6 +429,7 @@ describe("the Stripe adapter", () => {
       secretKey: "sk_test_123",
       planPrices: PRICES,
       pricePass: "price_Pass1",
+      priceRepairJob: "price_Job1",
       returnUrl: "https://ambaron.test",
       // Every answer is empty, so most calls refuse it after sending: only what was sent is read.
       fetch: answering(200, {}, sent),
@@ -479,6 +480,22 @@ describe("the Stripe adapter", () => {
           amountCents: 19_900,
         }),
       listRefunds: () => stripe.listRefunds({ providerPaymentId: "pi_1" }),
+      // Step 4: the repair job's checkout and refund.
+      createRepairJobCheckout: () =>
+        stripe.createRepairJobCheckout({
+          customerRef: CUSTOMER,
+          idempotencyKey: "k",
+          jobId: CUSTOMER,
+          returnPath: `/repair-jobs/${CUSTOMER}`,
+          ...ids,
+        }),
+      refundRepairJob: () =>
+        stripe.refundRepairJob({
+          providerPaymentId: "pi_1",
+          idempotencyKey: "k",
+          jobId: CUSTOMER,
+          amountCents: 1500,
+        }),
       deleteCustomer: () => stripe.deleteCustomer(ids),
       customerPresence: () => stripe.customerPresence(ids),
     };
