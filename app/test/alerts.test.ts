@@ -1303,7 +1303,8 @@ describe("the alert tools", () => {
     // with nothing added after them (docs/pass.md); turn_off_texts's confirmation, or nothing, is
     // the whole answer to a stop (rule 11). ask_dealer's, answer_dealer's, accept_quote's and
     // deal_fell_through's question must stay Ambaron's latest text for the buyer's YES to count
-    // (docs/dealers.md, "Negotiation").
+    // (docs/dealers.md, "Negotiation"). text_dealer's and call_dealer's question must stay
+    // Ambaron's latest text for the buyer's YES to count (docs/reaching.md, docs/voice.md).
     const ending = [
       "send_alert",
       "send_nothing",
@@ -1316,6 +1317,8 @@ describe("the alert tools", () => {
       "send_dealer_plan",
       "show_quotes",
       "turn_off_texts",
+      "text_dealer",
+      "call_dealer",
       "finish",
     ];
     for (const { name } of toolMarks()) {

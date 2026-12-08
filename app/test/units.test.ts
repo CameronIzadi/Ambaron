@@ -1380,6 +1380,7 @@ describe("tools offered by kind of run", () => {
       "add_car",
       "answer_dealer",
       "ask_dealer",
+      "call_dealer",
       "car_details",
       "change_search",
       "compare_cars",
@@ -1402,6 +1403,7 @@ describe("tools offered by kind of run", () => {
       "show_matches",
       "show_quotes",
       "start_buying_pass",
+      "text_dealer",
       "turn_off_texts",
       "update_card",
     ]);
@@ -1416,6 +1418,7 @@ describe("tools offered by kind of run", () => {
       "add_car",
       "answer_dealer",
       "ask_dealer",
+      "call_dealer",
       "car_details",
       "change_search",
       "compare_cars",
@@ -1439,6 +1442,7 @@ describe("tools offered by kind of run", () => {
       "show_matches",
       "show_quotes",
       "start_buying_pass",
+      "text_dealer",
       "turn_off_texts",
       "update_card",
     ]);
