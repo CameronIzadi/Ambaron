@@ -1317,6 +1317,14 @@ describe("the alert tools", () => {
       "show_quotes",
       "turn_off_texts",
       "finish",
+      // Step 4: owner agent: the member's tools whose text is code's whole answer.
+      "check_estimate",
+      "show_shop_quotes",
+      "note_estimate",
+      "car_recalls",
+      "renewal_dates",
+      "savings_tally",
+      // End of step 4: owner agent.
     ];
     for (const { name } of toolMarks()) {
       expect(toolEndsRun(name), name).toBe(ending.includes(name));
