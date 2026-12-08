@@ -52,6 +52,11 @@ export interface CheckHttpDeps {
   check: { check(input: CheckInput, addressHash: string | undefined): Promise<CheckAnswer> };
   wordsOf: WordsOf;
   keepDays: number;
+  /**
+   * Step 4: while REPAIR_JOB is set, "Get me other quotes" on a repair estimate's result leads to
+   * the repair job's offer (docs/repair-job.md). A dealer quote's answer is unchanged.
+   */
+  repairJobOffer?: boolean | undefined;
 }
 
 /** The status each refusal answers with. */
@@ -210,6 +215,10 @@ export function registerCheck(app: Hono, deps: CheckHttpDeps): void {
       return lost(c);
     }
     await recordDemand(deps.db, check.id, deps.now());
+    // Step 4: a repair estimate's way to the repair job's offer.
+    if (deps.repairJobOffer === true && check.result.kind === "repair") {
+      return c.redirect(`/repair-jobs/offer/${check.id}`, 303);
+    }
     return c.html(quotesPage(check.result.kind));
   });
 

@@ -17,6 +17,8 @@ import {
   events,
   turnedAway,
 } from "../db/schema.js";
+// Step 4: a repair job whose money is not settled holds the rows as it holds the door.
+import { hasOpenJob } from "../repair-jobs/open.js";
 import { hasPassRows } from "./door.js";
 
 /** One table of the buyer's, how its rows are found, and what is done with them. */
@@ -54,6 +56,10 @@ export const DELETION_ORDER: readonly DeletionEntry[] = [
   { table: "vehicle_alert_prefs", found: "customer_id", does: "delete" },
   // The cars the household keeps (docs/vehicles.md), which name nothing but the buyer.
   { table: "household_cars", found: "customer_id", does: "delete" },
+  // Step 4: a repair job's call outcomes, then its jobs (docs/repair-job.md). The door refuses
+  // while a job's money is not settled, so what goes here owes nothing.
+  { table: "repair_job_outcomes", found: "customer_id", does: "delete" },
+  { table: "repair_jobs", found: "customer_id", does: "delete" },
   // Step 4: the customer's searches for repair shops, the questions that asked to approve calls
   // and the calls (docs/shops.md). Before actions, which the questions and calls point at. The
   // shared shop list keeps the shops and what calls came to, which names no customer.
@@ -106,6 +112,11 @@ export async function deleteRows(
     .where(eq(customers.id, customerId))
     .for("update");
   if (await hasPassRows(tx, customerId)) {
+    return "pass_rows";
+  }
+  // Step 4: a job paid after the door closed (its checkout was still open) is not deleted: the
+  // deletion waits, and its hour's fault tells the owner (docs/repair-job.md, "Deletion").
+  if (await hasOpenJob(tx, customerId)) {
     return "pass_rows";
   }
   // What holds something of the buyer's without their id is found from these first.

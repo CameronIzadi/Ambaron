@@ -1159,6 +1159,38 @@ const Env = z.object({
   SHOPS_CALLS_PER_MONTH: wholeNumber(1, 1000, 20),
   /** Hours a question that asks to approve calls waits for its YES. 1 to 72. */
   SHOPS_APPROVAL_HOURS: wholeNumber(1, 72, 24),
+  // --- Step 4: repair job. The one-off job from the free check's "Get me other quotes"
+  // (docs/repair-job.md). ---
+  /**
+   * Whether the repair job is offered: "off", no offer and no route; "stand-in", with the stand-in
+   * shops side (src/repair-jobs/work.ts), which calls nobody; or "on", with the shops side the app
+   * is handed. Off unless set. Production refuses the stand-in. Needs payments connected, and with
+   * PAYMENTS=stripe needs STRIPE_PRICE_REPAIR_JOB.
+   */
+  REPAIR_JOB: z.enum(["off", "stand-in", "on"]).default("off"),
+  /** The id of the repair job's one-time price in Stripe. Given only with PAYMENTS=stripe. */
+  STRIPE_PRICE_REPAIR_JOB: z
+    .string()
+    .regex(/^[A-Za-z0-9_]{1,200}$/)
+    .optional(),
+  /**
+   * The price of a repair job, in cents, as the pages state it. What is really charged is the
+   * provider's price (STRIPE_PRICE_REPAIR_JOB), and a checkout whose amount is not this one is
+   * refused before its link is used: the two are changed together. 100 to 10,000.
+   */
+  REPAIR_JOB_PRICE_CENTS: wholeNumber(100, 10_000, 1500),
+  /** How many days a paid job has for shops to quote before its guarantee decides. 1 to 30. */
+  REPAIR_JOB_DAYS: wholeNumber(1, 30, 7),
+  /**
+   * The least a quote must be below the estimate's total, in cents, to count as a saving that
+   * keeps the fee. 1 to 100,000. Below it, the fee is refunded in full.
+   */
+  REPAIR_JOB_SAVING_MIN_CENTS: wholeNumber(1, 100_000, 100),
+  /**
+   * How long before the provider's idempotency key lapses (24 hours) a refund's one replay is no
+   * longer sent, in minutes, as PASS_REFUND_REPLAY_MARGIN_MINUTES is for a pass. 10 to 360.
+   */
+  REPAIR_JOB_REFUND_REPLAY_MARGIN_MINUTES: wholeNumber(10, 360, 60),
 });
 
 /**
@@ -1483,6 +1515,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   checkVehicleAlertSettings(config);
   // Step 4: shops.
   checkShopSettings(config);
+  checkRepairJobSettings(config);
   return config;
 }
 
@@ -2002,5 +2035,47 @@ function checkShopSettings(config: Config): void {
   if (config.SHOPS_CALLS_PER_DAY > config.SHOPS_CALLS_PER_MONTH) {
     // A day's cap above the month's would never be the one that holds.
     throw new SettingsError("SHOPS_CALLS_PER_DAY must not be above SHOPS_CALLS_PER_MONTH");
+  }
+}
+
+// --- Step 4: repair job. ---
+
+/** The repair job's settings, as its service and routes are handed them (docs/repair-job.md). */
+export type RepairJobSettings = Pick<
+  Config,
+  | "REPAIR_JOB"
+  | "REPAIR_JOB_PRICE_CENTS"
+  | "REPAIR_JOB_DAYS"
+  | "REPAIR_JOB_SAVING_MIN_CENTS"
+  | "REPAIR_JOB_REFUND_REPLAY_MARGIN_MINUTES"
+>;
+
+/** The checks of the repair job's settings (docs/repair-job.md). */
+function checkRepairJobSettings(config: Config): void {
+  if (config.STRIPE_PRICE_REPAIR_JOB && config.PAYMENTS !== "stripe") {
+    throw new SettingsError("STRIPE_PRICE_REPAIR_JOB is given, but PAYMENTS is not stripe");
+  }
+  if (
+    config.STRIPE_PRICE_REPAIR_JOB &&
+    (config.STRIPE_PRICE_REPAIR_JOB === config.STRIPE_PRICE_PASS ||
+      OWNER_PRICES.some((name) => config[name] === config.STRIPE_PRICE_REPAIR_JOB))
+  ) {
+    throw new SettingsError("STRIPE_PRICE_REPAIR_JOB must be a price of its own");
+  }
+  if (config.REPAIR_JOB === "off") {
+    return;
+  }
+  if (config.AMBARON_ENV === "production" && config.REPAIR_JOB === "stand-in") {
+    // The stand-in calls nobody: a customer would pay for calls that are never made.
+    throw new SettingsError("production needs REPAIR_JOB to be off or on");
+  }
+  if (config.CHECK === "off") {
+    throw new SettingsError("REPAIR_JOB needs CHECK on: a job starts from a checked estimate");
+  }
+  if (paymentsFrom(config) === "off") {
+    throw new SettingsError("REPAIR_JOB needs payments connected");
+  }
+  if (config.PAYMENTS === "stripe" && !config.STRIPE_PRICE_REPAIR_JOB) {
+    throw new SettingsError("REPAIR_JOB with PAYMENTS=stripe needs STRIPE_PRICE_REPAIR_JOB");
   }
 }

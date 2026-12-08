@@ -235,6 +235,9 @@ const SCOPED_TABLES = [
   "pass_plans",
   "passes",
   "plan_grants",
+  // Step 4: the repair job (docs/repair-job.md).
+  "repair_job_outcomes",
+  "repair_jobs",
   "run_steps",
   "runs",
   "searches",

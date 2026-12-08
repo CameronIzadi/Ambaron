@@ -15,6 +15,7 @@ import * as live from "./schema/live.js";
 // Step 4: owner alerts.
 import * as ownership from "./schema/ownership.js";
 import * as pass from "./schema/pass.js";
+import * as repair from "./schema/repair.js";
 import * as shipping from "./schema/shipping.js";
 import * as shops from "./schema/shops.js";
 import * as vehicles from "./schema/vehicles.js";
@@ -34,6 +35,8 @@ const schema = {
   ...ownership,
   // Step 4: shops.
   ...shops,
+  // Step 4: the repair job.
+  ...repair,
 };
 
 /** The modules the schema is made of, by their file under src/db/. For the test that checks them. */
@@ -49,6 +52,8 @@ export const SCHEMA_MODULES: Readonly<Record<string, Readonly<Record<string, unk
   "schema/ownership.ts": ownership,
   // Step 4: repair shops and calls to them (docs/shops.md).
   "schema/shops.ts": shops,
+  // Step 4: the repair job.
+  "schema/repair.ts": repair,
 };
 
 /** The names more than one of these modules exports, in order. */

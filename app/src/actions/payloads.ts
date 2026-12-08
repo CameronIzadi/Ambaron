@@ -207,6 +207,23 @@ export type PaymentPayload = z.infer<typeof PaymentPayload>;
  * the two cases code refunds, and nothing else: no amount and no payment id. When the outbox
  * sends it, code reads the pass's stored payment and refunds that payment in full.
  */
+// --- Step 4: the one-off repair job (docs/repair-job.md). ---
+
+/** What a repair job's emails tell of: each is one change of the job, emailed once. */
+export const REPAIR_JOB_MAIL_EVENTS = [
+  "paid",
+  "saving_found",
+  "no_saving",
+  "cancelled",
+  "not_started",
+  "refunded_at_provider",
+] as const;
+export type RepairJobMailEvent = (typeof REPAIR_JOB_MAIL_EVENTS)[number];
+
+/** A repair job's refund names its job and nothing else; the refunder reads the rest. */
+export const RepairJobRefundPayload = z.strictObject({ jobId: z.uuid() });
+export type RepairJobRefundPayload = z.infer<typeof RepairJobRefundPayload>;
+
 export const RefundPayload = z.strictObject({
   passId: z.uuid(),
   case: z.enum(["cancel_before_outreach", "our_failure"]),
@@ -348,7 +365,14 @@ export const MAIL_CARS_MAX = 5;
  */
 export const MailPayload = z.strictObject({
   // Step 4: owner alerts: the kinds about a saved vehicle (docs/owner-alerts.md).
-  kind: z.enum(["alert", "first", "paused", "credit_reminder", ...VEHICLE_MAIL_KINDS]),
+  kind: z.enum([
+    "alert",
+    "first",
+    "paused",
+    "credit_reminder",
+    ...VEHICLE_MAIL_KINDS,
+    "repair_job",
+  ]),
   /** The search the email is about; none for the credit reminder. */
   searchId: z.uuid().optional(),
   /**
@@ -375,5 +399,7 @@ export const MailPayload = z.strictObject({
   // Step 4: owner alerts.
   /** For an email about a saved vehicle: the vehicle and code's lines (src/owner-alerts/payload.ts). */
   vehicle: VehicleMailFacts.optional(),
+  /** Step 4: for a repair job's email, the job it is about and what changed (docs/repair-job.md). */
+  repairJob: z.strictObject({ id: z.uuid(), event: z.enum(REPAIR_JOB_MAIL_EVENTS) }).optional(),
 });
 export type MailPayload = z.infer<typeof MailPayload>;

@@ -561,6 +561,20 @@
       "when": 1796900000001,
       "tag": "0090_shops_rights",
       "breakpoints": true
+    },
+    {
+      "idx": 92,
+      "version": "7",
+      "when": 1796900000092,
+      "tag": "0092_repair_jobs",
+      "breakpoints": true
+    },
+    {
+      "idx": 93,
+      "version": "7",
+      "when": 1796900000093,
+      "tag": "0093_repair_job_rights",
+      "breakpoints": true
     }
   ]
 }
