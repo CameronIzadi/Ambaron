@@ -89,6 +89,7 @@ import {
 } from "../listings/store.js";
 import { cardText, goneCardText } from "../listings/wording.js";
 import { tellOwner } from "../owner/tell.js";
+import type { DealerTextDoor } from "../reaching/door.js";
 import { fieldsOf } from "../searches/fields.js";
 import { activateReadBack, readBackNoLongerDue } from "../searches/store.js";
 import { watchingWords } from "../searches/wording.js";
@@ -109,6 +110,9 @@ import {
 } from "./payloads.js";
 
 export type ActionRow = typeof actions.$inferSelect;
+
+/** Why a text to a dealer failed unsent when no door for it was handed to the outbox. */
+export const DEALER_TEXT_NOT_CONNECTED = "texts to dealers are not connected";
 
 /**
  * An action to write down. It can be stored as "approved" only with a grant from policy,
@@ -189,6 +193,12 @@ export interface OutboxDeps {
    * release.
    */
   releasePlan?: ((actionId: string) => Promise<PlanRelease>) | undefined;
+  /**
+   * The door for a text to a dealer (src/reaching/door.ts, docs/reaching.md): asked again in the
+   * step that claims one, and the one way it is sent. Left out, every dealer_text.send fails in
+   * fixed words (DEALER_TEXT_NOT_CONNECTED) and nothing is offered to a provider.
+   */
+  dealerTexts?: DealerTextDoor | undefined;
   /**
    * PASS_NOTICES_AFTER_STOP: true lets the money notices go to a buyer who said STOP. Off unless
    * set, and nothing turns it on: it waits on counsel's answer about what a STOP revokes.
@@ -961,6 +971,10 @@ export class Outbox {
       const heldMail = await this.holdMail(tx, scope.customerId, actionId);
       if (heldMail) {
         return { held: heldMail };
+      }
+      const heldText = await this.holdDealerText(tx, scope.customerId, actionId);
+      if (heldText) {
+        return { held: heldText };
       }
       // Read now, after the holds above have taken the buyer's lock where they needed it: a
       // dispatch that waited for the lock must not judge the six hours by when it began.
@@ -2181,7 +2195,56 @@ export class Outbox {
         return this.sendOutreachStart(action);
       case "mail.send":
         return this.sendMail(scope, action);
+      case "dealer_text.send":
+        return this.sendDealerText(action);
     }
+  }
+
+  /**
+   * Whether a text to a dealer may go now, asked of its door in the claim (docs/reaching.md). Only
+   * for an action of that kind that is approved: anything else is not this hold's.
+   */
+  private async holdDealerText(
+    tx: Tx,
+    customerId: string,
+    actionId: string,
+  ): Promise<string | undefined> {
+    const [row] = await tx
+      .select({ kind: actions.kind, status: actions.status })
+      .from(actions)
+      .where(eq(actions.id, actionId))
+      .limit(1);
+    if (row?.kind !== "dealer_text.send" || row.status !== "approved") {
+      return undefined;
+    }
+    const door = this.deps.dealerTexts;
+    if (!door) {
+      return DEALER_TEXT_NOT_CONNECTED;
+    }
+    return door.hold(tx, { customerId, actionId });
+  }
+
+  /** Sends a text to a dealer through its door: one request, never again after any outcome. */
+  private async sendDealerText(action: ActionRow): Promise<Sent> {
+    const door = this.deps.dealerTexts;
+    if (!door) {
+      throw new DefiniteFailure(DEALER_TEXT_NOT_CONNECTED);
+    }
+    const sent = await atProvider([], () =>
+      door.send({
+        id: action.id,
+        customerId: action.customerId,
+        idempotencyKey: action.idempotencyKey,
+        payload: action.payload,
+      }),
+    );
+    return {
+      providerRef: sent.providerRef,
+      finalize: async (tx) => {
+        await sent.finalize(tx);
+        return undefined;
+      },
+    };
   }
 
   /**
