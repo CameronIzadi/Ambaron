@@ -2154,6 +2154,19 @@ export type RepairJobSettings = Pick<
   | "REPAIR_JOB_REFUND_REPLAY_MARGIN_MINUTES"
 >;
 
+/**
+ * Whether the shops service has a caller that places calls, as src/app.ts builds it: the voice
+ * engine when it has a provider, a line lookup and a number a business can call back on; else
+ * SHOPS_CALLER's stand-in (outside production only); else none, which refuses every call.
+ */
+export function shopCallerFrom(config: Config): boolean {
+  const voice =
+    config.VOICE !== "off" &&
+    config.LINE_LOOKUP !== "off" &&
+    config.VOICE_CALLBACK_NUMBER !== undefined;
+  return voice || config.SHOPS_CALLER === "stand-in";
+}
+
 /** The checks of the repair job's settings (docs/repair-job.md). */
 function checkRepairJobSettings(config: Config): void {
   if (config.STRIPE_PRICE_REPAIR_JOB && config.PAYMENTS !== "stripe") {
@@ -2179,6 +2192,12 @@ function checkRepairJobSettings(config: Config): void {
   if (config.REPAIR_JOB === "on" && config.SHOPS === "off") {
     // A job finds shops and calls them through the shops service (src/repair-jobs/shops-work.ts).
     throw new SettingsError("REPAIR_JOB=on needs SHOPS on: a job finds and calls shops");
+  }
+  if (config.REPAIR_JOB === "on" && !shopCallerFrom(config)) {
+    // With no caller every call is refused as not configured, and every job sold ends refunded.
+    throw new SettingsError(
+      "REPAIR_JOB=on needs a shop caller: the voice engine (VOICE, LINE_LOOKUP and VOICE_CALLBACK_NUMBER) or SHOPS_CALLER=stand-in",
+    );
   }
   if (paymentsFrom(config) === "off") {
     throw new SettingsError("REPAIR_JOB needs payments connected");

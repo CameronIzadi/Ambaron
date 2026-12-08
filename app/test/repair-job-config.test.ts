@@ -40,8 +40,32 @@ describe("the repair job's settings", () => {
   it("finds and calls shops through the shops service when it is on", () => {
     expect(() => loadConfig(env({ REPAIR_JOB: "on", CHECK: "stand-in" }))).toThrow(/SHOPS on/);
     expect(() =>
-      loadConfig(env({ REPAIR_JOB: "on", CHECK: "stand-in", SHOPS: "stand-in" })),
+      loadConfig(
+        env({ REPAIR_JOB: "on", CHECK: "stand-in", SHOPS: "stand-in", SHOPS_CALLER: "stand-in" }),
+      ),
     ).not.toThrow();
+  });
+
+  it("is refused on while no caller places a shop's call", () => {
+    const on = { REPAIR_JOB: "on", CHECK: "stand-in", SHOPS: "stand-in" };
+    expect(() => loadConfig(env(on))).toThrow(/needs a shop caller/);
+    expect(() => loadConfig(env({ ...on, SHOPS_CALLER: "off" }))).toThrow(/needs a shop caller/);
+    // The voice engine with no number to call back on places no shop's call.
+    expect(() => loadConfig(env({ ...on, VOICE: "stand-in", LINE_LOOKUP: "stand-in" }))).toThrow(
+      /needs a shop caller/,
+    );
+    expect(() =>
+      loadConfig(
+        env({
+          ...on,
+          VOICE: "stand-in",
+          LINE_LOOKUP: "stand-in",
+          VOICE_CALLBACK_NUMBER: "+13055550199",
+        }),
+      ),
+    ).not.toThrow();
+    // The stand-in shops side calls nobody, and needs no caller.
+    expect(() => loadConfig(env({ REPAIR_JOB: "stand-in", CHECK: "stand-in" }))).not.toThrow();
   });
 
   it("refuses a Stripe price without Stripe", () => {

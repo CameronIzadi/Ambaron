@@ -20,6 +20,7 @@ import {
   REPAIR_JOB_ORIGIN,
   repairJobShopHook,
 } from "../src/repair-jobs/shops-work.js";
+import { NoShopCaller, type ShopCaller } from "../src/shops/caller.js";
 import { SHOP_JOB_MAX_CHARS } from "../src/voice/shop-caller.js";
 import { freshDatabase, type Harness, harness } from "./helpers.js";
 import { paidState } from "./pass-helpers.js";
@@ -239,7 +240,14 @@ describe("approving a repair job's calls", () => {
   });
 
   it("ends the job with no saving when the caller refuses every call", async () => {
-    const h = joined({ SHOPS_CALLER: "off" });
+    const h = joined();
+    // REPAIR_JOB=on is refused with no caller (src/config.ts), so a caller that refuses every
+    // call is put in its place here, as one that turned out not configured would answer.
+    const service = h.ambaron.shops as unknown as { deps: { caller: ShopCaller } } | undefined;
+    if (!service) {
+      throw new Error("the shops service should be on");
+    }
+    service.deps.caller = new NoShopCaller();
     const { customerId, jobId } = await paidJob(h);
     expect(await jobsOf(h).approve(customerId, jobId)).toBe("approved");
     const calls = await callsOf(h, jobId);

@@ -49,7 +49,7 @@ While a customer has a job that is paid or working, or whose refund is owed, req
 
 ## Settings
 
-`REPAIR_JOB` (`off`, `stand-in`, `on`; off unless set; production refuses the stand-in; needs `CHECK` on and payments connected), `STRIPE_PRICE_REPAIR_JOB` (with `PAYMENTS=stripe` only, and a price of its own), `REPAIR_JOB_PRICE_CENTS` (1500), `REPAIR_JOB_DAYS` (7), `REPAIR_JOB_SAVING_MIN_CENTS` (100), `REPAIR_JOB_REFUND_REPLAY_MARGIN_MINUTES` (60). `REPAIR_JOB=on` needs `SHOPS` on, since a job finds and calls shops through the shops service.
+`REPAIR_JOB` (`off`, `stand-in`, `on`; off unless set; production refuses the stand-in; needs `CHECK` on and payments connected), `STRIPE_PRICE_REPAIR_JOB` (with `PAYMENTS=stripe` only, and a price of its own), `REPAIR_JOB_PRICE_CENTS` (1500), `REPAIR_JOB_DAYS` (7), `REPAIR_JOB_SAVING_MIN_CENTS` (100), `REPAIR_JOB_REFUND_REPLAY_MARGIN_MINUTES` (60). `REPAIR_JOB=on` needs `SHOPS` on, since a job finds and calls shops through the shops service, and a shop caller that places calls (`shopCallerFrom` in `src/config.ts`): the voice engine, with `VOICE` and `LINE_LOOKUP` set and `VOICE_CALLBACK_NUMBER` given, as `src/app.ts` wires it, or `SHOPS_CALLER=stand-in` outside production. With no caller every call is refused as not configured and every job sold would end refunded.
 
 ## What has not met a live service
 
