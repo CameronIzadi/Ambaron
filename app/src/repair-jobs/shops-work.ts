@@ -123,6 +123,10 @@ export class ShopsRepairJobWork implements RepairJobWork {
     return calls.some((call) => call.callId === input.callId && call.shopId === input.shopId);
   }
 
+  async withdraw(job: RepairJobFacts): Promise<void> {
+    await this.deps.shops.store.refuseOrigin(REPAIR_JOB_ORIGIN, job.jobId);
+  }
+
   async place(job: RepairJobFacts): Promise<void> {
     const calls = await this.deps.shops.store.callsOfOrigin(REPAIR_JOB_ORIGIN, job.jobId);
     // Handed to the caller once each: a call already claimed is not placed again.

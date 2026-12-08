@@ -304,6 +304,43 @@ describe("the job's words for the shops side", () => {
     expect(callJob([" ", ""])).toBeUndefined();
   });
 
+  it("withdraws the calls and places none when the job is canceled during the approval", async () => {
+    const h = joined();
+    const { customerId, jobId } = await paidJob(h);
+    const jobs = jobsOf(h);
+    const shops = h.ambaron.shops;
+    if (!shops) {
+      throw new Error("the shops service should be on");
+    }
+    // The customer cancels in another tab while the shops side is storing the approval.
+    const approveFor = shops.approveFor.bind(shops);
+    shops.approveFor = async (input) => {
+      const stored = await approveFor(input);
+      expect(await jobs.cancel(customerId, jobId)).toBe(true);
+      return stored;
+    };
+    expect(await jobs.approve(customerId, jobId)).toBe("not_ready");
+    const calls = await callsOf(h, jobId);
+    expect(calls.length).toBeGreaterThan(0);
+    expect(calls.every((call) => call.state === "refused" && call.refusal === "changed")).toBe(
+      true,
+    );
+    const job = await jobRow(h, jobId);
+    expect([job.status, job.endReason]).toEqual(["ended", "cancelled"]);
+    // Housekeeping places nothing for it later.
+    h.clock.advanceMinutes(10);
+    await jobs.housekeeping();
+    expect((await callsOf(h, jobId)).every((call) => call.state === "refused")).toBe(true);
+  });
+
+  it("calls no shop for a job whose days have run out", async () => {
+    const h = joined();
+    const { customerId, jobId } = await paidJob(h);
+    h.clock.advanceMinutes(7 * 24 * 60 + 1);
+    expect(await jobsOf(h).approve(customerId, jobId)).toBe("not_ready");
+    expect(await callsOf(h, jobId)).toEqual([]);
+  });
+
   it("takes an outcome only for a call stored for that job and that shop", async () => {
     const h = joined();
     const { customerId, jobId } = await paidJob(h);

@@ -62,6 +62,12 @@ export interface RepairJobWork {
    * it (the stand-in, outside production only) stores no calls, and takes the ids it is given.
    */
   storedCall?(input: { jobId: string; callId: string; shopId: string }): Promise<boolean>;
+  /**
+   * The job's approval no longer holds (it was canceled or ended between the approval and being
+   * marked working): every call stored for it and not yet handed to the caller is refused, so none
+   * is ever placed. A call already handed over is left to its outcome.
+   */
+  withdraw?(job: RepairJobFacts): Promise<void>;
 }
 
 /** The most shops a job shows for approval. */

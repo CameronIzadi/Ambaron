@@ -432,7 +432,9 @@ export class RepairJobs {
 
   /**
    * The customer approved the calls on the job's page: handed to the shops side, then the job is
-   * marked working. "not_ready" when the job is not paid with shops listed.
+   * marked working, and only then are its calls placed. "not_ready" when the job is not paid with
+   * shops listed, or its days have run out; and when it stopped being paid meanwhile (canceled or
+   * ended between the two steps), its stored calls are withdrawn and none is placed.
    */
   async approve(customerId: string, jobId: string): Promise<"approved" | "not_ready" | "failed"> {
     const job = await jobOf(this.deps.db, customerId, jobId);
@@ -445,13 +447,30 @@ export class RepairJobs {
     if (job.status !== "paid" || !job.shops || job.shops.length === 0) {
       return "not_ready";
     }
+    if (job.endsBy !== null && job.endsBy.getTime() <= this.now().getTime()) {
+      // Its days have run out: the guarantee settles it, and no shop is called for it now.
+      return "not_ready";
+    }
     try {
       await this.deps.work.approve(factsForWork(job), job.shops);
     } catch {
       this.log("the shops side could not take an approval");
       return "failed";
     }
-    await markApproved(this.deps.db, job, this.now());
+    if (!(await markApproved(this.deps.db, job, this.now()))) {
+      const after = await jobOf(this.deps.db, customerId, jobId);
+      if (after?.status === "working") {
+        // A second press: the first marked it working and places the same calls.
+        return "approved";
+      }
+      // Canceled or ended between the approval and now (a job never goes back to paid or
+      // working): the calls just stored are refused, never placed, so no shop is called for a
+      // job that was refunded.
+      await this.deps.work
+        .withdraw?.(factsForWork(job))
+        .catch(() => this.log("the shops side could not withdraw a job's calls"));
+      return "not_ready";
+    }
     await this.placeCalls(job);
     return "approved";
   }
