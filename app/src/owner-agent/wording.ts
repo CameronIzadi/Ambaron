@@ -48,8 +48,8 @@ export const COVERAGE_WORDS = {
   none: "Choose at least one vehicle.",
   tooSoon: (day: string) =>
     `You changed this recently. You can change it again on ${dayWords(day)}.`,
-  same: "Nothing changed: those are the vehicles your plan covers now.",
-  notSaved: "One of those vehicles isn't saved anymore. Please choose again.",
+  same: "Those are already the vehicles your plan covers.",
+  notSaved: "One of those vehicles is no longer on your account. Choose again.",
   notCovering: "Your plan doesn't cover vehicles for car work.",
 } as const;
 
@@ -57,7 +57,7 @@ export const COVERAGE_WORDS = {
 export const OWNER_AGENT_WORDS = {
   /** The link to the free check (check_estimate). */
   checkLink: (address: string) =>
-    `You can check a repair estimate or a dealer quote here: ${address}\nUpload a photo of it, and Ambaron checks the math, the tax and the fees and marks anything that looks off. The photo isn't kept.`,
+    `You can check a repair estimate or a dealer quote here: ${address}\nUpload a photo and I'll check the math, the tax and the fees and mark anything that looks off. The photo isn't kept.`,
 
   /** show_shop_quotes: what the shops said so far for the last search. */
   quotesHead: (vehicle: string, job: string) => `What the shops said for your ${vehicle} (${job}):`,
@@ -87,9 +87,9 @@ export const OWNER_AGENT_WORDS = {
   recallsNewest: "The newest:",
   recallsMore: (count: number) => `and ${count} more`,
   recallsNoneListed: (name: string) =>
-    `NHTSA's list has no safety recall for ${name} vehicles right now. That doesn't settle your own vehicle, so check its VIN with NHTSA's recall lookup.`,
+    `NHTSA's list has no safety recall for ${name} vehicles right now. That doesn't tell you whether your own vehicle is affected, so look up its VIN with NHTSA's recall lookup.`,
   recallsNotMatched: (name: string) =>
-    `NHTSA's list doesn't know ${name} as saved, so I can't say what it lists. You can check your VIN with NHTSA's recall lookup.`,
+    `I couldn't find ${name} in NHTSA's list the way it's saved, so I can't say what's listed. You can look up your VIN with NHTSA's recall lookup.`,
   recallsNotAsked:
     "I can't reach NHTSA's recall list right now. You can check your VIN with NHTSA's recall lookup.",
   recallsLookup: `NHTSA's recall lookup: ${NHTSA_RECALLS_URL}`,
@@ -105,9 +105,9 @@ export const OWNER_AGENT_WORDS = {
     interestCents: number;
     totalCents: number;
   }) =>
-    `For ${dollars(input.amountCents)} at ${percentWords(input.aprBp)} APR over ${input.months} months: about ${dollars(input.paymentCents)} a month, ${dollars(input.interestCents)} in interest, ${dollars(input.totalCents)} in all.`,
+    `For ${dollars(input.amountCents)} at ${percentWords(input.aprBp)} APR over ${input.months} months: about ${dollars(input.paymentCents)} a month, ${dollars(input.interestCents)} in interest, ${dollars(input.totalCents)} in total.`,
   loanNow: (input: { paymentCents: number; months: number; totalCents: number }) =>
-    `Your loan now: about ${dollars(input.paymentCents)} a month for ${input.months} more months, ${dollars(input.totalCents)} in all from here.`,
+    `Your loan now: about ${dollars(input.paymentCents)} a month for ${input.months} more months, ${dollars(input.totalCents)} in total from here on.`,
   loanNew: (input: {
     aprBp: number;
     months: number;
@@ -115,7 +115,7 @@ export const OWNER_AGENT_WORDS = {
     totalCents: number;
     feesCents: number;
   }) =>
-    `Refinanced at ${percentWords(input.aprBp)} APR over ${input.months} months: about ${dollars(input.paymentCents)} a month, ${dollars(input.totalCents)} in all from here${input.feesCents > 0 ? `, the ${dollars(input.feesCents)} in fees included` : ""}.`,
+    `Refinanced at ${percentWords(input.aprBp)} APR over ${input.months} months: about ${dollars(input.paymentCents)} a month, ${dollars(input.totalCents)} in total from here on${input.feesCents > 0 ? `, including the ${dollars(input.feesCents)} in fees` : ""}.`,
   loanChange: (monthlyCents: number, totalCents: number) => {
     const month =
       monthlyCents === 0
@@ -125,10 +125,10 @@ export const OWNER_AGENT_WORDS = {
           : `${dollars(monthlyCents)} a month more`;
     const total =
       totalCents === 0
-        ? "the same in all"
+        ? "the same in total"
         : totalCents < 0
-          ? `${dollars(-totalCents)} less in all`
-          : `${dollars(totalCents)} more in all`;
+          ? `${dollars(-totalCents)} less in total`
+          : `${dollars(totalCents)} more in total`;
     return `That's ${month}, and ${total}.`;
   },
   loanLonger:

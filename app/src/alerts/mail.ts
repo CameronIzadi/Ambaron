@@ -120,7 +120,7 @@ export function mailSubject(kind: MailKind, cars: number): string {
     case "vehicle_renewal":
       return "A renewal date for your vehicle is coming up";
     case "vehicle_value":
-      return "The typical price of your vehicle's model moved";
+      return "The typical asking price for your vehicle's model has changed";
     // Step 4: the repair job.
     case "repair_job":
       return MAIL_WORDS.repairJobSubject;

@@ -64,7 +64,7 @@ export const OWNER_ALERT_WORDS = {
   nhtsaButton: "Look up your VIN at NHTSA",
   vehiclesButton: "Your vehicles",
   renewalNextMail:
-    "When you renew, add the next date on your vehicles page, and Ambaron will remind you again.",
+    "When you renew, add the next date on your vehicles page and we'll remind you again.",
   whyVehicle: "You're getting this email because you saved a vehicle on Ambaron.",
   stopVehicle: "Stop vehicle emails",
 } as const;
@@ -87,7 +87,7 @@ export function recallSummary(
       : " NHTSA marks at least one of them with a do-not-drive or park-outside warning, so look up your VIN soon.";
   return {
     lead,
-    text: `${lead}${marked} A recall can cover only some vehicles of a model year, so check your VIN with NHTSA's recall lookup. I'll tell you when a new one is listed.`,
+    text: `${lead}${marked} A recall can cover only some vehicles of a model year, so check your VIN with NHTSA's recall lookup. I'll let you know when a new one is listed.`,
   };
 }
 
@@ -177,19 +177,20 @@ export function valueLine(count: number): string {
 /** The Vehicles view's lines. */
 export const VEHICLES_ALERT_WORDS = {
   sectionLead:
-    "Ambaron checks NHTSA's recalls for each vehicle's model year, reminds you before each renewal date you add, and watches the typical asking price of similar vehicles.",
+    "Ambaron checks NHTSA's recalls for each vehicle's model year, reminds you before each renewal date you add and watches the typical asking price of similar vehicles.",
   recallsName: "Safety recalls",
-  recallsNotYet: "Not checked yet. Ambaron checks NHTSA's list soon after a vehicle is added.",
-  recallsNotMatched: "NHTSA's list doesn't know this make and model as saved.",
+  recallsNotYet: "Not checked yet. We check NHTSA's list soon after you add a vehicle.",
+  recallsNotMatched:
+    "We couldn't find this make and model in NHTSA's list. Check the spelling, or look up your VIN at NHTSA.",
   recallsChecked:
-    "Checked against NHTSA's list for this model year. Ambaron will tell you when a new recall is listed.",
+    "Checked against NHTSA's list for this model year. We'll let you know when a new recall is listed.",
   recallsLookup: "Look up your VIN at NHTSA",
   registrationName: "Registration renewal",
   insuranceName: "Insurance renewal",
   renewalNotSet: "No date added.",
   addDate: "Add date",
   changeDate: "Change",
-  renewalLead: "Add the date it's due for renewal, and Ambaron will remind you before it.",
+  renewalLead: "Add the date it's due for renewal and we'll remind you before then.",
   renewalDateLabel: "Renewal date",
   save: "Save",
   clear: "Clear",
@@ -237,7 +238,7 @@ export const VEHICLE_STOP_WORDS = {
   heading: "Stop vehicle emails",
   lead: "Stop recall, renewal and price emails about your saved vehicles.",
   button: "Stop vehicle emails",
-  allLine: "Or stop all email from Ambaron. Sign-in codes you ask for still come.",
+  allLine: "Or stop all email from Ambaron. You'll still get the sign-in codes you ask for.",
   allButton: "Stop all email from Ambaron",
   stoppedHeading: "Vehicle emails stopped",
   stopped:
