@@ -19,9 +19,16 @@ import {
 } from "../account/cars-pages.js";
 import { refusedPage } from "../account/pages.js";
 import type { Account, Session } from "../account/service.js";
+// Step 4: owner alerts: the alerts' sections and forms on the Vehicles view.
+import { vehicleAlertSections } from "../owner-alerts/pages.js";
+import type { AccountVehicleAlerts } from "../owner-alerts/web.js";
+// End of step 4: owner alerts.
 import type { AddOutcome, CustomerCars, LookUpOutcome } from "../vehicles/cars.js";
 import { readTypedName } from "../vehicles/cars.js";
 import { FIELD_MAX, YEAR_MIN } from "../vehicles/desk.js";
+// Step 4: owner alerts.
+import { registerVehicleAlertForms } from "./vehicle-alerts.js";
+// End of step 4: owner alerts.
 
 /** What the Cars view needs: the household's cars by customer, and whether a bigger plan is sold. */
 export interface AccountCars {
@@ -36,6 +43,14 @@ export interface AccountCars {
    * Unset means the line does not weigh it.
    */
   mostCarsOnAPlan?: number;
+  // Step 4: owner alerts.
+  /**
+   * The vehicle alerts (docs/owner-alerts.md, "The Vehicles view"): each vehicle's recalls,
+   * renewal dates and typical price, and the ZIP code. The app always gives it; a test of other
+   * pages may leave it out, and then the view shows none of it and its forms are not served.
+   */
+  alerts?: AccountVehicleAlerts | undefined;
+  // End of step 4: owner alerts.
 }
 
 interface CarsWeb {
@@ -107,6 +122,8 @@ export function registerCars(app: Hono, web: CarsWeb): void {
     session: Session,
     problem: CarsPageInput["problem"],
     status: 200 | 400 | 409 | 503 = 200,
+    // Step 4: owner alerts: a refused ZIP code, to fill its field again.
+    zipProblem?: { zip: string },
   ): Promise<Response> => {
     const who = await web.account.settings(session.customerId);
     if (!who) {
@@ -117,6 +134,16 @@ export function registerCars(app: Hono, web: CarsWeb): void {
       customers.maxFor(session.customerId),
     ]);
     const makes = cars.length < max ? await customers.makes() : undefined;
+    // Step 4: owner alerts.
+    const alerts = web.cars.alerts
+      ? vehicleAlertSections({
+          cars,
+          alerts: await web.cars.alerts.read(session.customerId),
+          formToken: session.formToken,
+          zipProblem,
+        })
+      : undefined;
+    // End of step 4: owner alerts.
     return c.html(
       carsPage({
         who: { email: who.email, maskedPhone: who.maskedPhone },
@@ -129,10 +156,25 @@ export function registerCars(app: Hono, web: CarsWeb): void {
         makes,
         problem,
         latestYear: customers.latestYear(),
+        // Step 4: owner alerts.
+        alerts,
+        // End of step 4: owner alerts.
       }),
-      status,
+      zipProblem ? 400 : status,
     );
   };
+
+  // Step 4: owner alerts: the forms of the alerts' sections (src/http/vehicle-alerts.ts).
+  if (web.cars.alerts) {
+    registerVehicleAlertForms(app, {
+      account: web.account,
+      cars: customers,
+      alerts: web.cars.alerts,
+      buyerOr: web.buyerOr,
+      view: (c, session, zipProblem) => view(c, session, undefined, 200, zipProblem),
+    });
+  }
+  // End of step 4: owner alerts.
 
   /** The model step, for the session's customer. */
   const modelStep = async (

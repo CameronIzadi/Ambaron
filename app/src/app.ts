@@ -125,6 +125,11 @@ import type { OwnerMail } from "./owner/mail.js";
 import { sendOwnerFaults } from "./owner/send.js";
 import { SesOwnerMail } from "./owner/ses-mail.js";
 import { tellOwnerNow } from "./owner/tell.js";
+// Step 4: owner alerts: recalls, renewals and prices of the vehicles owners saved.
+import { readVehicleStopToken } from "./owner-alerts/mail.js";
+import { stopVehicleMail } from "./owner-alerts/owner.js";
+import { accountVehicleAlerts } from "./owner-alerts/web.js";
+// End of step 4: owner alerts.
 import { RecallDesk } from "./recalls/desk.js";
 import { FakeRecalls } from "./recalls/fake.js";
 import { NhtsaRecalls } from "./recalls/nhtsa.js";
@@ -1644,6 +1649,9 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
           overrides.ownerSales ?? (() => config.OWNER_SALES === "on" && paymentsMode !== "off"),
         // The line at the limit names the plans only when one holds more than the buyer's limit.
         mostCarsOnAPlan: Math.max(config.CARS_MAX_OWNER_SMALL, config.CARS_MAX_OWNER_HOUSEHOLD),
+        // Step 4: owner alerts: each vehicle's recalls, renewal dates and typical price.
+        alerts: accountVehicleAlerts(db, clock),
+        // End of step 4: owner alerts.
       },
       // "One step left" is offered only to a buyer who may text (docs/account.md, "Who may text").
       mayTextFor,
@@ -1667,6 +1675,24 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     check: checkHttpFrom(config, overrides, db, vault, () => clock.now()),
     dealerPages: dealerInvitePage,
     mailPages,
+    // Step 4: owner alerts: a vehicle email's stop link stops vehicle emails or all email, for
+    // the customer its mac names and nobody else.
+    vehicleStop: {
+      readStop: (token) => readVehicleStopToken(vault, token) !== undefined,
+      stop: async (token, what) => {
+        const customerId = readVehicleStopToken(vault, token);
+        if (customerId === undefined) {
+          return undefined;
+        }
+        const now = clock.now();
+        if (what === "all") {
+          await stopAllMail(db, customerId, now);
+          return "stopped";
+        }
+        return (await stopVehicleMail(db, customerId, now)) ? "stopped" : undefined;
+      },
+    },
+    // End of step 4: owner alerts.
     onDeliveryFailed: (providerRef) => outbox.markUndelivered("linq", providerRef),
     // The pictures a text carried are deleted at Linq once it is delivered or has failed for good.
     onMessageSettled: (providerRef) => outbox.markPicturesDue(providerRef),

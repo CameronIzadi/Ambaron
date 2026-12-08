@@ -163,17 +163,20 @@ export function valueLine(count: number): string {
 
 /** The Vehicles view's lines. */
 export const VEHICLES_ALERT_WORDS = {
-  section: "Recalls, renewals and prices",
   sectionLead:
     "Ambaron checks NHTSA's recalls for each vehicle's model year, reminds you before each renewal date you add, and watches the typical asking price of similar vehicles.",
   recallsName: "Safety recalls",
-  recallsNotYet: "Not checked yet. Ambaron checks NHTSA's list within a day or so.",
+  recallsNotYet: "Not checked yet. Ambaron checks NHTSA's list soon after a vehicle is added.",
   recallsNotMatched: "NHTSA's list doesn't know this make and model as saved.",
-  recallsNone: "NHTSA lists no safety recalls for this model year.",
+  recallsChecked:
+    "Checked against NHTSA's list for this model year. Ambaron will tell you when a new recall is listed.",
   recallsLookup: "Look up your VIN at NHTSA",
   registrationName: "Registration renewal",
   insuranceName: "Insurance renewal",
   renewalNotSet: "No date added.",
+  addDate: "Add date",
+  changeDate: "Change",
+  renewalLead: "Add the date it's due for renewal, and Ambaron will remind you before it.",
   renewalDateLabel: "Renewal date",
   save: "Save",
   clear: "Clear",
@@ -182,9 +185,12 @@ export const VEHICLES_ALERT_WORDS = {
   priceNoZip: "Add your ZIP code below to see it.",
   zipSection: "Your ZIP code",
   zipLead: "Typical asking prices are counted from vehicles for sale near it.",
+  zipFromSearch:
+    "Typical asking prices are counted near the ZIP code of your latest search. Add one here to use another.",
   zipLabel: "ZIP code",
   zipProblem: "Enter a five-digit ZIP code.",
   dateProblem: "Enter a date from today to five years from now.",
+  emailsName: "Vehicle emails",
   emailsOff: "Vehicle emails are off. Turn them on to get recall, renewal and price emails again.",
   emailsOn: "Turn on vehicle emails",
 } as const;
@@ -222,5 +228,5 @@ export const VEHICLE_STOP_WORDS = {
   allButton: "Stop all email from Ambaron",
   stoppedHeading: "Vehicle emails stopped",
   stopped:
-    "You won't get more recall, renewal or price emails about your vehicles. To start them again, turn them on on your vehicles page.",
+    "You won't get more recall, renewal or price emails about your vehicles. You can turn them back on from the Vehicles page of your account.",
 } as const;

@@ -67,6 +67,11 @@ PRIVATE_GETS.push("/account/delete");
 // The Cars view (docs/vehicles.md, "The page") and its model step: without a session, a redirect to
 // sign in, with the private class's headers.
 PRIVATE_GETS.push("/account/vehicles", "/account/vehicles/add");
+// Step 4: owner alerts: the page of one renewal date (a redirect to sign in without a session),
+// and a vehicle email's stop link (the same buttons for every token; one it does not know is the
+// dead link's page).
+PRIVATE_GETS.push("/account/vehicles/renewal", `/vehicle-mail-stop/${"x".repeat(43)}`);
+// End of step 4: owner alerts.
 // The free check's result and share page (docs/check.md): a check that is not there is the site's
 // not-found page, with the private class's headers.
 PRIVATE_GETS.push("/check/r/00000000-0000-4000-8000-000000000000", `/c/${"x".repeat(43)}`);
@@ -108,6 +113,15 @@ const PRIVATE_POSTS = [
   "/account/vehicles/vin/confirm",
   "/account/vehicles/add",
   "/account/vehicles/remove",
+  // Step 4: owner alerts: a renewal date set and cleared, the ZIP code, vehicle emails back on,
+  // and a vehicle email's stop link, whose POST takes a form from any site (a mail program's
+  // one-click), so a token it does not know is the dead link's 404.
+  "/account/vehicles/renewal",
+  "/account/vehicles/renewal/clear",
+  "/account/vehicles/zip",
+  "/account/vehicles/emails",
+  `/vehicle-mail-stop/${"x".repeat(43)}`,
+  // End of step 4: owner alerts.
 ];
 
 /** What each form on a fixed path answers an empty form with no session with; any other, 404. */
@@ -130,6 +144,12 @@ const NO_SESSION_STATUS: Record<string, number> = {
   "/account/vehicles/vin/confirm": 303,
   "/account/vehicles/add": 303,
   "/account/vehicles/remove": 303,
+  // Step 4: owner alerts.
+  "/account/vehicles/renewal": 303,
+  "/account/vehicles/renewal/clear": 303,
+  "/account/vehicles/zip": 303,
+  "/account/vehicles/emails": 303,
+  // End of step 4: owner alerts.
   "/waitlist": 400,
   "/waitlist/leave": 400,
 };
@@ -149,6 +169,12 @@ const NO_SESSION_GOES: Record<string, string> = {
   "/account/vehicles/vin/confirm": "/signin",
   "/account/vehicles/add": "/signin",
   "/account/vehicles/remove": "/signin",
+  // Step 4: owner alerts.
+  "/account/vehicles/renewal": "/signin",
+  "/account/vehicles/renewal/clear": "/signin",
+  "/account/vehicles/zip": "/signin",
+  "/account/vehicles/emails": "/signin",
+  // End of step 4: owner alerts.
 };
 
 function form(fields: Record<string, string>): RequestInit {

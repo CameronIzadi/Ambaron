@@ -33,6 +33,9 @@ import type { HealthCheck } from "./health.js";
 import { type MailPagesDeps, registerMailPages } from "./mail-pages.js";
 import { type PassWaitlistHttpDeps, registerPassWaitlist } from "./pass-waitlist.js";
 import { registerSite, type SiteHttpDeps } from "./site.js";
+// Step 4: owner alerts: the page behind a vehicle email's stop link.
+import { registerVehicleStopPage, type VehicleStopDeps } from "./vehicle-alerts.js";
+// End of step 4: owner alerts.
 import { registerWaitlist, type WaitlistHttpDeps } from "./waitlist.js";
 
 export interface HttpDeps {
@@ -128,6 +131,13 @@ export interface HttpDeps {
    * bound to the app. Served with the account pages.
    */
   mailPages?: MailPagesDeps | undefined;
+  // Step 4: owner alerts.
+  /**
+   * The page behind a vehicle email's stop link (docs/owner-alerts.md, "The stop link"), bound to
+   * the app. Served with the account pages.
+   */
+  vehicleStop?: VehicleStopDeps | undefined;
+  // End of step 4: owner alerts.
   /** The free check's pages (docs/check.md). Present only while CHECK is set. */
   check?: CheckHttpDeps | undefined;
   /** The app's clock. Defaults to the system's. */
@@ -709,6 +719,11 @@ export function createHttpApp(deps: HttpDeps): Hono {
     if (deps.mailPages) {
       registerMailPages(app, { ...deps.mailPages, baseUrl: deps.account.baseUrl });
     }
+    // Step 4: owner alerts.
+    if (deps.vehicleStop) {
+      registerVehicleStopPage(app, { ...deps.vehicleStop, baseUrl: deps.account.baseUrl });
+    }
+    // End of step 4: owner alerts.
     if (deps.check) {
       registerCheck(app, deps.check);
     }
