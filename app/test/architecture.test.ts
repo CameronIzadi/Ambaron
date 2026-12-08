@@ -154,6 +154,8 @@ describe("boundaries in the code", () => {
       "src/listings/sweep.ts", // deleting stored cars whose time is up, across customers
       "src/owner/send.ts", // claiming and settling the owner's faults across all of them, in housekeeping: the run role has no right on the table
       "src/owner/tell.ts", // storing an owner's fault that has no transaction of its own to join, and reading the stored list and the one event a fault names for the command: the run role has no right on the table, and the command knows no customer
+      "src/repair-jobs/refunds.ts", // Step 4: a repair job's refund, sent from the job's own payment, whose provider ids the run role may not read
+      "src/repair-jobs/store.ts", // Step 4: the repair job's writes, its provider ids and its refund, which the run role may only read in part, and housekeeping's jobs due across customers
       "src/searches/check.ts", // the scheduled check of searches, which finds what is due across customers and writes what only the owner role may
       "src/searches/web.ts", // the search page: a search the customer's own form makes is active at once, which the run role may write only after a texted read-back
       "src/timers/sweep.ts", // finding timers that are due, across customers

@@ -70,6 +70,9 @@ describe("the closed list", () => {
       "dealer_mail_refused",
       "sign_in_mail_refused",
       "refund_needs_owner",
+      // Step 4: the repair job.
+      "repair_job_refund_needs_owner",
+      "repair_job_disputed",
     ]);
     for (const name of OWNER_FAULT_NAMES) {
       const entry = OWNER_FAULTS[name];

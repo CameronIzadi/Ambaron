@@ -144,6 +144,23 @@ export const OWNER_FAULTS = {
     toDo: "Run npm run passes -- owed, read the reason beside the pass, and settle it at the payment provider.",
     about: "id",
   },
+  // --- Step 4: the one-off repair job (docs/repair-job.md). ---
+  // Raised by a repair job's refund (src/repair-jobs/store.ts, refundNeedsOwner) when code cannot
+  // settle it: the provider refused it, it failed after it was made, it waits on a short balance,
+  // its outcome is still unknown as its key's day runs out, or the payment carries refunds that
+  // are not ours. Its id is the job's, so once for a job.
+  repair_job_refund_needs_owner: {
+    says: "A repair job's refund cannot be settled by code. The job's row holds the reason.",
+    toDo: "Read the job's refund_reason and refund_detail, and settle the refund at the payment provider or pay the customer another way.",
+    about: "id",
+  },
+  // Raised by a repair job's reading of the provider (src/repair-jobs/store.ts, applyJobAnswer)
+  // when the job's payment is first seen disputed. Its id is the job's.
+  repair_job_disputed: {
+    says: "A repair job's payment was disputed with the customer's bank. The answer is due at the payment provider.",
+    toDo: "Answer or accept the dispute at the payment provider before its deadline.",
+    about: "id",
+  },
 } as const satisfies Record<string, OwnerFaultEntry>;
 
 /** A fault's name. A name that is not on the list does not compile. */

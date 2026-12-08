@@ -8,6 +8,7 @@ import {
   type Grant,
   isDealerEmailGrant,
   isPassRefundGrant,
+  isRepairJobRefundGrant,
 } from "../agent/policy.js";
 import { type MailCard, writeMail } from "../alerts/mail.js";
 import { carLink, resumeLink, stopLink } from "../alerts/mail-links.js";
@@ -89,6 +90,8 @@ import {
 } from "../listings/store.js";
 import { cardText, goneCardText } from "../listings/wording.js";
 import { tellOwner } from "../owner/tell.js";
+import type { RepairJobRefunds } from "../repair-jobs/refunds.js";
+import { repairJobMailSubject } from "../repair-jobs/wording.js";
 import { fieldsOf } from "../searches/fields.js";
 import { activateReadBack, readBackNoLongerDue } from "../searches/store.js";
 import { watchingWords } from "../searches/wording.js";
@@ -105,6 +108,7 @@ import {
   OutreachStartPayload,
   PaymentPayload,
   RefundPayload,
+  RepairJobRefundPayload,
   SignInPayload,
 } from "./payloads.js";
 
@@ -180,6 +184,11 @@ export interface OutboxDeps {
    * (src/billing/pass-refunds.ts). Left out, every refund fails before anything is asked.
    */
   refunds?: PassRefunds | undefined;
+  /**
+   * Step 4: what refunds a repair job's payment when a refund.repair_job action is sent
+   * (src/repair-jobs/refunds.ts). Left out, every such refund fails before anything is asked.
+   */
+  repairJobRefunds?: RepairJobRefunds | undefined;
   /**
    * What releases a plan of first emails to dealers when its outreach.start action is sent, after
    * the buyer's tap (docs/pass.md, "Asking dealers"): the plan waiting to released, as the owner,
@@ -756,7 +765,7 @@ async function atProvider<T>(secrets: string[], work: () => Promise<T>): Promise
  * kind of action is written as before.
  */
 function stillClaimed(claimed: ActionRow) {
-  return claimed.kind === "refund.make"
+  return claimed.kind === "refund.make" || claimed.kind === "refund.repair_job"
     ? and(eq(actions.status, "sending"), eq(actions.updatedAt, claimed.updatedAt))
     : undefined;
 }
@@ -824,6 +833,15 @@ export class Outbox {
     ) {
       throw new Error(
         "a refund is recorded as approved only with its own grant, and that grant only for one",
+      );
+    }
+    // Step 4: and a repair job's refund only with the grant made for one (docs/repair-job.md).
+    if (
+      input.status === "approved" &&
+      (input.kind === "refund.repair_job") !== isRepairJobRefundGrant(input.grant)
+    ) {
+      throw new Error(
+        "a repair job's refund is recorded as approved only with its own grant, and that grant only for one",
       );
     }
     const now = this.deps.clock.now();
@@ -2181,7 +2199,32 @@ export class Outbox {
         return this.sendOutreachStart(action);
       case "mail.send":
         return this.sendMail(scope, action);
+      case "refund.repair_job":
+        return this.sendRepairJobRefund(action);
     }
+  }
+
+  /**
+   * Step 4: refunds a repair job's payment in full (docs/repair-job.md, "The refund"). The payload
+   * names the job and nothing else: what is refunded is read from the stored job by the refunder.
+   * One request; an unknown outcome is never sent again by the outbox, and the refunder's own read
+   * of the provider settles it.
+   */
+  private async sendRepairJobRefund(action: ActionRow): Promise<Sent> {
+    const refunds = this.deps.repairJobRefunds;
+    if (!refunds) {
+      throw new DefiniteFailure("repair job refunds are not connected");
+    }
+    const payload = await beforeSending(async () => RepairJobRefundPayload.parse(action.payload));
+    const made = await atProvider([], () =>
+      refunds.refund({
+        customerId: action.customerId,
+        jobId: payload.jobId,
+        actionId: action.id,
+        claimedAt: action.updatedAt,
+      }),
+    );
+    return { providerRef: made.providerRef };
   }
 
   /**
@@ -2561,6 +2604,13 @@ export class Outbox {
           accountLink: new URL("/account", settings.baseUrl).href,
           stopLink: stop,
           postalAddress,
+          // Step 4: a repair job's email links to its own page, under its event's subject.
+          ...(payload.repairJob
+            ? {
+                jobLink: new URL(`/repair-jobs/${payload.repairJob.id}`, settings.baseUrl).href,
+                subject: repairJobMailSubject(payload.repairJob.event),
+              }
+            : {}),
         });
         return {
           message: {
@@ -2744,7 +2794,7 @@ export class Outbox {
     }
     // A refund that failed or could not be confirmed raises no text: the buyer was told one is
     // on its way when it was decided, and the provider's own word settles it (docs/pass.md).
-    if (action.kind === "refund.make") {
+    if (action.kind === "refund.make" || action.kind === "refund.repair_job") {
       return undefined;
     }
     // A plan of first emails that could not be released raises no text: the note tells the

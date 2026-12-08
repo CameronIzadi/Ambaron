@@ -18,7 +18,7 @@ import { carName, distanceWords, priceAndMilesLine } from "../listings/wording.j
 import { escapeHtml } from "../site/html.js";
 
 /** The kinds of email to a customer. */
-export type MailKind = "alert" | "first" | "paused" | "credit_reminder";
+export type MailKind = "alert" | "first" | "paused" | "credit_reminder" | "repair_job";
 
 /** One car's facts, as its stored row holds them. */
 export interface MailCarFacts {
@@ -57,6 +57,10 @@ export interface MailInput {
   stopLink: string;
   /** ALERT_MAIL_POSTAL_ADDRESS: the sender's postal address, in every email's footer. */
   postalAddress: string;
+  /** Step 4: a repair job's page, the button under a repair job's email. */
+  jobLink?: string | undefined;
+  /** Step 4: a repair job's email's subject, which names what changed (repairJobMailSubject). */
+  subject?: string | undefined;
 }
 
 export interface WrittenMail {
@@ -80,6 +84,9 @@ export const MAIL_WORDS = {
   stopSearch: "Stop these emails",
   stopAll: "Stop email from Ambaron",
   account: "Your account",
+  // Step 4: a repair job's email (docs/repair-job.md).
+  repairJobSubject: "Your repair job",
+  repairJobButton: "See your repair job",
 } as const;
 
 /** The subject of each kind. Subjects are plain ASCII, as the mail provider takes them. */
@@ -93,6 +100,8 @@ export function mailSubject(kind: MailKind, cars: number): string {
       return "Your car search is paused";
     case "credit_reminder":
       return asciiOnly(`Start your 90 days of ${PLAN_NAMES.plans.owner_small}`);
+    case "repair_job":
+      return MAIL_WORDS.repairJobSubject;
   }
 }
 
@@ -163,6 +172,9 @@ function textOf(input: MailInput): string {
   if (input.kind === "credit_reminder") {
     blocks.push(`${MAIL_WORDS.startButton}: ${input.accountLink}`);
   }
+  if (input.kind === "repair_job" && input.jobLink) {
+    blocks.push(`${MAIL_WORDS.repairJobButton}: ${input.jobLink}`);
+  }
   const why = input.searchWords !== undefined ? MAIL_WORDS.whySearch : MAIL_WORDS.whyAccount;
   const stop = input.searchWords !== undefined ? MAIL_WORDS.stopSearch : MAIL_WORDS.stopAll;
   blocks.push(
@@ -227,7 +239,9 @@ function htmlOf(input: MailInput, subject: string): string {
     ? `<p style="margin:0 0 20px">${button(input.resumeLink, MAIL_WORDS.resumeButton)}</p>`
     : input.kind === "credit_reminder"
       ? `<p style="margin:0 0 20px">${button(input.accountLink, MAIL_WORDS.startButton)}</p>`
-      : "";
+      : input.kind === "repair_job" && input.jobLink
+        ? `<p style="margin:0 0 20px">${button(input.jobLink, MAIL_WORDS.repairJobButton)}</p>`
+        : "";
   const small = `font-size:12px;line-height:18px;color:${SOFT}`;
   const link = (href: string, words: string) =>
     `<a href="${escapeHtml(href)}" style="color:${SOFT};text-decoration:underline">${escapeHtml(words)}</a>`;
@@ -254,6 +268,9 @@ ${input.cards.map(cardHtml).join("\n")}
 
 /** The whole email: its subject, its text part and its HTML part. */
 export function writeMail(input: MailInput): WrittenMail {
-  const subject = mailSubject(input.kind, input.cards.length);
+  const subject =
+    input.kind === "repair_job" && input.subject
+      ? asciiOnly(input.subject)
+      : mailSubject(input.kind, input.cards.length);
   return { subject, text: textOf(input), html: htmlOf(input, subject) };
 }
