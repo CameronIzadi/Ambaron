@@ -17,6 +17,7 @@ import { entitlementsIn } from "../billing/standing.js";
 import type { Tx } from "../db/client.js";
 import { lockCustomer } from "../db/queries.js";
 import { coveredCars } from "../db/schema/household.js";
+import { vehicleAlertPrefs } from "../db/schema/ownership.js";
 import { householdCars } from "../db/schema/vehicles.js";
 
 /** The settings coverage reads. */
@@ -93,7 +94,18 @@ export async function coverageOf(
 ): Promise<Coverage> {
   const covered = (await entitlementsIn(tx, customerId, settings)).carsCovered;
   const rows = await coverRows(tx, customerId);
-  const chosenAt = rows.map((row) => row.chosenAt).find((at): at is Date => at !== null) ?? null;
+  const [prefs] = await tx
+    .select({ at: vehicleAlertPrefs.coverChosenAt })
+    .from(vehicleAlertPrefs)
+    .where(eq(vehicleAlertPrefs.customerId, customerId));
+  // The customer's own row keeps the last choice's time: the choice's rows go with a removed
+  // vehicle, so read from them alone, removing a chosen vehicle skipped the wait. The later of
+  // the two is taken, for a choice made before the row kept it.
+  const times = [prefs?.at ?? null, ...rows.map((row) => row.chosenAt)].filter(
+    (at): at is Date => at !== null,
+  );
+  const chosenAt =
+    times.length === 0 ? null : new Date(Math.max(...times.map((at) => at.getTime())));
   return { covered, carIds: coveredOf(rows, covered), chosenAt, saved: rows.length };
 }
 
@@ -171,5 +183,9 @@ export async function chooseCovered(
   await tx
     .insert(coveredCars)
     .values(unique.map((carId, position) => ({ customerId, carId, position, chosenAt: now })));
+  await tx
+    .insert(vehicleAlertPrefs)
+    .values({ customerId, coverChosenAt: now })
+    .onConflictDoUpdate({ target: vehicleAlertPrefs.customerId, set: { coverChosenAt: now } });
   return { ok: true, carIds: unique };
 }

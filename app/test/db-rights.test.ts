@@ -3815,6 +3815,7 @@ describe("the alerts about saved vehicles (docs/owner-alerts.md)", () => {
   it("lets the run role set a ZIP code and renewal dates, and read what housekeeping found", async () => {
     const rights = await rightsOf("ambaron_app");
     expect(rights.filter((line) => line.includes(" vehicle_")).sort()).toEqual([
+      "column vehicle_alert_prefs.cover_chosen_at UPDATE",
       "column vehicle_alert_prefs.postal_code UPDATE",
       "column vehicle_alert_prefs.postal_set_at UPDATE",
       "policy vehicle_alert_prefs.customer_scope ALL {ambaron_app}",

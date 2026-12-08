@@ -41,6 +41,12 @@ export const vehicleAlertPrefs = pgTable("vehicle_alert_prefs", {
   postalSetAt: ts("postal_set_at"),
   /** When the customer stopped vehicle alert emails by an email's link. Null while they go. */
   mailOffAt: ts("mail_off_at"),
+  /**
+   * When the owner last chose the vehicles their plan covers (src/owner-agent/coverage.ts). Kept
+   * here, on the customer's own row, because a choice's rows in covered_cars go with a removed
+   * vehicle: read from them alone, removing a chosen vehicle skipped the wait between changes.
+   */
+  coverChosenAt: ts("cover_chosen_at"),
   createdAt: ts("created_at").notNull().defaultNow(),
 });
 

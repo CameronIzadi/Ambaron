@@ -20,7 +20,7 @@ The research behind each choice, with its sources and the day each was read, was
 
 `drizzle/0086_vehicle_alerts.sql` and `0087_vehicle_alerts_rights.sql`; the schema is `src/db/schema/ownership.ts`.
 
-- `vehicle_alert_prefs`: one row a customer: the ZIP code the price is counted near (`postal_code`, set on the Vehicles view) and the stop of vehicle emails (`mail_off_at`, owner only).
+- `vehicle_alert_prefs`: one row a customer: the ZIP code the price is counted near (`postal_code`, set on the Vehicles view) and the stop of vehicle emails (`mail_off_at`, owner only). It also keeps when the owner last chose the vehicles their plan covers (`cover_chosen_at`, `docs/owner-agent.md`), since that is the customer's own row of vehicle choices and goes with the customer's deletion already.
 - `vehicle_renewals`: one registration and one insurance date a vehicle, as the owner gave it, with the key of the text that set it (`set_key`, null for the website), and the step last told (`told_days`, `told_at`, owner only).
 - `vehicle_watch`: one row a vehicle: when its recalls were last looked up and what NHTSA answered (matched, how many listed), when its price was last asked for, and the one figure told last (median, count, ZIP code, radius, when).
 - `vehicle_recall_campaigns`: one row a campaign a vehicle's lookup listed: its number, report date and warning flag from the desk's four fields, whether it was found at the first lookup, and its news (`baseline`, `pending`, `told`, `dropped`).

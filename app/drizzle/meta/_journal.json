@@ -638,6 +638,13 @@
       "when": 1796940000096,
       "tag": "0096_repair_job_check",
       "breakpoints": true
+    },
+    {
+      "idx": 97,
+      "version": "7",
+      "when": 1796940000097,
+      "tag": "0097_cover_chosen_at",
+      "breakpoints": true
     }
   ]
 }

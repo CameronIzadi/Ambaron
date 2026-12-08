@@ -148,6 +148,28 @@ describe("coverage in the database", () => {
     ).toEqual({ ok: true, carIds: [a, b] });
   });
 
+  it("keeps the wait after the chosen vehicle is removed, so removing one never skips it", async () => {
+    const plus = await owner("owner_small", 3);
+    const id = plus.scope.customerId;
+    const [a, b, c] = plus.carIds as [string, string, string];
+    const choose = (ids: string[], at: Date) =>
+      plus.scope.run((tx) => chooseCovered(tx, id, ids, at, settings));
+    expect(await choose([c], T0)).toEqual({ ok: true, carIds: [c] });
+    // The chosen vehicle is used, then removed: its choice row goes with it.
+    await plus.scope.run((tx) => tx.delete(householdCars).where(eq(householdCars.id, c)));
+    const left = await plus.scope.run((tx) => coverageOf(tx, id, settings));
+    expect(left.carIds).toEqual([a, b]);
+    expect(left.chosenAt).toEqual(T0);
+    expect(await choose([b], new Date(T0.getTime() + DAY))).toEqual({
+      ok: false,
+      reason: "too_soon",
+      nextAt: new Date(T0.getTime() + settings.CARS_COVER_CHANGE_DAYS * DAY),
+    });
+    expect(
+      await choose([b], new Date(T0.getTime() + settings.CARS_COVER_CHANGE_DAYS * DAY)),
+    ).toEqual({ ok: true, carIds: [b] });
+  });
+
   it("follows a plan that changes size, and lets the owner choose again at once after a move down", async () => {
     const family = await owner("owner_household", 4);
     const id = family.scope.customerId;
