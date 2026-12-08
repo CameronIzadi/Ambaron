@@ -270,6 +270,36 @@ describe("recall alerts", () => {
     expect(mailTo(h, email)).toHaveLength(0);
   });
 
+  it("marks a vehicle no provider would take as not matched, and checks the vehicles behind it", async () => {
+    const { h, alerts, recalls } = rig();
+    const { customerId } = await webCustomer(h.ambaron.db);
+    // Saved first, and before NHTSA's list starts: the desk refuses it as a bad query.
+    const oldId = await savedCar(h, customerId, {
+      modelYear: 1932,
+      make: "FORD",
+      model: "Model B",
+    });
+    h.clock.advanceMinutes(1);
+    const newId = await savedCar(h, customerId, { model: "Passport" });
+    recalls.answer = { kind: "records", records: [record("19V000031", "05/12/2019")] };
+    const pass = await alerts.pass();
+    expect(pass.recallLookups).toBe(1);
+    expect(recalls.calls).toBe(1);
+    const watched = await systemRun(h.ambaron.db, (tx) =>
+      tx.select().from(vehicleWatch).where(eq(vehicleWatch.customerId, customerId)),
+    );
+    const old = watched.find((row) => row.carId === oldId);
+    expect(old?.recallsCheckedAt).not.toBeNull();
+    expect(old?.recallsMatched).toBe(false);
+    expect(old?.recallsListed).toBeNull();
+    expect(watched.find((row) => row.carId === newId)?.recallsListed).toBe(1);
+    expect(await campaignsOf(h, oldId)).toHaveLength(0);
+
+    // The next pass does not ask about it again until it is due.
+    await alerts.pass();
+    expect(recalls.calls).toBe(1);
+  });
+
   it("texts a member, waits through quiet hours, and drops news for one who said STOP", async () => {
     const { h, alerts, recalls } = rig({}, TEXT_ALWAYS);
     await h.text("+15555550161", "hi");

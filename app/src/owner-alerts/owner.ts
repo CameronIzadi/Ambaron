@@ -205,6 +205,15 @@ export class OwnerAlerts {
         model: first.model,
       });
       this.deps.onProgress?.();
+      if (result.outcome === "not_asked" && result.reason === "bad_query") {
+        // A query no provider would take (a model year before NHTSA's list starts, say) will be
+        // refused on every pass. Breaking here left that row first in line for good, and no
+        // vehicle behind it was ever checked; it is stored as not matched, checked now, instead.
+        for (const car of cars) {
+          await this.storeRecalls(car, notMatchedAt(now), now);
+        }
+        continue;
+      }
       if (result.outcome === "not_asked") {
         break;
       }
@@ -839,6 +848,14 @@ export class OwnerAlerts {
       .values({ carId: car.carId, customerId: car.customerId, ...set })
       .onConflictDoUpdate({ target: vehicleWatch.carId, set });
   }
+}
+
+/** A not-matched answer made by code, for a vehicle whose query no provider would take. */
+function notMatchedAt(checkedAt: Date): Extract<RecallCampaignsResult, { outcome: "not_matched" }> {
+  return {
+    outcome: "not_matched",
+    facts: { matched: false, campaigns: 0, parkWarning: false, newestReportedOn: null, checkedAt },
+  };
 }
 
 /** What a newly found campaign is: news to tell, or the baseline. */
