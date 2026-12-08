@@ -328,6 +328,12 @@ export const voiceCalls = pgTable(
     endedAt: ts("ended_at"),
     /** Which report last moved it: "call_ended" then "call_analyzed". */
     reportSeq: bigint("report_seq", { mode: "number" }).notNull().default(0),
+    /**
+     * When the outcome was handed to whoever asked for the call (the shop-call port's results, or
+     * the buyer's news). Null for an ended call until then: housekeeping hands on what a crash or a
+     * failure left, so an outcome is never lost in silence.
+     */
+    outcomeDeliveredAt: ts("outcome_delivered_at"),
   },
   (t) => [
     uniqueIndex("voice_calls_key").on(t.callKey),

@@ -547,6 +547,13 @@
       "when": 1796712200810,
       "tag": "0077_reaching_by_phone_rights",
       "breakpoints": true
+    },
+    {
+      "idx": 78,
+      "version": "7",
+      "when": 1796714743622,
+      "tag": "0078_voice_call_delivery",
+      "breakpoints": true
     }
   ]
 }

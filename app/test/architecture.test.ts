@@ -160,6 +160,7 @@ describe("boundaries in the code", () => {
       "src/searches/check.ts", // the scheduled check of searches, which finds what is due across customers and writes what only the owner role may
       "src/searches/web.ts", // the search page: a search the customer's own form makes is active at once, which the run role may write only after a texted read-back
       "src/timers/sweep.ts", // finding timers that are due, across customers
+      "src/voice/engine.ts", // every call placed, for every customer: the do-not-call list, the caps across customers and the line types are shared, and the run role may write no call
     ]);
   });
 

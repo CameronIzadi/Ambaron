@@ -110,6 +110,8 @@ export class SimulatedCalls implements CallPlacer {
   private readonly byKey = new Map<string, string>();
   private queue: SimulatedDelivery[] = [];
   private count = 0;
+  /** Each stand-in's ids are its own, as a provider's are unique: several share one database in tests. */
+  private readonly prefix = Math.random().toString(36).slice(2, 8);
 
   constructor(options: SimulatedCallsOptions = {}) {
     this.scripts = { ...options.scripts };
@@ -140,7 +142,7 @@ export class SimulatedCalls implements CallPlacer {
       });
     }
     this.count += 1;
-    const id = `call_sim_${this.count.toString().padStart(6, "0")}`;
+    const id = `call_sim_${this.prefix}_${this.count.toString().padStart(6, "0")}`;
     this.byKey.set(call.callKey, id);
     this.placed.push(call);
     this.queue.push(...deliveries(id, call.callKey, plan, this.now()));
