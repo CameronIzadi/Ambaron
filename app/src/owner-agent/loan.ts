@@ -241,9 +241,10 @@ export interface RefinanceFigures {
   longer: boolean;
   /**
    * Months until the lower payment has paid back the fees: null with no fees; "never" when the
-   * payment does not go down.
+   * payment does not go down; "after_current_loan" when the current loan would be paid off first,
+   * so the saving a month never reaches the fees.
    */
-  breakEvenMonths: number | "never" | null;
+  breakEvenMonths: number | "never" | "after_current_loan" | null;
 }
 
 /**
@@ -264,6 +265,7 @@ export function refinanceFigures(input: {
   const nextTotalCents = next.totalCents + input.feesCents;
   const monthlyChangeCents = next.paymentCents - now.paymentCents;
   const saving = -monthlyChangeCents;
+  const breakEven = saving > 0 ? Math.ceil(input.feesCents / saving) : undefined;
   return {
     now,
     next,
@@ -273,6 +275,12 @@ export function refinanceFigures(input: {
     totalChangeCents: nextTotalCents - now.totalCents,
     longer: input.newMonths > input.months,
     breakEvenMonths:
-      input.feesCents <= 0 ? null : saving > 0 ? Math.ceil(input.feesCents / saving) : "never",
+      input.feesCents <= 0
+        ? null
+        : breakEven === undefined
+          ? "never"
+          : breakEven > input.months
+            ? "after_current_loan"
+            : breakEven,
   };
 }

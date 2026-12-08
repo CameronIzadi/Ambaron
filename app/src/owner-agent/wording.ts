@@ -137,6 +137,8 @@ export const OWNER_AGENT_WORDS = {
     `The lower payment pays back the ${dollars(feesCents)} in fees in about ${plural(months, "month", "months")}.`,
   loanNeverBack: (feesCents: number) =>
     `The monthly payment doesn't go down, so the ${dollars(feesCents)} in fees isn't paid back by it.`,
+  loanPaidOffFirst: (feesCents: number) =>
+    `Your current loan would be paid off before the lower payment makes up the ${dollars(feesCents)} in fees, so refinancing wouldn't pay for itself.`,
   loanCaveat:
     "This is arithmetic from the figures you gave, not an offer from a lender. A lender's own figures can differ with fees, the first payment date and rounding.",
 

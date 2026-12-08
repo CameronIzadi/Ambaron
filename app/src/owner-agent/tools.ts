@@ -560,9 +560,11 @@ export function ownerAgentTools(kit: ToolKit): ToolDef<any>[] {
           ...(figures.longer ? [W.loanLonger] : []),
           ...(figures.breakEvenMonths === "never"
             ? [W.loanNeverBack(fees)]
-            : figures.breakEvenMonths !== null
-              ? [W.loanBreakEven(fees, figures.breakEvenMonths)]
-              : []),
+            : figures.breakEvenMonths === "after_current_loan"
+              ? [W.loanPaidOffFirst(fees)]
+              : figures.breakEvenMonths !== null
+                ? [W.loanBreakEven(fees, figures.breakEvenMonths)]
+                : []),
           W.loanCaveat,
         ].join("\n");
       }

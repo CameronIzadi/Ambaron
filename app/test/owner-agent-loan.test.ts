@@ -107,6 +107,28 @@ describe("the loan arithmetic's figures", () => {
       feesCents: 10_000,
     });
     expect(higher.breakEvenMonths).toBe("never");
+    // $12,000 at 0% with 12 months left, against 0% over 24 with $7,000 in fees: the $500 a
+    // month less would take 14 months to make up the fees, after the current loan has ended.
+    const paidOff = refinanceFigures({
+      balanceCents: 1_200_000,
+      aprBp: 0,
+      months: 12,
+      newAprBp: 0,
+      newMonths: 24,
+      feesCents: 700_000,
+    });
+    expect(paidOff.monthlyChangeCents).toBe(-50_000);
+    expect(paidOff.breakEvenMonths).toBe("after_current_loan");
+    expect(
+      refinanceFigures({
+        balanceCents: 1_200_000,
+        aprBp: 0,
+        months: 12,
+        newAprBp: 0,
+        newMonths: 24,
+        feesCents: 600_000,
+      }).breakEvenMonths,
+    ).toBe(12);
     expect(
       refinanceFigures({
         balanceCents: 1_400_000,
