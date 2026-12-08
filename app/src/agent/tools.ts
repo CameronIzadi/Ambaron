@@ -37,6 +37,8 @@ import { estimateTools } from "../estimate/tools.js";
 import { compareTools } from "../listings/compare-tool.js";
 import type { ListingDesk } from "../listings/desk.js";
 import type { FlagSettings } from "../listings/flags.js";
+// Step 4: owner agent: the member's car work (docs/owner-agent.md, "The tools").
+import { type OwnerAgentContext, ownerAgentTools } from "../owner-agent/tools.js";
 // Step 4: owner alerts: the renewal dates by text (docs/owner-alerts.md, "The tool").
 import { ownerAlertTools } from "../owner-alerts/tools.js";
 // End of step 4: owner alerts.
@@ -135,6 +137,11 @@ export interface ToolContext {
    * nothing.
    */
   shops?: ShopService | undefined;
+  /**
+   * Step 4: owner agent (docs/owner-agent.md): what the member's car tools need beyond the rest of
+   * this context, the free check's address. Left out, check_estimate texts nothing.
+   */
+  ownerAgent?: OwnerAgentContext | undefined;
   /**
    * RECALL_LOOKUPS_AT_SAVE: the most recall lookups a save or change of a Plus buyer's search
    * makes for its first cards (docs/recalls.md). Left out, a save makes none.
@@ -1158,6 +1165,10 @@ const ALL_TOOLS: ToolDef<any>[] = [
   // Step 4: repair shops found for a saved vehicle, and the question that asks to approve calls
   // to them (docs/shops.md, "The tools").
   ...shopTools(KIT),
+  // Step 4: owner agent: the member's car work beside the shops: the free check's link, the shops'
+  // quotes so far and the owner's own estimate, recalls, loan arithmetic, renewal dates and the
+  // year's savings (docs/owner-agent.md, "The tools").
+  ...ownerAgentTools(KIT),
 ];
 
 /**

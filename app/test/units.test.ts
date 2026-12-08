@@ -1383,7 +1383,11 @@ describe("tools offered by kind of run", () => {
       // Step 4: shops.
       "ask_to_call_shops",
       "car_details",
+      // Step 4: owner agent.
+      "car_recalls",
       "change_search",
+      // Step 4: owner agent.
+      "check_estimate",
       "compare_cars",
       "create_task",
       "deal_fell_through",
@@ -1393,19 +1397,29 @@ describe("tools offered by kind of run", () => {
       // Step 4: shops.
       "find_shops",
       "list_cars",
+      // Step 4: owner agent.
+      "loan_math",
       "manage_plan",
+      // Step 4: owner agent.
+      "note_estimate",
       "out_the_door",
       "pause_search",
       "redeem_free_quarter",
       "remember_observation",
       "remove_car",
+      // Step 4: owner agent.
+      "renewal_dates",
       "reply_to_customer",
       "resume_search",
       "save_search",
+      // Step 4: owner agent.
+      "savings_tally",
       "send_dealer_plan",
       "set_renewal",
       "show_matches",
       "show_quotes",
+      // Step 4: owner agent.
+      "show_shop_quotes",
       "start_buying_pass",
       "turn_off_texts",
       "update_card",
@@ -1424,7 +1438,11 @@ describe("tools offered by kind of run", () => {
       // Step 4: shops.
       "ask_to_call_shops",
       "car_details",
+      // Step 4: owner agent.
+      "car_recalls",
       "change_search",
+      // Step 4: owner agent.
+      "check_estimate",
       "compare_cars",
       "create_task",
       "deal_fell_through",
@@ -1434,20 +1452,30 @@ describe("tools offered by kind of run", () => {
       // Step 4: shops.
       "find_shops",
       "list_cars",
+      // Step 4: owner agent.
+      "loan_math",
       "manage_plan",
+      // Step 4: owner agent.
+      "note_estimate",
       "out_the_door",
       "pause_search",
       "propose_payment",
       "redeem_free_quarter",
       "remember_observation",
       "remove_car",
+      // Step 4: owner agent.
+      "renewal_dates",
       "reply_to_customer",
       "resume_search",
       "save_search",
+      // Step 4: owner agent.
+      "savings_tally",
       "send_dealer_plan",
       "set_renewal",
       "show_matches",
       "show_quotes",
+      // Step 4: owner agent.
+      "show_shop_quotes",
       "start_buying_pass",
       "turn_off_texts",
       "update_card",

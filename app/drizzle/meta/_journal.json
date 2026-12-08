@@ -575,6 +575,20 @@
       "when": 1796900000093,
       "tag": "0093_repair_job_rights",
       "breakpoints": true
+    },
+    {
+      "idx": 94,
+      "version": "7",
+      "when": 1796940000000,
+      "tag": "0094_owner_agent",
+      "breakpoints": true
+    },
+    {
+      "idx": 95,
+      "version": "7",
+      "when": 1796940000001,
+      "tag": "0095_owner_agent_rights",
+      "breakpoints": true
     }
   ]
 }

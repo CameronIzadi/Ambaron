@@ -11,6 +11,8 @@ import postgres from "postgres";
 import { prepareRunRole } from "./run-role.js";
 import * as check from "./schema/check.js";
 import * as features from "./schema/features.js";
+// Step 4: owner agent.
+import * as household from "./schema/household.js";
 import * as live from "./schema/live.js";
 // Step 4: owner alerts.
 import * as ownership from "./schema/ownership.js";
@@ -37,6 +39,8 @@ const schema = {
   ...shops,
   // Step 4: the repair job.
   ...repair,
+  // Step 4: owner agent.
+  ...household,
 };
 
 /** The modules the schema is made of, by their file under src/db/. For the test that checks them. */
@@ -54,6 +58,8 @@ export const SCHEMA_MODULES: Readonly<Record<string, Readonly<Record<string, unk
   "schema/shops.ts": shops,
   // Step 4: the repair job.
   "schema/repair.ts": repair,
+  // Step 4: owner agent (docs/owner-agent.md).
+  "schema/household.ts": household,
 };
 
 /** The names more than one of these modules exports, in order. */

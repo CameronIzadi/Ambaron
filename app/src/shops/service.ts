@@ -23,7 +23,7 @@ import { checkShops, type LeftOut } from "./checks.js";
 import { zipPlace } from "./distance.js";
 import { defaultHours } from "./hours.js";
 import type { ShopSiteReader } from "./site-check.js";
-import { type CallFacts, type CallRow, ShopStore } from "./store.js";
+import { type AfterOutcome, type CallFacts, type CallRow, ShopStore } from "./store.js";
 import type { ShopSearcher, ShopSearchFailure, ShopVehicle } from "./types.js";
 import { SHOP_SEARCH_FAILURES } from "./types.js";
 
@@ -53,6 +53,10 @@ export interface ShopServiceDeps {
   coveredCar?: ((tx: Tx, customerId: string, carId: string) => Promise<boolean>) | undefined;
   /** Another part's hook for its own calls, by the origin it gave them. */
   hooks?: Record<string, ShopCallHook> | undefined;
+  // Step 4: owner agent. Asked in the transaction that records a call's outcome, the first time
+  // only, so the owner's savings are counted with a booking or not at all (docs/owner-agent.md,
+  // "The yearly tally"). Left out, nothing more is written.
+  afterOutcome?: AfterOutcome | undefined;
 }
 
 /** A shop a search showed, for the model and for another part. */
@@ -79,7 +83,13 @@ export class ShopService {
   readonly store: ShopStore;
 
   constructor(private readonly deps: ShopServiceDeps) {
-    this.store = new ShopStore({ db: deps.db, outbox: deps.outbox, clock: deps.clock });
+    this.store = new ShopStore({
+      db: deps.db,
+      outbox: deps.outbox,
+      clock: deps.clock,
+      // Step 4: owner agent.
+      afterOutcome: deps.afterOutcome,
+    });
     if (!defaultHours(deps.settings.SHOPS_DEFAULT_HOURS)) {
       throw new Error("SHOPS_DEFAULT_HOURS could not be read as a week of hours");
     }
@@ -249,6 +259,8 @@ export class ShopService {
     askKey: string;
     shopIds: readonly string[];
     purpose: ShopCallPurpose;
+    // Step 4: owner agent. The time the owner named, for purpose book only.
+    bookWhen?: string | null | undefined;
   }) {
     return this.store.recordAsk({ ...input, caps: this.callCaps });
   }

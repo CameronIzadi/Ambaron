@@ -58,6 +58,8 @@ import { type LinqHealthReading, LinqMessaging } from "./channels/linq.js";
 import type { Adapters, PictureSource } from "./channels/types.js";
 import { codeExaminer } from "./check/examine.js";
 import { LinkReader } from "./check/intake.js";
+// Step 4: owner agent.
+import { CHECK_PATH } from "./check/pages.js";
 import type { DocumentReader } from "./check/reader.js";
 import { OpenAIDocumentReader } from "./check/reader-openai.js";
 import { CheckService } from "./check/service.js";
@@ -125,6 +127,10 @@ import type { OwnerMail } from "./owner/mail.js";
 import { sendOwnerFaults } from "./owner/send.js";
 import { SesOwnerMail } from "./owner/ses-mail.js";
 import { tellOwnerNow } from "./owner/tell.js";
+// Step 4: owner agent: the vehicles a plan covers, and the savings a booking counts.
+import { isCarCovered } from "./owner-agent/coverage.js";
+import { recordSavingOnBooking } from "./owner-agent/savings.js";
+import { accountCoverage } from "./owner-agent/web.js";
 // Step 4: owner alerts: recalls, renewals and prices of the vehicles owners saved.
 import { readVehicleStopToken } from "./owner-alerts/mail.js";
 import { OwnerAlerts, stopVehicleMail } from "./owner-alerts/owner.js";
@@ -1205,6 +1211,11 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     cars,
     // Step 4: shops. find_shops and ask_to_call_shops reach the shop list only through this.
     shops,
+    // Step 4: owner agent. The free check's page, which check_estimate texts while it is on.
+    ownerAgent: {
+      checkAddress:
+        config.CHECK === "off" ? undefined : new URL(CHECK_PATH, config.PUBLIC_BASE_URL).toString(),
+    },
     planSettings: config,
     // A dealer's written quotes, stored with code's own check. Only record_quote reaches it, and
     // only a dealer's run is offered that, which nothing starts yet.
@@ -1803,6 +1814,9 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
         // Step 4: owner alerts: each vehicle's recalls, renewal dates and typical price.
         alerts: accountVehicleAlerts(db, clock),
         // End of step 4: owner alerts.
+        // Step 4: owner agent: the vehicles the plan covers, chosen here, and the year's savings.
+        coverage: accountCoverage(db, clock, config),
+        // End of step 4: owner agent.
       },
       // "One step left" is offered only to a buyer who may text (docs/account.md, "Who may text").
       mayTextFor,
@@ -2122,7 +2136,15 @@ function shopServiceFrom(
     searcher,
     siteReader,
     caller,
-    coveredCar: overrides.coveredCar,
+    // Step 4: owner agent. The vehicles the plan covers (docs/owner-agent.md); a test's answer in
+    // its place, and a test that answers who is a member by itself covers every saved vehicle, as
+    // mayUse above takes its answer. And a booking's saving, counted with its outcome.
+    coveredCar:
+      overrides.coveredCar ??
+      (overrides.mayTextFor
+        ? async () => true
+        : (tx, customerId, carId) => isCarCovered(tx, customerId, carId, config)),
+    afterOutcome: recordSavingOnBooking,
   });
 }
 

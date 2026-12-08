@@ -23,6 +23,7 @@ describe("the files the tables are declared in", () => {
     expect(parts).toEqual([
       "check.ts",
       "features.ts",
+      "household.ts",
       "live.ts",
       "ownership.ts",
       "pass.ts",

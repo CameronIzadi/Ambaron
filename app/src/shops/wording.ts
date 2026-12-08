@@ -51,9 +51,11 @@ export const SHOP_WORDS = {
     purpose: ShopCallPurpose;
     vehicle: string;
     job: string;
+    // Step 4: owner agent. The owner's own time for a booking, as they wrote it.
+    when?: string | null | undefined;
   }) =>
     [
-      `Reply YES and I'll call ${input.shops.length === 1 ? "this shop" : `these ${input.shops.length} shops`} to ${PURPOSE_WORDS[input.purpose]} for your ${input.vehicle} (${input.job}):`,
+      `Reply YES and I'll call ${input.shops.length === 1 ? "this shop" : `these ${input.shops.length} shops`} to ${PURPOSE_WORDS[input.purpose]}${input.when ? ` (${input.when})` : ""} for your ${input.vehicle} (${input.job}):`,
       ...input.shops.map((shop, index) => `${index + 1}. ${shopLine(shop)}`),
       "I'll say I'm Ambaron, an AI assistant calling for a customer, and share only your vehicle and the job. I won't give your name or number. Calls are made during each shop's open hours. Reply NO to cancel.",
     ].join("\n"),
@@ -156,4 +158,16 @@ export function quotableSummary(summary: string): string {
     .replace(/\s+/g, " ")
     .trim();
   return text.length > 280 ? `${text.slice(0, 277).trimEnd()}...` : text;
+}
+
+// Step 4: owner agent. The job a booking call carries: the job, and the time the owner named in
+// their own words, since the shop-call port has no field for a time (docs/owner-agent.md,
+// "Booking a time"). Held to the job column's 120 characters by shortening the job, never the
+// time the owner approved; a time is at most 40 characters (src/owner-agent/booking.ts).
+export function jobWithTime(job: string, when: string | null | undefined): string {
+  if (!when) {
+    return job;
+  }
+  const suffix = `, for ${when}`;
+  return `${job.slice(0, Math.max(1, 120 - suffix.length)).trimEnd()}${suffix}`;
 }

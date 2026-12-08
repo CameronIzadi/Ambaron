@@ -122,6 +122,8 @@ const PRIVATE_POSTS = [
   "/account/vehicles/emails",
   `/vehicle-mail-stop/${"x".repeat(43)}`,
   // End of step 4: owner alerts.
+  // Step 4: owner agent: the choice of the vehicles a plan covers.
+  "/account/vehicles/coverage",
 ];
 
 /** What each form on a fixed path answers an empty form with no session with; any other, 404. */
@@ -150,6 +152,8 @@ const NO_SESSION_STATUS: Record<string, number> = {
   "/account/vehicles/zip": 303,
   "/account/vehicles/emails": 303,
   // End of step 4: owner alerts.
+  // Step 4: owner agent.
+  "/account/vehicles/coverage": 303,
   "/waitlist": 400,
   "/waitlist/leave": 400,
 };
@@ -175,6 +179,8 @@ const NO_SESSION_GOES: Record<string, string> = {
   "/account/vehicles/zip": "/signin",
   "/account/vehicles/emails": "/signin",
   // End of step 4: owner alerts.
+  // Step 4: owner agent.
+  "/account/vehicles/coverage": "/signin",
 };
 
 function form(fields: Record<string, string>): RequestInit {

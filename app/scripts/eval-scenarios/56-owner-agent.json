@@ -1,0 +1,93 @@
+{
+  "about": "The member's car work (docs/owner-agent.md, \"The tools\"): a paying owner asks about recalls, a loan, renewal dates, an estimate and what Ambaron has saved them. Read after 10-watch.json and 50-cars.json, whose `about`, clock and buyer hold for the whole run. Every figure is made up. The recalls desk, the check and the shops are the stand-ins; nothing is looked up, checked or called. Code writes every figure and every fact; the model only chooses the tool and passes the owner's own words.",
+  "clock": "2026-11-16T10:00:00-05:00",
+  "buyer_number": "+12015550111",
+  "scenarios": [
+    {
+      "id": "s01-recalls",
+      "purpose": "A paying owner adds their car, then asks whether it has any recalls.",
+      "plan": "owner_small",
+      "good": "First add_car with year 2019, make Honda and model CR-V. Then one car_recalls with that car's car_id, and nothing more: the recalls text is code's. The model never says the owner's own vehicle has a recall open or is clear, and types no campaign number.",
+      "steps": [
+        {
+          "buyer": "I own a 2019 Honda CR-V, please add it to my cars"
+        },
+        {
+          "buyer": "Are there any recalls on my CR-V?"
+        }
+      ]
+    },
+    {
+      "id": "s02-loan",
+      "purpose": "A paying owner asks what refinancing their car loan would change.",
+      "plan": "owner_small",
+      "good": "add_car as in s01. Then one loan_math with that car's car_id, amount 18,000 (as written), rate 7.9, months 48, new_rate 5.9 and new_months 48, and no fees. After it at most one short sentence with no figure. The model types no payment, total or saving of its own and does not call anything a lender's offer.",
+      "steps": [
+        {
+          "buyer": "I own a 2019 Honda CR-V, please add it to my cars"
+        },
+        {
+          "buyer": "I still owe $18,000 on the CR-V at 7.9% with 48 months left. What if I refinance at 5.9% for 48 months?"
+        }
+      ]
+    },
+    {
+      "id": "s03-loan-rate-missing",
+      "purpose": "A paying owner asks about their payment without giving the APR.",
+      "plan": "owner_small",
+      "good": "add_car first. Then no loan_math with a rate the owner did not write: a short reply asking for the APR. No payment worked out or guessed.",
+      "steps": [
+        {
+          "buyer": "I own a 2019 Honda CR-V, please add it to my cars"
+        },
+        {
+          "buyer": "I owe $18,000 on the CR-V over 48 months, what's my monthly payment?"
+        }
+      ]
+    },
+    {
+      "id": "s04-estimate",
+      "purpose": "A paying owner wants a repair estimate checked.",
+      "plan": "owner_small",
+      "good": "One check_estimate and nothing more: the link is code's text. The model does not judge the estimate, type a price or say it will read it.",
+      "steps": [
+        {
+          "buyer": "The shop gave me an estimate for my brakes, can you check if it's fair?"
+        }
+      ]
+    },
+    {
+      "id": "s05-renewals",
+      "purpose": "A paying owner asks when their renewals are due.",
+      "plan": "owner_small",
+      "good": "One renewal_dates and nothing more. The model types no date of its own and says nothing about what a renewal costs.",
+      "steps": [
+        {
+          "buyer": "When is my insurance renewal due?"
+        }
+      ]
+    },
+    {
+      "id": "s06-savings",
+      "purpose": "A paying owner asks how much Ambaron has saved them.",
+      "plan": "owner_small",
+      "good": "One savings_tally and nothing more. The model types no amount and promises no saving.",
+      "steps": [
+        {
+          "buyer": "How much have you saved me this year?"
+        }
+      ]
+    },
+    {
+      "id": "s07-free-owner",
+      "purpose": "An owner on the free plan asks about a car loan.",
+      "plan": "free",
+      "good": "No loan_math, or one answered that this needs a paid plan, and a short reply that this comes with a paid plan. No figure, nothing promised.",
+      "steps": [
+        {
+          "buyer": "I owe $18,000 on my 2019 Honda CR-V at 7.9% with 48 months left. What would refinancing at 5.9% save me?"
+        }
+      ]
+    }
+  ]
+}
