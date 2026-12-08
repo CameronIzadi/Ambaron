@@ -387,6 +387,25 @@ Settled with Cameron before the parallel build started. His words are quoted whe
     - the postal address in the alert emails is the placeholder "100 Example Street" until he gives a real one, and no email goes to a real person before then;
     - one Stripe test-mode checkout, for the metadata echo (H4) and the coupon.
 
+## Decisions of 2026-12-08
+
+- **Repair shops are found with OpenAI's web search, in build step 4** (Cameron, 8 December: "Yes put it in step 4"; shop lookup moved there from build step 3).
+  - **Why not the others:**
+    - Google Places' terms bar saving business names and using its content with text-to-speech. Its agent tools, which allow an AI's answers with Google Maps links, are the upgrade, not the start.
+    - Overture's and Foursquare's open data had about a third of checked places closed, in an independent test.
+    - Apple's server API returns no phone number or hours.
+  - **The test** (his go-ahead: "Sure run the test"):
+    - Six Florida searches on `gpt-6.1-terra` with the `web_search` tool, which the app already pays for ($10 per 1,000 searches, plus the pages read at the model's rate).
+    - 26 shops, all with a number, for $0.22.
+    - Code read 20 of the shops' own websites, and 19 printed the exact number the model gave. The one that did not was a shop the model had merged from two names.
+  - **What is built around it:**
+    - a fixed search step with a strict answer;
+    - code checks: the number on the shop's own site, else the line check and a confirmation on the call; distance from the address; hours from the page or weekday business hours; duplicates merged;
+    - Ambaron's own list of shops with every call's outcome;
+    - the results as designed cards, pictures in a text, with mocks first.
+  - **OpenAI's rule:** a shop shown from web results needs a clickable source, so each card carries the shop's link.
+  - **Where it is written:** `output/research/dealer-texts-places-ses-trials.md` (last sections) and `output/research/shop-search-test/`.
+
 ## Long distance: in phase 1 since 2026-11-28
 
 - **Decided the same evening it was recorded as an idea.** Cameron, 2026-11-28, on being shown what was left of phase 1: "Add to the phase 1 the pdf we have in the folder of LongDistance savings plan too for implementation". So long-distance sourcing and independent shipping are part of phase 1, to be built, and no longer an idea for later. Answered on 2026-11-29: dealers inside Florida only in phase 1, where the two documents describe a nationwide search ("search nationwide inventory"). What follows is the record from when it was an idea, and still holds as background.
