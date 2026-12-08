@@ -109,6 +109,16 @@ describe("a booking call's words", () => {
     expect(stopped.mayShare.join(" ")).not.toContain("..");
   });
 
+  it("names the car as the vehicles list does, a decoder's capitals included", () => {
+    const words = shopCallWords({
+      purpose: "book",
+      car: { ...car, make: "HONDA" },
+      mileage: null,
+      job: "an oil change",
+    });
+    expect(words.purpose).toBe("I'm calling to schedule service for a 2019 Honda Civic EX.");
+  });
+
   it("keeps the job alone without a time, and shortens the job, never the time, to 120 characters", () => {
     expect(jobWithTime("brake pads", null)).toBe("brake pads");
     const long = jobWithTime("x".repeat(200), "next Friday after 3");

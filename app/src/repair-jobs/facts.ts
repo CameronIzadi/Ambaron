@@ -5,6 +5,7 @@
 
 import { keptLabel } from "../check/normalize.js";
 import type { StoredCheck } from "../check/store.js";
+import { makeLabel } from "../vehicles/cars.js";
 import { holdsContactDetails, SHOP_JOB_MAX_CHARS } from "../voice/shop-caller.js";
 
 /** The most lines a job keeps, in the order the estimate printed them. */
@@ -93,7 +94,7 @@ export function vehicleWords(facts: {
 }): string {
   const parts = [
     facts.vehicleYear === null ? null : String(facts.vehicleYear),
-    facts.vehicleMake,
+    facts.vehicleMake === null ? null : makeLabel(facts.vehicleMake),
     facts.vehicleModel,
   ].filter((part): part is string => part !== null && part !== "");
   return parts.length > 0 ? parts.join(" ") : "Your vehicle";

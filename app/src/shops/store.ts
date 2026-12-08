@@ -38,6 +38,7 @@ import {
 } from "../db/schema/shops.js";
 import { actions, events } from "../db/schema.js";
 import { type Claim, renewClaimForBuyer, systemRun } from "../db/scope.js";
+import { carName } from "../vehicles/cars.js";
 import type {
   ShopCallOutcome,
   ShopCallPurpose,
@@ -82,11 +83,12 @@ export interface CallCaps {
 
 const DAY_MS = 24 * 60 * 60_000;
 
-/** A vehicle as the owner reads it: "2019 Honda CR-V EX". */
+/**
+ * A vehicle as the owner reads it: "2019 Honda CR-V EX", by the vehicles list's own name (carName),
+ * so a make the VIN decoder stored in capitals reads as on the Vehicles view.
+ */
 export function vehicleName(vehicle: ShopVehicle): string {
-  return [vehicle.modelYear, vehicle.make, vehicle.model, vehicle.trim]
-    .filter((part) => part !== null && part !== "")
-    .join(" ");
+  return carName({ ...vehicle, trim: vehicle.trim === "" ? null : vehicle.trim });
 }
 
 /** The keys of the texts this part records, each from what it answers. */

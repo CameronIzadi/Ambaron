@@ -7,6 +7,7 @@
 
 import { describe, expect, it } from "vitest";
 import { loadConfig, SettingsError } from "../src/config.js";
+import { vehicleWords } from "../src/repair-jobs/facts.js";
 import { type CheckContext, checkShops } from "../src/shops/checks.js";
 import { mergeShops, sameShop, squeezeName } from "../src/shops/dedupe.js";
 import { zipMiles, zipPlace } from "../src/shops/distance.js";
@@ -35,7 +36,9 @@ import {
   OwnShopSiteReader,
   pageFacts,
 } from "../src/shops/site-check.js";
+import { vehicleName } from "../src/shops/store.js";
 import type { FoundShop, ShopSearchInput } from "../src/shops/types.js";
+import { SHOP_WORDS } from "../src/shops/wording.js";
 import {
   guardHeldWebs,
   type HeldAnswer,
@@ -611,5 +614,32 @@ describe("the shops' settings", () => {
       loadConfig(env({ SHOPS_CALLS_PER_DAY: "30", SHOPS_CALLS_PER_MONTH: "20" })),
     ).toThrow(/SHOPS_CALLS_PER_DAY/);
     expect(loadConfig(env({ SHOPS: "stand-in", SHOPS_CALLER: "stand-in" })).SHOPS).toBe("stand-in");
+  });
+});
+
+describe("a vehicle in the shop texts", () => {
+  it("is named as the vehicles list names it, a decoder's capitals included", () => {
+    const decoded = { modelYear: 2019, make: "HONDA", model: "CR-V", trim: null };
+    expect(vehicleName(decoded)).toBe("2019 Honda CR-V");
+    expect(vehicleName({ ...decoded, make: "BMW", model: "X3", trim: "" })).toBe("2019 BMW X3");
+    expect(vehicleWords({ vehicleYear: 2019, vehicleMake: "HONDA", vehicleModel: "CR-V" })).toBe(
+      "2019 Honda CR-V",
+    );
+    expect(SHOP_WORDS.resultsIntro(3, vehicleName(decoded), "brake pads", "33130")).toBe(
+      "I found 3 repair shops near 33130 for your 2019 Honda CR-V (brake pads).",
+    );
+    expect(
+      SHOP_WORDS.callQuestion({
+        shops: [
+          { name: "Example Auto Care", phone: "+13055550141" },
+          { name: "Bay Brake & Tire", phone: "+13055550142" },
+        ],
+        purpose: "quote",
+        vehicle: vehicleName(decoded),
+        job: "new brake pads",
+      }).split("\n")[0],
+    ).toBe(
+      "Reply YES and I'll call these 2 shops to ask for a price for your 2019 Honda CR-V (new brake pads):",
+    );
   });
 });

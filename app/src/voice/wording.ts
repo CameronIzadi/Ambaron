@@ -11,6 +11,7 @@
 // personal details left out). A call for a Buying Pass names no buyer at all. Every sentence is in
 // one voice: the assistant is "I".
 
+import { makeLabel } from "../vehicles/cars.js";
 import type { CallBrief } from "./provider.js";
 
 /** The car a call is about, as stored: never anything a model wrote. */
@@ -23,7 +24,7 @@ export interface CallCar {
 
 /** "a 2019 Honda Civic EX": a model year is said "twenty nineteen", so it always takes "a". */
 export function carWords(car: CallCar): string {
-  return `a ${[car.year, car.make, car.model, car.trim].filter(Boolean).join(" ")}`;
+  return `a ${[car.year, makeLabel(car.make), car.model, car.trim].filter(Boolean).join(" ")}`;
 }
 
 /**
