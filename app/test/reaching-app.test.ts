@@ -91,7 +91,7 @@ describe("a first text to a dealer, through the app", () => {
     expect(provider?.sent).toHaveLength(1);
     const sent = provider?.sent[0]?.text;
     expect(sent?.to).toBe(dealerPhone);
-    expect(sent?.text).toContain("an AI assistant writing for a car buyer");
+    expect(sent?.text).toContain("an AI assistant for a car buyer");
     expect(sent?.text).toContain(buyer.ourAddress);
 
     // The dealer answers from its number to ours: stored, answered once in fixed words.
@@ -117,7 +117,7 @@ describe("a first text to a dealer, through the app", () => {
     );
     expect(inbound).toHaveLength(1);
     expect(provider?.sent).toHaveLength(2);
-    expect(provider?.sent[1]?.text.text).toContain("itemized out-the-door price in writing");
+    expect(provider?.sent[1]?.text.text).toContain("so please email your itemized out-the-door price to");
   });
 });
 

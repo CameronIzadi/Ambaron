@@ -250,6 +250,10 @@ describe("a call to a dealer that no longer stands", () => {
       status: "refused",
       refusal: "no_longer_stands",
     });
+    // The dealership wrote since the call was recorded: the buyer is told it replied.
+    expect(h.messaging.bodies(buyer.phone).at(-1)).toBe(
+      CALL_ANSWERS.dealerReplied("Coral Springs Honda"),
+    );
   });
 
   it("is not placed when the pass stops allowing outreach between the YES and the claim, and the buyer is told something changed", async () => {

@@ -10,15 +10,15 @@
 // the gate places it; the buyer's answer is then written from what became of it, under one key for
 // the event, so a retry never sends or places twice.
 
-import { and, eq } from "drizzle-orm";
+import { and, eq, gt } from "drizzle-orm";
 import type { ActionRow, Outbox } from "../actions/outbox.js";
 import { allowBuyerApprovedText, allowMessageToCustomer } from "../agent/policy.js";
 import type { Clock } from "../core/clock.js";
 import { idempotencyKey } from "../core/ids.js";
 import type { Db, Tx } from "../db/client.js";
 import { lockCustomer } from "../db/queries.js";
-import { dealerThreads } from "../db/schema/pass.js";
-import { dealerPhones, reachAsks } from "../db/schema/reaching.js";
+import { dealerEmails, dealerThreads } from "../db/schema/pass.js";
+import { dealerPhones, dealerTexts, reachAsks, voiceCalls } from "../db/schema/reaching.js";
 import { actions } from "../db/schema.js";
 import { type Claim, renewClaimForBuyer, systemRun } from "../db/scope.js";
 import { passLocked } from "../dealers/acceptances.js";
@@ -28,8 +28,51 @@ import { directlyAfter, textTime } from "../dealers/reply-asks.js";
 import { lockTextStop } from "./lines.js";
 import { lendLine, phoneSuppressed } from "./numbers.js";
 import { DealerTextPayload } from "./payloads.js";
-import { DEALER_TEXT_HELD, type DealerTextDesk, dealerRowsIn, threadEmailSent } from "./texts.js";
+import {
+  DEALER_TEXT_HELD,
+  type DealerTextDesk,
+  dealerRowsIn,
+  heldBy,
+  threadEmailSent,
+} from "./texts.js";
 import { CALL_ANSWERS, TEXT_ANSWERS } from "./wording.js";
+
+/**
+ * The holds after which the dealer's email thread cannot carry on either: the thread is not the
+ * buyer's, is closed, or the dealership said no; the pass allows no outreach or is locked by an
+ * accepted quote; or the thread's first email never went. After any of these the buyer is not
+ * told "I'm still working with them by email".
+ */
+const EMAIL_ENDED_TOO: ReadonlySet<string> = new Set([
+  DEALER_TEXT_HELD.thread,
+  DEALER_TEXT_HELD.closed,
+  DEALER_TEXT_HELD.suppressed,
+  DEALER_TEXT_HELD.outreach,
+  DEALER_TEXT_HELD.accepted,
+  DEALER_TEXT_HELD.noEmail,
+]);
+
+/**
+ * The buyer's answer about a text that did not go, from why it was held (a DEALER_TEXT_HELD
+ * value, or a provider's words or nothing when it was not held) and whether the thread is open
+ * now. The closing "still working with them by email" is said only while the thread can carry on.
+ */
+export function textAnswerAfterHold(
+  dealer: string,
+  input: { threadOpen: boolean; held: string | null | undefined },
+): string {
+  const held = input.held ?? undefined;
+  if (held === DEALER_TEXT_HELD.dealerWrote) {
+    return TEXT_ANSWERS.dealerReplied(dealer);
+  }
+  if (held === DEALER_TEXT_HELD.dailyCap) {
+    return TEXT_ANSWERS.limit(dealer);
+  }
+  const stillByEmail = input.threadOpen && (held === undefined || !EMAIL_ENDED_TOO.has(held));
+  return held === DEALER_TEXT_HELD.stopped
+    ? TEXT_ANSWERS.optedOut(dealer, stillByEmail)
+    : TEXT_ANSWERS.failed(dealer, stillByEmail);
+}
 
 /** REACH_APPROVAL_HOURS's default, for a caller that passes no setting. */
 export const REACH_APPROVAL_HOURS_DEFAULT = 24;
@@ -42,13 +85,16 @@ export interface ReachCallDoor {
   approve(
     tx: Tx,
     input: { customerId: string; callId: string },
-  ): Promise<{ approved: true } | { approved: false }>;
+  ): Promise<{ approved: true } | { approved: false; refusal?: string | undefined }>;
   /** In a NO's or an expiry's owner transaction: withdraws a call still waiting. */
   withdraw(tx: Tx, input: { customerId: string; callId: string; reason: string }): Promise<void>;
   /** After the YES's commit: places an approved call, once. */
   place(callId: string): Promise<unknown>;
   /** Where the call stands now and whom it is to, for the buyer's answer. */
-  stateOf(tx: Tx, callId: string): Promise<{ status: string; name: string } | undefined>;
+  stateOf(
+    tx: Tx,
+    callId: string,
+  ): Promise<{ status: string; name: string; refusal?: string | null } | undefined>;
 }
 
 /** What the gate does with the buyer's YES or NO. */
@@ -255,17 +301,24 @@ export class ReachAsks {
         (await dealerRowsIn(tx, ask.customerId, thread.id)) > ask.inboundBasis;
       if (wrote) {
         await this.settle(tx, ask, "void", "the dealer wrote in the thread after the question");
-        return { kind: "answered", send: [await record(TEXT_ANSWERS.dealerWrote(name))] };
+        return { kind: "answered", send: [await record(TEXT_ANSWERS.dealerReplied(name))] };
       }
       if (ask.inboundBasis === null || !(await threadEmailSent(tx, ask.customerId, thread.id))) {
         await this.settle(tx, ask, "void", "no count kept, or the thread's first email not gone");
-        return { kind: "answered", send: [await record(TEXT_ANSWERS.failed(name))] };
+        const held = ask.inboundBasis === null ? undefined : DEALER_TEXT_HELD.noEmail;
+        return {
+          kind: "answered",
+          send: [
+            await record(textAnswerAfterHold(name, { threadOpen: thread.status === "open", held })),
+          ],
+        };
       }
     }
     // The number the buyer was shown must still be the dealer's own, still take texts and still not
     // have said no; then a line is lent for it, and the facts are read with that line. The number's
     // stop lock comes first, so a stop being recorded now is read here (src/reaching/lines.ts).
     let lent = false;
+    let stopped = false;
     if (thread?.dealerId && payload.success && payload.data.toPhone && thread.status === "open") {
       const toPhone = payload.data.toPhone;
       await lockTextStop(tx, toPhone);
@@ -280,7 +333,7 @@ export class ReachAsks {
           ),
         )
         .limit(1);
-      const stopped = await phoneSuppressed(tx, {
+      stopped = await phoneSuppressed(tx, {
         channel: "text",
         phone: toPhone,
         party: { kind: "dealer", ref: thread.dealerId },
@@ -297,17 +350,23 @@ export class ReachAsks {
     }
     const texts = this.deps.texts;
     const facts = texts ? await texts.factsOf(tx, ask.customerId, thread, text?.id) : undefined;
+    const locked = thread?.passId ? await passLocked(tx, ask.customerId, thread.passId) : false;
     const grant =
       facts && lent && text?.status === "awaiting_approval" && thread?.passId
-        ? allowBuyerApprovedText({
-            ...facts,
-            answeredYes: true,
-            notLocked: !(await passLocked(tx, ask.customerId, thread.passId)),
-          })
+        ? allowBuyerApprovedText({ ...facts, answeredYes: true, notLocked: !locked })
         : undefined;
     if (!grant || !text) {
       await this.settle(tx, ask, "void", "the dealer's side changed before the buyer's YES");
-      return { kind: "answered", send: [await record(TEXT_ANSWERS.failed(name))] };
+      // Why, as far as it bears on the answer: the thread or the pass first, then a stop.
+      const held =
+        (facts && heldBy({ ...facts, lineLive: true })) ??
+        (locked ? DEALER_TEXT_HELD.accepted : stopped ? DEALER_TEXT_HELD.stopped : undefined);
+      return {
+        kind: "answered",
+        send: [
+          await record(textAnswerAfterHold(name, { threadOpen: thread?.status === "open", held })),
+        ],
+      };
     }
     await tx
       .update(reachAsks)
@@ -338,11 +397,11 @@ export class ReachAsks {
     if (!approved.approved || !ask.callId) {
       await this.settle(tx, ask, "void", "the call could no longer be placed at the buyer's YES");
       // Something changed since the buyer was asked (the engine's no_longer_stands): said so.
-      const words =
-        "refusal" in approved && approved.refusal === "no_longer_stands"
-          ? CALL_ANSWERS.changed(name)
-          : CALL_ANSWERS.refused(name);
-      return { kind: "answered", send: [await record(words)] };
+      const refusal = "refusal" in approved ? approved.refusal : undefined;
+      return {
+        kind: "answered",
+        send: [await record(await this.callRefusedWords(tx, ask, name, refusal))],
+      };
     }
     await tx
       .update(reachAsks)
@@ -369,18 +428,28 @@ export class ReachAsks {
           return { kind: "answered", send: [await record(TEXT_ANSWERS.sent(name))] };
         case "unknown":
           return { kind: "answered", send: [await record(TEXT_ANSWERS.unknown(name))] };
-        default:
-          // Held at its claim because the dealership wrote after the question: said so.
+        default: {
+          // Held at its claim, refused by the provider or failed: said by why, with whether the
+          // thread is open now.
+          const [thread] = ask.threadId
+            ? await tx
+                .select({ status: dealerThreads.status })
+                .from(dealerThreads)
+                .where(eq(dealerThreads.id, ask.threadId))
+                .limit(1)
+            : [];
           return {
             kind: "answered",
             send: [
               await record(
-                text?.error === DEALER_TEXT_HELD.dealerWrote
-                  ? TEXT_ANSWERS.dealerWrote(name)
-                  : TEXT_ANSWERS.failed(name),
+                textAnswerAfterHold(name, {
+                  threadOpen: thread?.status === "open",
+                  held: text?.error,
+                }),
               ),
             ],
           };
+        }
       }
     }
     const state =
@@ -398,12 +467,80 @@ export class ReachAsks {
       case "unknown":
         return { kind: "answered", send: [await record(CALL_ANSWERS.unknown(name))] };
       default:
-        // Refused at its claim because something changed since the buyer was asked (the voice
-        // engine's no_longer_stands): said so, and that they can ask again.
-        return state && "refusal" in state && state.refusal === "no_longer_stands"
-          ? { kind: "answered", send: [await record(CALL_ANSWERS.changed(name))] }
-          : { kind: "answered", send: [await record(CALL_ANSWERS.refused(name))] };
+        // Refused at its claim, or failed: said by the engine's stored refusal.
+        return {
+          kind: "answered",
+          send: [await record(await this.callRefusedWords(tx, ask, name, state?.refusal))],
+        };
     }
+  }
+
+  /**
+   * The answer to a call refused at the YES or at its claim, by the engine's refusal. A pass's
+   * call that no longer stands is said to be held off because the dealership replied when it
+   * wrote in the thread after the call was recorded, by the same test dealerCallStands makes
+   * (src/reaching/first-call.ts), and because of an update otherwise.
+   */
+  private async callRefusedWords(
+    tx: Tx,
+    ask: AskRow,
+    name: string,
+    refusal: string | null | undefined,
+  ): Promise<string> {
+    if (refusal !== "no_longer_stands") {
+      return CALL_ANSWERS.refused(name, refusal);
+    }
+    return (await this.dealerRepliedSinceCall(tx, ask))
+      ? CALL_ANSWERS.dealerReplied(name)
+      : CALL_ANSWERS.changed(name);
+  }
+
+  /**
+   * Whether the dealership wrote in the call's thread (an email, a Desk quote or a text) after the
+   * call's row was recorded: the comparison dealerCallStands makes, read again here and not shared
+   * with it, so the call's own check is unchanged. reach_asks.inbound_basis is kept for a text's
+   * ask alone (reach_asks_inbound_basis_check), so a call's ask has no count to compare.
+   */
+  private async dealerRepliedSinceCall(tx: Tx, ask: AskRow): Promise<boolean> {
+    if (!ask.callId || !ask.threadId) {
+      return false;
+    }
+    const [call] = await tx
+      .select({ createdAt: voiceCalls.createdAt })
+      .from(voiceCalls)
+      .where(and(eq(voiceCalls.id, ask.callId), eq(voiceCalls.customerId, ask.customerId)))
+      .limit(1);
+    if (!call) {
+      return false;
+    }
+    const [emailed] = await tx
+      .select({ id: dealerEmails.id })
+      .from(dealerEmails)
+      .where(
+        and(
+          eq(dealerEmails.customerId, ask.customerId),
+          eq(dealerEmails.threadId, ask.threadId),
+          eq(dealerEmails.direction, "in"),
+          gt(dealerEmails.createdAt, call.createdAt),
+        ),
+      )
+      .limit(1);
+    if (emailed) {
+      return true;
+    }
+    const [texted] = await tx
+      .select({ id: dealerTexts.id })
+      .from(dealerTexts)
+      .where(
+        and(
+          eq(dealerTexts.customerId, ask.customerId),
+          eq(dealerTexts.threadId, ask.threadId),
+          eq(dealerTexts.direction, "in"),
+          gt(dealerTexts.createdAt, call.createdAt),
+        ),
+      )
+      .limit(1);
+    return texted !== undefined;
   }
 
   private async nameOf(tx: Tx, ask: AskRow): Promise<string> {

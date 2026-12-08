@@ -337,7 +337,7 @@ describe("the first text to a dealer", () => {
     const w = await world();
     const { question } = await propose(w);
     const body = bodyOf(question);
-    expect(body).toContain("Ambaron, an AI assistant writing for a car buyer");
+    expect(body).toContain("Ambaron, an AI assistant for a car buyer");
     expect(body).toContain("2023 Honda CR-V EX-L");
     expect(body).toContain("ZIP 33101");
     expect(body).toContain("Reply YES to send it, or NO.");
@@ -410,7 +410,9 @@ describe("the first text to a dealer", () => {
       // buyer's YES finds no line, and is told so in fixed words; nothing goes.
       await propose(second);
       const refused = await answer(second, true);
-      expect(refused.kind === "answered" && bodyOf(refused.send[0])).toContain("couldn't text");
+      expect(refused.kind === "answered" && bodyOf(refused.send[0])).toBe(
+        TEXT_ANSWERS.failed(await dealerName(second), true),
+      );
       expect(second.provider.sent).toHaveLength(0);
       // A second number is the fix: the owner adds one and the next YES goes from it.
       await ourNumber(own.db);
@@ -461,7 +463,8 @@ describe("the first text to a dealer", () => {
     expect(sent?.status).toBe("failed");
     expect(sent && "error" in sent ? sent.error : "").toBe(DEALER_TEXT_HELD.stopped);
     expect(w.provider.sent).toHaveLength(0);
-    expect(after).toBe(TEXT_ANSWERS.failed(await dealerName(w)));
+    // A stop to texts leaves the email thread open, so the buyer is told it goes on.
+    expect(after).toBe(TEXT_ANSWERS.optedOut(await dealerName(w), true));
   });
 
   it("is held at its claim, as retired, when its number was retired after the YES", async () => {
@@ -505,7 +508,7 @@ describe("the first text to a dealer", () => {
     });
     expect(sent && "error" in sent ? sent.error : "").toBe(DEALER_TEXT_HELD.noEmail);
     expect(w.provider.sent).toHaveLength(0);
-    expect(after).toBe(TEXT_ANSWERS.failed(await dealerName(w)));
+    expect(after).toBe(TEXT_ANSWERS.failed(await dealerName(w), false));
   });
 
   it("approves nothing at a YES when the thread has no sent email by then", async () => {
@@ -514,7 +517,7 @@ describe("the first text to a dealer", () => {
     await systemRun(w.h.ambaron.db, (tx) => unsendEmails(tx, w));
     const result = await answer(w, true);
     expect(result.kind === "answered" ? bodyOf(result.send[0]) : "").toBe(
-      TEXT_ANSWERS.failed(await dealerName(w)),
+      TEXT_ANSWERS.failed(await dealerName(w), false),
     );
     expect(await linesOf(w)).toHaveLength(0);
     expect(w.provider.sent).toHaveLength(0);
@@ -527,7 +530,7 @@ describe("the first text to a dealer", () => {
       await systemRun(w.h.ambaron.db, (tx) => dealerWrote(tx, w, how));
       const result = await answer(w, true);
       expect(result.kind === "answered" ? bodyOf(result.send[0]) : "").toBe(
-        `I haven't texted ${await dealerName(w)}, because they've written since I asked. Ask me again if you still want the text.`,
+        `I held off on texting ${await dealerName(w)} because they've replied since I asked. Let me know if you still want me to send it.`,
       );
       const [ask] = await systemRun(w.h.ambaron.db, (tx) =>
         tx.select().from(reachAsks).where(eq(reachAsks.threadId, w.threadId)),
@@ -568,7 +571,7 @@ describe("the first text to a dealer", () => {
     expect(sent && "error" in sent ? sent.error : "").toBe(DEALER_TEXT_HELD.dealerWrote);
     expect(w.provider.sent).toHaveLength(0);
     expect(after).toBe(
-      `I haven't texted ${await dealerName(w)}, because they've written since I asked. Ask me again if you still want the text.`,
+      `I held off on texting ${await dealerName(w)} because they've replied since I asked. Let me know if you still want me to send it.`,
     );
   });
 
@@ -625,7 +628,7 @@ describe("a dealer's text", () => {
       tx.select().from(dealerThreads).where(eq(dealerThreads.id, w.threadId)),
     );
     expect(w.provider.sent[1]?.text).toBe(
-      `Thanks for the reply. Please send the itemized out-the-door price in writing by email to ${thread?.ourAddress}.`,
+      `Thanks for the reply. I can't take quotes or questions by text, so please email your itemized out-the-door price to ${thread?.ourAddress}.`,
     );
     const stored = await systemRun(w.h.ambaron.db, (tx) =>
       tx
@@ -656,7 +659,7 @@ describe("a dealer's text", () => {
     const w = await world();
     await texted(w, "help");
     expect(w.provider.sent[1]?.text).toContain(
-      "Ambaron is an AI assistant that asks dealers for written quotes",
+      "Ambaron is an AI assistant that gets written quotes from dealers",
     );
   });
 });

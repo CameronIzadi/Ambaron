@@ -1,6 +1,6 @@
 // Every sentence a dealer or a buyer reads about a text to a dealer (docs/reaching.md). Plain US
 // English, in the register of src/dealers/*-wording.ts. A text to a dealer says who is writing
-// (Ambaron, an AI assistant writing for a car buyer), tells the dealer only what CLAUDE.md lets a
+// (Ambaron, an AI assistant for a car buyer), tells the dealer only what CLAUDE.md lets a
 // dealer be told before the buyer accepts a quote (the car, the buyer's ZIP and that they are
 // ready to buy), and never names the buyer, their phone, email, address, budget or other dealers.
 // The Desk link and the thread's email address are put in by code at send time, from the markers.
@@ -23,15 +23,16 @@ export interface TextCar {
  * With the Desk link on, it points there and to the thread's address; without it, to the address.
  */
 export function firstDealerText(input: { car: TextCar; zip: string; deskLink: boolean }): string {
-  const stock = input.car.stockNumber ? `stock ${input.car.stockNumber}, ` : "";
-  const where = input.deskLink
-    ? `You can type it here: ${TEXT_DESK_MARKER} or email it to ${TEXT_ADDRESS_MARKER}.`
-    : `You can email it to ${TEXT_ADDRESS_MARKER}.`;
+  // The stock number alone when the listing has one, which is shorter and what a salesperson
+  // looks a car up by; the VIN otherwise. Two SMS segments at most (test/reaching-texts.test.ts).
+  const which = input.car.stockNumber ? `stock ${input.car.stockNumber}` : `VIN ${input.car.vin}`;
+  const ask = input.deskLink
+    ? `Could you send your itemized out-the-door price for ZIP ${input.zip}? Enter it here: ${TEXT_DESK_MARKER} or email it to ${TEXT_ADDRESS_MARKER}.`
+    : `Could you email your itemized out-the-door price for ZIP ${input.zip} to ${TEXT_ADDRESS_MARKER}?`;
   return [
-    `Hi, this is Ambaron, an AI assistant writing for a car buyer.`,
-    `They are ready to buy the ${input.car.name} you have listed (${stock}VIN ${input.car.vin}) and are comparing written quotes from a few dealers.`,
-    `Could you send your itemized out-the-door price, for registration in ZIP ${input.zip}?`,
-    where,
+    `Hi, this is Ambaron, an AI assistant for a car buyer.`,
+    `They're ready to buy your ${input.car.name} (${which}) and are comparing written quotes.`,
+    ask,
     `Reply STOP to opt out.`,
   ].join(" ");
 }
@@ -43,12 +44,12 @@ export function firstDealerText(input: { car: TextCar; zip: string; deskLink: bo
  */
 export function dealerTextAnswer(input: { deskLink: boolean }): string {
   return input.deskLink
-    ? `Thanks for the reply. Please send the itemized out-the-door price in writing here: ${TEXT_DESK_MARKER} or by email to ${TEXT_ADDRESS_MARKER}.`
-    : `Thanks for the reply. Please send the itemized out-the-door price in writing by email to ${TEXT_ADDRESS_MARKER}.`;
+    ? `Thanks for the reply. I can't take quotes or questions by text, so please enter your itemized out-the-door price here: ${TEXT_DESK_MARKER} or email it to ${TEXT_ADDRESS_MARKER}.`
+    : `Thanks for the reply. I can't take quotes or questions by text, so please email your itemized out-the-door price to ${TEXT_ADDRESS_MARKER}.`;
 }
 
 /** Code's answer to a dealer's HELP. */
-export const DEALER_TEXT_HELP = `Ambaron is an AI assistant that asks dealers for written quotes for car buyers. Email ${TEXT_ADDRESS_MARKER}. Reply STOP to opt out.`;
+export const DEALER_TEXT_HELP = `Ambaron is an AI assistant that gets written quotes from dealers for car buyers. For help, email ${TEXT_ADDRESS_MARKER}. Reply STOP to opt out.`;
 
 /** The words a dealer's whole text asks for help with, trimmed and lower-cased. */
 export const TEXT_HELP_WORDS: readonly string[] = ["help", "info"];
@@ -60,7 +61,7 @@ export const TEXT_HELP_WORDS: readonly string[] = ["help", "info"];
  */
 export function textQuestion(input: { dealer: string; dealerPhone: string; text: string }): string {
   return [
-    `I can text ${input.dealer} at ${formatPhone(input.dealerPhone)} from an Ambaron number, not yours. This is the text, word for word:`,
+    `I can text ${input.dealer} at ${formatPhone(input.dealerPhone)} from an Ambaron number, so they won't see yours. Here's exactly what I'll send:`,
     `"${shownText(input.text)}"`,
     `Reply YES to send it, or NO.`,
   ].join("\n\n");
@@ -73,17 +74,31 @@ export function shownText(text: string): string {
     .replaceAll(TEXT_ADDRESS_MARKER, "[the email address for this request]");
 }
 
-/** What the buyer is told after their YES or NO to a text, by what became of it. */
+/** Said after a text or a call that did not go, only while the dealer's email thread is open. */
+export const STILL_BY_EMAIL = " I'm still working with them by email.";
+
+const still = (open: boolean) => (open ? STILL_BY_EMAIL : "");
+
+/**
+ * What the buyer is told after their YES or NO to a text, by what became of it. `stillByEmail` is
+ * true only while the dealer's email thread is still open (textAnswerAfterHold in asks.ts).
+ */
 export const TEXT_ANSWERS = {
-  sent: (dealer: string) => `Texted ${dealer}. I'll tell you when they answer.`,
-  failed: (dealer: string) =>
-    `I couldn't text ${dealer} just now. Email to them goes on as before.`,
+  sent: (dealer: string) => `I texted ${dealer}. I'll let you know when they reply.`,
+  failed: (dealer: string, stillByEmail: boolean) =>
+    `I couldn't get the text through to ${dealer}.${still(stillByEmail)}`,
+  /** The dealer's number said STOP to texts (DEALER_TEXT_HELD.stopped). */
+  optedOut: (dealer: string, stillByEmail: boolean) =>
+    `${dealer} has opted out of texts from me, so I didn't send it.${still(stillByEmail)}`,
+  /** The thread has had its texts for the day (DEALER_TEXT_HELD.dailyCap). */
+  limit: (dealer: string) =>
+    `I've reached today's limit on texts to ${dealer}, so I didn't send it. Ask me again tomorrow if you'd still like me to.`,
   unknown: (dealer: string) =>
-    `I couldn't confirm the text to ${dealer} went out, so I won't send it again.`,
+    `I couldn't confirm that my text to ${dealer} went through. To avoid texting them twice, I won't send it again.`,
   no: (dealer: string) => `OK, I won't text ${dealer}.`,
   /** The dealership wrote in the thread after the buyer was shown the text: the YES approves nothing. */
-  dealerWrote: (dealer: string) =>
-    `I haven't texted ${dealer}, because they've written since I asked. Ask me again if you still want the text.`,
+  dealerReplied: (dealer: string) =>
+    `I held off on texting ${dealer} because they've replied since I asked. Let me know if you still want me to send it.`,
 } as const;
 
 /** "+13055550123" as "(305) 555-0123". Code's own: a number that is not +1 and ten digits is shown as stored. */
@@ -92,16 +107,36 @@ export function formatPhone(phone: string): string {
   return match ? `(${match[1]}) ${match[2]}-${match[3]}` : phone;
 }
 
+/** Why code would not place a call, as the voice engine stores it (CallRefusal in src/voice/engine.ts). */
+export type CallRefusalWord = string | null | undefined;
+
 /** What the buyer is told after their YES or NO to a call, by what became of it. */
 export const CALL_ANSWERS = {
   placing: (name: string) => `Calling ${name} now. I'll text you what they say.`,
-  refused: (name: string) => `I can't call ${name} right now, so I haven't.`,
+  /** Refused at the YES or at the claim, by the engine's stored refusal. */
+  refused: (name: string, refusal: CallRefusalWord) => {
+    switch (refusal) {
+      case "do_not_call":
+        return `${name} has asked not to be called, so I didn't place the call.`;
+      case "mobile_number":
+        return `I couldn't confirm that the number for ${name} is a business line, so I didn't place the call.`;
+      case "cap_reached":
+        return `I've reached today's limit on calls, so I didn't call ${name}. Ask me again tomorrow if you'd still like me to.`;
+      case "outside_window":
+        return `I couldn't reach ${name} during business hours in time, so I didn't place the call. Ask me again if you'd still like me to.`;
+      default:
+        return `I'm not able to place calls right now, so I didn't call ${name}.`;
+    }
+  },
   unknown: (name: string) =>
-    `I couldn't confirm the call to ${name} was placed, so I won't place it again.`,
+    `I couldn't confirm that my call to ${name} went through. To avoid calling them twice, I won't try again.`,
   no: (name: string) => `OK, I won't call ${name}.`,
   later: (name: string) =>
-    `${name} is closed now. I'll call them when they open and text you what they say.`,
-  /** A pass's call that no longer stands at the YES or at its claim (no_longer_stands). */
+    `${name} is closed right now. I'll call when they open and text you what they say.`,
+  /** A pass's call that no longer stands because the dealership wrote in the thread since. */
+  dealerReplied: (name: string) =>
+    `I held off on calling ${name} because they've replied since I asked. Let me know if you still want me to call.`,
+  /** A pass's call that no longer stands at the YES or at its claim for any other reason (no_longer_stands). */
   changed: (name: string) =>
-    `I haven't called ${name}, because something changed since I asked. Ask me again if you still want the call.`,
+    `I held off on calling ${name} because there's been an update on that request since I asked. Let me know if you still want me to call.`,
 } as const;
