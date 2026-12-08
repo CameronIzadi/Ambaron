@@ -33,7 +33,7 @@ export const OFFER_WORDS = {
   checkoutFailed:
     "Payment couldn't be started just now. Nothing was charged. Try again in a minute.",
   shared:
-    "Shops are told your vehicle, the work on your estimate and your ZIP code. Never your name, phone number or email.",
+    "Shops are told your vehicle, its mileage if you gave it, and the work on your estimate. Never your name, phone number or email.",
 } as const;
 
 /** The job's page, at /repair-jobs/:id. */
