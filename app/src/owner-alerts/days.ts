@@ -45,6 +45,40 @@ export function stepFor(daysLeft: number, steps: readonly number[]): number | un
   return reached.length === 0 ? undefined : Math.min(...reached);
 }
 
+/** How far ahead a renewal date may be set: a registration or a policy runs a year or two. */
+export const RENEWAL_YEARS_AHEAD = 5;
+
+/** Why a renewal date cannot be kept. */
+export type DueDateProblem = "invalid" | "past" | "too_far";
+
+/**
+ * A renewal date as given, YYYY-MM-DD, checked: a real day of the calendar, not before today on
+ * the customer's clock and not more than RENEWAL_YEARS_AHEAD years after it.
+ */
+export function readDueDate(
+  value: unknown,
+  today: string,
+): { day: string } | { problem: DueDateProblem } {
+  if (typeof value !== "string") {
+    return { problem: "invalid" };
+  }
+  const day = value.trim();
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+  if (!match) {
+    return { problem: "invalid" };
+  }
+  const at = new Date(`${day}T00:00:00Z`);
+  if (Number.isNaN(at.getTime()) || at.toISOString().slice(0, 10) !== day) {
+    return { problem: "invalid" };
+  }
+  if (day < today) {
+    return { problem: "past" };
+  }
+  const [year, rest] = [Number(today.slice(0, 4)), today.slice(4)];
+  const farthest = `${year + RENEWAL_YEARS_AHEAD}${rest === "-02-29" ? "-02-28" : rest}`;
+  return day > farthest ? { problem: "too_far" } : { day };
+}
+
 /** Whether a reminder step is still to tell: none told yet, or only a farther one. */
 export function stepOwed(step: number, toldDays: number | null): boolean {
   return toldDays === null || toldDays > step;

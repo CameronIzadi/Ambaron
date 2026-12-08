@@ -31,7 +31,7 @@ const KINDS = ["customer", "third_party", "system", "alert"] as const;
 
 describe("what the model is sent that does not vary", () => {
   it("has the rules of a buyer's run and of an alert run, word for word", () => {
-    expect(hash(RULES)).toBe("ac9ac74dff8196721d45bc75d6daabf3db4d8bbe7cac1304e470001d876d1768");
+    expect(hash(RULES)).toBe("dc78b8b80b7bca5ec68686fe66b20a9a01e7479f19ded9f4355235e5ba4f0c6e");
     expect(hash(ALERT_RULES)).toBe(
       "3cb0ad9319da555602ae9f15258ff61557cfc2a629df4d862aadad1409b6ae99",
     );
@@ -66,7 +66,7 @@ describe("what the model is sent that does not vary", () => {
       [`${kind}+pay`, toolsFor(kind, { payOnBehalf: true })],
     ]);
     expect(hash(JSON.stringify(offered))).toBe(
-      "029099c90bd60ad1df7eab682c45c4f378000e693968962bcc83d7ce5e841ac3",
+      "b2a0e268f8d7cc486c5e56b2861f98eebddd253498a89abf39d3bd07912637be",
     );
   });
 
@@ -122,9 +122,9 @@ describe("the rules as buildContext puts them together", () => {
       systems[trust] = hash(built.system);
     }
     expect(systems).toEqual({
-      customer: "346c395a9683b08a191addf06c13512365d0c01bf4ec45e1e59894f3a8f50c10",
-      third_party: "0211856b0d0e4ecc46bb5d6ee3668d74b794ec981aaeb078570533ea2b755c29",
-      system: "a2cb4f3a1e5831cb52355df090f4a257fd1cb3d814d81a8e5bfa1ffe40279142",
+      customer: "e034edc0b2e4abd678bea0fd556ae00acc098842c5f7749a089c8251710b4f87",
+      third_party: "7ae5b3a1696b1a7271fe145680d69c36be7cf6d97b6e4b6d4ae4aabba0cff554",
+      system: "1f58251428341d4905375d2676f025e96b0768faeab4aa3f19e2d7016d027b08",
       alert: "7e2a650f2d3cffa120e215aaf84c85b9009bcdaabda46505a5ef45cb7bdf0ad1",
     });
   });
@@ -171,7 +171,12 @@ describe("the rule lines each part of phase 1 adds", () => {
     expect(PASS_RULE_LINES.alert).toEqual([]);
     expect(SHIPPING_RULE_LINES.buyer).toHaveLength(1);
     expect(SHIPPING_RULE_LINES.alert).toEqual([]);
-    expect(CAR_RULE_LINES.buyer).toHaveLength(1);
+    // Step 4: owner alerts adds the cars' second line, on set_renewal.
+    expect(CAR_RULE_LINES.buyer).toHaveLength(2);
+    expect(CAR_RULE_LINES.buyer[1]).toMatch(
+      /^- When the buyer gives the date one of their vehicles/,
+    );
+    // End of step 4: owner alerts.
     expect(CAR_RULE_LINES.alert).toEqual([]);
     // Shipping's line comes after the pass's and the dealers', and the cars' line last.
     expect(RULES).toBe(
@@ -184,9 +189,11 @@ describe("the rule lines each part of phase 1 adds", () => {
         ...CAR_RULE_LINES.buyer,
       ].join("\n"),
     );
-    expect(RULES.endsWith(`\n${SHIPPING_RULE_LINES.buyer[0]}\n${CAR_RULE_LINES.buyer[0]}`)).toBe(
-      true,
-    );
+    expect(
+      RULES.endsWith(
+        `\n${SHIPPING_RULE_LINES.buyer[0]}\n${CAR_RULE_LINES.buyer[0]}\n${CAR_RULE_LINES.buyer[1]}`,
+      ),
+    ).toBe(true);
     expect(ALERT_RULES).toBe([BASE_ALERT_RULES, ...FEATURE_RULE_LINES.alert].join("\n"));
     // Nothing in the pass's lines, the dealers' or shipping's that varies: no price, no length, no
     // date, no figure and no distance.
