@@ -15,6 +15,7 @@ import type { ShopCallOutcome } from "../src/shops/caller.js";
 import type { CheckedShop } from "../src/shops/checks.js";
 import { defaultHours } from "../src/shops/hours.js";
 import { ShopCallReportRefused } from "../src/shops/results.js";
+import { searchCostCeilingMicros } from "../src/shops/searcher-openai.js";
 import { ShopStore } from "../src/shops/store.js";
 import { bookedTime, dollars, quotableSummary, SHOP_WORDS } from "../src/shops/wording.js";
 import {
@@ -597,6 +598,34 @@ describe("the shop list", () => {
     expect(moved?.name).toBe("Other Name Garage");
     expect(moved?.phoneConfirmedAt).toBeNull();
     expect(moved?.siteState).toBe("not_checked");
+  });
+});
+
+describe("the day's spend on searches", () => {
+  it("counts a search still asking at its ceiling, so searches at once cannot pass the cap", async () => {
+    const picks: Picks = { carId: "", shopIds: [] };
+    const h = shopHarness(picks);
+    const owner = await ownerWithCar(h, picks);
+    const store = new ShopStore({ db: h.ambaron.db, outbox: h.ambaron.outbox, clock: h.clock });
+    const start = (key: string) =>
+      store.startSearch({
+        customerId: owner.customerId,
+        searchKey: key.padEnd(40, "0"),
+        carId: null,
+        vehicle: { modelYear: 2019, make: "Honda", model: "CR-V", trim: null },
+        job: "brake pads",
+        zip: "33130",
+        caps: {
+          dailyMax: 1000,
+          dailySpendMicros: 200_000,
+          perCustomerDay: 100,
+          unknownCostMicros: searchCostCeilingMicros("gpt-6.1-terra", 6),
+        },
+      });
+    expect(searchCostCeilingMicros("gpt-6.1-terra", 6)).toBe(220_000);
+    expect((await start("b1")).kind).toBe("started");
+    // The first has not answered: its cost is not known, and it counts at the ceiling.
+    expect(await start("b2")).toEqual({ kind: "capped", which: "spend" });
   });
 });
 

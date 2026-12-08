@@ -65,6 +65,11 @@ export interface SearchCaps {
   dailySpendMicros: number;
   /** SHOPS_SEARCHES_PER_CUSTOMER_DAY: one customer's searches in the last 24 hours. */
   perCustomerDay: number;
+  /**
+   * What a search whose cost is not known is counted at (searchCostCeilingMicros): one still
+   * asking, or one that failed with no cost reported. Left out, such a search counts nothing.
+   */
+  unknownCostMicros?: number | undefined;
 }
 
 /** The caps on calls, from the settings. */
@@ -235,7 +240,12 @@ export class ShopStore {
       // both take the last place.
       await lockKey(tx, "shop_lookups");
       const [day] = await tx
-        .select({ n: count(), spent: sum(shopLookups.costMicros) })
+        .select({
+          n: count(),
+          spent: sum(
+            sql`coalesce(${shopLookups.costMicros}, ${input.caps.unknownCostMicros ?? 0})`,
+          ),
+        })
         .from(shopLookups)
         .where(gte(shopLookups.at, since));
       if ((day?.n ?? 0) >= input.caps.dailyMax) {

@@ -39,6 +39,35 @@ export const SHOP_SCHEMA_NAME = "repair_shops";
 /** The most tokens one answer may use, reasoning included. Five shops of JSON fit many times over. */
 const MAX_OUTPUT_TOKENS = 12_000;
 
+/**
+ * The input a search is allowed for in the day's spend before its own cost is known: the pages
+ * its web searches read come in as input. Rests on the lead's test of 8 December (six searches,
+ * $0.22 in all, about $0.04 each), with room many times over; not a limit the request sets.
+ */
+const INPUT_TOKENS_ALLOWED = 100_000;
+
+/**
+ * What one search is counted at in the day's spend while its cost is not known (still asking, or
+ * failed with none reported): every web search call the request allows, the most output it
+ * allows, and INPUT_TOKENS_ALLOWED of input, at the model's price, or at the dearest price there
+ * is for a model with none.
+ */
+export function searchCostCeilingMicros(model: string, maxToolCalls: number): number {
+  const priced = Object.hasOwn(READER_PRICES, model)
+    ? model
+    : (Object.keys(READER_PRICES).sort(
+        (a, b) => (READER_PRICES[b]?.output ?? 0) - (READER_PRICES[a]?.output ?? 0),
+      )[0] ?? model);
+  return (
+    maxToolCalls * WEB_SEARCH_CALL_MICROS +
+    costMicros(priced, {
+      inputTokens: INPUT_TOKENS_ALLOWED,
+      cachedInputTokens: 0,
+      outputTokens: MAX_OUTPUT_TOKENS,
+    })
+  );
+}
+
 /** Built once: the schema is the same for every search. */
 export const SHOP_ANSWER_JSON_SCHEMA = strictSchema(ShopSearchAnswer);
 

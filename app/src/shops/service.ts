@@ -22,6 +22,7 @@ import type { ShopCaller, ShopCallOutcome, ShopCallPurpose, ShopCallRefusal } fr
 import { checkShops, type LeftOut } from "./checks.js";
 import { zipPlace } from "./distance.js";
 import { defaultHours } from "./hours.js";
+import { searchCostCeilingMicros } from "./searcher-openai.js";
 import type { ShopSiteReader } from "./site-check.js";
 import { type AfterOutcome, type CallFacts, type CallRow, ShopStore } from "./store.js";
 import type { ShopSearcher, ShopSearchFailure, ShopVehicle } from "./types.js";
@@ -154,6 +155,10 @@ export class ShopService {
         dailyMax: settings.SHOPS_SEARCHES_DAILY_MAX,
         dailySpendMicros: settings.SHOPS_DAILY_SPEND_MICROS,
         perCustomerDay: settings.SHOPS_SEARCHES_PER_CUSTOMER_DAY,
+        unknownCostMicros: searchCostCeilingMicros(
+          settings.SHOPS_MODEL,
+          settings.SHOPS_MAX_TOOL_CALLS,
+        ),
       },
     });
     if (started.kind === "capped") {
