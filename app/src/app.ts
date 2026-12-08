@@ -137,6 +137,11 @@ import type { RecallProvider } from "./recalls/types.js";
 // Step 4: the repair job (docs/repair-job.md).
 import { RepairJobRefunder } from "./repair-jobs/refunds.js";
 import { RepairJobs } from "./repair-jobs/service.js";
+import {
+  REPAIR_JOB_ORIGIN,
+  repairJobShopHook,
+  ShopsRepairJobWork,
+} from "./repair-jobs/shops-work.js";
 import { JOB_WORDS } from "./repair-jobs/wording.js";
 import { type RepairJobWork, StandInRepairJobWork } from "./repair-jobs/work.js";
 import { type CheckPass, type PaceClock, RequestPace, SearchCheck } from "./searches/check.js";
@@ -287,7 +292,7 @@ export interface Overrides {
   lineNumber?: string;
   /**
    * Step 4: the shops side of a repair job (src/repair-jobs/work.ts), in place of the stand-in.
-   * The lead joins it to the shop-call port at the merge; until then REPAIR_JOB=on needs it.
+   * Without it, REPAIR_JOB=on uses the shops service (src/repair-jobs/shops-work.ts).
    */
   repairJobWork?: RepairJobWork;
 }
@@ -856,7 +861,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   // Step 4: shops (docs/shops.md). Built only when SHOPS is on: the search, the site reader, the
   // caller (step 3's voice engine is wired here at merge; until then none, or the stand-in), and
   // the service the tools, the gate and the repair job reach. Members only, by mayTextFor's rule.
-  const shops =
+  const shops: ShopService | undefined =
     config.SHOPS === "off"
       ? undefined
       : shopServiceFrom(config, overrides, {
@@ -867,6 +872,19 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
           mayUse: overrides.mayTextFor
             ? (_tx, customerId) => overrides.mayTextFor?.(customerId) ?? Promise.resolve(false)
             : (tx, customerId) => textingIn(tx, customerId, config),
+          // Step 4: a repair job's calls report to the job (src/repair-jobs/shops-work.ts). The
+          // job's service is built further down; the hook reads it when a call reports.
+          hooks: {
+            ...(config.REPAIR_JOB === "off"
+              ? {}
+              : {
+                  [REPAIR_JOB_ORIGIN]: repairJobShopHook({
+                    shops: (): ShopService | undefined => shops,
+                    jobs: () => repairJobs,
+                  }),
+                }),
+            ...overrides.shopHooks,
+          },
         });
   const shopResults = shops ? new ShopCallResultsService(shops) : undefined;
   const approvals = new Approvals({
@@ -1307,7 +1325,17 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     channelOf,
     ...(overrides.checkPace ? { pace: new RequestPace(overrides.checkPace) } : {}),
   });
-  repairJobs = repairJobsFrom({ config, overrides, db, clock, outbox, payments, billing });
+  repairJobs = repairJobsFrom({
+    config,
+    overrides,
+    db,
+    clock,
+    outbox,
+    payments,
+    billing,
+    shops,
+    jobs: () => repairJobs,
+  });
   const housekeeping = async () => {
     // News from dealers' runs that waited for the morning, the cap or a pass of its own: sent
     // first, oldest first, so the sweeps below see its texts. Never to a buyer who said STOP.
@@ -2062,7 +2090,7 @@ function buyerSesFrom(config: Config, overrides: Overrides): SesBuyerMail {
 function shopServiceFrom(
   config: Config,
   overrides: Overrides,
-  base: Pick<ShopServiceDeps, "db" | "outbox" | "clock" | "mayUse">,
+  base: Pick<ShopServiceDeps, "db" | "outbox" | "clock" | "mayUse" | "hooks">,
 ): ShopService {
   const searcher =
     overrides.shopSearcher ??
@@ -2095,7 +2123,6 @@ function shopServiceFrom(
     siteReader,
     caller,
     coveredCar: overrides.coveredCar,
-    hooks: overrides.shopHooks,
   });
 }
 
@@ -2188,7 +2215,7 @@ function checkHttpFrom(
 /**
  * The repair job's service, or undefined while REPAIR_JOB is off. The shops side is the
  * override's, else the stand-in with REPAIR_JOB=stand-in (which loadConfig refuses in
- * production); REPAIR_JOB=on needs the real shops side, which the lead joins at the merge.
+ * production); REPAIR_JOB=on finds and calls shops through the shops service (SHOPS on).
  */
 function repairJobsFrom(input: {
   config: Config;
@@ -2198,6 +2225,10 @@ function repairJobsFrom(input: {
   outbox: Outbox;
   payments: PaymentsAdapter | undefined;
   billing: Billing;
+  /** Step 4: the shops service, which REPAIR_JOB=on finds and calls shops through. */
+  shops: ShopService | undefined;
+  /** The job service once built, for the shops side to report to. */
+  jobs: () => RepairJobs | undefined;
 }): RepairJobs | undefined {
   const { config } = input;
   if (config.REPAIR_JOB === "off") {
@@ -2205,9 +2236,13 @@ function repairJobsFrom(input: {
   }
   const work =
     input.overrides.repairJobWork ??
-    (config.REPAIR_JOB === "stand-in" ? new StandInRepairJobWork() : undefined);
+    (config.REPAIR_JOB === "stand-in"
+      ? new StandInRepairJobWork()
+      : input.shops
+        ? new ShopsRepairJobWork({ shops: input.shops, jobs: input.jobs })
+        : undefined);
   if (!work) {
-    throw new SettingsError("REPAIR_JOB=on needs the shops side, which is not connected");
+    throw new SettingsError("REPAIR_JOB=on needs SHOPS on: a job finds and calls shops");
   }
   return new RepairJobs({
     db: input.db,

@@ -1,0 +1,222 @@
+// The repair job joined to the shops service (src/repair-jobs/shops-work.ts, docs/repair-job.md,
+// "The seam"): a paid job finds shops with the shops' own search and checks, the customer's
+// approval stores the calls under the job's origin once, the calls are placed only once the job
+// is working, and each call's outcome or refusal comes back to the job, which ends when every call
+// is final. The search and the caller are the stand-ins; nothing reaches the network.
+
+import { eq } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { FakePayments } from "../src/billing/payments.js";
+import { saveCheck } from "../src/check/store.js";
+import type { Database } from "../src/db/client.js";
+import { repairJobOutcomes, repairJobs } from "../src/db/schema/repair.js";
+import { shopCalls } from "../src/db/schema/shops.js";
+import { systemRun } from "../src/db/scope.js";
+import type { RepairJobs } from "../src/repair-jobs/service.js";
+import { jobWords, placeWords, REPAIR_JOB_ORIGIN } from "../src/repair-jobs/shops-work.js";
+import { freshDatabase, type Harness, harness } from "./helpers.js";
+import { paidState } from "./pass-helpers.js";
+import { repairResult } from "./repair-job-fixtures.js";
+import { webCustomer } from "./watch-mail-fixtures.js";
+
+let database: Database;
+beforeAll(async () => {
+  database = await freshDatabase();
+});
+afterAll(async () => {
+  await database.close();
+});
+
+function joined(settings: Record<string, string> = {}): Harness {
+  return harness(database, {
+    settings: {
+      CHECK: "stand-in",
+      SHOPS: "stand-in",
+      SHOPS_CALLER: "stand-in",
+      REPAIR_JOB: "on",
+      BUYER_MAIL: "stand-in",
+      ALERT_MAIL_POSTAL_ADDRESS: "100 Example Street, Miami, FL 33101",
+      ...settings,
+    },
+  });
+}
+
+function jobsOf(h: Harness): RepairJobs {
+  const jobs = h.ambaron.repairJobs;
+  if (!jobs) {
+    throw new Error("the repair job should be on");
+  }
+  return jobs;
+}
+
+function fake(h: Harness): FakePayments {
+  const payments = h.ambaron.fakePayments;
+  if (!payments) {
+    throw new Error("the stand-in payments should be on");
+  }
+  return payments;
+}
+
+/** A web customer's job for a checked estimate of $450, paid at the stand-in Stripe. */
+async function paidJob(h: Harness): Promise<{ customerId: string; jobId: string }> {
+  const { customerId } = await webCustomer(h.ambaron.db);
+  const check = await saveCheck(h.ambaron.db, {
+    result: repairResult(45_000),
+    now: h.clock.now(),
+    settings: h.ambaron.config,
+  });
+  const start = await jobsOf(h).startCheckout({ customerId, check, zip: "33130", mileage: 52_000 });
+  if (start.kind !== "checkout") {
+    throw new Error(`no checkout: ${JSON.stringify(start)}`);
+  }
+  const made = fake(h).repairJobCheckouts.find((one) => one.jobId === start.jobId);
+  if (!made) {
+    throw new Error("no checkout at the stand-in");
+  }
+  fake(h).passPresent.set(
+    made.sessionId,
+    paidState({ amountPaidCents: 1500, providerPaymentId: `pi_${start.jobId.slice(0, 8)}` }),
+  );
+  await jobsOf(h).follow(customerId, start.jobId);
+  return { customerId, jobId: start.jobId };
+}
+
+async function jobRow(h: Harness, jobId: string) {
+  const [row] = await systemRun(h.ambaron.db, (tx) =>
+    tx.select().from(repairJobs).where(eq(repairJobs.id, jobId)),
+  );
+  if (!row) {
+    throw new Error("no job row");
+  }
+  return row;
+}
+
+async function callsOf(h: Harness, jobId: string) {
+  return systemRun(h.ambaron.db, (tx) =>
+    tx.select().from(shopCalls).where(eq(shopCalls.originRef, jobId)),
+  );
+}
+
+async function outcomesOf(h: Harness, jobId: string) {
+  return systemRun(h.ambaron.db, (tx) =>
+    tx.select().from(repairJobOutcomes).where(eq(repairJobOutcomes.jobId, jobId)),
+  );
+}
+
+describe("a paid repair job's shops", () => {
+  it("are found by the shops' own search and listed with each one's number and place", async () => {
+    const h = joined();
+    const { jobId } = await paidJob(h);
+    const job = await jobRow(h, jobId);
+    expect(job.status).toBe("paid");
+    expect(job.shops?.length).toBe(3);
+    for (const shop of job.shops ?? []) {
+      expect(shop.phone).toMatch(/^\+1\d{10}$/);
+      expect(shop.place).toMatch(/, FL/);
+    }
+    // No call is stored before the customer approves.
+    expect(await callsOf(h, jobId)).toEqual([]);
+  });
+});
+
+describe("approving a repair job's calls", () => {
+  it("stores the calls under the job once, places them once working, and ends on the outcomes", async () => {
+    const h = joined();
+    const { customerId, jobId } = await paidJob(h);
+    expect(await jobsOf(h).approve(customerId, jobId)).toBe("approved");
+    // A second press stores and places nothing more.
+    expect(await jobsOf(h).approve(customerId, jobId)).toBe("approved");
+    const calls = await callsOf(h, jobId);
+    expect(calls).toHaveLength(3);
+    expect(calls.every((call) => call.origin === REPAIR_JOB_ORIGIN)).toBe(true);
+    expect(calls.every((call) => call.state === "placed")).toBe(true);
+    expect(calls.every((call) => call.purpose === "quote")).toBe(true);
+    expect((await jobRow(h, jobId)).status).toBe("working");
+
+    const results = h.ambaron.shopResults;
+    if (!results) {
+      throw new Error("the shops' results should be on");
+    }
+    const [first, second, third] = calls;
+    if (!first || !second || !third) {
+      throw new Error("three calls");
+    }
+    await results.record(first.id, {
+      kind: "quoted",
+      amountCents: 30_000,
+      summary: "Front pads and labor, $300.",
+      transcriptId: "t-1",
+    });
+    // Reported again: idempotent by the call's id, on both sides.
+    await results.record(first.id, {
+      kind: "quoted",
+      amountCents: 30_000,
+      summary: "Front pads and labor, $300.",
+      transcriptId: "t-1",
+    });
+    await results.record(second.id, { kind: "no_answer", transcriptId: null });
+    expect((await jobRow(h, jobId)).status).toBe("working");
+    await results.record(third.id, { kind: "voicemail", transcriptId: null });
+    const outcomes = await outcomesOf(h, jobId);
+    expect(outcomes).toHaveLength(3);
+    expect(outcomes.find((one) => one.callId === first.id)?.amountCents).toBe(30_000);
+    const ended = await jobRow(h, jobId);
+    expect(ended.status).toBe("ended");
+    expect(ended.endReason).toBe("saving_found");
+  });
+
+  it("ends the job with no saving when the caller refuses every call", async () => {
+    const h = joined({ SHOPS_CALLER: "off" });
+    const { customerId, jobId } = await paidJob(h);
+    expect(await jobsOf(h).approve(customerId, jobId)).toBe("approved");
+    const calls = await callsOf(h, jobId);
+    expect(calls.every((call) => call.state === "refused")).toBe(true);
+    const outcomes = await outcomesOf(h, jobId);
+    expect(outcomes.map((one) => one.kind)).toEqual(["failed", "failed", "failed"]);
+    const ended = await jobRow(h, jobId);
+    expect(ended.status).toBe("ended");
+    expect(ended.endReason).toBe("no_saving");
+  });
+
+  it("places by housekeeping the calls of a working job that were never handed over", async () => {
+    const h = joined();
+    const { customerId, jobId } = await paidJob(h);
+    const jobs = jobsOf(h);
+    // As if the server stopped between the approval and the placing: approved, never placed.
+    const job = await jobRow(h, jobId);
+    await h.ambaron.shops?.approveFor({
+      customerId,
+      origin: REPAIR_JOB_ORIGIN,
+      originRef: jobId,
+      shopIds: (job.shops ?? []).map((shop) => shop.shopId),
+      purpose: "quote",
+      vehicle: { modelYear: 2019, make: "Toyota", model: "Camry", trim: null, mileage: null },
+      job: "Front brake pads",
+    });
+    await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .update(repairJobs)
+        .set({ status: "working", approvedAt: h.clock.now() })
+        .where(eq(repairJobs.id, jobId)),
+    );
+    expect((await callsOf(h, jobId)).every((call) => call.state === "approved")).toBe(true);
+    h.clock.advanceMinutes(10);
+    await jobs.housekeeping();
+    expect((await callsOf(h, jobId)).every((call) => call.state === "placed")).toBe(true);
+  });
+});
+
+describe("the job's words for the shops side", () => {
+  it("joins the estimate's lines into one short job", () => {
+    expect(jobWords(["Front brake pads", " ", "Replace front brake pads"])).toBe(
+      "Front brake pads; Replace front brake pads",
+    );
+    expect(jobWords(["x".repeat(200)])).toHaveLength(120);
+  });
+
+  it("writes a shop's place from its town, its ZIP's state and its distance", () => {
+    expect(placeWords("Miami", "33130", 4)).toBe("Miami, FL, 4 miles");
+    expect(placeWords("Miami", "33130", 1)).toBe("Miami, FL, 1 mile");
+    expect(placeWords(null, null, null)).toBe("");
+  });
+});

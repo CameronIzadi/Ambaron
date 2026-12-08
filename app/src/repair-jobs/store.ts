@@ -898,6 +898,30 @@ export async function jobsWaitingForShops(
   );
 }
 
+/**
+ * Working jobs whose calls are not done, approved before `approvedBefore`, oldest first: those
+ * whose approved calls housekeeping hands to the shops side again (RepairJobWork.place).
+ */
+export async function jobsWorkingWithCalls(
+  db: Db,
+  input: { approvedBefore: Date; limit: number },
+): Promise<{ id: string; customerId: string }[]> {
+  return systemRun(db, (tx) =>
+    tx
+      .select({ id: repairJobs.id, customerId: repairJobs.customerId })
+      .from(repairJobs)
+      .where(
+        and(
+          eq(repairJobs.status, "working"),
+          isNull(repairJobs.callsDoneAt),
+          lte(repairJobs.approvedAt, input.approvedBefore),
+        ),
+      )
+      .orderBy(asc(repairJobs.approvedAt))
+      .limit(input.limit),
+  );
+}
+
 /** Stores the shops found for a job, or ends it as not started when none could be. */
 export async function recordShops(
   db: Db,

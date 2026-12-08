@@ -7,7 +7,8 @@
 //    it finds shops and answers them. The job page shows them for the customer's approval, each
 //    with its number, the purpose of the call and what will be shared.
 // 2. The customer approves on the job page (a POST, the web's one button; a customer with no
-//    texting approves nowhere else): approve(job, shops) hands the approval over.
+//    texting approves nowhere else): approve(job, shops) hands the approval over, the job is
+//    marked working, and then place(job) has the calls made (src/repair-jobs/shops-work.ts).
 // 3. For every call, the shops side calls recordJobOutcome (src/repair-jobs/service.ts) with the
 //    call's own id and its outcome (ShopCallOutcome's shape in src/shops/caller.ts), and callsDone
 //    once it will make no more. The job ends then, or when its days run out, whichever is first.
@@ -49,6 +50,12 @@ export interface RepairJobWork {
    * customer's press can arrive twice, and the job is marked working only after this resolves.
    */
   approve(job: RepairJobFacts, shops: readonly ProposedShop[]): Promise<void>;
+  /**
+   * The job is marked working: hands its approved calls to the caller. Asked once after the
+   * approval, and again by housekeeping for a working job whose calls are not done, so a crash
+   * between the two steps places nothing twice and loses no call. Placing twice places once.
+   */
+  place?(job: RepairJobFacts): Promise<void>;
 }
 
 /** The most shops a job shows for approval. */

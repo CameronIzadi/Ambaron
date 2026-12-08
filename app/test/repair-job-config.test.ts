@@ -37,6 +37,13 @@ describe("the repair job's settings", () => {
     expect(() => loadConfig(env({ REPAIR_JOB: "stand-in", CHECK: "stand-in" }))).not.toThrow();
   });
 
+  it("finds and calls shops through the shops service when it is on", () => {
+    expect(() => loadConfig(env({ REPAIR_JOB: "on", CHECK: "stand-in" }))).toThrow(/SHOPS on/);
+    expect(() =>
+      loadConfig(env({ REPAIR_JOB: "on", CHECK: "stand-in", SHOPS: "stand-in" })),
+    ).not.toThrow();
+  });
+
   it("refuses a Stripe price without Stripe", () => {
     expect(() => loadConfig(env({ STRIPE_PRICE_REPAIR_JOB: "price_job" }))).toThrow(
       /PAYMENTS is not stripe/,

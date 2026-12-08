@@ -853,6 +853,24 @@ export class ShopStore {
     }
     return systemRun(this.deps.db, async (tx) => {
       await this.hold(tx, input.customerId, undefined);
+      // Step 4: the repair job. Another part's approval may arrive twice (a press sent again):
+      // under the customer's lock, the calls stored for the same origin and reference are its
+      // answer, and nothing more is stored or counted against the caps.
+      if (input.originRef !== null) {
+        const earlier = await tx
+          .select({ callId: shopCalls.id, shopId: shopCalls.shopId })
+          .from(shopCalls)
+          .where(
+            and(
+              eq(shopCalls.customerId, input.customerId),
+              eq(shopCalls.origin, input.origin),
+              eq(shopCalls.originRef, input.originRef),
+            ),
+          );
+        if (earlier.length > 0) {
+          return { kind: "approved" as const, calls: earlier, skipped: [] };
+        }
+      }
       const now = this.deps.clock.now();
       if (await this.overCaps(tx, input.customerId, input.shopIds.length, input.caps, now)) {
         return { kind: "capped" as const };
@@ -909,6 +927,39 @@ export class ShopStore {
       return { kind: "approved" as const, calls, skipped };
     });
   }
+
+  // --- Step 4: the repair job (src/repair-jobs/shops-work.ts). ---
+
+  /** Each shop's number, town and ZIP on the list, as a repair job's page shows them for approval. */
+  async contactsOf(
+    shopIds: readonly string[],
+  ): Promise<Map<string, { phone: string; city: string | null; zip: string | null }>> {
+    if (shopIds.length === 0) {
+      return new Map();
+    }
+    const rows = await systemRun(this.deps.db, (tx) =>
+      tx
+        .select({ id: shops.id, phone: shops.phone, city: shops.city, zip: shops.zip })
+        .from(shops)
+        .where(inArray(shops.id, [...shopIds])),
+    );
+    return new Map(rows.map(({ id, ...contact }) => [id, contact]));
+  }
+
+  /** The calls another part stored under its origin and reference, with each one's state. */
+  async callsOfOrigin(
+    origin: string,
+    originRef: string,
+  ): Promise<{ callId: string; shopId: string; state: string }[]> {
+    return systemRun(this.deps.db, (tx) =>
+      tx
+        .select({ callId: shopCalls.id, shopId: shopCalls.shopId, state: shopCalls.state })
+        .from(shopCalls)
+        .where(and(eq(shopCalls.origin, origin), eq(shopCalls.originRef, originRef))),
+    );
+  }
+
+  // End of step 4: the repair job.
 
   // --- Calls ---
 

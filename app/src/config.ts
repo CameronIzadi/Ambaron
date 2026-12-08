@@ -2072,6 +2072,10 @@ function checkRepairJobSettings(config: Config): void {
   if (config.CHECK === "off") {
     throw new SettingsError("REPAIR_JOB needs CHECK on: a job starts from a checked estimate");
   }
+  if (config.REPAIR_JOB === "on" && config.SHOPS === "off") {
+    // A job finds shops and calls them through the shops service (src/repair-jobs/shops-work.ts).
+    throw new SettingsError("REPAIR_JOB=on needs SHOPS on: a job finds and calls shops");
+  }
   if (paymentsFrom(config) === "off") {
     throw new SettingsError("REPAIR_JOB needs payments connected");
   }

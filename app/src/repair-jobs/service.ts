@@ -27,6 +27,7 @@ import {
   jobsDue,
   jobsToSettle,
   jobsWaitingForShops,
+  jobsWorkingWithCalls,
   markApproved,
   markCallsDone,
   type OutcomeRecorded,
@@ -46,6 +47,8 @@ import { type ProposedShop, type RepairJobWork, SHOPS_MAX } from "./work.js";
 export const JOBS_PER_PASS = 20;
 /** How far an ask is put off while it is being made, so a failed one waits. */
 const ASK_HOLD_MINUTES = 10;
+/** How long after its approval a working job's calls are handed to the shops side again. */
+const PLACE_AGAIN_AFTER_MINUTES = 5;
 
 /**
  * One call's outcome as the shops side hands it over: the shape of ShopCallOutcome in
@@ -434,7 +437,23 @@ export class RepairJobs {
       return "failed";
     }
     await markApproved(this.deps.db, job, this.now());
+    await this.placeCalls(job);
     return "approved";
+  }
+
+  /**
+   * Has the shops side make a working job's approved calls (RepairJobWork.place). Only once the
+   * job is working, so every outcome and refusal finds a job that takes it. A failure waits for
+   * housekeeping, which asks again; placing twice places once.
+   */
+  private async placeCalls(job: JobRow): Promise<void> {
+    const place = this.deps.work.place?.bind(this.deps.work);
+    if (!place) {
+      return;
+    }
+    await place(factsForWork(job)).catch(() =>
+      this.log("the shops side could not place a job's calls, and housekeeping asks again"),
+    );
   }
 
   /** The customer cancelled before approving the calls: ended, and refunded in full. */
@@ -535,6 +554,19 @@ export class RepairJobs {
       const job = await jobOf(this.deps.db, waiting.customerId, waiting.id);
       if (job) {
         await this.startWork(job);
+      }
+    }
+    // Step 4: calls approved for a working job and never handed to the caller (a crash between
+    // the approval and the placing) are placed now; a call already placed is not placed again.
+    if (this.deps.work.place) {
+      for (const working of await jobsWorkingWithCalls(this.deps.db, {
+        approvedBefore: new Date(now.getTime() - PLACE_AGAIN_AFTER_MINUTES * 60_000),
+        limit: JOBS_PER_PASS,
+      })) {
+        const job = await jobOf(this.deps.db, working.customerId, working.id);
+        if (job) {
+          await this.placeCalls(job);
+        }
       }
     }
     return { asked, settled: await this.settleDue() };

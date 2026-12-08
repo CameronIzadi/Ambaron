@@ -161,6 +161,7 @@ Before `place`, the call is claimed under the customer's lock with its checks as
 - `placeApproved(callIds)` hands each approved call to the caller once. Calling it twice places once.
 - The hooks: `ShopCallHook` (`refused(call, refusal)`, `outcome(call, outcome)`), given to the service by origin (`overrides.shopHooks` in `src/app.ts`). An outcome or a refusal of another part's call goes to its origin's hook and no text goes to the owner from here; the hook is asked again with the first stored outcome when the caller repeats a report, so it must be idempotent by the call's id.
 - `callFacts(callId)` returns a call's number and the list's marks now, for step 3's caller to read before dialling.
+- The repair job (`src/repair-jobs/shops-work.ts`, `docs/repair-job.md`) is the one part that uses it so far: its origin is `repair_job`, its reference the job's id, and `approveFor` finds the calls already stored for an origin and a reference, under the customer's lock, and stores nothing more, so a second approval of the same job is the first's answer. `ShopStore.contactsOf` gives a job's page each shop's number, town and ZIP, and `ShopStore.callsOfOrigin` each call's state, so the job knows when its calls are all final.
 
 ## Settings
 
