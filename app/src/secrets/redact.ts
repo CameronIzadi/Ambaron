@@ -24,6 +24,12 @@ const DEALER_CONFIRM_LINK = /\/dealer-confirm\/[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-]
 // not kept in a stored email or shown to a dealer's run.
 const DEALER_STOP_LINK =
   /\/dealer-stop\/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\.[0-9a-fA-F]{32}(?![A-Za-z0-9_-])/g;
+// A thread's Desk link (docs/desk.md), in the stop link's own shape: the path, the thread's id, a
+// dot and 32 hexadecimal characters. Whoever holds it can type a quote for that thread's car, so
+// one quoted back in a dealer's reply or pasted into a chat is not kept. Its token alone, as a mail
+// gateway rewrites it, is the shape DEALER_STOP_TOKEN removes below.
+const DESK_LINK =
+  /\/desk\/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\.[0-9a-fA-F]{32}(?![A-Za-z0-9_-])/g;
 // The stop link's token by its shape alone, wherever it stands: a mail gateway rewrites a link
 // into its own address with ours percent-encoded in a query ("?url=https%3A%2F%2F...%2Fdealer-
 // stop%2F<token>"), sometimes twice, so neither the path nor the token's own characters can be
@@ -358,6 +364,7 @@ export function redactInbound(text: string): string {
       .replace(DEALER_INVITE_LINK, "/dealer-invite/[link removed]")
       .replace(DEALER_CONFIRM_LINK, "/dealer-confirm/[link removed]")
       .replace(DEALER_STOP_LINK, "/dealer-stop/[link removed]")
+      .replace(DESK_LINK, "/desk/[link removed]")
       .replace(DEALER_STOP_TOKEN, "[link removed]")
       .replace(PAYMENT_LINK, PAYMENT_LINK_REMOVED)
       .replace(CHECKOUT_SESSION, PAYMENT_LINK_REMOVED),
