@@ -38,6 +38,8 @@ const REFUSED_NOT_DELETED = [
   "dealer_future_questions",
   "dealer_optins",
   "dealer_suppression_sources",
+  "dealer_text_lines",
+  "dealer_texts",
 ];
 
 /** The deletion's own row: its customer_id has no foreign key and is set to null when it is done. */
@@ -97,7 +99,10 @@ describe("the tables a buyer's deletion covers", () => {
     // plan_grants (the owner plan a purchase grants, docs/pass.md) is the same: each row names the
     // pass that earned it (source_pass_id, not null), so a buyer with one has a row in passes.
     // pass_credits (the free quarter a pass comes with, src/billing/pass-credit.ts) too: each row
-    // names its pass (pass_id, not null).
+    // names its pass (pass_id, not null). reach_asks (the buyer's YES a first text to a dealer or
+    // a call waits for, docs/reaching.md) cascades from the buyer, the pass, the thread, the actions
+    // and the call it names: one about a text names a pass and a thread, whose buyer the door
+    // refuses, and one about a call goes with its voice_calls row, which the list deletes.
     expect([...cascading].sort()).toEqual([
       "dealer_news",
       "dealer_reply_asks",
@@ -110,6 +115,7 @@ describe("the tables a buyer's deletion covers", () => {
       "pass_waitlist",
       "passes",
       "plan_grants",
+      "reach_asks",
     ]);
     expect(listed.has("pass_waitlist")).toBe(false);
     const newsThread = await ask<{ nullable: string }>(sql`

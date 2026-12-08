@@ -341,6 +341,14 @@ describe("boundaries in the code", () => {
       "check_attempts",
       "check_lines_kept",
       "check_demand",
+      // Reaching a dealer or a shop by phone (docs/reaching.md, docs/voice.md): the numbers
+      // dealers publish, what a line-type lookup said, the do-not-text and do-not-call list that
+      // holds across every customer, and our own sending numbers. None names a customer, and only
+      // owner-role code in src/reaching/ and src/voice/ reaches them.
+      "dealer_phones",
+      "phone_lines",
+      "phone_suppressions",
+      "text_numbers",
     ];
     // deletions (a buyer's deletion, docs/deletion.md) is closed the same way, and is the one
     // closed table that names a customer: its customer_id is a plain uuid with no foreign key,

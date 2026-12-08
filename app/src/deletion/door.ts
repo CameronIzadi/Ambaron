@@ -30,6 +30,9 @@ export const PASS_TABLES = [
   "dealer_future_questions",
   "dealer_optins",
   "dealer_suppression_sources",
+  // Texts to a dealer (docs/reaching.md): each names a pass's thread.
+  "dealer_text_lines",
+  "dealer_texts",
 ] as const;
 
 /** The purpose the vault's keyed hash of a deleted buyer's number is made for, and no other. */

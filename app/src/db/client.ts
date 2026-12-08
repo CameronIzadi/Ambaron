@@ -13,6 +13,7 @@ import * as check from "./schema/check.js";
 import * as features from "./schema/features.js";
 import * as live from "./schema/live.js";
 import * as pass from "./schema/pass.js";
+import * as reaching from "./schema/reaching.js";
 import * as shipping from "./schema/shipping.js";
 import * as vehicles from "./schema/vehicles.js";
 import * as core from "./schema.js";
@@ -28,6 +29,7 @@ export const SCHEMA_MODULES: Readonly<Record<string, Readonly<Record<string, unk
   "schema/features.ts": features,
   "schema/live.ts": live,
   "schema/pass.ts": pass,
+  "schema/reaching.ts": reaching,
   "schema/shipping.ts": shipping,
   "schema/vehicles.ts": vehicles,
 };

@@ -533,6 +533,20 @@
       "when": 1796676379691,
       "tag": "0075_pass_credit_checkout",
       "breakpoints": true
+    },
+    {
+      "idx": 76,
+      "version": "7",
+      "when": 1796711893749,
+      "tag": "0076_reaching_by_phone",
+      "breakpoints": true
+    },
+    {
+      "idx": 77,
+      "version": "7",
+      "when": 1796712200810,
+      "tag": "0077_reaching_by_phone_rights",
+      "breakpoints": true
     }
   ]
 }

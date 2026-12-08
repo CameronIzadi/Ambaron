@@ -466,6 +466,13 @@ export const dealerEmails = pgTable(
     actionId: uuid("action_id").references(() => actions.id),
     /** The inbound email's event. */
     eventId: uuid("event_id").references(() => events.id),
+    /**
+     * How it came: "email", by mail to the thread's address; "desk", typed by the dealership on
+     * the thread's Desk page (docs/dealers.md, "The Desk link"), which holds no event, verdicts or
+     * attachments: its words are code's own setting-out of what the dealership typed, and the
+     * Desk link's token is what says it is the dealership's. Written as "desk" by the owner only.
+     */
+    via: text("via").$type<"email" | "desk">().notNull().default("email"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
