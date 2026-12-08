@@ -109,10 +109,10 @@ describe("a call to a dealer, through the app", () => {
     const question = await offer(h, buyer.phone, buyer.threadId);
     expect(question).toContain(`I can call Coral Springs Honda at ${formatPhone(phone)} for you.`);
     expect(question).toContain(
-      "I'll say I'm an AI calling for you and that the call is transcribed.",
+      "I'll say up front that I'm an AI assistant and that the call is recorded.",
     );
     expect(question).toContain(
-      "Ambaron can't agree a price on the phone or give out the buyer's name or number.",
+      "- I can't agree to a price over the phone or share the buyer's name or number.",
     );
     expect(question).toContain("Reply YES to place the call, or NO.");
     // Every question the call asks, as stored, under "What I'll ask:".
@@ -122,6 +122,12 @@ describe("a call to a dealer, through the app", () => {
     const questions = (stored?.brief as { questions?: string[] } | undefined)?.questions ?? [];
     expect(questions.length).toBeGreaterThan(0);
     expect(question).toContain(`What I'll ask:\n${questions.map((q) => `- ${q}`).join("\n")}`);
+    // Every line it may share, as stored, one a line under "What I can tell them:".
+    const shares = (stored?.brief as { mayShare?: string[] } | undefined)?.mayShare ?? [];
+    expect(shares.length).toBeGreaterThan(0);
+    expect(question).toContain(
+      `What I can tell them:\n${shares.map((line) => `- ${line}`).join("\n")}`,
+    );
     expect(h.ambaron.fakeCalls?.placed ?? []).toHaveLength(0);
 
     h.clock.advanceMinutes(1);
@@ -132,7 +138,7 @@ describe("a call to a dealer, through the app", () => {
     const placed = h.ambaron.fakeCalls?.placed ?? [];
     expect(placed).toHaveLength(1);
     expect(placed[0]?.to).toBe(phone);
-    expect(placed[0]?.brief.opening).toContain("an AI assistant calling for a car buyer");
+    expect(placed[0]?.brief.opening).toContain("an AI assistant calling on behalf of a car buyer");
     expect(JSON.stringify(placed[0]?.brief)).not.toContain(buyer.phone);
 
     await h.ambaron.housekeeping();

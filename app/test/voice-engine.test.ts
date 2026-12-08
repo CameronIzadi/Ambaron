@@ -142,7 +142,7 @@ describe("a call to a shop through the port", () => {
     expect(w.placer.placed).toHaveLength(1);
     const brief = w.placer.placed[0]?.brief;
     expect(brief?.opening).toBe(
-      "Hi, this is Ambaron, an AI assistant calling for Maria. I'm an AI, not Maria, and this call is transcribed for notes.",
+      "Hi, this is Ambaron, an AI assistant calling on behalf of Maria. Just so you know, this call is recorded.",
     );
     expect(brief?.businessName).toBe("Westside Auto Repair");
     expect(brief?.closing).toBe(CALL_CLOSING);

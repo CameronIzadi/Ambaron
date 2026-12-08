@@ -21,7 +21,7 @@ function call(over: Partial<OutgoingCall> = {}): OutgoingCall {
     maxSeconds: 600,
     brief: {
       opening:
-        "Hi, this is Ambaron, an AI assistant calling for a customer. This call is transcribed.",
+        "Hi, this is Ambaron, an AI assistant calling on behalf of a customer. Just so you know, this call is recorded.",
       businessName: "Example Auto Repair",
       purpose: "A customer would like a price for front brake pads on a 2019 Honda Civic.",
       mayShare: ["The car is a 2019 Honda Civic.", "The customer is in ZIP code 33130."],
@@ -108,7 +108,7 @@ describe("RetellCalls.place", () => {
       metadata: { callKey: "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2" },
       retell_llm_dynamic_variables: {
         opening:
-          "Hi, this is Ambaron, an AI assistant calling for a customer. This call is transcribed.",
+          "Hi, this is Ambaron, an AI assistant calling on behalf of a customer. Just so you know, this call is recorded.",
         business_name: "Example Auto Repair",
         purpose: "A customer would like a price for front brake pads on a 2019 Honda Civic.",
         may_share: "The car is a 2019 Honda Civic.\nThe customer is in ZIP code 33130.",
@@ -124,7 +124,7 @@ describe("RetellCalls.place", () => {
         retell_llm: {
           start_speaker: "agent",
           begin_message:
-            "Hi, this is Ambaron, an AI assistant calling for a customer. This call is transcribed.",
+            "Hi, this is Ambaron, an AI assistant calling on behalf of a customer. Just so you know, this call is recorded.",
         },
       },
       honor_internal_dnc: true,
@@ -149,6 +149,15 @@ describe("RetellCalls.place", () => {
     expect(RETELL_AGENT_SETUP.responseEngine).toBe("retell-llm");
     // The model is told the opening was said for it, so it does not say it a second time.
     expect(RETELL_AGENT_SETUP.prompt).toContain("said for you when the call is answered");
+  });
+
+  it("tells an answered call the callback number once, at its end, and apologizes in US English", () => {
+    const lines = RETELL_AGENT_SETUP.prompt.split("\n");
+    expect(lines.at(-1)).toBe(
+      "When every question is answered, thank them, tell them once that they can reach Ambaron at {{callback_number}}, said digit by digit, and call end_call.",
+    );
+    expect(RETELL_AGENT_SETUP.prompt).toContain("apologize once");
+    expect(RETELL_AGENT_SETUP.prompt).not.toContain("apologise");
   });
 
   it("sends a voicemail line when the brief has one", async () => {

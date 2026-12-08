@@ -16,7 +16,7 @@ export interface LineLookup {
  * docs/voice.md sets out. Each value is plain text with no number but the ones named here.
  */
 export interface CallBrief {
-  /** Code's fixed opening: Ambaron, an AI assistant, for whom, transcribed, not the customer. */
+  /** Code's fixed opening: Ambaron, an AI assistant, on behalf of whom, and that the call is recorded. */
   opening: string;
   /** The business's name as stored, said back when the call is answered. */
   businessName: string;
@@ -95,7 +95,7 @@ export interface CallAnalysis {
   quotedCents: number | null;
   /** A time the business booked, as ISO 8601, or null. */
   bookedFor: string | null;
-  /** For a dealer's call: whether the car is still for sale, or null when not said. */
+  /** For a dealer's call: whether the car is still available, or null when not said. */
   carAvailable: boolean | null;
   /** For a dealer's call: whether the dealer agreed to send the quote in writing. */
   writtenQuoteAgreed: boolean | null;

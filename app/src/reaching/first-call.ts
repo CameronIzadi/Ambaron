@@ -1,7 +1,7 @@
 // A call to a dealer's sales line for a Buying Pass (docs/voice.md, "A call for the pass"), offered
 // in the buyer's own run (call_dealer) and recorded waiting for their YES. The call asks two things
-// only: that the car is still for sale, and that the dealer sends its itemized out-the-door price in
-// writing, to the email thread Ambaron already opened with it. It never agrees a price and never
+// only: that the car is still available, and that the dealer sends its itemized out-the-door price
+// in writing, to the email thread Ambaron already opened with it. It never agrees to a price and never
 // names the buyer or gives their number (the brief's words are code's, src/voice/wording.ts).
 //
 // Three steps, because the line-type lookup is a network call and is never made inside a

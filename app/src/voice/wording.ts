@@ -5,9 +5,11 @@
 // no name but the customer's first one and no phone number but the callback number is in them.
 //
 // The opening follows the pattern of the AI calling assistants studied (docs/voice.md, "Research"):
-// it names Ambaron and that it is an AI at the very start, whom it calls for by first name only,
-// that it is not that person, and that the call is transcribed (Florida is a two-party consent
-// state, Fla. Stat. 934.03). A call for a Buying Pass names no buyer at all.
+// it names Ambaron and that it is an AI assistant at the very start, whom it calls on behalf of by
+// first name only, and, once and in one short clause, that the call is recorded (Florida is a
+// two-party consent state, Fla. Stat. 934.03; Retell keeps the recording and its transcript, with
+// personal details left out). A call for a Buying Pass names no buyer at all. Every sentence is in
+// one voice: the assistant is "I".
 
 import type { CallBrief } from "./provider.js";
 
@@ -25,21 +27,20 @@ export function carWords(car: CallCar): string {
 }
 
 /**
- * The opening, said as soon as the call is answered. With a first name, "calling for Maria"; with
- * none (every call of a Buying Pass), "calling for a customer" or "for a car buyer".
+ * The opening, said as soon as the call is answered. With a first name, "calling on behalf of
+ * Maria"; with none (every call of a Buying Pass), "on behalf of a customer" or "of a car buyer".
  */
 export function callOpening(input: {
   firstName: string | null;
   forWhom: "customer" | "buyer";
 }): string {
   const who = input.firstName ?? (input.forWhom === "buyer" ? "a car buyer" : "a customer");
-  const notThem = input.firstName ? `, not ${input.firstName}` : "";
-  return `Hi, this is Ambaron, an AI assistant calling for ${who}. I'm an AI${notThem}, and this call is transcribed for notes.`;
+  return `Hi, this is Ambaron, an AI assistant calling on behalf of ${who}. Just so you know, this call is recorded.`;
 }
 
 /** Said once and then the call ends, when the business does not take an AI's call or asks not to be called. */
 export const CALL_CLOSING =
-  "Understood. Ambaron won't call this number again. Thank you, and goodbye.";
+  "Understood. I won't call this number again. Thank you, and have a good day.";
 
 /** What a call to a repair shop is for, and what it asks, by the shop-call port's purpose. */
 export function shopCallWords(input: {
@@ -59,26 +60,26 @@ export function shopCallWords(input: {
   switch (input.purpose) {
     case "quote":
       return {
-        purpose: `I'm calling to ask what you would charge for ${input.job} on ${car}.`,
+        purpose: `I'm calling to get a quote for ${input.job} on ${car}.`,
         mayShare,
         questions: [
-          `What would you charge for ${input.job} on ${car}, parts and labor?`,
-          "Is that price likely to change once you see the car?",
+          `How much would you charge for ${input.job} on ${car}, including parts and labor?`,
+          "Could that price change once you've seen the car?",
         ],
       };
     case "book":
       return {
-        purpose: `I'm calling to book ${input.job} for ${car}.`,
+        purpose: `I'm calling to schedule ${input.job} for ${car}.`,
         mayShare,
         questions: [
-          "When is your first opening for this work?",
-          "Can you book the car in for that time?",
-          "What would you charge for it, parts and labor?",
+          "What's your earliest opening for this work?",
+          "Can you schedule the car for that time?",
+          "How much would it be, including parts and labor?",
         ],
       };
     case "confirm_open":
       return {
-        purpose: `I'm calling to check you're open and can take ${car} for ${input.job}.`,
+        purpose: `I'm calling to confirm that you're open and can take ${car} for ${input.job}.`,
         mayShare,
         questions: ["Are you open today?", `Can you take ${car} for ${input.job}?`],
       };
@@ -87,7 +88,7 @@ export function shopCallWords(input: {
 
 /**
  * What a call to a dealer's sales line for a Buying Pass is for: that the car is still there, and
- * that the dealer sends its itemized out-the-door price in writing. It never agrees a price and
+ * that the dealer sends its itemized out-the-door price in writing. It never agrees to a price and
  * never names the buyer or gives their number: the price comes in writing, to the email thread the
  * dealer already has from Ambaron.
  */
@@ -108,24 +109,24 @@ export function dealerCallWords(input: {
       `The buyer would register the car in ZIP code ${input.zip}.`,
       "The buyer is ready to buy.",
       input.deskLink
-        ? "Ambaron emailed your sales team about this car. That email has a link where you can type your price."
-        : "Ambaron emailed your sales team about this car.",
-      "Ambaron can't agree a price on the phone or give out the buyer's name or number.",
+        ? "I emailed your sales team about this car. That email has a link where you can enter your price."
+        : "I emailed your sales team about this car.",
+      "I can't agree to a price over the phone or share the buyer's name or number.",
     ],
     questions: [
-      "Is the car still for sale?",
+      "Is the car still available?",
       input.deskLink
-        ? "Could you send your itemized out-the-door price in writing, by replying to Ambaron's email or through the link in it?"
-        : "Could you send your itemized out-the-door price in writing, by replying to Ambaron's email?",
+        ? "Could you send your itemized out-the-door price in writing, by replying to my email or using the link in it?"
+        : "Could you send your itemized out-the-door price in writing, by replying to my email?",
     ],
   };
 }
 
 /**
  * The question that shows a customer a call before it is placed, and asks for their YES: whom it
- * calls and at what number, the questions the call will ask word for word (the brief's own, each on
- * its line), and what it may share. Built from the call as stored, so the customer approves what
- * is dialled and asked.
+ * calls and at what number, the questions the call will ask word for word and what it may share
+ * (the brief's own, each on its line). Built from the call as stored, so the customer approves
+ * what is dialed and asked.
  */
 export function callQuestion(input: {
   business: string;
@@ -134,9 +135,9 @@ export function callQuestion(input: {
   shares: string[];
 }): string {
   return [
-    `I can call ${input.business} at ${input.phone} for you. I'll say I'm an AI calling for you and that the call is transcribed.`,
+    `I can call ${input.business} at ${input.phone} for you. I'll say up front that I'm an AI assistant and that the call is recorded.`,
     ["What I'll ask:", ...input.questions.map((question) => `- ${question}`)].join("\n"),
-    `What I'll share: ${input.shares.join(" ")}`,
+    ["What I can tell them:", ...input.shares.map((share) => `- ${share}`)].join("\n"),
     "Reply YES to place the call, or NO.",
   ].join("\n\n");
 }

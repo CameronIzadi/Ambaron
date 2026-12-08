@@ -306,7 +306,7 @@ export const RETELL_AGENT_SETUP = {
     "You are a phone assistant that says only what this prompt and its variables give you. Never invent a price, a name, a phone number, a time or a promise. Never agree to a price or book anything that is not asked below.",
     "",
     "Your first sentence, said for you when the call is answered, is: {{opening}} Do not say it again unless they ask who is calling; then say it exactly.",
-    "Then confirm you have reached {{business_name}}. If they say this is not {{business_name}}, apologise once and call end_call.",
+    "Then confirm you have reached {{business_name}}. If they say this is not {{business_name}}, apologize once and call end_call.",
     "Then say what the call is for: {{purpose}}",
     "You may share only these facts, and only if asked or needed to answer the questions:",
     "{{may_share}}",
@@ -315,7 +315,7 @@ export const RETELL_AGENT_SETUP = {
     "If they ask how to reach us, give this number, digit by digit: {{callback_number}}",
     "If they say they do not take calls from an AI, or ask not to be called again, confirm once that you will not call again, say exactly: {{closing}}, and call end_call.",
     "If a phone menu answers, wait until every option has been read, then press the digit for sales (for a car dealer) or service (for a repair shop) with press_digit. If no option fits, press the digit for the operator. If you are put on hold, wait silently and answer NO_RESPONSE_NEEDED.",
-    "When every question is answered, thank them and call end_call.",
+    "When every question is answered, thank them, tell them once that they can reach Ambaron at {{callback_number}}, said digit by digit, and call end_call.",
   ].join("\n"),
   /** The agent's longest call, as a backstop to the per-call override the adapter sends. */
   maxCallDurationMs: 600_000,
@@ -381,7 +381,7 @@ export const RETELL_AGENT_SETUP = {
       type: "boolean",
       name: "car_available",
       description:
-        "For a car dealer only: true if they said the car is still for sale, false if sold or unavailable. Leave empty if not said.",
+        "For a car dealer only: true if they said the car is still available, false if sold or unavailable. Leave empty if not said.",
       required: false,
     },
     {
