@@ -1,52 +1,44 @@
 # Ambaron
 
-The AI advocate for car buyers. The right car, a fair price in writing, and paperwork checked line by line. Without the haggling.
+Ambaron helps car buyers track listings and work out what they’ll pay before they visit a dealer. Tell it what you want, what you can spend, and how far you’ll travel. It saves the search and watches for changes.
 
-![The Ambaron home page: the headline, an email field, and a text thread on an iPhone in which Ambaron finds a 2022 Honda CR-V and offers written quotes from three dealers](docs/ambaron-home.jpg)
+![Ambaron’s homepage showing a text alert for a 2022 Honda CR-V EX listed at $25,480 and the buyer asking for the out-the-door price](docs/ambaron-home.jpg)
 
-Ambaron works by text message. You describe the car you want. It searches marketplaces and dealer sites, gets itemized out-the-door quotes from several dealers in writing, negotiates with comparable listings, and checks the paperwork line by line before you sign. You make the big decisions with a one-word reply.
+## From a listing to a written quote
 
-The product write-up is [Always-On-Car-Buying-Agent.pdf](Always-On-Car-Buying-Agent.pdf).
+The CR-V in the [homepage example](app/site/parts/home/10-hero.html) lists for **$25,480**. Add the dealer fee, sales tax, title, and registration, and the estimated total comes to **$28,516–$28,827**. A written quote from the dealer is a separate step.
 
-## Status
+- **Watch the market.** Ambaron checks saved searches on a schedule, compares prices with similar listings, and flags new matches, price drops, and cars that have sold.
+- **Check the numbers.** Compare cars side by side, estimate the out-the-door cost, or submit a dealer quote or repair estimate for a line-by-line check.
+- **Contact dealers.** The optional Buying Pass lets a buyer approve a list of dealers to contact. Ambaron requests written quotes and tracks replies. The buyer approves the exact wording of a counteroffer or acceptance by text.
+- **After purchase.** Owners can save vehicles, check recalls by model year, track renewal dates, and request repair estimates from local shops.
 
-This repository holds the product write-up and a mock of the home page. The product itself is not built yet. On the page, the listings, quotes and deal sheets are made-up examples, and "$1,153 average saved" is the page's own worked example, not a measured result.
+## Run the demo
 
-## What is here
+Use Node.js 20.19 or later and npm 11. The [pinned Node version](app/.node-version) matches the development environment.
 
-| Path | What it is |
-|---|---|
-| `Always-On-Car-Buying-Agent.pdf` | The product write-up. |
-| `prototypes/build-16/` | The home page mock: the built page, its sections and styles, its images, and the reference screenshots it was built against. |
-| `prototypes/build-16/sources/` | What changed in this build, shown beside the build before it and the reference it follows. |
-| `prototypes/tools/` | Scripts that check the page: load behaviour, motion frame by frame, a phone tour, reference-site captures. |
-| `CLAUDE.md` | Working rules for AI coding sessions in this project. |
-
-Only the current build is kept. `prototypes/README.md` says what the earlier ones were.
-
-## See the page
-
-Open `prototypes/build-16/ambaron-standalone.html` in a browser. It is one file with its images inside it; the fonts load from Google Fonts.
-
-## Work on the page
-
-The page is assembled from sections. Edit them in `prototypes/build-16/source/sections/` (shared styles are in `base.css`), then rebuild from that `source` folder:
-
-```
-python assemble.py
+```sh
+cd app
+npm ci
+npm run demo
 ```
 
-That writes `ambaron-standalone.html` (the complete page) and `ambaron.html` (a fragment for the artifact host, not committed) one folder up. In the same folder, `python preview.py 20-how.html` previews and screenshots one section on its own.
+The demo follows a buyer looking for a CR-V or RAV4 under $30,000 near Miami. It advances the clock to show new listings, a price drop, and a sale, then compares two cars. It uses in-memory Postgres, a scripted model, and simulated providers. It needs no API keys and sends no messages or payments.
 
-The scripts need Python 3.10 or later with Playwright and Pillow. `extract_copy.py` also needs Beautiful Soup, and the recording tools need ffmpeg.
+From the same directory, use `npm run dev` to serve the site at [localhost:3000](http://127.0.0.1:3000/) or `npm run check` to type-check, lint, and run the tests.
 
-```
-pip install playwright pillow beautifulsoup4
-python -m playwright install chromium
-```
+## Integration status
 
-To retake the picture above after the opening changes, run this from the repository root:
+The app runs locally. Visor listing searches, OpenAI model calls, Linq texting, and Stripe test checkout have each had limited live testing. Buying Pass sales are off by default. Dealer outreach, negotiation, and repair booking have been exercised with simulated providers. The site uses example listings and prices.
 
-```
-python prototypes/tools/readme_picture.py
-```
+See the [integration notes](app/README.md#what-is-not-built-or-not-yet-run) before connecting external services.
+
+## Inside the repository
+
+| Area | Where to start |
+| --- | --- |
+| Server and agent | [App guide](app/README.md) · [Architecture](app/docs/architecture.md) · [Configuration](app/.env.example) |
+| Search and pricing | [Listings](app/docs/listings.md) · [Saved searches](app/docs/searches.md) · [Alerts](app/docs/alerts.md) · [Estimates](app/docs/estimate.md) |
+| Quotes and ownership | [Document checks](app/docs/check.md) · [Buying Pass](app/docs/pass.md) · [Dealers](app/docs/dealers.md) · [Owner tools](app/docs/owner-agent.md) |
+| Website | [Page templates](app/site/parts/) · [Styles](app/site/css/) · [Public routes](app/src/http/site.ts) |
+| Product and design history | [Original brief](Always-On-Car-Buying-Agent.pdf) · [Prototype history](prototypes/README.md) · [Build 17](prototypes/build-17/) |
