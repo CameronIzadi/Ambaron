@@ -6,9 +6,9 @@
   },
   "env": {
     "GIT_AUTHOR_NAME": "CameronIzadi",
-    "GIT_AUTHOR_EMAIL": "cameronmizadi@gmail.com",
+    "GIT_AUTHOR_EMAIL": "85273253+CameronIzadi@users.noreply.github.com",
     "GIT_COMMITTER_NAME": "CameronIzadi",
-    "GIT_COMMITTER_EMAIL": "cameronmizadi@gmail.com"
+    "GIT_COMMITTER_EMAIL": "85273253+CameronIzadi@users.noreply.github.com"
   },
   "hooks": {
     "SessionStart": [

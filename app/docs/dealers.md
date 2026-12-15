@@ -339,10 +339,10 @@ The buyer's ZIP code and that they are ready to buy, and nothing else of theirs:
 
 **Its settings**, checked by its own `commandSettings` and not by the server's `loadConfig`, so it starts where the server's other settings are absent: `DATABASE_URL` (or, off production, `PGLITE_DATA_DIR`), `PUBLIC_BASE_URL`, `LISTINGS` with `VISOR_API_KEY` (and `VISOR_BASE_URL`), `LISTINGS_DAILY_BUDGET_CENTS`, `DEALER_INVITE_DAYS`, `DEALER_EMAIL_DOMAIN` and `AMBARON_ENV`. With `AMBARON_ENV=production` it needs `DATABASE_URL`, an https `PUBLIC_BASE_URL` and `LISTINGS=visor` with `VISOR_API_KEY`, and refuses every stand-in; it does not need `CLIENT_ADDRESS_HEADER` or any other setting of the server. Errors name settings and never print a value. The first line of every run says, in names only, where it writes: for example "Running against production: the database DATABASE_URL names, with listings from Visor." (on standard error with `--json`).
 
-**How Cameron runs it against the hosted app** (the runbook copies this):
+**Running against the hosted app with PowerShell** (the runbook copies this):
 
-1. On his own machine, in a checkout of this code with `npm install` done (`tsx` is a development dependency).
-2. Put the command's settings in a file of their own outside the repository, for example `C:\Users\Cameron\ambaron-dealers.env`, which an AI session is never asked to open:
+1. Use a local checkout of this code with `npm install` done (`tsx` is a development dependency).
+2. Put the command's settings in a file of their own outside the repository, for example `"$HOME\ambaron-dealers.env"`, which an AI session is never asked to open:
 
    ```
    AMBARON_ENV=production
@@ -356,12 +356,12 @@ The buyer's ZIP code and that they are ready to buy, and nothing else of theirs:
 3. Run each verb from `app/` with `--settings` naming that file, for example:
 
    ```
-   npm run dealers -- find "Example Honda" --town Doral --settings C:\Users\Cameron\ambaron-dealers.env
-   npm run dealers -- invite --dealer <provider id> --to <the address he is writing to> --settings C:\Users\Cameron\ambaron-dealers.env
+   npm run dealers -- find "Example Honda" --town Doral --settings "$HOME\ambaron-dealers.env"
+   npm run dealers -- invite --dealer <provider id> --to <recipient address> --settings "$HOME\ambaron-dealers.env"
    ```
 
    `--settings` is read with the same reader the server uses for `.env` (`loadEnvFile`, Node's `util.parseEnv`). A setting already in the environment wins over the file, and `app/.env`, if there is one, is not read when `--settings` is given. A file that is not there is refused by name.
-4. An AI session may run every verb but `confirm` the same way, with `--json`. `confirm` he runs himself, in a terminal window.
+4. An AI session may run every verb but `confirm` the same way, with `--json`. The operator runs `confirm` in a terminal window.
 5. It does not migrate: run `npm run db:migrate` first on a new database.
 
 Node's own `--env-file` flag, checked on 2026-11-29 with a file of test values: it reaches the script when given to tsx directly (`npx --no -- tsx --env-file=<file> scripts/dealers.ts <verb>`), but not through `npm run dealers --`, which passes it to the script as an argument that the command refuses with its usage, and Node refuses it inside `NODE_OPTIONS`. `--settings` is the supported way.

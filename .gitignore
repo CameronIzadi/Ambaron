@@ -90,3 +90,12 @@ tmp/
 *.tmp
 *.bak
 CARAGENT-before-*.zip
+
+# Local planning notes, research captures and cloud session reports
+/output/
+/CLOUD-REPORT.md
+/cloud-report/
+/HANDOFF.md
+/IMPLEMENTATION-NOTES.md
+/PHASE-1-REMAINING.md
+/founder_north_star_filter.txt
